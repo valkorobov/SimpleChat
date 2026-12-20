@@ -5,6 +5,7 @@ from uuid import UUID
 from simplechat.identity.application.ports.inbound import IssuedInvite, Profile
 from simplechat.identity.application.ports.outbound import (
     AccountStore,
+    Credentials,
     InvitationSecrets,
     Passwords,
 )
@@ -124,9 +125,9 @@ class AccountService:
             await self.store.redeem(invite.invite_id, profile.account_id, now)
         return profile
 
-    async def authenticate(
+    async def verify_password(
         self, login: str, password: str, *, device: DeviceInfo | None = None
-    ) -> Profile:
+    ) -> Credentials:
         try:
             login = normalize_login(login)
             validate_password(password)
@@ -148,7 +149,7 @@ class AccountService:
                         device,
                     )
             raise AppError("invalid_credentials", 401)
-        return credentials.profile
+        return credentials
 
     async def profiles(self, account_ids: set[UUID]) -> dict[UUID, Profile]:
         return await self.store.profiles(account_ids)

@@ -170,11 +170,11 @@ class TestAccountScenarios(IsolatedAsyncioTestCase):
         self.passwords.verify.side_effect = [False, False, True]
         for _ in range(2):
             with self.assertRaises(AppError) as raised:
-                await self.service.authenticate("Private", PASSWORD)
+                await self.service.verify_password("Private", PASSWORD)
             self.assertEqual(raised.exception.status, 401)
             self.assertEqual(raised.exception.code, "invalid_credentials")
         self.passwords.verify.assert_any_await(PASSWORD, None)
-        self.assertEqual(await self.service.authenticate("Private", PASSWORD), PROFILE)
+        self.assertEqual((await self.service.verify_password("Private", PASSWORD)).profile, PROFILE)
         self.store.credentials.assert_awaited_with("private")
 
     async def test_batch_lookup_participates_in_caller_transaction(self) -> None:

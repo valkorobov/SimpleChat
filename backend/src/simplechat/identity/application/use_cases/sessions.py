@@ -42,6 +42,18 @@ class SessionService:
         device: DeviceInfo | None = None,
         registration: bool = False,
     ) -> Pair:
+        async with self.uow.transaction():
+            return await self.issue(account_id, client, device=device, registration=registration)
+
+    async def issue(
+        self,
+        account_id: UUID,
+        client: Client,
+        *,
+        device: DeviceInfo | None = None,
+        registration: bool = False,
+    ) -> Pair:
+        """Issue in the same transaction that verified the final factor."""
         now = self.clock.now()
         session = Session(
             session_id=self.ids.new(),
@@ -56,18 +68,15 @@ class SessionService:
             restricted_until=None if registration else now + NEW_SESSION_RESTRICTION,
         )
         access, refresh = self.secrets.generate(), self.secrets.generate()
-        async with self.uow.transaction():
-            await self.store.create(
-                session, self.secrets.digest(access), self.secrets.digest(refresh)
+        await self.store.create(session, self.secrets.digest(access), self.secrets.digest(refresh))
+        if self.security is not None:
+            await self.security.record(
+                account_id,
+                "registration" if registration else "login",
+                now,
+                session.session_id,
+                session.device,
             )
-            if self.security is not None:
-                await self.security.record(
-                    account_id,
-                    "registration" if registration else "login",
-                    now,
-                    session.session_id,
-                    session.device,
-                )
         return Pair(
             session.session_id, session.account_id, session.access_expires_at, access, refresh
         )
@@ -159,6 +168,29 @@ class SessionService:
         if current is None or current.generation != actor.generation or not current.active(now):
             raise denied()
         return current, owned, now
+
+    async def invalidate(self, account_id: UUID) -> None:
+        now = self.clock.now()
+        for row in await self.store.live_sessions(account_id, now, lock=True):
+            await self.store.revoke(row.session_id, now)
+
+    async def renew(self, actor: Session) -> Pair:
+        current, owned, now = await self._owned_sessions(actor, lock=True)
+        for sid in owned:
+            if sid != actor.session_id:
+                await self.store.revoke(sid, now)
+        access, refresh = self.secrets.generate(), self.secrets.generate()
+        expires = now + ACCESS_TTL
+        # A security change must also invalidate any previous retry envelope.
+        await self.store.rotate(
+            current,
+            now,
+            self.secrets.digest(access),
+            expires,
+            self.secrets.digest(refresh),
+            PriorOperation(self.ids.new(), now, b""),
+        )
+        return Pair(current.session_id, current.account_id, expires, access, refresh)
 
     async def devices(self, session: Session) -> SessionList:
         async with self.uow.transaction(snapshot=True):

@@ -10,7 +10,7 @@ from simplechat.identity.domain import Invitation
 @dataclass(frozen=True, slots=True)
 class Credentials:
     profile: Profile
-    password_hash: str = field(repr=False)
+    password_hash: str | None = field(repr=False)
 
 
 class Passwords(Protocol):

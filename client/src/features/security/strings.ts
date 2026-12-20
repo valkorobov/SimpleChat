@@ -28,6 +28,13 @@ export function titleFor(event: Pick<SecurityEvent, 'kind' | 'count'>) {
     case 'logout': return 'Выход из аккаунта'
     case 'session_revoked': return 'Сессия завершена удалённо'
     case 'refresh_reuse': return 'Сессия остановлена для защиты аккаунта'
+    case 'factors_changed': return 'Изменены способы входа'
+    case 'recovery_changed': return 'Изменены настройки восстановления'
+    case 'recovery_started': return 'Создана заявка на восстановление'
+    case 'recovery_waiting': return 'Началось ожидание восстановления'
+    case 'recovery_cancelled': return 'Восстановление отменено'
+    case 'recovery_completed': return 'Доступ восстановлен'
+    case 'recovery_invite': return 'Приглашение стать доверенным контактом'
     default: return 'Событие безопасности'
   }
 }
@@ -38,6 +45,10 @@ export function explanationFor(event: SecurityEvent) {
     case 'login_failed': return 'Войти в аккаунт не удалось. Доступ к переписке не предоставлен.'
     case 'session_revoked': return 'Доступ к аккаунту с этого устройства закрыт по запросу с другого устройства.'
     case 'refresh_reuse': return 'Сервер отклонил повторный запрос со старым токеном и закрыл эту сессию.'
+    case 'factors_changed': return 'Проверьте список ключей доступа и подключённые способы входа в разделе «Безопасность».'
+    case 'recovery_started':
+    case 'recovery_waiting': return 'Если заявку создали не вы, отмените её в разделе «Восстановление доступа».'
+    case 'recovery_invite': return 'В разделе «Восстановление доступа» можно принять или отклонить приглашение.'
   }
 }
 

@@ -1,15 +1,19 @@
-import { AtSign, Eye, EyeOff, KeyRound, LockKeyhole, MessagesSquare, UserRound } from 'lucide-react-native'
+import { AtSign, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, MessagesSquare, UserRound } from 'lucide-react-native'
 import { useRef, useState, type ComponentRef } from 'react'
 import {
   Platform, Pressable, ScrollView, StyleSheet, Text, TextInput,
   useWindowDimensions, View, type TextInputProps,
 } from 'react-native'
 import { api, ApiError, type Registration } from '../api/transport'
+import { passkeyLogin } from '../api/factors'
 import { Action, IconButton } from '../ui/controls'
 import { ru } from '../ui/strings'
 import { useTheme } from '../ui/theme'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
 import { access as s } from './accessStrings'
+import { factors, factorError } from './factors/strings'
+import { Field as CodeField } from './factors/Verify'
+import { RecoveryAccess } from './recovery'
 
 type Field = keyof Registration
 type Problem = { field?: Field; message: string }
@@ -28,6 +32,7 @@ function problem(error: unknown): Problem {
       return { field: errors[key], message: s[key] }
     }
     if (error.code === 'invalid_credentials') return { message: s.invalid_credentials }
+    if (error.code === 'invalid_totp' || error.code === 'totp_reused') return { message: factorError(error) }
     if (error.status === 429) return { message: s.limited }
     if (error.status === 403) return { message: s.origin }
     if (error.code === 'api_url_missing') return { message: ru.urlMissing }
@@ -67,6 +72,7 @@ export function Access() {
   const { colors } = useTheme()
   const wide = useWindowDimensions().width >= 520
   const [register, setRegister] = useState(false)
+  const [recover, setRecover] = useState(false)
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: wide ? colors.canvas : colors.surface }}
@@ -85,16 +91,18 @@ export function Access() {
           <Text style={[styles.wordmark, { color: colors.text }]}>{s.brand}</Text>
         </View>
         <Text accessibilityRole="header" style={[styles.heading, { color: colors.secondary }]}>
-          {register ? s.join : s.signIn}
+          {recover ? s.recover : register ? s.join : s.signIn}
         </Text>
-        <AccessForm key={register ? 'join' : 'login'} register={register} toggle={() => setRegister(!register)} />
+        {recover ? <RecoveryAccess onBack={() => setRecover(false)} /> :
+          <AccessForm key={register ? 'join' : 'login'} register={register}
+            recover={() => setRecover(true)} toggle={() => setRegister(!register)} />}
       </View>
       <View style={styles.theme}><ThemeSwitch /></View>
     </ScrollView>
   )
 }
 
-function AccessForm({ register, toggle }: { register: boolean; toggle: () => void }) {
+function AccessForm({ register, toggle, recover }: { register: boolean; toggle: () => void; recover: () => void }) {
   const { colors } = useTheme()
   const [values, setValues] = useState<Registration>({
     code: '', login: '', password: '', username: '', display_name: '',
@@ -103,6 +111,8 @@ function AccessForm({ register, toggle }: { register: boolean; toggle: () => voi
   const [issue, setIssue] = useState<Problem>()
   const [focus, setFocus] = useState<Field>()
   const [busy, setBusy] = useState(false)
+  const [usingKey, setUsingKey] = useState(false)
+  const [totp, setTotp] = useState<string>()
   const submitting = useRef(false)
   const inputs = useRef<Partial<Record<Field, ComponentRef<typeof TextInput> | null>>>({})
   const visible = register ? registration : credentials
@@ -114,7 +124,7 @@ function AccessForm({ register, toggle }: { register: boolean; toggle: () => voi
   }
 
   async function submit() {
-    if (submitting.current) return
+    if (submitting.current || (totp !== undefined && totp.length !== 6)) return
     const data = {
       login: values.login.trim(),
       password: values.password,
@@ -129,12 +139,25 @@ function AccessForm({ register, toggle }: { register: boolean; toggle: () => voi
     submitting.current = true
     try {
       if (register) await api.register(data)
-      else await api.login({ login: data.login, password: data.password })
+      else await api.login({ login: data.login, password: data.password, totp })
     } catch (error) {
       submitting.current = false
       setBusy(false)
+      if (!register && error instanceof ApiError && error.code === 'totp_required') return setTotp('')
+      if (totp !== undefined) setTotp('')
       report(problem(error))
     }
+  }
+
+  async function loginKey() {
+    if (submitting.current) return
+    submitting.current = true
+    setBusy(true)
+    setUsingKey(true)
+    setIssue(undefined)
+    try { await passkeyLogin() }
+    catch (error) { report({ message: factorError(error) }) }
+    finally { submitting.current = false; setBusy(false); setUsingKey(false) }
   }
 
   const body = (
@@ -178,6 +201,7 @@ function AccessForm({ register, toggle }: { register: boolean; toggle: () => voi
                 value={values[field]}
                 onChangeText={value => {
                   setValues(old => ({ ...old, [field]: value }))
+                  setTotp(undefined)
                   if (issue && (!issue.field || invalid)) setIssue(undefined)
                 }}
                 style={[styles.input, { color: colors.text }, password && { paddingRight: 0 }]}
@@ -196,12 +220,21 @@ function AccessForm({ register, toggle }: { register: boolean; toggle: () => voi
           </View>
         )
       })}
+      {totp !== undefined && <>
+        <Text style={{ color: colors.secondary, fontSize: 15 }}>{s.totp}</Text>
+        <CodeField label={factors.code} type="code" value={totp} set={setTotp} disabled={busy} onSubmit={submit} />
+      </>}
       {issue && !issue.field && (
         <Text accessibilityRole="alert" style={[styles.note, { color: colors.danger }]}>{issue.message}</Text>
       )}
       <View style={{ marginTop: 8 }}>
-        <Action label={register ? s.register : s.login} onPress={submit} busy={busy} />
+        <Action label={register ? s.register : s.login} onPress={submit} busy={busy && !usingKey}
+          disabled={usingKey || (totp !== undefined && totp.length !== 6)} />
       </View>
+      {!register && <Action label={s.passkeyLogin} onPress={loginKey} busy={usingKey} disabled={busy} icon={Fingerprint} />}
+      {!register && <Pressable accessibilityRole="button" disabled={busy} onPress={recover} style={styles.switch}>
+        <Text style={[styles.link, { color: colors.accent }]}>{s.recover}</Text>
+      </Pressable>}
       <Pressable accessibilityRole="button" disabled={busy} onPress={toggle} style={styles.switch}>
         <Text style={[styles.link, { color: colors.accent }]}>{register ? s.back : s.invite}</Text>
       </Pressable>

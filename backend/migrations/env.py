@@ -7,14 +7,24 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from simplechat.bootstrap.settings import database_url
 from simplechat.conversations.infrastructure.persistence import models as conversations
+from simplechat.identity.infrastructure.persistence import factors, recovery, security, sessions
 from simplechat.identity.infrastructure.persistence import models as identity
-from simplechat.identity.infrastructure.persistence import security, sessions
 from simplechat.media.infrastructure.persistence import models as media
 from simplechat.messaging.infrastructure.persistence import models as messaging
 from simplechat.shared.database import Base
 from simplechat.sync.infrastructure.persistence import models as sync
 
-model_registry = (conversations, identity, sessions, security, messaging, sync, media)
+model_registry = (
+    conversations,
+    identity,
+    sessions,
+    factors,
+    recovery,
+    security,
+    messaging,
+    sync,
+    media,
+)
 
 
 def migrate(connection: Connection) -> None:

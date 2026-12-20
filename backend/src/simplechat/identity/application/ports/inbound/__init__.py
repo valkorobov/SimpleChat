@@ -5,8 +5,6 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.identity.domain.sessions import DeviceInfo
-
 
 @dataclass(frozen=True, slots=True)
 class Profile:
@@ -32,10 +30,6 @@ class ProfileLookup(Protocol):
 class Accounts(Protocol):
     async def register(
         self, code: str, login: str, password: str, username: str, display_name: str
-    ) -> Profile: ...
-
-    async def authenticate(
-        self, login: str, password: str, *, device: DeviceInfo | None = None
     ) -> Profile: ...
 
     async def bootstrap_admin(

@@ -1,10 +1,10 @@
 import type { components } from '../generated/schema';
 type Schema = components['schemas'];
-export type Login = Schema['Credentials'];
+export type Login = Schema['Login'];
 export type Registration = Schema['Registration'];
 export type Session = Schema['CurrentSession'];
 
-type Grant = Session & { access_token?: string; refresh_token?: string };
+type Grant = Schema['IssuedSession'];
 
 export type StoredSession = {
   session_id?: string;
@@ -170,13 +170,18 @@ export class Transport {
     if (!session_id || !profile?.account_id || (native && (!access_token || !refresh_token))) {
       throw new ApiError(0, 'invalid_session_response');
     }
-    await this.storage.write(native ? { session_id, refresh_token } : { session_id });
+    await this.storage.write(native ? { session_id, refresh_token: refresh_token ?? undefined } : { session_id });
     const session = { session_id, profile };
-    this.setSession(session, native ? access_token : undefined);
+    this.setSession(session, native ? access_token ?? undefined : undefined);
     return session;
   }
 
-  private create(path: string, body: Login | Registration) {
+  // A pre-login challenge cannot refresh, impersonate, or replace a session.
+  anonymous<T>(path: string, options: Omit<RequestOptions, 'sessionId'> = {}) {
+    return this.send<T>(path, { ...options, sessionId: undefined });
+  }
+
+  authenticate(path: string, body: unknown) {
     return this.storage.exclusive(async () =>
       this.accept(await this.send<Grant>(path, {
         method: 'POST', body, headers: this.storage.deviceHeaders,
@@ -184,11 +189,40 @@ export class Transport {
   }
 
   login(body: Login) {
-    return this.create('/sessions', body);
+    return this.authenticate('/sessions', body);
   }
 
   register(body: Registration) {
-    return this.create('/registrations', body);
+    return this.authenticate('/registrations', body);
+  }
+
+  // Credential changes may rotate both tokens. Hold the same lock as refresh
+  // and logout so another tab cannot consume or overwrite the new pair.
+  updateSession<T extends { session?: Grant | null }>(path: string, sessionId: string, body: unknown) {
+    return this.storage.exclusive(async () => {
+      const ensureCurrent = () => {
+        if (this.session?.session_id !== sessionId) throw new ApiError(401, 'session_changed');
+      };
+      ensureCurrent();
+      if ((await this.storage.read()).session_id !== sessionId) throw new ApiError(401, 'session_changed');
+      const send = () => this.send<T>(path, { method: 'POST', activity: true, sessionId, body });
+      let result: T;
+      try {
+        result = await send();
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 401 && error.code === 'invalid_session')) throw error;
+        if ((await this.check())?.session_id !== sessionId) throw error;
+        result = await send();
+      }
+      ensureCurrent();
+      if (result.session) {
+        if (result.session.session_id !== sessionId || result.session.profile?.account_id !== this.session?.profile.account_id) {
+          throw new ApiError(401, 'session_changed');
+        }
+        await this.accept(result.session);
+      }
+      return result;
+    });
   }
 
   private async rotate(stored: StoredSession): Promise<Session> {

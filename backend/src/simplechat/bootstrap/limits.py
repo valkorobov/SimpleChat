@@ -51,6 +51,7 @@ class BucketSet:
 class RequestLimits:
     def __init__(self, clock: Callable[[], float] = monotonic) -> None:
         self.logins = BucketSet(_per_minute("LOGIN", 30), clock)
+        self.factors = BucketSet(_per_minute("FACTOR", 40), clock)
         self.registrations = BucketSet(_per_minute("REGISTRATION", 20), clock)
         self.lookups = BucketSet(_per_minute("LOOKUP", 240), clock)
         self.account_lookups = BucketSet(_per_minute("ACCOUNT_LOOKUP", 30), clock)
@@ -60,6 +61,10 @@ class RequestLimits:
         # Neither forwarded headers, request bodies nor searched names become keys.
         if method == "POST" and path == "/v1/sessions":
             buckets = self.logins
+        elif method == "POST" and path.startswith(
+            ("/v1/recovery/", "/v1/factors/", "/v1/passkeys/")
+        ):
+            buckets = self.factors
         elif method == "POST" and path == "/v1/registrations":
             buckets = self.registrations
         elif method == "GET" and path.startswith(LOOKUP_PREFIX):

@@ -9,7 +9,19 @@ RETENTION = timedelta(days=90)
 FAILURE_WINDOW = timedelta(minutes=10)
 FAILURE_THRESHOLD = 3
 SecurityKind = Literal[
-    "registration", "login", "login_failed", "logout", "session_revoked", "refresh_reuse"
+    "factors_changed",
+    "recovery_changed",
+    "recovery_started",
+    "recovery_waiting",
+    "recovery_cancelled",
+    "recovery_completed",
+    "recovery_invite",
+    "registration",
+    "login",
+    "login_failed",
+    "logout",
+    "session_revoked",
+    "refresh_reuse",
 ]
 
 
@@ -25,6 +37,8 @@ class SecurityEvent:
 
 
 def is_important(kind: str, count: int) -> bool:
-    return kind in {"login", "session_revoked", "refresh_reuse"} or (
-        kind == "login_failed" and count >= FAILURE_THRESHOLD
+    return (
+        kind.startswith("recovery_")
+        or kind in {"factors_changed", "login", "session_revoked", "refresh_reuse"}
+        or (kind == "login_failed" and count >= FAILURE_THRESHOLD)
     )

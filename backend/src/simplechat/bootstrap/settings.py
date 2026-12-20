@@ -15,6 +15,7 @@ class Settings:
     database_url: str = field(repr=False)
     refresh_key: bytes = field(repr=False)
     web_origin: str = "https://localhost"
+    apple_app_id: str = ""
 
     def __post_init__(self) -> None:
         if len(self.refresh_key) != 32:
@@ -32,6 +33,7 @@ class Settings:
     def from_env(cls) -> "Settings":
         return cls(
             database_url=database_url(),
+            apple_app_id=os.getenv("SIMPLECHAT_APPLE_APP_ID", ""),
             refresh_key=bytes.fromhex(os.getenv("SIMPLECHAT_REFRESH_KEY", "")),
             web_origin=os.getenv("SIMPLECHAT_WEB_ORIGIN", "https://localhost"),
         )

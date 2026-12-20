@@ -14,10 +14,15 @@ from simplechat.conversations.infrastructure.integrations import (
 from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
 from simplechat.conversations.infrastructure.persistence.repository import SqlConversationRepository
 from simplechat.identity.application.use_cases import AccountService
+from simplechat.identity.application.use_cases.factors import FactorService
+from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
+from simplechat.identity.infrastructure.integrations.factors import FactorCrypto
 from simplechat.identity.infrastructure.integrations.sessions import TokenSecrets
+from simplechat.identity.infrastructure.persistence.factors import SqlFactorStore
+from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
 from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
@@ -62,6 +67,20 @@ class Services:
             ids,
             security=self.security,
         )
+        recovery = SqlRecoveryStore(session)
+        self.factors = FactorService(
+            uow,
+            SqlFactorStore(session),
+            FactorCrypto(settings.refresh_key, settings.web_origin),
+            recovery,
+            self.accounts,
+            self.accounts.passwords,
+            self.sessions,
+            self.security,
+            clock,
+            ids,
+        )
+        self.recovery = RecoveryService(self.factors, recovery)
         messages = SqlMessageStore(session)
         self.conversations = ConversationService(
             uow,

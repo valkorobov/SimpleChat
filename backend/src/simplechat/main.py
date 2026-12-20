@@ -17,8 +17,10 @@ from simplechat.conversations.api.http import groups
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
 from simplechat.identity.api import http as identity
-from simplechat.identity.api.http import security, sessions
+from simplechat.identity.api.http import recovery, security, sessions
 from simplechat.identity.application.use_cases import AccountService
+from simplechat.identity.application.use_cases.factors import FactorService
+from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.domain.sessions import Session
@@ -52,6 +54,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = FastAPI(title="SimpleChat", version="0.1.0", lifespan=lifespan)
+
+    @app.get("/.well-known/apple-app-site-association", include_in_schema=False)
+    async def association() -> dict[str, dict[str, list[str]]]:
+        apps = [config.apple_app_id] if config.apple_app_id else []
+        return {"webcredentials": {"apps": apps}}
 
     @app.middleware("http")
     async def private_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -97,6 +104,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_sessions(services: Services = Depends(graph)) -> SessionService:
         return services.sessions
 
+    async def get_factors(services: Services = Depends(graph)) -> FactorService:
+        return services.factors
+
+    async def get_recovery(services: Services = Depends(graph)) -> RecoveryService:
+        return services.recovery
+
     async def get_security(services: Services = Depends(graph)) -> SecurityService:
         return services.security
 
@@ -119,8 +132,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return session.account_id
 
     for router in (
-        sessions.make_router(get_accounts, get_sessions, current, config.web_origin),
+        sessions.make_router(get_accounts, get_factors, get_sessions, current, config.web_origin),
         security.make_router(get_security, current),
+        recovery.make_router(get_recovery, current, config.web_origin),
         identity.make_router(get_accounts, actor),
         conversations.make_router(get_conversations, actor),
         media.make_router(get_media, actor, sessions.make_viewer(get_sessions, config.web_origin)),

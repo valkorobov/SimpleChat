@@ -10,6 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from simplechat.conversations.infrastructure.persistence.models import ChatRow
+from simplechat.identity.infrastructure.persistence.factors import ChallengeRow
+from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
 from simplechat.media.infrastructure.persistence.models import AssetRow
@@ -50,6 +52,10 @@ async def _purge(database: async_sessionmaker[AsyncSession]) -> None:
         try:
             async with database.begin() as session:
                 await SqlSessionStore(session).cleanup(SystemClock().now())
+                await SqlRecoveryStore(session).cleanup(SystemClock().now())
+                await session.execute(
+                    delete(ChallengeRow).where(ChallengeRow.expires_at <= SystemClock().now())
+                )
             async with database.begin() as session:
                 if await purge_closed_group(session):
                     continue

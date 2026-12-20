@@ -314,6 +314,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/factors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_v1_factors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/factors/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change */
+        post: operations["change_v1_factors_change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/factors/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm */
+        post: operations["confirm_v1_factors_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/group-invites": {
         parameters: {
             query?: never;
@@ -469,6 +520,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/passkeys/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login */
+        post: operations["login_v1_passkeys_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/passkeys/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Options */
+        post: operations["options_v1_passkeys_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/profiles/by-username/{username}": {
         parameters: {
             query?: never;
@@ -497,6 +582,244 @@ export interface paths {
         get: operations["profile_avatar_v1_profiles__account_id__avatar_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recovery Overview */
+        get: operations["recovery_overview_v1_recovery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue Codes */
+        post: operations["issue_codes_v1_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/codes/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Codes */
+        post: operations["save_codes_v1_recovery_codes_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invite Contact */
+        post: operations["invite_contact_v1_recovery_contacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/contacts/{account_id}/{decision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Contact */
+        post: operations["change_contact_v1_recovery_contacts__account_id___decision__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/requests/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Request */
+        post: operations["reject_request_v1_recovery_requests__request_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/requests/{request_id}/{vote}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recovery Vote */
+        post: operations["recovery_vote_v1_recovery_requests__request_id___vote__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Recovery */
+        post: operations["start_recovery_v1_recovery_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Recovery */
+        post: operations["cancel_recovery_v1_recovery__request_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/{request_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim Recovery */
+        post: operations["claim_recovery_v1_recovery__request_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/{request_id}/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Recovery */
+        post: operations["approve_recovery_v1_recovery__request_id__device_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/{request_id}/device-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Device Options */
+        post: operations["device_options_v1_recovery__request_id__device_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/{request_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Recovery */
+        post: operations["finish_recovery_v1_recovery__request_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recovery/{request_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recovery Status */
+        post: operations["recovery_status_v1_recovery__request_id__status_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -811,6 +1134,29 @@ export interface components {
             /** Items */
             items: components["schemas"]["PeerResponse"][];
         };
+        /** Change */
+        Change: {
+            /** Action */
+            action: string;
+            /** Code */
+            code?: string | null;
+            /** Name */
+            name?: string | null;
+            /** New Password */
+            new_password?: string | null;
+            proof: components["schemas"]["Proof"];
+            /** Target */
+            target?: string | null;
+        };
+        /** Changed */
+        Changed: {
+            /** Challenge Id */
+            challenge_id?: string | null;
+            options?: components["schemas"]["Options"] | null;
+            /** Secret */
+            secret?: string | null;
+            session?: components["schemas"]["IssuedSession"] | null;
+        };
         /** ChatListResponse */
         ChatListResponse: {
             /** Items */
@@ -869,12 +1215,23 @@ export interface components {
             /** Unread Count */
             unread_count: number;
         };
-        /** Credentials */
-        Credentials: {
-            /** Login */
-            login: string;
-            /** Password */
-            password: string;
+        /** ConfirmIdentity */
+        ConfirmIdentity: {
+            proof: components["schemas"]["Proof"];
+        };
+        /** Contact */
+        Contact: {
+            /** Accepted */
+            accepted: boolean;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Username */
+            username: string;
         };
         /** CurrentSession */
         CurrentSession: {
@@ -910,6 +1267,13 @@ export interface components {
              */
             code: "version_conflict";
             current: components["schemas"]["MessageResponse"];
+        };
+        /** Envelope */
+        Envelope: {
+            /** Payload */
+            payload: string;
+            /** Signature */
+            signature: string;
         };
         /** EventPageResponse */
         EventPageResponse: {
@@ -959,7 +1323,7 @@ export interface components {
             };
             /** Put Url */
             put_url: string;
-            status: components["schemas"]["Status"];
+            status: components["schemas"]["simplechat__media__domain__Status"];
             /**
              * Upload Id
              * Format: uuid
@@ -991,6 +1355,22 @@ export interface components {
             membership_id: string;
             /** Snapshot Seq */
             snapshot_seq: string;
+        };
+        /** Intent */
+        Intent: {
+            /** Action */
+            action: string;
+            /** Target */
+            target?: string | null;
+        };
+        /** Invitation */
+        Invitation: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            proof: components["schemas"]["Proof"];
         };
         /** InviteRequest */
         InviteRequest: {
@@ -1032,6 +1412,16 @@ export interface components {
             /** Items */
             items: components["schemas"]["InviteView"][];
         };
+        /** Issued */
+        Issued: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Codes */
+            codes: string[];
+        };
         /** IssuedInvite */
         IssuedInvite: {
             /** Code */
@@ -1062,6 +1452,25 @@ export interface components {
              */
             session_id: string;
         };
+        /** KeyInfo */
+        KeyInfo: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Trusted */
+            trusted: boolean;
+        };
         /** LastMessageResponse */
         LastMessageResponse: {
             author?: components["schemas"]["PeerResponse"] | null;
@@ -1086,6 +1495,15 @@ export interface components {
             sender_id: string;
             /** Text */
             text: string;
+        };
+        /** Login */
+        Login: {
+            /** Login */
+            login: string;
+            /** Password */
+            password: string;
+            /** Totp */
+            totp?: string | null;
         };
         /** MarkReadRequest */
         MarkReadRequest: {
@@ -1201,6 +1619,8 @@ export interface components {
             /** Updated Seq */
             updated_seq: string;
         };
+        /** @enum {string} */
+        Method: "code" | "device" | "contacts";
         /** OpenDirectRequest */
         OpenDirectRequest: {
             /**
@@ -1208,6 +1628,45 @@ export interface components {
              * Format: uuid
              */
             account_id: string;
+        };
+        /** Options */
+        Options: {
+            /**
+             * Challenge Id
+             * Format: uuid
+             */
+            challenge_id: string;
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+        };
+        /** Overview */
+        Overview: {
+            /** Contacts */
+            contacts: components["schemas"]["Contact"][];
+            /** Issued At */
+            issued_at: string | null;
+            /** Remaining */
+            remaining: number;
+            /** Requests */
+            requests: components["schemas"]["RequestInfo"][];
+            /** Trusted For */
+            trusted_for: components["schemas"]["Contact"][];
+            /** Votes */
+            votes: components["schemas"]["RequestInfo"][];
+        };
+        /** Owner */
+        Owner: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Username */
+            username: string;
         };
         /** Pack */
         Pack: {
@@ -1270,8 +1729,28 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** Progress */
+        Progress: {
+            /** Approved */
+            approved: boolean;
+            /** Ready At */
+            ready_at: string | null;
+        };
+        /** Proof */
+        Proof: {
+            /** Challenge Id */
+            challenge_id?: string | null;
+            /** Credential */
+            credential?: {
+                [key: string]: unknown;
+            } | null;
+            /** Password */
+            password?: string | null;
+            /** Totp */
+            totp?: string | null;
+        };
         /** @enum {string} */
-        Purpose: "photo" | "video" | "file" | "avatar";
+        "Purpose-Output": "full" | "totp";
         /** Reaction */
         Reaction: {
             /** Count */
@@ -1318,6 +1797,33 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** RequestInfo */
+        RequestInfo: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            method: components["schemas"]["Method"];
+            owner: components["schemas"]["Owner"];
+            /** Phrase */
+            phrase: string;
+            purpose: components["schemas"]["Purpose-Output"];
+            /** Ready At */
+            ready_at: string | null;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Voted */
+            voted: boolean;
+        };
         /** @enum {string} */
         Role: "owner" | "admin" | "member";
         /** RoleBody */
@@ -1327,6 +1833,14 @@ export interface components {
              * @enum {string}
              */
             role: "admin" | "member";
+        };
+        /** SavedBatch */
+        SavedBatch: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
         };
         /** SecurityChatPreviewResponse */
         SecurityChatPreviewResponse: {
@@ -1365,7 +1879,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "registration" | "login" | "login_failed" | "logout" | "session_revoked" | "refresh_reuse";
+            kind: "factors_changed" | "recovery_changed" | "recovery_started" | "recovery_waiting" | "recovery_cancelled" | "recovery_completed" | "recovery_invite" | "registration" | "login" | "login_failed" | "logout" | "session_revoked" | "refresh_reuse";
             /** Os */
             os: string | null;
             /** Region */
@@ -1390,7 +1904,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "registration" | "login" | "login_failed" | "logout" | "session_revoked" | "refresh_reuse";
+            kind: "factors_changed" | "recovery_changed" | "recovery_started" | "recovery_waiting" | "recovery_cancelled" | "recovery_completed" | "recovery_invite" | "registration" | "login" | "login_failed" | "logout" | "session_revoked" | "refresh_reuse";
         };
         /** SecurityPageResponse */
         SecurityPageResponse: {
@@ -1507,11 +2021,44 @@ export interface components {
              */
             server_time: string;
         };
+        /** Setup */
+        Setup: {
+            /** Codes */
+            codes: string[];
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Passkey Challenge Id */
+            passkey_challenge_id: string | null;
+            /** Passkey Options */
+            passkey_options: {
+                [key: string]: unknown;
+            } | null;
+            /** Passkey Required */
+            passkey_required: boolean;
+            /** Password Required */
+            password_required: boolean;
+            /** Session */
+            session: string;
+            /** Totp Secret */
+            totp_secret: string | null;
+        };
+        /** Start */
+        Start: {
+            /** Login */
+            login: string;
+            method: components["schemas"]["Method"];
+            /** Public Key */
+            public_key: string;
+            purpose: components["schemas"]["simplechat__identity__domain__recovery__Purpose"];
+        };
         /** StartBody */
         StartBody: {
             /** Chat Id */
             chat_id?: string | null;
-            kind: components["schemas"]["Purpose"];
+            kind: components["schemas"]["simplechat__media__domain__Purpose"];
             /** Mime */
             mime: string;
             /** Name */
@@ -1519,8 +2066,21 @@ export interface components {
             /** Size */
             size: number;
         };
-        /** @enum {string} */
-        Status: "pending" | "processing" | "ready" | "attached" | "rejected" | "cancelled" | "expired";
+        /** Started */
+        Started: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Phrase */
+            phrase: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+        };
         /** Sticker */
         Sticker: {
             /** Label */
@@ -1544,7 +2104,7 @@ export interface components {
             asset_id: string;
             /** Reason */
             reason?: string | null;
-            status: components["schemas"]["Status"];
+            status: components["schemas"]["simplechat__media__domain__Status"];
             /**
              * Upload Id
              * Format: uuid
@@ -1564,6 +2124,25 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** Status */
+        simplechat__identity__application__use_cases__factors__Status: {
+            /** Codes Ready */
+            codes_ready: boolean;
+            /** Keys */
+            keys: components["schemas"]["KeyInfo"][];
+            /** Password Enabled */
+            password_enabled: boolean;
+            /** Restricted Until */
+            restricted_until: string | null;
+            /** Totp Enabled */
+            totp_enabled: boolean;
+        };
+        /** @enum {string} */
+        simplechat__identity__domain__recovery__Purpose: "full" | "totp";
+        /** @enum {string} */
+        simplechat__media__domain__Purpose: "photo" | "video" | "file" | "avatar";
+        /** @enum {string} */
+        simplechat__media__domain__Status: "pending" | "processing" | "ready" | "attached" | "rejected" | "cancelled" | "expired";
     };
     responses: never;
     parameters: never;
@@ -2367,6 +2946,110 @@ export interface operations {
             };
         };
     };
+    status_v1_factors_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["simplechat__identity__application__use_cases__factors__Status"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_v1_factors_change_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Change"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Changed"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_v1_factors_options_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Intent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Options"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invites_v1_group_invites_get: {
         parameters: {
             query?: never;
@@ -2760,6 +3443,75 @@ export interface operations {
             };
         };
     };
+    login_v1_passkeys_login_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "x-device-name"?: string | null;
+                "x-device-os"?: string | null;
+                "x-app-version"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Proof"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    options_v1_passkeys_options_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Options"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     find_profile_v1_profiles_by_username__username__get: {
         parameters: {
             query?: never;
@@ -2815,6 +3567,495 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recovery_overview_v1_recovery_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_codes_v1_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIdentity"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_codes_v1_recovery_codes_confirm_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_contact_v1_recovery_contacts_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Invitation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_contact_v1_recovery_contacts__account_id___decision__post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                account_id: string;
+                decision: "accept" | "decline" | "remove";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIdentity"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_request_v1_recovery_requests__request_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recovery_vote_v1_recovery_requests__request_id___vote__post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+                vote: "approve" | "withdraw";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIdentity"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_recovery_v1_recovery_start_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Start"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Started"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_recovery_v1_recovery__request_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Envelope"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_recovery_v1_recovery__request_id__claim_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Envelope"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_recovery_v1_recovery__request_id__device_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Proof"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    device_options_v1_recovery__request_id__device_options_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Options"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_recovery_v1_recovery__request_id__finish_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Envelope"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recovery_status_v1_recovery__request_id__status_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Envelope"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress"];
                 };
             };
             /** @description Validation Error */
@@ -3016,7 +4257,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Credentials"];
+                "application/json": components["schemas"]["Login"];
             };
         };
         responses: {

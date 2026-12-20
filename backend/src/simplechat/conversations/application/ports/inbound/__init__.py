@@ -77,7 +77,19 @@ class ChatItem:
 
 
 SystemEventKind = Literal[
-    "registration", "login", "login_failed", "logout", "session_revoked", "refresh_reuse"
+    "factors_changed",
+    "recovery_changed",
+    "recovery_started",
+    "recovery_waiting",
+    "recovery_cancelled",
+    "recovery_completed",
+    "recovery_invite",
+    "registration",
+    "login",
+    "login_failed",
+    "logout",
+    "session_revoked",
+    "refresh_reuse",
 ]
 
 

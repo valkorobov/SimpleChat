@@ -20,6 +20,7 @@ services:
     command: ["sh", "-ec", "alembic upgrade head && exec uvicorn simplechat.main:create_app --factory --host 0.0.0.0 --port 8000 --no-access-log"]
     environment:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
+      SIMPLECHAT_APPLE_APP_ID: ${SIMPLECHAT_APPLE_APP_ID:-}
       SIMPLECHAT_REFRESH_KEY: ${SIMPLECHAT_REFRESH_KEY:-}
       SIMPLECHAT_WEB_ORIGIN: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:8443}
       SIMPLECHAT_S3_ENDPOINT: http://minio:9000

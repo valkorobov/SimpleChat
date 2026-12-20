@@ -4,7 +4,8 @@ import { expect, type Page } from '@playwright/test'
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
 
-export async function register(page: Page, code: string, username: string, displayName: string) {
+export async function register(page: Page, code: string, username: string, displayName: string,
+  password = randomBytes(24).toString('base64url')) {
   await page.goto('/')
   await button(page, 'У меня есть приглашение').click()
   await field(page, 'Логин').fill('login_' + username)
@@ -13,7 +14,7 @@ export async function register(page: Page, code: string, username: string, displ
   // Playwright's default fill error includes the input value. Keep secrets out of diagnostics.
   try {
     await field(page, 'Код приглашения').fill(code)
-    await field(page, 'Пароль').fill(randomBytes(24).toString('base64url'))
+    await field(page, 'Пароль').fill(password)
   } catch {
     throw new Error('Не удалось заполнить код приглашения или пароль')
   }

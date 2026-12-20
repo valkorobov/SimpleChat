@@ -13,7 +13,11 @@ class AccountRow(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     login: Mapped[str] = mapped_column(String(32), unique=True)
-    password_hash: Mapped[str]
+    password_hash: Mapped[str | None]
+    security_version: Mapped[int] = mapped_column(server_default="1")
+    totp_secret: Mapped[bytes | None]
+    totp_step: Mapped[int | None]
+    approval_required: Mapped[bool] = mapped_column(server_default="false")
     is_admin: Mapped[bool] = mapped_column(server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

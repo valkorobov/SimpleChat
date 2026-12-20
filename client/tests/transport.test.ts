@@ -87,6 +87,50 @@ test('iOS rotates once for concurrent requests, reusing the operation after a lo
   assert.ok(requests.every(req => req.headers.get('X-SimpleChat-Client') === 'ios'));
 });
 
+test('pre-login challenges never open a session or exchange a refresh token', async t => {
+  const { api, storage, requests } = environment(t, 'ios', (path, req) => {
+    if (path === '/v1/passkeys/options') return Response.json({ challenge_id: 'temporary' });
+    if (path === '/v1/sessions') return Response.json({ code: 'totp_required' }, { status: 401 });
+    if (path === '/v1/passkeys/login' && req.headers.get('X-Device-Name') === 'iPhone') return Response.json(grant);
+    return denied();
+  });
+  await assert.rejects(api.login(login), { code: 'totp_required' });
+  assert.deepEqual(await api.anonymous('/passkeys/options', { method: 'POST' }), { challenge_id: 'temporary' });
+  assert.equal(api.current(), null);
+  assert.deepEqual(await storage.read(), {});
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(req => !req.headers.has('Authorization') && !req.headers.has('X-Session-Id')));
+  assert.deepEqual(await api.authenticate('/passkeys/login', { challenge_id: 'temporary' }), session);
+  await assert.rejects(api.anonymous('/recovery/start', { method: 'POST' }), { status: 401 });
+  assert.equal(requests.length, 4);
+  assert.equal(requests.at(-1)?.headers.has('Authorization'), false);
+  assert.deepEqual(api.current(), session);
+});
+
+test('changing factors installs rotated tokens in the same session and fails closed on a different account', async t => {
+  const renewed = { ...grant, access_token: 'access-2', refresh_token: 'refresh-2' };
+  let response = renewed;
+  const { api, storage, requests } = environment(t, 'ios', path => {
+    if (path === '/v1/sessions') return Response.json(grant);
+    if (path === '/v1/factors/change') return Response.json({ session: response });
+    if (path === '/v1/reauth') return Response.json({ code: 'invalid_credentials' }, { status: 403 });
+    return Response.json({});
+  });
+  await api.login(login);
+  const change = () => api.updateSession('/factors/change', session.session_id, { action: 'key_remove' });
+  await change();
+  assert.deepEqual(await storage.read(), { session_id: session.session_id, refresh_token: 'refresh-2' });
+  assert.deepEqual(api.current(), session);
+  await api.request('/chats');
+  assert.equal(requests.at(-1)?.headers.get('Authorization'), 'Bearer access-2');
+  await assert.rejects(api.updateSession('/reauth', session.session_id, {}), { code: 'invalid_credentials' });
+  response = { ...grant, profile: { ...session.profile, account_id: 'other' } };
+  await assert.rejects(change(), { code: 'session_changed' });
+  assert.deepEqual(api.current(), session);
+  assert.equal((await storage.read()).refresh_token, 'refresh-2');
+  assert.ok(requests.every(req => !req.url.endsWith('/sessions/refresh')));
+});
+
 test('private media uses a session-bound URL on web and bearer headers only on iOS', async t => {
   for (const client of ['web', 'ios'] as const) {
     const { api } = environment(t, client, path =>

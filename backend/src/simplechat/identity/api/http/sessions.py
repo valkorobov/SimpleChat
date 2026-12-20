@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from simplechat.identity.application.ports.inbound import Accounts, Profile, ProfileService
 from simplechat.identity.application.ports.inbound.sessions import Pair, SessionList, Sessions
+from simplechat.identity.application.use_cases.factors import FactorService
 from simplechat.identity.domain.sessions import (
     ACCESS_TTL,
     INACTIVITY,
@@ -32,6 +33,10 @@ class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     login: str = Field(max_length=128, repr=False)
     password: str = Field(max_length=128, repr=False)
+
+
+class Login(Credentials):
+    totp: str | None = Field(default=None, max_length=6, repr=False)
 
 
 class Registration(Credentials):
@@ -203,6 +208,7 @@ def make_current(
 
 def make_router(
     get_accounts: Callable[..., object],
+    get_factors: Callable[..., object],
     get_sessions: Callable[..., object],
     get_current: Callable[..., object],
     web_origin: str,
@@ -233,6 +239,10 @@ def make_router(
             ip,
         )
 
+    from simplechat.identity.api.http.factors import make_router as factor_router
+
+    router.include_router(factor_router(get_factors, get_current, checked_client, device_info))
+
     @router.post("/registrations", status_code=201, response_model_exclude_none=True)
     async def register(
         data: Registration,
@@ -250,16 +260,14 @@ def make_router(
 
     @router.post("/sessions", response_model_exclude_none=True)
     async def login(
-        data: Credentials,
+        data: Login,
         response: Response,
         client: Client = Depends(checked_client),
         device: DeviceInfo = Depends(device_info),
-        accounts: Accounts = Depends(get_accounts),
-        sessions: Sessions = Depends(get_sessions),
+        factors: FactorService = Depends(get_factors),
     ) -> IssuedSession:
-        profile = await accounts.authenticate(data.login, data.password, device=device)
-        pair = await sessions.create(profile.account_id, client, device=device)
-        return _issue(response, client, pair, profile)
+        pair = await factors.password_login(data.login, data.password, data.totp, client, device)
+        return _issue(response, client, pair, await factors.accounts.me(pair.account_id))
 
     @router.post("/sessions/refresh", response_model_exclude_none=True)
     async def refresh(

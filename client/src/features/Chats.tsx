@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router'
-import { Archive, Ban, BellOff, ChevronLeft, ChevronRight, LogOut, Mail, MessageCircle, MessageSquarePlus,
+import { Archive, Ban, BellOff, ChevronLeft, ChevronRight, KeyRound, LogOut, Mail, MessageCircle, MessageSquarePlus,
   MonitorSmartphone, Pin, Search, Settings, ShieldCheck, UserPlus, Users, X } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable,
@@ -15,6 +15,8 @@ import { useTheme } from '../ui/theme'
 import { useChats } from './chatContext'
 import { withSecurity, type Conversation } from './conversationList'
 import { Devices } from './devices'
+import { SecuritySettings } from './factors'
+import { RecoverySettings } from './recovery'
 import { ChatInfo, Roster } from './groups/ChatInfo'
 import { Note, Option } from './groups/controls'
 import { Blocked, GroupEditor, Incoming } from './groups/Manage'
@@ -138,6 +140,7 @@ function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?:
 }
 
 const sections = [
+  { key: 'factors', icon: KeyRound },
   { key: 'devices', icon: MonitorSmartphone },
   { key: 'journal', icon: ShieldCheck },
   { key: 'blocked', icon: Ban },
@@ -284,7 +287,8 @@ export function ChatDialogHost() {
   if (typeof dialog === 'object' && 'attachmentId' in dialog) return <Viewer id={dialog.attachmentId} hidden={hidden} />
   const close = () => show(null)
   const member = typeof dialog === 'object' && 'memberId' in dialog
-  const parent = dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' ? 'settings'
+  const parent = dialog === 'recovery' ? 'factors'
+    : dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' || dialog === 'factors' ? 'settings'
     : dialog === 'createGroup' ? 'write'
     : dialog === 'invite' || dialog === 'editGroup' || member ? 'chatInfo' : null
   const message = typeof dialog === 'object' && 'messageId' in dialog
@@ -301,7 +305,7 @@ export function ChatDialogHost() {
         borderRadius: 20, width: '100%', padding: 20, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           {!!parent && <IconButton onPress={back} icon={ChevronLeft}
-            label={parent === 'chatInfo' ? groups.chatInfo : parent === 'settings' ? ru.backSettings : ru.write} />}
+            label={parent === 'chatInfo' ? groups.chatInfo : parent === 'settings' ? ru.backSettings : titles[parent]} />}
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: 20, color: colors.text, fontWeight: '600' }}>
             {title}
           </Text>
@@ -311,6 +315,8 @@ export function ChatDialogHost() {
           style={{ flexGrow: 0, marginHorizontal: -4 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
           {dialog === 'write' ? <Lookup select={select} />
             : dialog === 'devices' ? <Devices sessionId={session.session_id} />
+            : dialog === 'factors' ? <SecuritySettings />
+            : dialog === 'recovery' ? <RecoverySettings />
             : dialog === 'journal' ? <SecurityJournal />
             : dialog === 'settings' ? <Preferences />
             : dialog === 'createGroup' ? <GroupEditor select={select} />

@@ -22,6 +22,9 @@ https://localhost:8443 {
     handle /simplechat-media/* {
         respond 404
     }
+    handle /.well-known/apple-app-site-association {
+        reverse_proxy api:8000
+    }
     handle /v1/* {
         reverse_proxy api:8000
     }
