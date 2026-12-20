@@ -5,7 +5,7 @@ import { View } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { blockedPeople, chatCommands, declineInvite, setBlocked } from '../../api/groups'
 import { Avatar } from '../../ui/Avatar'
-import { Action, Field, Separator } from '../../ui/controls'
+import { Action, Field, multilinePrompt, Separator } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { useSheetForm } from '../../ui/Sheet'
 import { useChats } from '../chatContext'
@@ -34,8 +34,8 @@ export function GroupEditor({ chat, select }: Select & { chat?: Chat }) {
     <Field autoFocus accessibilityLabel={groups.title} placeholder={groups.title} value={title}
       maxLength={100} onChangeText={setTitle} editable={!busy} />
     {sheet && <Label>{groups.description}</Label>}
-    <Field accessibilityLabel={groups.description} placeholder={groups.description} style={{ maxHeight: 200 }}
-      maxLength={1000} value={description} onChangeText={setDescription} multiline editable={!busy} />
+    <Field {...multilinePrompt(groups.description, description)} style={{ maxHeight: 200 }}
+      maxLength={1000} value={description} onChangeText={setDescription} editable={!busy} />
     {feedback}
     {!sheet && <Action label={label} disabled={!title.trim()} busy={busy} onPress={submit} />}
   </View>

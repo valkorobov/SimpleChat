@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ComponentProps } from 'react'
 import { PhoneSheet } from '../../ui/Sheet'
 import { ru } from '../../ui/strings'
 import { ThemeSwitch } from '../../ui/ThemeSwitch'
@@ -21,7 +21,7 @@ const titles = {
 
 export function PhoneSettings({ start, hidden }: { start: SettingsPanel; hidden: boolean }) {
   const state = useChats()
-  const { show, session } = state
+  const { show } = state
   const [stack, setStack] = useState<SettingsPage[]>([start])
   const open = useCallback((page: SettingsPage) => setStack(previous => openPage(previous, page)), [])
   const navigate = useCallback((panel: ChatDialog) => {
@@ -31,27 +31,36 @@ export function PhoneSettings({ start, hidden }: { start: SettingsPanel; hidden:
   const close = () => show(null)
   const back = () => stack.length > 1 ? setStack(previous => previous.slice(0, -1)) : close()
 
-  function render(page: SettingsPage) {
-    if (typeof page === 'object') return <SecurityDetail eventId={page.eventId} inJournal={stack.includes('journal')} />
-    switch (page) {
-      case 'settings': return <Preferences open={open} />
-      case 'profile': return <PersonalProfile />
-      case 'appearance': return <SettingsGroup title="Тема приложения"><ThemeSwitch expanded /></SettingsGroup>
-      case 'devices': return <Devices sessionId={session.session_id} confirmDevice={() => open('trusted')} />
-      case 'factors': return <SecuritySettings open={open} />
-      case 'loginKeys':
-      case 'trusted': return <SecuritySettings section={page} open={open} />
-      case 'recovery': return <RecoverySettings />
-      case 'emergency': return <Emergency confirmDevice={() => open('trusted')} />
-      case 'notifications': return <NotificationSettings />
-      case 'journal': return <SecurityJournal />
-      case 'blocked': return <Blocked />
-    }
-  }
-
   return <ChatContext.Provider value={{ ...state, show: navigate }}>
     <PhoneSheet size="large" hidden={hidden} close={close} back={back} pages={stack.map(page => ({
-      key: pageKey(page), title: typeof page === 'string' ? titles[page] : ru.event, content: render(page),
+      key: pageKey(page), title: typeof page === 'string' ? titles[page] : ru.event, content: <SettingsContent page={page} open={open} inJournal={stack.includes('journal')} />,
     }))} />
   </ChatContext.Provider>
+}
+
+// Both presentations use the same screens. The native stack can additionally
+// push a profile, theme or credential editor while retaining the previous page.
+export function SettingsContent({ page, open, inJournal, scroll }: {
+  page: SettingsPage
+  open?: (page: SettingsPage) => void
+  inJournal?: boolean
+  scroll?: ComponentProps<typeof SecuritySettings>['scroll']
+}) {
+  const { session } = useChats()
+  const confirmDevice = open && (() => open('trusted'))
+  if (typeof page === 'object') return <SecurityDetail eventId={page.eventId} inJournal={inJournal} />
+  switch (page) {
+    case 'settings': return <Preferences open={open} />
+    case 'profile': return <PersonalProfile />
+    case 'appearance': return <SettingsGroup title="Тема приложения"><ThemeSwitch expanded /></SettingsGroup>
+    case 'devices': return <Devices sessionId={session.session_id} confirmDevice={confirmDevice} />
+    case 'factors': return <SecuritySettings scroll={scroll} open={open} />
+    case 'loginKeys':
+    case 'trusted': return <SecuritySettings section={page} open={open} />
+    case 'recovery': return <RecoverySettings />
+    case 'emergency': return <Emergency confirmDevice={confirmDevice} />
+    case 'notifications': return <NotificationSettings />
+    case 'journal': return <SecurityJournal />
+    case 'blocked': return <Blocked />
+  }
 }

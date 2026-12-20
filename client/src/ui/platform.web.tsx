@@ -27,7 +27,7 @@ function controls(dialog: HTMLDialogElement) {
 
 // The browser's top layer makes the rest of the app inert, including the other
 // pane. Keep a single dialog while navigating between settings or editing.
-export function Menu({ onBack, onClose, title, page = '', anchor, detailInset = 0, children }: MenuProps) {
+export function Menu({ onBack, onClose, title, page, anchor, detailInset = 0, children }: MenuProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const opener = useRef(anchor?.element)
   const pressedHere = useRef(false)

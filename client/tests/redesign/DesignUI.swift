@@ -3,6 +3,7 @@ import XCTest
 
 final class DesignUI: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "dev.simplechat.mobile")
+    private lazy var prefs = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     var settings: XCUIElement { app.buttons["Настройки"] }
     var composer: XCUIElement { app.textViews.firstMatch }
 
@@ -132,6 +133,7 @@ final class DesignUI: XCTestCase {
         sleep(2)
         capture("keyboard")
         let send = app.buttons["Отправить"]
+        print("send-hittable", send.isHittable, "gap", app.keyboards.firstMatch.frame.minY - send.frame.maxY)
         XCTAssertTrue(send.isHittable)
         XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
         let last = app.descendants(matching: .any).matching(NSPredicate(
@@ -242,7 +244,7 @@ extension DesignUI {
             ])
         }
         if !toggle.exists && !settings.navigationBars[setting.page].exists {
-            // Settings retains its last page between the two tests and between launches.
+            // Settings retains its last page between changes.
             let previous = setting == .motion ? "Display & Text Size" : "Motion"
             if settings.navigationBars[previous].exists {
                 settings.navigationBars[previous].buttons.firstMatch.tap()
@@ -307,7 +309,6 @@ extension DesignUI {
     }
 
     private func exercise(_ setting: AccessibilitySetting, draft: inout String, on: String, off: String) throws {
-        let prefs = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         let control = try accessibilitySwitch(setting, in: prefs)
         let value = try XCTUnwrap(control.value as? String)
         guard value == "0" || value == "1" else {
@@ -346,7 +347,9 @@ extension DesignUI {
         open.tap()
         let image = app.descendants(matching: .any).matching(identifier: "viewer-image").firstMatch
         XCTAssertTrue(image.waitForExistence(timeout: 6))
-        let prefs = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        // On iOS 26.5 a reused Settings process can report a hittable Motion
+        // row that no longer opens. Start each Motion scenario independently.
+        prefs.terminate()
         var saved: [(AccessibilitySetting, Bool)] = []
         continueAfterFailure = true
         defer {
@@ -380,6 +383,7 @@ extension DesignUI {
     }
 
     func testAppearance() throws {
+        prefs.terminate()
         var draft = startDraft("appearance-before")
         let device = XCUIDevice.shared
         let initial = device.appearance

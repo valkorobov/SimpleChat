@@ -20,6 +20,5 @@ export const textRamp = {
 export const layout = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
   icon: { width: target, height: target, borderRadius: radius.round, justifyContent: 'center', alignItems: 'center' },
-  menu: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.lg },
   focus: { outlineStyle: 'solid', outlineOffset: 2, outlineWidth: 2 },
 })

@@ -17,7 +17,7 @@ function chunk(name, data) {
 
 // A layered sunset. Generate the preview and full-resolution image independently
 // at startup so image decoding on the device is the only cost during scrolling.
-function artwork(width, height) {
+function artwork(width, height, backdrop) {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width)
   header.writeUInt32BE(height, 4)
@@ -40,7 +40,9 @@ function artwork(width, height) {
       if (v > .65 + Math.sin(u * 5.2) * .12) color = [55, 59, 126]
       if (v > .78 - Math.cos(u * 4.5) * .16) color = front
       if (v > .93 - .12 * u ** 2) color = [12, 41, 73]
-      for (const channel of color) pixels[offset++] = channel
+      for (const channel of color) {
+        pixels[offset++] = backdrop === undefined ? channel : Math.round(channel * .1 + backdrop * .9)
+      }
     }
   }
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
@@ -101,7 +103,9 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       return message
     }
     const manyUnread = list && i === 7
-    const length = i === 0 ? 88 : manyUnread ? 105 : 8
+    // On return the visible message should be several virtualized batches
+    // beyond the first 52 cells, including on a fast Release build.
+    const length = i === 0 ? 88 : manyUnread ? (threadTests ? 205 : 105) : 8
     for (let j = 0; j < length; j++) {
       const back = length - j - 1
       const when = iso(start - (2 + i * (i + 8) + back * 3) * 60000)
@@ -155,13 +159,17 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   const poster = threads[3].messages[6]
   const document = threads[4].messages[6]
   const contents = Buffer.from('SimpleChat · План поездки')
-  const portrait = mediaTests ? artwork(450, 1250) : undefined
+  // Use different extremes of luminance for the viewer. Keep the original
+  // sunset and its encoding in the scrolling and memory benchmarks.
+  const portrait = mediaTests ? artwork(450, 1250, 255) : undefined
+  const sketch = mediaTests ? artwork(1536, 1024, 0) : undefined
+  const thumbnail = mediaTests ? artwork(480, 320, 0) : undefined
   let removed = false
   if (mediaTests) {
     Object.assign(group.chat, { role: 'owner', members_count: roster.length,
       description: 'Обсуждаем маршрут, снаряжение и ночёвку у озера.' })
     avatars.set('/profiles/' + roster[1].account_id + '/avatar', avatars.get('/chats/' + group.chat.chat_id + '/avatar'))
-    Object.assign(cover, { kind: 'photo', attachment: { ...photo, name: 'Эскиз.png' },
+    Object.assign(cover, { kind: 'photo', attachment: { ...photo, asset_id: id(6), name: 'Эскиз.png', size: sketch.length },
       text: 'Новый вариант обложки для выставки. ' + 'Сравним цвета на большом экране и решим, какой оставить. '.repeat(5) })
     Object.assign(poster, { kind: 'photo', text: '', attachment: {
       ...photo, asset_id: id(4), name: 'Афиша.png', width: 450, height: 1250, size: portrait.length,
@@ -240,7 +248,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
         if ((!vertical && removed) || !req.headers.authorization) return send({ code: 'not_found' }, 404)
         res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' })
         if (vertical) return res.end(portrait)
-        return res.end(url.searchParams.get('variant') === 'preview' ? preview : image)
+        return res.end(url.searchParams.get('variant') === 'preview' ? thumbnail : sketch)
       }
     }
     if (threadTests) {

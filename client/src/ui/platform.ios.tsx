@@ -2,9 +2,9 @@ import { requireOptionalNativeModule } from 'expo'
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect'
 import { SymbolView } from 'expo-symbols'
 import { useEffect, useState } from 'react'
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Pressable, StyleSheet, View } from 'react-native'
-import { layout, radius } from './metrics'
-import type { MenuProps, PanelProps, SymbolProps } from './platformTypes'
+import { AccessibilityInfo, StyleSheet, View } from 'react-native'
+import { radius } from './metrics'
+import type { PanelProps, SymbolProps } from './platformTypes'
 import { useTheme } from './theme'
 import { watchTransparency } from './transparency'
 
@@ -33,18 +33,4 @@ export function Panel({ floating, style, children }: PanelProps) {
         borderWidth: highContrast ? 1 : floating ? StyleSheet.hairlineWidth : 0, borderColor: colors.outline }]} />}
     {children}
   </View>
-}
-
-export function Menu({ onBack, onClose, hidden, children }: MenuProps) {
-  const { colors } = useTheme()
-  return <Modal visible transparent onRequestClose={onBack}>
-    <KeyboardAvoidingView behavior="padding" style={layout.menu}
-      accessibilityViewIsModal accessibilityElementsHidden={hidden} onAccessibilityEscape={onBack}>
-      <Pressable onPress={onClose} accessible={false}
-        style={[StyleSheet.absoluteFill, { backgroundColor: colors.backdrop }]} />
-      {children}
-    </KeyboardAvoidingView>
-    {/* Native modals sit above the root privacy cover. */}
-    {hidden && <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { backgroundColor: colors.canvas }]} />}
-  </Modal>
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { panelOpacityPercent } from '../src/ui/browserStyles.ts'
 import { dark, darkHighContrast, light, lightHighContrast, paletteFor, type Palette } from '../src/ui/colors.ts'
 
 function luminance(hex: string) {
@@ -11,7 +12,30 @@ function luminance(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+function contrast(foreground: string, background: string) {
+  const a = luminance(foreground)
+  const b = luminance(background)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
 for (const scheme of ['light', 'dark'] as const) {
+  test(`Web panels preserve contrast over images in the ${scheme} palette`, () => {
+    const palette = paletteFor(scheme, false)
+    const opacity = panelOpacityPercent / 100
+    // Blur averages pixels. Black and white bound every channel of any
+    // sRGB image. Round towards the foreground for the worst case.
+    const round = scheme === 'light' ? Math.floor : Math.ceil
+    for (const backdrop of [0, 255]) {
+      const surface = palette.surface.replace(/[0-9a-f]{2}/gi, channel =>
+        round(parseInt(channel, 16) * opacity + backdrop * (1 - opacity)).toString(16).padStart(2, '0'))
+      for (const key of ['text', 'secondary', 'placeholder', 'accent', 'danger', 'outline', 'focus'] as const) {
+        const minimum = key === 'outline' || key === 'focus' ? 3 : 4.5
+        const ratio = contrast(palette[key], surface)
+        assert.ok(ratio >= minimum, `${key} on ${surface}: ${ratio} < ${minimum}`)
+      }
+    }
+  })
+
   for (const highContrast of [false, true]) {
     const palette = paletteFor(scheme, highContrast)
     const minimumText = highContrast ? 7 : 4.5
@@ -19,9 +43,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const expected = highContrast ? { light: lightHighContrast, dark: darkHighContrast } : { light, dark }
       assert.equal(palette, expected[scheme])
       function check(foreground: keyof Palette, background: keyof Palette, minimum: number) {
-        const a = luminance(palette[foreground])
-        const b = luminance(palette[background])
-        const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+        const ratio = contrast(palette[foreground], palette[background])
         assert.ok(ratio >= minimum, `${foreground} on ${background}: ${ratio} < ${minimum}`)
       }
 

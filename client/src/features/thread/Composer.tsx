@@ -1,8 +1,8 @@
 import { ArrowUp, FileUp, Smile } from 'lucide-react-native'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ViewInstance } from 'react-native'
-import { AppText, IconButton } from '../../ui/controls'
-import { layout, radius, space, target, typography } from '../../ui/metrics'
+import { AppText, IconButton, multilinePrompt } from '../../ui/controls'
+import { layout, radius, space, typography } from '../../ui/metrics'
 import { Panel, SymbolIcon } from '../../ui/platform'
 import { ComposerField } from '../../ui/tablet'
 import { useTheme } from '../../ui/theme'
@@ -15,7 +15,7 @@ import { StickerPicker, UploadCard } from '../media/Picker'
 import { media } from '../media/strings'
 import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
-import { inputLimits } from './geometry'
+import { inlineInput, inputLimits } from './geometry'
 import { strings } from './strings'
 
 const web = Platform.OS === 'web'
@@ -44,7 +44,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const [picking, setPicking] = useState(false)
   const [focused, setFocused] = useState(false)
   const [stickers, setStickers] = useState(false)
-  const { chat } = useChats()
+  const { chat, detailWidth } = useChats()
   const upload = useUpload(chat, false, active)
   const { attempt } = upload
   const limit = attempt ? 1024 : 4096
@@ -54,7 +54,11 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const disabled = over || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
   const counter = length >= limit * .9
   const spaceForInput = (available || screenHeight) - sizes.outside
-  const { minHeight, maxTray, maxHeight } = inputLimits(spaceForInput, LINE_HEIGHT * fontScale, sizes.tray)
+  const line = LINE_HEIGHT * fontScale
+  const inline = isIOS ? inlineInput(detailWidth, available, line) : undefined
+  const { minHeight, maxTray, maxHeight } = inline ?? inputLimits(spaceForInput, line, sizes.tray)
+  const inputStyle = { minHeight, maxHeight, paddingVertical: inline?.padding ?? 11 }
+  const inset = inline && { paddingVertical: inline.inset }
   const mentions = useMentions(draft, onDraft, input, maxTray)
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
   const hasTray = !!(stickers || attempt || upload.error || upload.replacement || suggestions)
@@ -100,7 +104,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   }, [active, choosing])
 
   function measure() {
-    if (!input.current || !footer.current) return
+    if (inline || !input.current || !footer.current) return
     const height = input.current.getBoundingClientRect().height
     const total = footer.current.getBoundingClientRect().height
     if (!height || !total) return
@@ -131,12 +135,12 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   }
 
   return (
-    <View ref={footer} collapsable={false} onLayout={measure} style={web ? styles.webFooter : styles.phoneFooter}>
-      <View style={styles.content}>
+    <View ref={footer} collapsable={false} onLayout={measure} style={web ? styles.webFooter : [styles.phoneFooter, inset]}>
+      <View style={[styles.content, inline && styles.horizontal]}>
         {hasTray && <View ref={tray} collapsable={false} onLayout={measure}
-          style={[styles.tray, { maxHeight: maxTray, backgroundColor: colors.surface }]}>
+          style={[styles.tray, inline && styles.sideTray, { maxHeight: maxTray, backgroundColor: colors.surface }]}>
           {suggestions || <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: maxTray }}
-            contentContainerStyle={styles.trayContent}>
+            contentContainerStyle={[styles.trayContent, inset]}>
             <UploadCard upload={upload} />
             {stickers && <StickerPicker send={value => {
               if (onSend(value)) setStickers(false)
@@ -145,11 +149,12 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
         </View>}
         {counter && (
           <AppText accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
-            style={styles.counter}>
+            {...(inline && { adjustsFontSizeToFit: true, numberOfLines: 1 })}
+            style={[styles.counter, inline && styles.sideCounter]}>
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
           </AppText>
         )}
-        <Panel nativeID={web ? 'message-bar' : undefined} floating style={[styles.row,
+        <Panel nativeID={web ? 'message-bar' : undefined} floating style={[styles.row, inset, inline && { flex: 1 },
           web && { borderColor: over ? colors.danger : colors.outline },
           web && focused && [layout.focus, { outlineColor: colors.focus }]]}>
           <AttachButton pick={upload.pick} onChoosing={setPicking} onOpen={() => setStickers(false)} />
@@ -166,7 +171,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                   exact width. A trailing newline needs an empty final line. */}
               {Platform.OS === 'ios' && (
                 <Text aria-hidden accessible={false} numberOfLines={6}
-                  style={[styles.input, { minHeight, maxHeight, opacity: 0 }]}>
+                  style={[styles.input, inputStyle, { opacity: 0 }]}>
                   {draft.text || label}{draft.text.endsWith('\n') && '\u200b'}
                 </Text>
               )}
@@ -176,11 +181,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 value={draft.text}
                 onChangeText={mentions.onChangeText}
                 onSelectionChange={mentions.onSelectionChange}
-                placeholder={label}
-                accessibilityLabel={label}
+                {...multilinePrompt(label, draft.text)}
                 placeholderTextColor={colors.placeholder}
                 selectionColor={colors.accent}
-                multiline
                 numberOfLines={Platform.OS === 'web' ? 1 : undefined}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
@@ -193,7 +196,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                   if (active && !key.repeat) submit()
                 }}
                 style={[
-                  styles.input, { color: colors.text, minHeight, maxHeight },
+                  styles.input, inputStyle, { color: colors.text },
                   Platform.OS === 'ios' && StyleSheet.absoluteFill,
                 ]}
               />
@@ -232,9 +235,12 @@ const styles = StyleSheet.create({
   phoneFooter: { paddingVertical: space.sm, paddingHorizontal: 10 },
   webFooter: { padding: space.md },
   content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: space.sm },
+  horizontal: { flexDirection: 'row', alignItems: 'center' },
+  sideTray: { width: '36%' },
+  sideCounter: { maxWidth: '20%', paddingRight: 0 },
   row: { flexDirection: 'row', alignItems: 'flex-end', padding: 5, gap: 2 },
   field: { flex: 1, minWidth: 0, borderRadius: radius.round, paddingHorizontal: 2 },
-  input: { paddingHorizontal: 0, paddingVertical: 11, minHeight: target, ...typography.body },
+  input: { paddingHorizontal: 0, ...typography.body },
   drop: { ...layout.row, borderRadius: radius.floating, paddingHorizontal: space.lg, borderStyle: 'dashed',
     borderWidth: 2, justifyContent: 'center' },
   tray: { overflow: 'hidden', borderRadius: radius.panel },

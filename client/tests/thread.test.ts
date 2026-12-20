@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Message } from '../src/api/chat'
 import type { Pending } from '../src/sync/outbox'
-import { anchoredOffset, firstVisible, inputLimits, intersect, readable } from '../src/features/thread/geometry.ts'
+import { anchoredOffset, firstVisible, inlineInput, inputLimits, intersect, readable } from '../src/features/thread/geometry.ts'
 import { firstUnread, joins, newDay, rowKey, timeline } from '../src/features/thread/timeline.ts'
 
 const viewport = { top: 100, bottom: 500, left: 20, right: 360 }
@@ -63,6 +63,19 @@ test('composer reserves space for the actual tray and caps six lines at the curr
   assert.ok(compact.maxHeight + 144 + 8 + 56 <= 282)
   assert.equal(inputLimits(112, 22, 200).maxHeight, 44)
   assert.ok(inputLimits(112, 22, 200).maxTray + 8 + 44 <= 112)
+})
+
+test('a short landscape editor fits a full line and 44 pt controls above predictive text', () => {
+  assert.equal(inlineInput(375, 91, 22), undefined)
+  assert.equal(inlineInput(667, 0, 22), undefined)
+  assert.equal(inlineInput(667, 122, 22), undefined)
+  for (const line of [22, 47.8, 79]) {
+    const limits = inlineInput(667, 91, line)
+    assert.ok(limits)
+    assert.ok(limits.maxTray + 2 * limits.inset <= 91)
+    assert.ok(limits.maxHeight + 4 * limits.inset <= 91)
+    assert.ok(limits.minHeight >= Math.max(44, line + 2 * limits.padding))
+  }
 })
 
 const now = new Date(2026, 8, 7, 12).getTime()

@@ -75,20 +75,31 @@ extension DesignUI {
         defer { device.orientation = .portrait }
         device.orientation = .landscapeLeft
         sleep(2)
-        capture("landscape")
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        XCTAssertTrue(keyboard.exists)
-        XCTAssertTrue(send.isHittable)
-        XCTAssertEqual(composer.value as? String, draft)
-        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY)
-        XCTAssertGreaterThanOrEqual(composer.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        func checkEditor(_ name: String) {
+            capture(name)
+            let field = composer.frame
+            let button = send.frame
+            print(name, "field", field, "send", button)
+            XCTAssertTrue(keyboard.exists)
+            XCTAssertEqual(composer.value as? String, draft)
+            XCTAssertGreaterThanOrEqual(field.minY, app.navigationBars.firstMatch.frame.maxY)
+            // The prediction strip can obscure part of a hittable button
+            // without being included in the keyboard frame reported by XCTest.
+            XCTAssertGreaterThanOrEqual(field.height, 44)
+            XCTAssertTrue(send.isHittable)
+            XCTAssertLessThanOrEqual(button.maxY, field.maxY + 1)
+            XCTAssertLessThanOrEqual(field.maxY, keyboard.frame.minY)
+        }
+        checkEditor("landscape")
         app.buttons["Стикеры"].tap()
         let stickers = option("Нет доступных стикеров.")
         XCTAssertTrue(stickers.waitForExistence(timeout: 5))
-        capture("landscape-stickers")
         XCTAssertTrue(stickers.isHittable)
-        XCTAssertTrue(send.isHittable)
-        XCTAssertGreaterThanOrEqual(composer.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        checkEditor("landscape-stickers")
+        composer.typeText("X")
+        XCTAssertEqual(composer.value as? String, draft + "X")
+        composer.typeText(XCUIKeyboardKey.delete.rawValue)
         device.orientation = .portrait
         sleep(1)
         XCTAssertEqual(composer.value as? String, draft)
@@ -124,7 +135,9 @@ extension DesignUI {
         chat.tap()
         XCTAssertTrue(app.buttons["К последнему сообщению"].waitForExistence(timeout: 5))
         sleep(2)
-        XCTAssertEqual(anchor.frame.minY, y, accuracy: 2)
+        let restored = anchor.frame.minY
+        print("history-position", y, restored)
+        XCTAssertEqual(restored, y, accuracy: 2)
     }
 
     func testReturnToHistory() throws {
@@ -230,8 +243,10 @@ extension DesignUI {
         end.tap()
         XCTAssertTrue(end.waitForNonExistence(timeout: 5))
         sleep(2)
-        // The restored message is beyond FlatList's first render window.
+        // The fixture loads five pages. Reopening must cross multiple render
+        // batches without saving an intermediate scroll offset.
         try checkReturn(to: chat)
+        capture("restored-history")
     }
 
     func testUploadAndCancelBack() {

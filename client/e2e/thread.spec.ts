@@ -1,7 +1,22 @@
 import { randomBytes } from 'node:crypto'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { button, createGroup, expectOneBubble, field, register } from './chat'
 import { invitePair } from './invites'
+
+function historyOffset(message: Locator) {
+  return message.evaluate(node => {
+    const history = node.closest('[data-testid="message-history"]')!
+    return node.getBoundingClientRect().top - history.getBoundingClientRect().top
+  })
+}
+
+async function expectPosition(message: Locator, y: number) {
+  await expect(message).toBeInViewport()
+  await expect.poll(async () => Math.abs(await historyOffset(message) - y)).toBeLessThanOrEqual(2)
+  // Verify a late layout pass doesn't undo the initial placement.
+  await message.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  expect(Math.abs(await historyOffset(message) - y)).toBeLessThanOrEqual(2)
+}
 
 test('Позиция в истории, рост черновика и ручной повтор после отключения сети', async ({ page }) => {
   const [invite] = invitePair('AC', 'AD')
@@ -44,31 +59,23 @@ test('Позиция в истории, рост черновика и ручн�
       await expect(jump).toHaveCount(0)
     }
   }
-  const offset = () => target.evaluate(node => {
-    const history = node.closest('[data-testid="message-history"]')!
-    return node.getBoundingClientRect().top - history.getBoundingClientRect().top
-  })
-  const y = await offset()
-  const samePosition = async () => {
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    await expect.poll(async () => Math.abs(await offset() - y)).toBeLessThanOrEqual(2)
-  }
+  const y = await historyOffset(target)
   await input.fill(lines)
-  await samePosition()
+  await expectPosition(target, y)
   await button(page, 'Стикеры').click()
   await expect(page.getByRole('button', { name: /^Стикер / }).first()).toBeVisible()
-  await samePosition()
+  await expectPosition(target, y)
   await button(page, 'Стикеры').click()
   for (const width of [540, 320, 839, 840, 1440, 390]) {
     await page.setViewportSize({ width, height: 740 })
-    await samePosition()
+    await expectPosition(target, y)
     await expect(input).toHaveValue(lines)
     await expect(jump).toBeInViewport()
   }
   await page.goBack()
   await page.getByRole('button', { name: /^Съёмки,/ }).click()
   await expect(input).toHaveValue(lines)
-  await samePosition()
+  await expectPosition(target, y)
   await jump.click()
   await expect(feed.getByText(key(14), { exact: true })).toBeInViewport()
 
@@ -92,4 +99,41 @@ test('Позиция в истории, рост черновика и ручн�
   await expectOneBubble(page, 'Вы', offline)
   await expect(retry).toHaveCount(0)
   expect(attempts).toEqual([expect.any(String)])
+})
+
+test('Возврат к сообщению за пределами первой порции отрисованных строк', async ({ page }) => {
+  test.setTimeout(120_000)
+  const [invite] = invitePair('AO', 'AP')
+  await page.setViewportSize({ width: 390, height: 744 })
+  await register(page, invite, 'long_' + randomBytes(6).toString('hex'), 'Фотограф')
+  const url = await createGroup(page, 'Архив прогулки')
+  const input = field(page, 'Сообщение')
+  const feed = page.getByTestId('message-history')
+  const captions = ['Пустая улица.', 'Камни на берегу, парусник на горизонте.',
+    'Встречаемся возле моста, серебристый свет уже на деревьях.']
+  const text = (n: number) => `Кадр №${n}. ${captions[n % captions.length]}`
+  // Keep the full history cached. A reload would replace it with a single
+  // server page, so even the last message would be in the first render batch.
+  for (let n = 1; n <= 205; n++) {
+    await input.fill(text(n))
+    await input.press('Enter')
+    await expectOneBubble(page, 'Вы', text(n))
+  }
+  const last = feed.getByText(text(205), { exact: true })
+  const target = feed.getByText(text(185), { exact: true })
+  const jump = button(page, 'К последнему сообщению')
+  await expect(last).toBeInViewport()
+  await target.evaluate(node => node.scrollIntoView({ block: 'start' }))
+  await expect(jump).toBeVisible()
+  await input.fill('Не отправлено')
+  const y = await historyOffset(target)
+  for (let pass = 0; pass < 3; pass++) {
+    await page.goBack()
+    await page.getByRole('button', { name: /^Архив прогулки,/ }).click()
+    await expect(page).toHaveURL(url)
+    await expect(input).toHaveValue('Не отправлено')
+    await expectPosition(target, y)
+  }
+  await jump.click()
+  await expect(last).toBeInViewport()
 })

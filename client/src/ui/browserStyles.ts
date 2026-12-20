@@ -1,5 +1,7 @@
 import type { Palette } from './colors'
 
+export const panelOpacityPercent = 94
+
 // Keep interaction styles in CSS so changing pointer, motion or transparency
 // preferences doesn't remount a single input or add a listener to every row.
 export function browserStyles(c: Palette) {
@@ -72,7 +74,7 @@ export function browserStyles(c: Palette) {
       @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
         html[data-high-contrast="false"] .sc-dialog[data-popup="true"] > div,
         html[data-high-contrast="false"] #message-bar {
-          background-color: color-mix(in srgb, ${c.surface} 94%, transparent) !important;
+          background-color: color-mix(in srgb, ${c.surface} ${panelOpacityPercent}%, transparent) !important;
           -webkit-backdrop-filter: blur(16px);
           backdrop-filter: blur(16px);
         }

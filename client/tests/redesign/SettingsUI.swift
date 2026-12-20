@@ -147,7 +147,11 @@ extension DesignUI {
         // iOS may offer to save this synthetic password when the field leaves the hierarchy.
         let later = app.buttons.matching(NSPredicate(format: "label IN %@", ["Not Now", "Не сейчас"])).firstMatch
         if later.waitForExistence(timeout: 3) { later.tap() }
-        enter("123456", into: app.textFields["Код из приложения"])
+        // The text field already exists while the system password prompt is
+        // dismissing. A tap at that point can miss the field on iOS 27.
+        let code = app.textFields["Код из приложения"]
+        XCTAssertTrue(code.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        enter("123456", into: code)
         checkConfirmation("Войти")
         tapSetting("Войти")
         XCTAssertTrue(settings.waitForExistence(timeout: 15))

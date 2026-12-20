@@ -10,6 +10,29 @@ if (dest === source || !existsSync(join(dest, 'node_modules'))) {
 for (const name of ['src', 'package.json', 'app.json', 'app.config.js', 'tsconfig.json']) {
   cpSync(join(source, name), join(dest, name), { recursive: true })
 }
+function replaceOnce(file, original, replacement) {
+  const path = join(dest, 'src', file)
+  const code = readFileSync(path, 'utf8')
+  if (code.split(original).length !== 2) throw Error('Проверьте тестовую вставку в ' + file)
+  writeFileSync(path, code.replace(original, replacement))
+}
+if (process.argv.includes('--no-glass')) {
+  // Exercise the real unavailable-material path independently of the user's
+  // display preferences. Keep the shipping module and native build untouched.
+  replaceOnce('ui/platform.ios.tsx', 'isGlassEffectAPIAvailable()', 'false')
+  if (!process.argv.includes('--measure')) process.exit(0)
+}
+if (process.argv.includes('--alerts')) {
+  // Only for initial permission setup on a disposable simulator. Do not
+  // register a token or replace the notification handler under test.
+  const guard = "if (!isDevice) { setStatus('unavailable'); return }"
+  replaceOnce('features/notifications/index.tsx', guard, `if (!isDevice) {
+      void Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: false, allowBadge: false } })
+      setStatus('unavailable')
+      return
+    }`)
+  process.exit(0)
+}
 const dir = join(dest, 'src/features/thread')
 cpSync(join(import.meta.dirname, 'probe.js'), join(dir, 'probe.js'))
 function inject(file, original, replacement) {

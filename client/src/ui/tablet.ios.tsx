@@ -5,11 +5,11 @@ import { isIPad } from '../platform/apple'
 import type { ChatWindowProps, ComposerFieldProps, TabletGeometry } from './platformTypes'
 
 // Older development builds can still use the standard keyboard avoidance.
-const hasWindowGuide = isIPad && !!requireOptionalNativeModule<{ tabletLayout?: boolean }>('ChatInteractions')?.tabletLayout
-const Guide = hasWindowGuide && requireNativeView<ViewProps & {
+const hasLayout = !!requireOptionalNativeModule<{ tabletLayout?: boolean }>('ChatInteractions')?.tabletLayout
+const Guide = isIPad && hasLayout && requireNativeView<ViewProps & {
   onGeometry: (event: NativeSyntheticEvent<TabletGeometry>) => void
 }>('ChatInteractions', 'TabletWindowView')
-const Field = hasWindowGuide && requireNativeView<ViewProps & {
+const Field = hasLayout && requireNativeView<ViewProps & {
   sendTitle?: string; onSend: () => void
 }>('ChatInteractions', 'TabletComposerView')
 
@@ -33,5 +33,5 @@ export function ChatWindow({ onCompact, onTop, safeBottom, children }: ChatWindo
 }
 
 export function ComposerField({ send, title, children }: ComposerFieldProps) {
-  return Field ? <Field sendTitle={title} onSend={send}>{children}</Field> : <View>{children}</View>
+  return Field ? <Field sendTitle={isIPad ? title : undefined} onSend={send}>{children}</Field> : <View>{children}</View>
 }

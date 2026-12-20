@@ -24,14 +24,16 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
   const list = useRef<FlatList<Row>>(null)
   const divider = useRef<ViewInstance>(null)
   const cells = useRef(new Map<string, ViewInstance>())
+  const waiting = useRef<{ id: string; resume: () => void } | undefined>(undefined)
   const pinned = useRef(!positions.has(membershipId))
   const [away, setAway] = useState(!pinned.current)
   const scroll = useRef({ y: 0, width: 0, height: 0, content: 0, frame: 0 })
   const followKeyboard = useRef(false)
 
   const attach = useCallback((key: string, node: ViewInstance | null) => {
-    if (node) cells.current.set(key, node)
-    else cells.current.delete(key)
+    if (!node) { cells.current.delete(key); return }
+    cells.current.set(key, node)
+    if (waiting.current?.id === key) waiting.current.resume()
   }, [])
 
   const remember = useCallback((nearEnd: boolean) => {
@@ -52,7 +54,7 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
     setAway(!nearEnd)
   }, [positions, membershipId, viewport])
 
-  const align = useCallback(() => {
+  const align = useCallback(function align() {
     const state = scroll.current
     if (state.frame || !list.current) return
     pause()
@@ -63,6 +65,7 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
       const node = list.current?.getNativeScrollRef()
       const area = viewport.current?.getBoundingClientRect()
       if (!node || !area?.height || !list.current) return
+      waiting.current = undefined
       const anchor = positions.get(membershipId)
       const end = Math.max(0, node.scrollHeight - area.height)
       let y = node.scrollTop
@@ -81,14 +84,15 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
         if (cell?.height) {
           offset = Math.min(end, anchoredOffset(y, anchor, cell, area))
         } else {
-          // A cached history can exceed FlatList's first render window.
+          // A cached history may take multiple batches to render. Scroll
+          // towards the target, but keep the saved offset and reads paused
+          // until the cell mounts or the next content size change retries.
           const index = rows.findIndex(row => rowKey(row) === anchor.id)
-          if (index >= 0 && attempt < 4) {
+          if (index >= 0) {
+            waiting.current = { id: anchor.id, resume: align }
             list.current.scrollToIndex({ index, animated: false })
-            state.frame = requestAnimationFrame(() => place(attempt + 1))
             return
           }
-          if (index >= 0) offset = y
         }
       }
       if (Math.abs(offset - y) > 1 && attempt < 4) {
@@ -114,6 +118,7 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
     const state = scroll.current
     align()
     return () => {
+      waiting.current = undefined
       cancelAnimationFrame(state.frame)
       state.frame = 0
     }
@@ -134,7 +139,8 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
   function beginDrag() {
     followKeyboard.current = false
     const state = scroll.current
-    if (state.frame) {
+    if (state.frame || waiting.current) {
+      waiting.current = undefined
       cancelAnimationFrame(state.frame)
       state.frame = 0
       ready()
@@ -147,7 +153,7 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
     const state = scroll.current
     const previous = state.y
     schedule()
-    if (state.frame || followKeyboard.current) return
+    if (state.frame || waiting.current || followKeyboard.current) return
     if (!sameLayout(state, layoutMeasurement, contentSize.height)) {
       align()
       return

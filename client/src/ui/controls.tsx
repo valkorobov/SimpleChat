@@ -100,6 +100,12 @@ export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, d
   </Pressable>
 }
 
+// RCTUITextView appends the placeholder to the label while empty. Once
+// editing starts it stops doing so, but VoiceOver still needs the field name.
+export function multilinePrompt(label: string, value: string) {
+  return { multiline: true, placeholder: label, accessibilityLabel: isIOS && !value ? undefined : label }
+}
+
 // Keep the same native input while editing, including when a theme, error or busy state changes.
 export function Field({ ref, icon, symbol, invalid, trailing, style, onFocus, onBlur, confirmation, inset, ...props }:
   ComponentPropsWithRef<typeof TextInput> & {

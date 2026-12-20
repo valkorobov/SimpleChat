@@ -86,6 +86,40 @@ extension DesignUI {
         XCTAssertTrue(app.buttons["К последнему сообщению"].isHittable)
     }
 
+    // On iPhone compare the same draft and keyboard next to each preview,
+    // once with the regular material and once with the solid fallback.
+    func testComposerImages() {
+        let draft = "First draft\nAnother line\nSee you on Friday"
+        for (chat, file, name) in [(200, "example.png", "color"), (203, "Афиша.png", "light"),
+                                   (205, "Эскиз.png", "dark")] {
+            openConversation(chat)
+            let image = app.buttons["Открыть " + file]
+            XCTAssertTrue(image.waitForExistence(timeout: 6))
+            composer.tap()
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            composer.typeText(draft)
+            sleep(1)
+            // A long caption can push the whole picture above the viewport.
+            let top = app.navigationBars.firstMatch.frame.maxY
+            if image.frame.maxY < top + 110 {
+                let start = app.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.24))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(.init(dx: 0, dy: 125)),
+                            withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            capture("draft-" + name)
+            let send = app.buttons["Отправить"]
+            XCTAssertEqual(composer.value as? String, draft)
+            XCTAssertTrue(keyboard.exists)
+            XCTAssertTrue(send.isHittable)
+            XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+            XCTAssertTrue(app.buttons["Сведения о чате"].isHittable)
+            XCTAssertGreaterThan(image.frame.maxY - max(image.frame.minY, top), 100)
+            XCTAssertLessThanOrEqual(image.frame.maxY, composer.frame.minY)
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+    }
+
     // Use the ordinary baseline fixture (no flags) for both memory tests.
     // Record a few windows in one process so cold start costs are visible.
     func testRepeatViewer() {
@@ -108,7 +142,21 @@ extension DesignUI {
         }
     }
 
-    func testPortraitViewer() {
+    @MainActor
+    private func auditViewer(_ name: String) throws {
+        for label in ["Закрыть", "Увеличить"] {
+            let control = app.buttons[label]
+            XCTAssertTrue(control.isHittable, label)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, label)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, label)
+            XCTAssertLessThanOrEqual(control.frame.maxY, photo.frame.minY, label)
+        }
+        capture(name)
+        try app.performAccessibilityAudit()
+    }
+
+    @MainActor
+    func testPortraitViewer() throws {
         openConversation(203)
         tapButton("Открыть Афиша.png")
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
@@ -118,6 +166,7 @@ extension DesignUI {
             XCTAssertTrue(app.frame.contains(photo.frame))
         }
         checkFit()
+        try auditViewer("viewer-light-image")
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(1)
@@ -127,13 +176,15 @@ extension DesignUI {
         XCTAssertTrue(app.buttons["Открыть Афиша.png"].waitForExistence(timeout: 5))
     }
 
-    func testViewerAccessLoss() {
+    @MainActor
+    func testViewerAccessLoss() throws {
         openConversation(205)
         defer { fixture("restore") }
         tapButton("Открыть Эскиз.png")
         XCTAssertTrue(photo.waitForExistence(timeout: 6))
         XCTAssertEqual(photo.label, "Фото")
         XCTAssertTrue(message("Файл Эскиз.png").exists)
+        try auditViewer("viewer-dark-image")
         tapButton("Показать подпись")
         XCTAssertTrue(app.buttons["Свернуть подпись"].waitForExistence(timeout: 5))
         capture("caption")
@@ -183,8 +234,7 @@ extension DesignUI {
         tapButton("Закрыть")
         tapButton("Открыть example.png")
         XCTAssertTrue(photo.waitForExistence(timeout: 6))
-        capture("viewer-access")
-        try app.performAccessibilityAudit()
+        try auditViewer("viewer-access")
     }
 
     func testNewGroupBack() {
@@ -196,6 +246,7 @@ extension DesignUI {
         tapButton("Создать группу")
         let title = app.textFields["Название группы"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews.firstMatch.label, "Описание")
         title.tap()
         title.typeText("New club")
         app.navigationBars["Создать группу"].buttons.firstMatch.tap()

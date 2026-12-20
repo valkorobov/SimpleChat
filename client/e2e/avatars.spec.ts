@@ -18,7 +18,7 @@ async function save(page: Page, color: string) {
   await expect(button(page, 'Изменить аватар')).toBeVisible()
 }
 
-test('Аватар обновляется во второй сессии и у собеседника без сообщений', async ({
+test('Аватар обновляется у всех, закрепление только в сессиях своего аккаунта', async ({
   browser, baseURL, page,
 }) => {
   test.setTimeout(90_000)
@@ -55,6 +55,30 @@ test('Аватар обновляется во второй сессии и у �
           img.src !== before && img.complete && img.naturalWidth === 512, previous[index])).toBe(true)
       }
     }
+
+    // The recipient only sees a new direct chat after the first message.
+    // Keep the avatar assertions above independent of message delivery.
+    await button(page, 'Закрыть').click()
+    await field(reader, 'Сообщение').fill('Привет')
+    await button(reader, 'Отправить').click()
+    const chat = 'chat-row-' + new URL(reader.url()).pathname.split('/').pop()
+    const first = page.getByTestId(chat)
+    const second = device.getByTestId(chat)
+    const contact = reader.getByTestId(chat)
+    await expect(first).toHaveAccessibleName(/Непрочитанных: 1/)
+    await expect(second).toHaveAccessibleName(/Непрочитанных: 1/)
+    await expect(contact).toBeVisible()
+    await first.press('Shift+F10')
+    await button(page, 'Закрепить').click()
+    await expect(first).toHaveAccessibleName(/Закреплено, Непрочитанных: 1/)
+    await expect(second).toHaveAccessibleName(/Закреплено, Непрочитанных: 1/)
+    await expect(contact).not.toHaveAccessibleName(/Закреплено/)
+    await second.press('Shift+F10')
+    await button(device, 'Открепить').click()
+    await expect(second).not.toHaveAccessibleName(/Закреплено/)
+    await expect(first).not.toHaveAccessibleName(/Закреплено/)
+    await expect(first).toHaveAccessibleName(/Непрочитанных: 1/)
+    await expect(second).toHaveAccessibleName(/Непрочитанных: 1/)
   } finally {
     await Promise.all([other.close(), peer.close()])
   }

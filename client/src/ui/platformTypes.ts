@@ -20,11 +20,10 @@ export type MenuAnchor = {
   point?: { x: number; y: number }
 }
 export type MenuProps = PropsWithChildren<{
-  hidden: boolean
   onBack: () => void
   onClose: () => void
-  title?: string
-  page?: string
+  title: string
+  page: string
   anchor?: MenuAnchor
   detailInset?: number
 }>

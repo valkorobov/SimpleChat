@@ -18,6 +18,21 @@ test('Системное оформление и выбор темы в наст
   await expect(input).toBeFocused()
   const light = await input.evaluate(node => getComputedStyle(node).color)
 
+  const bar = page.locator('#message-bar')
+  if (browserName === 'chromium') {
+    const session = await page.context().newCDPSession(page)
+    for (const value of ['reduce', 'no-preference']) {
+      await session.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-transparency', value }, { name: 'prefers-color-scheme', value: 'light' }],
+      })
+      if (value === 'reduce') await expect(bar).toHaveCSS('backdrop-filter', 'none')
+      else await expect(bar).not.toHaveCSS('backdrop-filter', 'none')
+      await expect(input).toBeFocused()
+      await expect(input).toHaveValue(draft)
+    }
+    await session.detach()
+  }
+
   await page.emulateMedia({ ...normal, colorScheme: 'dark' })
   await expect(html).toHaveCSS('color-scheme', 'dark')
   await expect(input).not.toHaveCSS('color', light)
@@ -38,7 +53,10 @@ test('Системное оформление и выбор темы в наст
       await expect(html).toHaveAttribute('data-high-contrast', String(active))
   }
   await expectPreferences(true)
-  if (support.contrast) await expect(input).not.toHaveCSS('color', dark)
+  if (support.contrast) {
+    await expect(input).not.toHaveCSS('color', dark)
+    await expect(bar).toHaveCSS('backdrop-filter', 'none')
+  }
   await expect(input).toBeFocused()
   await page.keyboard.insertText('?')
   await expect(input).toHaveValue(draft + '?')

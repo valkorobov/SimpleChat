@@ -69,6 +69,27 @@ final class TabletWindowView: ExpoView {
 final class TabletComposerView: ExpoView {
   let onSend = EventDispatcher()
   var sendTitle: String?
+  private var lastSize: CGSize = .zero
+
+  // A rotation can shrink a six-line editor to one line. UIKit can leave
+  // the caret offscreen until the next keystroke. Scroll the current range
+  // without changing the selection, first responder or marked text.
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let previous = lastSize
+    lastSize = bounds.size
+    guard bounds.width != previous.width || bounds.height < previous.height,
+      let editor = focusedEditor(in: self), editor.markedTextRange == nil else { return }
+    editor.scrollRangeToVisible(editor.selectedRange)
+  }
+
+  private func focusedEditor(in parent: UIView) -> UITextView? {
+    for view in parent.subviews {
+      if let editor = view as? UITextView, editor.isFirstResponder { return editor }
+      if let editor = focusedEditor(in: view) { return editor }
+    }
+    return nil
+  }
 
   override var keyCommands: [UIKeyCommand]? {
     guard let sendTitle else { return nil }

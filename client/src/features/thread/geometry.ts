@@ -1,6 +1,21 @@
 export type Box = { top: number; bottom: number; left: number; right: number }
 export type Anchor = { id: string; offset: number }
 
+// On a short, wide iOS window place the tray beside the editor. At 540 pt
+// there is room for a two-sticker tray, a 320 pt composer and the margins.
+export function inlineInput(width: number, height: number, line: number) {
+  const field = Math.max(44, Math.ceil(line + 22))
+  // The stacked layout needs a tray, a gap and 26 pt of vertical padding.
+  if (width < 540 || height <= 0 || height >= field + 44 + 8 + 26) return
+  // Share the remaining space between the footer and panel insets. Keep
+  // one line of Dynamic Type visible even above the prediction strip.
+  const inset = Math.max(0, Math.min(4, Math.floor((height - Math.max(44, line)) / 4)))
+  const maxTray = Math.max(44, height - 2 * inset)
+  const row = Math.max(44, Math.min(field, maxTray - 2 * inset))
+  const padding = Math.max(0, Math.min(11, Math.floor((row - line) / 2)))
+  return { minHeight: row, maxHeight: row, maxTray, inset, padding }
+}
+
 // Keep at least a touch target for the field, then a scrollable tray and some
 // history. Round down to a whole line when a small window cannot show six.
 export function inputLimits(available: number, line: number, tray: number) {

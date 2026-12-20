@@ -1,4 +1,6 @@
 // Only runs in the isolated copy created by instrument.mjs.
+import { Keyboard } from 'react-native'
+
 function report(metric, samples) {
   if (!samples.length) return
   const ms = samples.map(t => Math.round(t * 10) / 10)
@@ -7,6 +9,22 @@ function report(metric, samples) {
     body: JSON.stringify({ metric, ms }),
   }).catch(console.warn)
 }
+
+// Measure the interval between the same UIKit notifications in both builds.
+// The initial tap and the first frame drawn on screen are outside this metric.
+let showing, visible = false
+Keyboard.addListener('keyboardWillShow', () => {
+  if (!visible) showing ??= performance.now()
+})
+Keyboard.addListener('keyboardDidShow', () => {
+  if (showing !== undefined) report('keyboard', [performance.now() - showing])
+  visible = true
+  showing = undefined
+})
+Keyboard.addListener('keyboardDidHide', () => {
+  visible = false
+  showing = undefined
+})
 
 let active = false, previous, lastScroll, frames = []
 function tick() {
