@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { test, type TestContext } from 'node:test';
-import { Transport, type Credentials, type StoredSession } from '../src/api/transport/http.ts';
+import { Transport, type Credentials, type ImageBytes, type StoredSession } from '../src/api/transport/http.ts';
+import { imageSource } from '../src/platform/privateImage.ts';
+import { imageSource as webImage } from '../src/platform/privateImage.web.ts';
 import { connect, decodeEvent, type Change } from '../src/api/transport/events.ts';
 
 const session = {
@@ -168,6 +171,29 @@ test('private media uses a session-bound URL on web and bearer headers only on i
     const blob = await api.request<Blob>('/messages/id/attachment', { binary: true, sessionId: session.session_id });
     assert.equal(await blob.text(), 'asset');
   }
+});
+
+test('authenticated image bytes render in memory on iOS, only raster images can be displayed', async t => {
+  const { api, requests } = environment(t, 'ios', path => {
+    if (path === '/v1/sessions') return Response.json(grant);
+    const type = path.endsWith('avatar') ? 'image/png' : path.includes('/messages/1/') ? 'image/jpeg' : 'text/html';
+    return new Response(new Uint8Array([0, 127, 128, 255]), { headers: { 'Content-Type': type } });
+  });
+  await api.login(login);
+  const controller = new AbortController();
+  const get = (path: string) => api.request<ImageBytes>(path, { binary: 'image', sessionId: session.session_id });
+  const avatar = await get('/profiles/alice/avatar');
+  assert.equal(imageSource(avatar, controller.signal), 'data:image/png;base64,AH+A/w==');
+  const photo = await get('/messages/1/attachment?variant=preview');
+  assert.equal(imageSource(photo, controller.signal), 'data:image/jpeg;base64,AH+A/w==');
+  assert.equal(requests.at(-1)?.headers.get('Authorization'), 'Bearer access-1');
+  await assert.rejects(get('/messages/2/attachment'), { code: 'invalid_image' });
+  const url = webImage(photo, controller.signal);
+  assert.equal(resolveObjectURL(url)?.type, 'image/jpeg');
+  controller.abort();
+  assert.equal(resolveObjectURL(url), undefined);
+  assert.equal(imageSource(photo, controller.signal), '');
+  assert.equal(webImage(photo, controller.signal), '');
 });
 
 test('web tabs recheck after acquiring the lock, so only one consumes a refresh cookie', async t => {

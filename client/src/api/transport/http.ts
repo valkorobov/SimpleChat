@@ -23,6 +23,8 @@ export interface Credentials {
   observe?(callback: (id?: string) => void): () => void;
 }
 
+export type ImageBytes = { mime: 'image/jpeg' | 'image/png'; data: ArrayBuffer };
+
 export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -30,7 +32,7 @@ export type RequestOptions = {
   signal?: AbortSignal;
   sessionId?: string;
   activity?: boolean;
-  binary?: boolean;
+  binary?: boolean | 'image';
 };
 
 export class ApiError extends Error {
@@ -151,6 +153,12 @@ export class Transport {
         const code = data?.code ?? data?.error?.code ?? 'http_error';
         throw new ApiError(response.status, code,
           response.status === 409 && code === 'version_conflict' ? data?.current : undefined);
+      }
+      if (options.binary === 'image') {
+        // Only the two raster formats emitted by our media worker are displayable.
+        const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        if (mime !== 'image/png' && mime !== 'image/jpeg') throw new ApiError(0, 'invalid_image');
+        return { mime, data: await response.arrayBuffer() } satisfies ImageBytes as T;
       }
       if (options.binary) return await response.blob() as T;
       return response.status === 204 ? undefined as T : await response.json();

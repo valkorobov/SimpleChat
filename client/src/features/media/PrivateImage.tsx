@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Image, Text, View, type ImageStyle } from 'react-native'
 import { api } from '../../api/transport'
+import type { ImageBytes } from '../../api/transport/http'
+import { imageSource } from '../../platform/privateImage'
 import { useTheme } from '../../ui/theme'
 import { media } from './strings'
 
@@ -13,17 +15,12 @@ export function PrivateImage({ path, sessionId, style, fallback, cover }: {
   const [url, setUrl] = useState<string>()
   useEffect(() => {
     const controller = new AbortController()
-    let active: string | undefined
+    const { signal } = controller
     setUrl(undefined)
-    void api.request<Blob>(path, { sessionId, signal: controller.signal, binary: true }).then(blob => {
-      if (controller.signal.aborted) return
-      active = URL.createObjectURL(blob)
-      setUrl(active)
-    }).catch(() => { if (!controller.signal.aborted) setUrl('') })
-    return () => {
-      controller.abort()
-      if (active) URL.revokeObjectURL(active)
-    }
+    void api.request<ImageBytes>(path, { sessionId, signal, binary: 'image' })
+      .then(image => { if (!signal.aborted) setUrl(imageSource(image, signal)) })
+      .catch(() => { if (!signal.aborted) setUrl('') })
+    return () => controller.abort()
   }, [path, sessionId])
   if (url) return <Image style={style} source={{ uri: url }} resizeMode={cover ? 'cover' : 'contain'}
     onError={() => setUrl('')} />
