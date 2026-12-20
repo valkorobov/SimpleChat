@@ -3,7 +3,7 @@ import { Archive, Ban, Bell, BellOff, ChevronLeft, ChevronRight, KeyRound, LogOu
   MonitorSmartphone, Pin, Search, Settings, ShieldCheck, UserPlus, Users, X } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable,
-  ScrollView, Text, TextInput, View } from 'react-native'
+  ScrollView, Text, TextInput, View, type ScrollViewInstance } from 'react-native'
 import { findProfile, type Chat, type Profile } from '../api/chat'
 import { chatCommands } from '../api/groups'
 import { api, ApiError } from '../api/transport'
@@ -176,7 +176,10 @@ function Preferences() {
         style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
           paddingHorizontal: 12, borderRadius: 12, backgroundColor: pressed ? colors.sent : colors.surface })}>
         <Icon size={20} color={colors.accent} />
-        <Text style={{ color: colors.text, fontSize: 16, flex: 1 }}>{titles[key]}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.text, fontSize: 16 }}>{titles[key]}</Text>
+          {key === 'factors' && <Text style={{ color: colors.secondary, fontSize: 14 }}>TOTP, Passkey и пароль</Text>}
+        </View>
         <ChevronRight size={18} color={colors.secondary} />
       </Pressable>)}
     </View>
@@ -280,6 +283,7 @@ export function ChatDialogHost() {
   const select = useSelectChat()
   // A native modal is presented above SessionGate's privacy cover.
   const [hidden, setHidden] = useState(false)
+  const scroll = useRef<ScrollViewInstance>(null)
   useEffect(() => {
     if (Platform.OS !== 'ios') return
     setHidden(AppState.currentState !== 'active')
@@ -314,11 +318,12 @@ export function ChatDialogHost() {
           </Text>
           <IconButton onPress={close} icon={X} label={ru.close} />
         </View>
-        <ScrollView key={key} keyboardShouldPersistTaps="handled"
+        <ScrollView key={key} ref={scroll} keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={dialog === 'factors' && Platform.OS === 'ios' ? 'interactive' : undefined}
           style={{ flexGrow: 0, marginHorizontal: -4 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
           {dialog === 'write' ? <Lookup select={select} />
             : dialog === 'devices' ? <Devices sessionId={session.session_id} />
-            : dialog === 'factors' ? <SecuritySettings />
+            : dialog === 'factors' ? <SecuritySettings scroll={scroll} />
             : dialog === 'recovery' ? <RecoverySettings />
             : dialog === 'emergency' ? <Emergency />
             : dialog === 'notifications' ? <NotificationSettings />

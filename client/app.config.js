@@ -1,12 +1,18 @@
 // The iOS app and the website share an RP ID. Hosts for development and
 // production are build-time settings, never supplied by a login response.
 module.exports = ({ config }) => {
-  const origin = process.env.SIMPLECHAT_WEB_ORIGIN || process.env.EXPO_PUBLIC_API_URL || 'https://localhost:8443'
-  const rp = new URL(origin).hostname
+  const site = new URL(process.env.SIMPLECHAT_WEB_ORIGIN || process.env.EXPO_PUBLIC_API_URL || 'https://localhost:8443')
+  const developer = process.env.SIMPLECHAT_IOS_ASSOCIATED_DOMAINS_MODE === 'developer'
+  if (developer && (site.protocol !== 'https:' || site.port || !site.hostname.includes('.') ||
+    /^[.0-9]+$/.test(site.hostname) || process.env.SIMPLECHAT_APNS_ENVIRONMENT === 'production')) {
+    throw new Error('Для Associated Domains Development нужен тестовый HTTPS-домен на порту 443 и профиль разработки.')
+  }
+  const association = 'webcredentials:' + site.hostname + (developer ? '?mode=developer' : '')
   const mode = process.env.SIMPLECHAT_APNS_ENVIRONMENT === 'production' ? 'production' : 'development'
   return {
     ...config,
-    ios: { ...config.ios, associatedDomains: ['webcredentials:' + rp] },
+    extra: { ...config.extra, passkeyOrigin: site.origin },
+    ios: { ...config.ios, associatedDomains: [association] },
     plugins: [...config.plugins, ['expo-notifications', { mode }]],
   }
 }

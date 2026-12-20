@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Fingerprint, KeyRound, Pencil, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react-native'
-import { useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Fingerprint, KeyRound, Pencil, RefreshCw, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react-native'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { Keyboard, Platform, Text, View, type ScrollViewInstance } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { changeFactors, registerKey, type FactorAction, type FactorKey, type Factors, type Options,
   type Proof } from '../../api/factors'
 import { ApiError } from '../../api/transport'
+import { passkeyNotice } from '../../platform/passkeys'
 import { Action } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
@@ -15,13 +16,23 @@ import { useChats } from '../chatContext'
 import { localDate, unlockTime } from '../devices/strings'
 import { ErrorText, Label, LoadState, Note, Option } from '../groups/controls'
 import { Field, useFactors, Verify } from './Verify'
-import { factors as s, factorError } from './strings'
+import { errors, factors as s, factorError } from './strings'
 
 type Selection = { action: FactorAction; key?: FactorKey }
 type Enrollment = { challenge: Options } | { secret: string; challenge_id: string }
+type Scroll = RefObject<ScrollViewInstance | null>
 
-function Edit({ data, selection, cancel, done }: {
-  data: Factors; selection: Selection; cancel: () => void; done: () => void
+// The same modal hosts the list, identity check, QR and key prompts. Avoid
+// carrying the old scroll position and a number-pad over to the next step.
+function usePageStart(scroll: Scroll, page: Selection | Enrollment | undefined) {
+  useEffect(() => {
+    if (Platform.OS === 'ios') Keyboard.dismiss()
+    scroll.current?.scrollTo({ y: 0, animated: false })
+  }, [scroll, page])
+}
+
+function Edit({ data, selection, cancel, done, scroll }: {
+  data: Factors; selection: Selection; cancel: () => void; done: () => void; scroll: Scroll
 }) {
   const { colors } = useTheme()
   const { session: { profile, session_id: id } } = useChats()
@@ -30,6 +41,7 @@ function Edit({ data, selection, cancel, done }: {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [enrollment, setEnrollment] = useState<Enrollment>()
+  usePageStart(scroll, enrollment)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const active = useRef(true)
@@ -66,7 +78,7 @@ function Edit({ data, selection, cancel, done }: {
   }
 
   async function finish() {
-    if (busy || !enrollment) return
+    if (busy || !enrollment || ('secret' in enrollment && code.length !== 6)) return
     setBusy(true)
     setError('')
     try {
@@ -74,6 +86,7 @@ function Edit({ data, selection, cancel, done }: {
       else await changeFactors(id, { action: 'totp_finish', proof: { challenge_id: enrollment.challenge_id, totp: code } })
       if (active.current) done()
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === 'invalid_challenge') setEnrollment(undefined)
       setError(factorError(reason))
       setCode('')
     } finally { setBusy(false) }
@@ -84,6 +97,7 @@ function Edit({ data, selection, cancel, done }: {
     {key && <Note>{key.name}</Note>}
     {rotating && <Note>{s.rotate}</Note>}
     {device && <Note>{s.trusted}</Note>}
+    {newKey && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
     {action === 'password_disable' && <>
       <Note>{s.onlyKey}</Note>
       {data.totp_enabled && <Note>{s.warning}</Note>}
@@ -116,21 +130,15 @@ function Edit({ data, selection, cancel, done }: {
   </View>
 }
 
-export function SecuritySettings() {
+export function SecuritySettings({ scroll }: { scroll: Scroll }) {
   const { session: { session_id: id }, show } = useChats()
   const { colors } = useTheme()
   const client = useQueryClient()
-  const { data, isPending, refetch } = useFactors()
+  const { data, isPending, isFetching, isError, refetch } = useFactors()
   const [selection, select] = useState<Selection>()
+  usePageStart(scroll, selection)
   const [saved, setSaved] = useState(false)
   const until = data?.restricted_until
-  useEffect(() => {
-    if (!until) return
-    const delay = Date.parse(until) - Date.now()
-    if (delay <= 0) return
-    const handle = setTimeout(() => void refetch(), delay + 100)
-    return () => clearTimeout(handle)
-  }, [until, refetch])
   if (!data) return <LoadState pending={isPending} retry={refetch} />
   const restricted = !!until
   const loginKeys = data.keys.filter(key => !key.trusted)
@@ -146,7 +154,8 @@ export function SecuritySettings() {
       void client.invalidateQueries({ queryKey: [resource, id] })
     }
   }
-  if (selection && !restricted) return <Edit data={data} selection={selection} cancel={() => select(undefined)} done={done} />
+  if (selection && !restricted) return <Edit data={data} selection={selection} scroll={scroll}
+    cancel={() => select(undefined)} done={done} />
   const password = data.password_enabled
   function keyRow(key: FactorKey) {
     const last = !key.trusted && !password && loginKeys.length === 1
@@ -161,27 +170,34 @@ export function SecuritySettings() {
   }
   return <View style={{ gap: 12 }}>
     {saved && <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{s.verified}</Text>}
-    {restricted && until && <Note>{s.wait(unlockTime(until))}</Note>}
-    <Approvals factors={data} restricted={restricted} />
-    <Option icon={ShieldAlert} label="Мой аккаунт взломан" danger onPress={() => show('emergency')} />
+    {until && <View style={{ gap: 6, padding: 12, borderRadius: 12, backgroundColor: colors.canvas }}>
+      <Note>{s.wait(unlockTime(until))}</Note>
+      <Note>{devices.length ? s.earlier : s.elsewhere}</Note>
+      {isError && <ErrorText text={ru.network} />}
+      <Option label={s.refresh} icon={RefreshCw} disabled={isFetching} onPress={() => void refetch()} />
+    </View>}
+    {restricted && <Approvals factors={data} restricted />}
+    <Label>{s.totp}</Label>
+    <Note>{data.totp_enabled ? password ? s.totpOn : s.dormant : s.totpOff}</Note>
+    {password ? <>
+      <Option label={data.totp_enabled ? s.replace : s.totp_start} icon={Smartphone} disabled={restricted}
+        onPress={() => edit('totp_start')} />
+      {data.totp_enabled && <Option label={s.totp_remove} icon={Trash2} danger disabled={restricted}
+        onPress={() => edit('totp_remove')} />}
+    </> : <Note>{s.passwordNeeded}</Note>}
+    <Label>{s.keys}</Label>
+    <Note>{s.loginKey}</Note>
+    {passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
+    {loginKeys.map(keyRow)}
+    <Option label={s.key_start} icon={Fingerprint} disabled={restricted} onPress={() => edit('key_start')} />
     <Label>{s.passwordTitle}</Label>
     <Note>{password ? s.passwordOn : s.passwordOff}</Note>
     {password && <Option label={s.password_change} icon={KeyRound} disabled={restricted} onPress={() => edit('password_change')} />}
     {password && !loginKeys.length ? <Note>{s.addKey}</Note> : password && !data.codes_ready ? <Note>{s.needCodes}</Note> :
       <Option label={password ? s.password_disable : s.password_enable} icon={KeyRound} danger={password}
         disabled={restricted} onPress={() => edit(password ? 'password_disable' : 'password_enable')} />}
-    <Label>{s.totp}</Label>
-    <Note>{data.totp_enabled ? password ? s.totpOn : s.dormant : s.totpOff}</Note>
-    {password && <>
-      <Option label={data.totp_enabled ? s.replace : s.totp_start} icon={Smartphone} disabled={restricted}
-        onPress={() => edit('totp_start')} />
-      {data.totp_enabled && <Option label={s.totp_remove} icon={Trash2} danger disabled={restricted}
-        onPress={() => edit('totp_remove')} />}
-    </>}
-    <Label>{s.keys}</Label>
-    <Note>{s.loginKey}</Note>
-    {loginKeys.map(keyRow)}
-    <Option label={s.key_start} icon={Fingerprint} disabled={restricted} onPress={() => edit('key_start')} />
+    {!restricted && <Approvals factors={data} restricted={false} />}
+    <Option icon={ShieldAlert} label="Мой аккаунт взломан" danger onPress={() => show('emergency')} />
     <Label>{s.devices}</Label>
     <Note>{s.trusted}</Note>
     {devices.map(keyRow)}

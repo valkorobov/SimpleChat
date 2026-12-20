@@ -1,5 +1,7 @@
 import { ApiError } from '../api/transport/http'
 
+export const passkeyNotice = undefined
+
 function available() {
   if (!window.isSecureContext || typeof PublicKeyCredential === 'undefined' ||
       typeof PublicKeyCredential.parseCreationOptionsFromJSON !== 'function' ||

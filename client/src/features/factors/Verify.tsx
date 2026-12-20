@@ -8,6 +8,7 @@ import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { ErrorText, Label, LoadState } from '../groups/controls'
 import { factors as s, factorError } from './strings'
+import { factorRecheck } from './recheck'
 
 export function Field({ label, value, set, type = 'name', disabled, onSubmit }: {
   label: string; value: string; set: (value: string) => void; disabled?: boolean
@@ -31,6 +32,7 @@ export function useFactors() {
   const { session: { session_id: id } } = useChats()
   return useQuery({
     queryKey: ['factors', id], queryFn: ({ signal }) => listFactors(id, signal),
+    refetchInterval: query => factorRecheck(query.state.data?.restricted_until),
     gcTime: 0, staleTime: 10_000, retry: false, networkMode: 'always',
   })
 }

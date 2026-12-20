@@ -32,6 +32,7 @@ function code(secret: string, step: number) {
 test('Ключ доступа, ключ восстановления и возврат к паролю с прежним TOTP', async ({ browserName, page }) => {
   test.skip(browserName !== 'chromium', 'Для виртуальных ключей используется CDP')
   test.setTimeout(120_000)
+  await page.setViewportSize({ width: 390, height: 720 })
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('WebAuthn.enable')
   const [invite] = invitePair('O', 'P')
@@ -60,6 +61,10 @@ test('Ключ доступа, ключ восстановления и возв
   await confirmPassword()
   await click('Создать ключ доступа')
   await expect(page.getByRole('heading', { name: 'Ключ входа' })).toBeVisible()
+  await button(page, 'Переименовать ключ').first().click()
+  await field(page, 'Название ключа').fill('Личный ключ входа')
+  await confirmPassword()
+  await expect(page.getByRole('heading', { name: 'Личный ключ входа' })).toBeVisible()
   await expect(button(page, 'Отключить пароль')).toHaveCount(0)
   await click('Восстановление доступа')
   await click('Получить коды')
@@ -76,7 +81,18 @@ test('Ключ доступа, ключ восстановления и возв
     confirmKey(),
   ])
   expect(response.status()).toBe(200)
-  const secret: string = (await response.json()).secret
+  const first: string = (await response.json()).secret
+  await expect(field(page, 'Код из приложения')).toBeVisible()
+  await fillSecret(page, 'Код из приложения', code(first, Math.floor(Date.now() / 30_000)))
+  await click('Завершить настройку')
+  await click('Заменить TOTP')
+  const [replacement] = await Promise.all([
+    page.waitForResponse(res => new URL(res.url()).pathname === '/v1/factors/change'),
+    confirmKey(),
+  ])
+  expect(replacement.status()).toBe(200)
+  const secret: string = (await replacement.json()).secret
+  expect(first !== secret).toBe(true)
   await expect(field(page, 'Код из приложения')).toBeVisible()
   const step = Math.floor(Date.now() / 30_000)
   await fillSecret(page, 'Код из приложения', code(secret, step))
@@ -133,4 +149,15 @@ test('Для входа с паролем нужен свежий код TOTP', 
   await fillSecret(page, 'Код из приложения', code(secret, Math.max(enrolled + 1, Math.floor(Date.now() / 30_000))))
   await click('Войти')
   await expect(button(page, 'Новый чат')).toBeVisible()
+  await page.getByRole('button', { name: /^Виктор/ }).click()
+  await click('Безопасность')
+  await expect(page.getByText(/^В первые 24 часа после нового входа/)).toBeVisible()
+  await expect(button(page, 'Заменить TOTP')).toBeDisabled()
+  await expect(button(page, 'Добавить ключ доступа')).toBeDisabled()
+  const [status] = await Promise.all([
+    page.waitForResponse(res => new URL(res.url()).pathname === '/v1/factors'),
+    click('Проверить доступ'),
+  ])
+  expect(status.status()).toBe(200)
+  await expect(button(page, 'Заменить TOTP')).toBeDisabled()
 })
