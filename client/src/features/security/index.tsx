@@ -48,7 +48,7 @@ function SecurityHistory({ feed }: { feed: ReturnType<typeof useEvents> }) {
   const { show } = useChats()
   const [opening] = useState(() => ({ unread: feed.unread, latest: feed.rows.at(-1)!.id }))
   const unreadIndex = firstUnread(feed.rows, opening)
-  const { viewport, track, ready, schedule } = useSecurityReads(feed)
+  const { viewport, jump, track, ready, schedule } = useSecurityReads(feed)
   const list = useRef<FlatList<SecurityEvent>>(null)
   const scroll = useRef({ y: 0, height: 0, firstId: feed.rows[0]?.id, pinned: true })
   const [away, setAway] = useState(false)
@@ -101,7 +101,7 @@ function SecurityHistory({ feed }: { feed: ReturnType<typeof useEvents> }) {
             textAlign: 'center', marginBottom: 8 }}>{security.newEvents}</Text>}
           <EventButton event={item} onPress={() => show({ eventId: item.id })} track={track} />
         </View>} />
-      {away && <View style={{ position: 'absolute', right: 16, bottom: 16,
+      {away && <View ref={jump} collapsable={false} style={{ position: 'absolute', right: 16, bottom: 16,
         backgroundColor: colors.surface, borderRadius: 22, borderWidth: 1, borderColor: colors.divider }}>
         <IconButton icon={ArrowDown} label={security.bottom} onPress={latest} />
       </View>}

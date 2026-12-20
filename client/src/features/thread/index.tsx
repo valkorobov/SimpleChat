@@ -1,20 +1,25 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ArrowDown, ArrowLeft, Ellipsis, MessagesSquare } from 'lucide-react-native'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
-  ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable,
-  StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent,
+  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
 } from 'react-native'
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import { isIPhone } from '../../platform/iphone'
 import { PhoneToolbar } from './PhoneHeader'
 import { Avatar } from '../../ui/Avatar'
-import { IconButton } from '../../ui/controls'
+import { AppText, IconButton } from '../../ui/controls'
+import { layout, space, target } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
-import { Bubble, type Actions, type Row } from './Bubble'
+import { Bubble, type Actions } from './Bubble'
+import type { Anchor } from './geometry'
+import { firstUnread, joins, newDay, rowKey, timeline } from './timeline'
+import { useFeedPosition } from './useFeedPosition'
 import { Composer, type ComposerProps } from './Composer'
 import { strings } from './strings'
 import { useReadPosition } from './useReadPosition'
@@ -34,7 +39,7 @@ type ThreadProps = ComposerProps & Actions & {
   active: boolean
   onRead: (seq: string) => void
   onBack?: () => void
-  positions?: Map<string, number>
+  positions: Map<string, Anchor>
 }
 
 export function Thread(props: ThreadProps) {
@@ -42,9 +47,14 @@ export function Thread(props: ThreadProps) {
   const { show } = useChats()
   const { chat, onBack, error, onReload } = props
   const headerHeight = useHeaderHeight()
+  const { top } = useSafeAreaInsets()
+  const footer = useRef<ViewInstance>(null)
+  const [available, setAvailable] = useState(0)
+  const [choosing, setChoosing] = useState(false)
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.canvas, paddingTop: isIPhone ? headerHeight : 0 }]}
+      keyboardVerticalOffset={Platform.OS === 'ios' && !isIPhone ? top : 0}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {isIPhone && onBack ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
@@ -61,36 +71,40 @@ export function Thread(props: ThreadProps) {
         <Avatar name={chat.title} size={44} chat={chat} />
         <Pressable style={styles.peer} accessibilityRole="button"
           accessibilityLabel={chat.title} onPress={() => show('chatInfo')}>
-          <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: colors.text }]}>
+          <AppText accessibilityRole="header" variant="title" numberOfLines={1}>
             {chat.title}
-          </Text>
-          <Text numberOfLines={1} style={[styles.username, { color: colors.secondary }]}>
+          </AppText>
+          <AppText variant="caption" tone="secondary" numberOfLines={1}>
             {chat.kind === 'group' ? groups.people(chat.members_count) : '@' + chat.peer?.username.replace(/^@/, '')}
-          </Text>
+          </AppText>
         </Pressable>
         <IconButton label={groups.chatInfo} icon={Ellipsis} onPress={() => show('chatInfo')} />
       </View>}
       {error && (
         <View style={[styles.error, { backgroundColor: colors.surface }]}>
-          <Text accessibilityRole="alert" style={[styles.text, { color: colors.danger }]}>{error}</Text>
+          <AppText accessibilityRole="alert" tone="danger" style={styles.text}>{error}</AppText>
           <Pressable style={styles.action} accessibilityRole="button" onPress={onReload}>
-            <Text style={[styles.link, { color: colors.accent }]}>{strings.reload}</Text>
+            <AppText variant="callout" tone="accent" style={styles.link}>{strings.reload}</AppText>
           </Pressable>
         </View>
       )}
-      <History key={chat.membership_id} {...props} />
-      {chat.blocked ? <Text style={{ color: colors.secondary, backgroundColor: colors.surface,
-        padding: 16, fontSize: 16, textAlign: 'center' }}>{groups.noSending}</Text> :
-        <Composer key={'composer:' + chat.membership_id} getDraft={props.getDraft} subscribeDraft={props.subscribeDraft}
-          onDraft={props.onDraft} onSend={props.onSend} />}
+      <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
+        <History {...props} footer={footer} active={props.active && (!choosing || chat.blocked)} />
+        <View ref={footer} collapsable={false} testID="thread-footer">
+          {chat.blocked ? <AppText tone="secondary" style={[styles.text, { backgroundColor: colors.surface,
+            padding: space.lg }]}>{groups.noSending}</AppText> :
+            <Composer available={available} onChoosing={setChoosing} getDraft={props.getDraft}
+              subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={props.onSend} />}
+        </View>
+      </View>
     </KeyboardAvoidingView>
   )
 }
 
 function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
-  onLoadMore, onRetry, onDiscard, positions, active, onRead,
-}: ThreadProps) {
+  onLoadMore, onRetry, onDiscard, positions, active, onRead, footer,
+}: ThreadProps & { footer: RefObject<ViewInstance | null> }) {
   const { show, thread: { onChangeMessage }, session } = useChats()
   const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
   useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
@@ -103,48 +117,20 @@ function History({
       handlers.current.onChangeMessage(id, { kind: 'reaction', emoji, add }),
   }), [show])
   const { colors } = useTheme()
-  const rows = useMemo<Row[]>(() => {
-    if (!pending.length) return messages
-    // A snapshot can arrive before the send promise settles or the outbox is reconciled.
-    const waiting = new Map(pending.map(item => [item.id, item]))
-    for (const message of messages) {
-      if (message.sender_id === accountId && message.client_message_id) waiting.delete(message.client_message_id)
-    }
-    return [...messages, ...waiting.values()]
-  }, [messages, pending, accountId])
+  const rows = useMemo(() => timeline(messages, pending, accountId), [messages, pending, accountId])
   const [boundary] = useState(() => ({
     count: chat.unread_count, last: chat.last_event_seq, read: chat.last_read_seq,
   }))
   const loadedBoundary = BigInt(snapshotSeq) >= BigInt(boundary.last)
-  const unreadIndex = useMemo(() => {
-    let remaining = boundary.count
-    if (!remaining || !loadedBoundary) return -1
-    // Count backwards from the opening snapshot. Its first unread may be on an older page.
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i]
-      if (BigInt(message.created_seq) <= BigInt(boundary.read)) break
-      if (message.sender_id !== accountId && BigInt(message.created_seq) <= BigInt(boundary.last)) {
-        if (message.deleted_at && BigInt(message.updated_seq) <= BigInt(boundary.last)) continue
-        if (--remaining === 0) {
-          // A deletion after opening removes the count, not the next unread row.
-          for (let j = i; j < messages.length; j++) {
-            if (BigInt(messages[j].created_seq) > BigInt(boundary.last)) break
-            if (!messages[j].deleted_at && messages[j].sender_id !== accountId) return j
-          }
-          return -1
-        }
-      }
-    }
-    return -1
-  }, [boundary, loadedBoundary, messages, accountId])
+  const unreadIndex = useMemo(() => loadedBoundary ? firstUnread(messages, boundary, accountId) : -1,
+    [boundary, loadedBoundary, messages, accountId])
   const [seeking, setSeeking] = useState(false)
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
-  const read = useReadPosition(active && caughtUp && !seeking && !loading, onRead)
-  const list = useRef<FlatList<Row>>(null)
-  const restore = useRef(positions?.get(chat.membership_id))
-  const pinned = useRef(restore.current === undefined)
-  const scroll = useRef({ y: 0, height: 0, firstId: messages[0]?.message_id })
-  const [showJump, setShowJump] = useState(false)
+  const read = useReadPosition(active && caughtUp && !seeking && !loading, onRead, footer)
+  const { list, divider, pinned, away, attach, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
+    membershipId: chat.membership_id, positions, rows, read,
+    loadEarlier: hasMore && !fetchingMore && !error ? onLoadMore : undefined,
+  })
   const [unseenSince, setUnseenSince] = useState<string>()
   const arrivals = useMemo(() => {
     if (!unseenSince) return 0
@@ -164,77 +150,20 @@ function History({
       onLoadMore()
     } else {
       const frame = requestAnimationFrame(() => {
-        pinned.current = false
-        list.current?.scrollToIndex({ index: unreadIndex, animated: false })
+        seek(unreadIndex)
         setSeeking(false)
       })
       return () => cancelAnimationFrame(frame)
     }
-  }, [seeking, fetchingMore, error, unreadIndex, hasMore, onLoadMore])
+  }, [seeking, fetchingMore, error, unreadIndex, hasMore, onLoadMore, seek])
 
   useLayoutEffect(() => {
     const before = last.current
     last.current = messages.at(-1)?.created_seq
-    if (!before || before === last.current || pinned.current) return
+    if (!away || pinned.current) return setUnseenSince(undefined)
+    if (!before || before === last.current) return
     setUnseenSince(value => value ?? before)
-  }, [messages])
-
-  // UIKit animates the viewport after FlatList's first layout notification.
-  // Remember whether we were following the end before the keyboard moved.
-  const followKeyboard = useRef(false)
-  useEffect(() => {
-    if (!isIPhone) return
-    const willShow = Keyboard.addListener('keyboardWillShow', () => {
-      followKeyboard.current = pinned.current
-    })
-    const didShow = Keyboard.addListener('keyboardDidShow', () => {
-      if (followKeyboard.current) scrollToLatest()
-      followKeyboard.current = false
-    })
-    const hide = Keyboard.addListener('keyboardWillHide', () => { followKeyboard.current = false })
-    return () => { willShow.remove(); didShow.remove(); hide.remove() }
-  }, [])
-
-  function scrollToLatest() {
-    pinned.current = true
-    list.current?.scrollToOffset({ offset: scroll.current.height, animated: false })
-  }
-
-  function onScroll({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
-    read.schedule()
-    const { contentOffset, contentSize, layoutMeasurement } = nativeEvent
-    const y = Math.max(0, contentOffset.y)
-    const previous = scroll.current.y
-    scroll.current.y = y
-    const nearEnd = contentSize.height - y - layoutMeasurement.height < 48
-    if (!nearEnd && followKeyboard.current) return
-    pinned.current = nearEnd
-    setShowJump(!nearEnd)
-    if (nearEnd) {
-      positions?.delete(chat.membership_id)
-      setUnseenSince(undefined)
-    } else {
-      positions?.set(chat.membership_id, y)
-      if (y < previous && y < 96 && hasMore && !fetchingMore && !error) onLoadMore()
-    }
-  }
-
-  function contentResized(_: number, height: number) {
-    const state = scroll.current
-    const firstId = messages[0]?.message_id
-    if (restore.current !== undefined && firstId) {
-      list.current?.scrollToOffset({ offset: restore.current, animated: false })
-      restore.current = undefined
-    } else if (pinned.current) {
-      list.current?.scrollToOffset({ offset: height, animated: false })
-    } else if (Platform.OS === 'web' && state.firstId && firstId !== state.firstId) {
-      // RN Web has no maintainVisibleContentPosition. Compensate for prepended rows.
-      list.current?.scrollToOffset({ offset: state.y + height - state.height, animated: false })
-    }
-    state.firstId = firstId
-    state.height = height
-    read.ready()
-  }
+  }, [messages, away, pinned])
 
   if (!rows.length) {
     return (
@@ -242,9 +171,9 @@ function History({
         {loading ? <ActivityIndicator accessibilityLabel={strings.loading} color={colors.accent} /> :
           !error && <>
             <View style={[styles.badge, { backgroundColor: colors.sent }]}>
-              <MessagesSquare size={28} color={colors.accent} />
+              <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.accent} />
             </View>
-            <Text style={[styles.text, { color: colors.secondary }]}>{strings.firstMessage}</Text>
+            <AppText tone="secondary" style={styles.text}>{strings.firstMessage}</AppText>
           </>}
       </View>
     )
@@ -261,29 +190,26 @@ function History({
           disabled={seeking}
         >
           {seeking ? <ActivityIndicator color={colors.accent} /> :
-            <Text style={[styles.link, { color: colors.accent }]}>{strings.firstUnread}</Text>}
+            <AppText variant="callout" tone="accent" style={styles.link}>{strings.firstUnread}</AppText>}
         </Pressable>
       )}
       <View style={styles.root} ref={read.viewport} collapsable={false} testID="message-history">
         <FlatList
           ref={list}
           data={rows}
-          keyExtractor={row => 'message_id' in row ? row.message_id : row.id}
+          keyExtractor={rowKey}
           initialNumToRender={52}
           maxToRenderPerBatch={50}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
           contentContainerStyle={styles.feed}
           scrollEventThrottle={16}
-          onScrollBeginDrag={() => { followKeyboard.current = false }}
+          onScrollBeginDrag={() => { beginDrag() }}
           onScroll={onScroll}
           onScrollToIndexFailed={({ index, averageItemLength }) =>
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })}
-          onLayout={() => {
-            if (pinned.current) scrollToLatest()
-            read.schedule()
-          }}
-          onContentSizeChange={contentResized}
+          onLayout={align}
+          onContentSizeChange={align}
           maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : { minIndexForVisible: 1 }}
           ListHeaderComponent={hasMore ? (
             <Pressable
@@ -294,7 +220,7 @@ function History({
               style={styles.action}
             >
               {fetchingMore ? <ActivityIndicator color={colors.accent} /> :
-                <Text style={[styles.link, { color: colors.accent }]}>{strings.earlier}</Text>}
+                <AppText variant="callout" tone="accent" style={styles.link}>{strings.earlier}</AppText>}
             </Pressable>
           ) : undefined}
           renderItem={({ item, index }) => {
@@ -303,12 +229,15 @@ function History({
               <Bubble
                 row={item}
                 sessionId={session.session_id}
-                previous={rows[index - 1]}
+                day={newDay(item, rows[index - 1])}
+                joinedAbove={joins(rows[index - 1], item, accountId, index === unreadIndex)}
+                joinedBelow={joins(item, rows[index + 1], accountId, index + 1 === unreadIndex)}
+                attach={attach}
                 mine={mine}
                 blocked={chat.blocked}
                 author={mine ? strings.me : ('author' in item && item.author?.display_name) || chat.peer?.display_name || groups.member}
                 showAuthor={chat.kind === 'group' && !mine}
-                firstUnread={index === unreadIndex}
+                divider={index === unreadIndex ? divider : undefined}
                 track={read.track}
                 {...actions}
               />
@@ -316,15 +245,17 @@ function History({
           }}
         />
       </View>
-      {showJump && (
+      {away && (
         <Pressable
-          onPress={scrollToLatest}
+          ref={read.jump}
+          onPress={latest}
           accessibilityRole="button"
           accessibilityLabel={arrivals ? `${strings.jump}, ${arrivals}` : strings.bottom}
-          style={[styles.jump, { backgroundColor: colors.accent }]}
+          style={({ pressed }) => [styles.jump, { backgroundColor: pressed ? colors.pressed : colors.surface,
+            borderColor: colors.outline }]}
         >
-          <ArrowDown color={colors.onAccent} size={20} />
-          {arrivals > 0 && <Text style={[styles.count, { color: colors.onAccent }]}>{arrivals}</Text>}
+          <SymbolIcon icon={ArrowDown} symbol="arrow.down" bold color={colors.accent} size={20} />
+          {arrivals > 0 && <AppText variant="caption" tone="accent" style={styles.count}>{arrivals}</AppText>}
         </Pressable>
       )}
     </View>
@@ -339,18 +270,17 @@ const styles = StyleSheet.create({
   },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginRight: -8 },
   peer: { flex: 1, minWidth: 0 },
-  title: { fontSize: 20, lineHeight: 26, fontWeight: '600' },
-  username: { fontSize: 13, lineHeight: 18 },
-  feed: { paddingVertical: 12, paddingHorizontal: 16 },
-  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, gap: 16 },
+  feed: { paddingVertical: space.md, paddingHorizontal: isIPhone ? space.md : space.lg },
+  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xxl, gap: space.lg },
   badge: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
-  text: { fontSize: 16, lineHeight: 22, textAlign: 'center' },
-  error: { paddingHorizontal: 16, paddingTop: 8, alignItems: 'center' },
-  action: { minHeight: 44, justifyContent: 'center', alignSelf: 'center', alignItems: 'center' },
-  link: { fontSize: 16, lineHeight: 22, textAlign: 'center', textDecorationLine: 'underline' },
+  text: { textAlign: 'center' },
+  error: { paddingHorizontal: space.lg, paddingTop: space.sm, alignItems: 'center' },
+  action: { minHeight: target, justifyContent: 'center', alignSelf: 'center', alignItems: 'center' },
+  link: { textAlign: 'center', fontWeight: '600' },
   jump: {
-    position: 'absolute', right: 16, bottom: 12, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44, borderRadius: 22,
+    ...layout.row, position: 'absolute', right: space.lg, bottom: space.sm, gap: space.xs,
+    justifyContent: 'center', minWidth: target, minHeight: target, paddingHorizontal: 10,
+    borderRadius: target / 2, borderWidth: StyleSheet.hairlineWidth,
   },
-  count: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  count: { fontWeight: '600', fontVariant: ['tabular-nums'] },
 })

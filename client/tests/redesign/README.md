@@ -108,6 +108,28 @@ bash "$qa/run.sh" "$device" navigation testListNavigation testCompose testSettin
 
 Для прогона на iPad используйте `testTabletList testSettings`. Для проверки размера текста на iPhone повторите `testListAccessibility` с `xcrun simctl ui "$device" content_size accessibility-large`. Приложение на устройстве с VoiceOver нужно дополнительно проверить вручную. Выберите строку, перейдите к действиям ротора и проверьте доступность тех же команд, что в меню.
 
+## Этап 5
+
+Для [проверок переписки](ThreadUI.swift) используйте исходники без измерительных вставок, как на этапе 4. При генерации проекта `setup.rb` копирует все три файла Swift. Запустите сервер с флагом `--thread` вместо `--list`. Этот набор добавляет входящие сообщения по WebSocket, реакции и управляемую проверку загружаемого файла. Все устройства используют один тестовый аккаунт. Завершайте приложение на остальных симуляторах, иначе второй экран может подтвердить прочтение.
+
+```bash
+# Вместо обычного запуска fixtures.mjs
+node "$qa/fixtures.mjs" key.pem cert.pem --thread > fixture.log 2>&1 &
+api=$!
+
+# После запуска Metro и testLogin на новом устройстве
+xcrun simctl addmedia "$device" "$root/../docs/redesign/photo-1.jpg"
+bash "$qa/run.sh" "$device" input testInputHeight testLandscapeInput testReading testReturnToHistory testThreadAccessibility
+bash "$qa/run.sh" "$device" history testFirstUnreadPage testGroupComposer testReadWhileTyping testUploadAndCancelBack
+bash "$qa/run.sh" "$device" receipts testReadGuards
+```
+
+Для системного выбора фото нужен симулятор с английским интерфейсом. Тест выбирает первый снимок во временной медиатеке. Сервер отбрасывает содержимое файла, оставляет загрузку в состоянии проверки и по команде `/fixture/finish` проверяет, что после отмены жеста назад сохранилась ровно одна передача. Команды `/fixture/unread` и `/fixture/read` проверяют состояние на сервере. Во время жеста назад сервер отдельно фиксирует преждевременный запрос прочтения. Эти маршруты доступны только на локальном тестовом стенде.
+
+Перед повторным прогоном перезапустите `fixtures.mjs`, чтобы вернуть начальные счётчики и состояние загрузки. На iPhone с размером текста `accessibility-large` повторите `testReading testThreadAccessibility`. На iPad в портретной ориентации запустите `testInputHeight testReading`. Для замеров по методике этапа 1 используйте сервер без флагов и временную копию с `instrument.mjs`.
+
+На Web [проверка доставки](../../e2e/direct.spec.ts) сравнивает прочтение двух соседних сообщений, пока нижнее перекрыто панелью. [Проверка переписки](../../e2e/thread.spec.ts) меняет ширину окна, проверяет положение сообщения, рост поля и один ручной повтор отправки после возвращения сети. Оба сценария работают с локальным backend.
+
 ## Завершение
 
 По завершении остановите тестовые процессы, удалите **только созданный для этого прогона** симулятор и временную папку с ключами.

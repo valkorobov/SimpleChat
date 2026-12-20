@@ -292,6 +292,37 @@ test('Доставка без дублей и синхронизация про�
     await expect(boris.getByTestId('message-history').getByLabel(/^(Алиса|Вы), /)).toHaveCount(9)
     await expect(field(boris, 'Сообщение')).toHaveValue(draft)
     await expect(badges(list)).toHaveCount(0)
+
+    // Hold the panel one row above its layout position, as during a keyboard transition.
+    // Both rows are inside the list. Only the penultimate one is above the panel.
+    const footer = boris.getByTestId('thread-footer')
+    const feed = boris.getByTestId('message-history')
+    const panelReads = trackReads(boris, readPath)
+    await footer.evaluate(node => { node.style.transform = 'translateY(-55px)' })
+    const partial = boris.waitForResponse(res => new URL(res.url()).pathname === readPath
+      && res.request().method() === 'PUT')
+    for (const text of ['Видимая строка', 'За панелью']) {
+      await field(alice, 'Сообщение').fill(text)
+      await button(alice, 'Отправить').click()
+      await boris.bringToFront()
+      await expectOneBubble(boris, 'Алиса', text)
+    }
+    const panel = (await footer.boundingBox())!
+    const hidden = (await feed.getByText('За панелью', { exact: true }).boundingBox())!
+    expect(hidden.y).toBeGreaterThanOrEqual(panel.y)
+    expect(hidden.y + hidden.height).toBeLessThanOrEqual(panel.y + panel.height)
+    expect(await (await partial).json()).toMatchObject({
+      last_read_seq: '10', last_event_seq: '11', unread_count: 1,
+    })
+    await expect(unread(list, 1)).toBeVisible()
+    expect(panelReads).toEqual(['10'])
+    await Promise.all([
+      expectRead(boris, readPath, '11'),
+      footer.evaluate(node => { node.style.removeProperty('transform') })
+        .then(() => boris.setViewportSize({ width: 1440, height: 920 })),
+    ])
+    await expect(badges(list)).toHaveCount(0)
+    expect(panelReads).toEqual(['10', '11'])
     expect(listReads).toEqual([])
   } finally {
     await Promise.all([mobile.close(), desktop.close()])

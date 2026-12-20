@@ -3,18 +3,21 @@ import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Modal, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import type { Message } from '../../api/chat'
+import { isIPhone } from '../../platform/iphone'
 import { api } from '../../api/transport'
 import { download } from '../../platform/files'
 import { IconButton } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
+import { strings } from '../thread/strings'
 import { Player } from './Player'
 import { PrivateImage } from './PrivateImage'
 import { bytes, media } from './strings'
 
-export function Attachment({ row, sessionId, open }: {
-  row: Message; sessionId: string; open: (id: string) => void
+export function Attachment({ row, sessionId, open, onLongPress, details }: {
+  row: Message; sessionId: string; open: (id: string) => void; onLongPress?: () => void
+  details?: string
 }) {
   const { colors } = useTheme()
   const request = useRef<AbortController | null>(null)
@@ -25,12 +28,16 @@ export function Attachment({ row, sessionId, open }: {
   const file = row.attachment
   if (!file) return null
   const document = row.kind === 'file'
-  const size = Math.max(100, Math.min(280, Math.floor(width * .65) - 48))
+  const size = isIPhone ? Math.min(320, Math.floor((width - 24) * .82) - 26)
+    : Math.max(100, Math.min(280, Math.floor(width * .65) - 48))
   const ratio = file.height && file.width ? Math.max(.5, Math.min(1.25, file.height / file.width)) : .72
   const time = Math.round(file.duration ?? 0)
   const subtitle = bytes(file.size) + (time ? ' · ' + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : '')
-  return <Pressable accessibilityRole="button" disabled={busy} style={{ maxWidth: '100%', gap: 6, paddingVertical: 6 }}
+  return <Pressable accessibilityRole="button" onLongPress={onLongPress} disabled={busy} style={{ maxWidth: '100%', gap: 6, paddingVertical: 6 }}
+    accessibilityActions={onLongPress ? [{ name: 'menu', label: strings.menu }] : undefined}
+    onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') onLongPress?.() }}
     accessibilityLabel={document ? media.download(file.name) : media.open(file.name)}
+    accessibilityValue={details ? { text: details + ', ' + (error ? media.unavailable : subtitle) } : undefined}
     onPress={async () => {
       if (!document) return open(row.message_id)
       setBusy(true)

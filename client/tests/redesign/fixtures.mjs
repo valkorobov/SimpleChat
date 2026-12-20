@@ -1,4 +1,4 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list]
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
@@ -69,7 +69,7 @@ const profile = { account_id: id(1), display_name: 'Алексей Мироно�
 const session = { session_id: id(2), profile, access_token: 'fixture-access', refresh_token: 'fixture-refresh' }
 const iso = ms => new Date(ms).toISOString()
 
-export function createFixture(tls, list = false) {
+export function createFixture(tls, list = false, threadTests = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -144,12 +144,38 @@ export function createFixture(tls, list = false) {
       recipient: profile, expires_at: iso(start + 86400000), title: 'Книжный клуб' })
   }
 
+  const transfer = { active: false, ready: false, puts: 0 }
+  const uploadPath = '/uploads/' + id(701)
+  let earlyRead = false
+  let movingUntil = 0
+  if (threadTests) {
+    const group = threads[2]
+    group.messages[3].edited_at = iso(start)
+    group.messages[3].reactions = [{ emoji_id: 'fire', count: 2, mine: true }]
+    group.messages[6].reactions = [{ emoji_id: 'heart', count: 3, mine: false }]
+    group.chat.last_read_seq = '6'
+    group.chat.unread_count = 2
+  }
+
+  function arrive() {
+    const { chat, append } = threads[0]
+    append('Ещё одно сообщение', false, iso(Date.now()))
+    chat.unread_count++
+    notify({ type: 'chat.changed', chat_id: chat.chat_id, last_event_seq: chat.last_event_seq })
+  }
+
   async function route(req, res) {
     const url = new URL(req.url, 'https://localhost:18443')
     const path = url.pathname.replace(/^\/v1/, '')
     const send = (data, status = 200) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(status === 204 ? undefined : JSON.stringify(data))
+    }
+    // Discard the test photo without reading or storing its contents.
+    if (threadTests && path === '/fixture/bytes' && req.method === 'PUT') {
+      transfer.puts++
+      req.resume()
+      return send(null, 204)
     }
     let raw = ''
     for await (const part of req) {
@@ -158,6 +184,37 @@ export function createFixture(tls, list = false) {
     }
     const body = raw ? JSON.parse(raw) : {}
     const method = req.method
+    if (threadTests) {
+      const check = condition => send(null, condition ? 204 : 409)
+      if (method === 'POST' && path.startsWith('/fixture/')) {
+        switch (path.slice(9)) {
+          case 'arrive': arrive(); return send(null, 204)
+          case 'during-pop':
+            earlyRead = false
+            movingUntil = Date.now() + 1500
+            setTimeout(arrive, 650)
+            return send(null, 204)
+          case 'unread': return check(threads[0].chat.unread_count === 1)
+          case 'read': return check(threads[0].chat.unread_count === 0 && !earlyRead)
+          case 'finish':
+            transfer.ready = true
+            return check(transfer.active && transfer.puts === 1)
+        }
+      }
+      if (path === '/uploads' && method === 'POST') {
+        Object.assign(transfer, { active: true, ready: false })
+        return send({ upload_id: id(701), asset_id: id(702), headers: {},
+          put_url: 'https://localhost:18443/fixture/bytes' }, 201)
+      }
+      if (path === uploadPath && method === 'DELETE') {
+        transfer.active = false
+        return send(null, 204)
+      }
+      if (path === uploadPath || path === uploadPath + '/complete') {
+        if (!transfer.active) return send({ code: 'upload_missing' }, 404)
+        return send({ status: transfer.ready ? 'ready' : 'processing' })
+      }
+    }
     if (url.pathname === '/metrics' && method === 'POST') {
       console.log(JSON.stringify(body))
       return send(null, 204)
@@ -223,9 +280,12 @@ export function createFixture(tls, list = false) {
     if (action === 'members' && chat.kind === 'group') {
       return send({ items: [{ ...profile, role: 'member' }, { ...chat.last_message.author, role: 'owner' }], invites: [] })
     }
-    if (list && ['read', 'messages', 'preferences'].includes(action)) console.log(method, chatId, action)
+    if (list && ['read', 'messages', 'preferences'].includes(action)) {
+      console.log(method, chatId, action, body.last_read_seq ?? '')
+    }
     if (action === 'read') {
       if (method === 'PUT') {
+        if (threadTests && thread === threads[0] && Date.now() < movingUntil) earlyRead = true
         chat.last_read_seq = String(Math.max(+chat.last_read_seq, Math.min(+body.last_read_seq, messages.length)))
         chat.unread_count = messages.filter(m => +m.created_seq > +chat.last_read_seq && m.sender_id !== profile.account_id).length
       }
@@ -279,6 +339,7 @@ export function createFixture(tls, list = false) {
 if (import.meta.main) {
   const [, , key, cert] = process.argv
   if (!key || !cert) throw new Error('Usage: node fixtures.mjs <key.pem> <cert.pem>')
-  createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, process.argv.includes('--list'))
+  const threadTests = process.argv.includes('--thread')
+  createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'), threadTests)
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

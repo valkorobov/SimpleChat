@@ -1,7 +1,7 @@
 # Generate a stand-alone UI test target outside the Expo Xcode project.
 require 'xcodeproj'
 require 'fileutils'
-sources = %w[DesignUI.swift ChatListUI.swift]
+sources = %w[DesignUI.swift ChatListUI.swift ThreadUI.swift]
 sources.each { |file| FileUtils.cp(File.join(__dir__, file), '.') }
 project = Xcodeproj::Project.new('Design.xcodeproj')
 target = project.new_target(:ui_test_bundle, 'DesignUI', :ios, '17.0')

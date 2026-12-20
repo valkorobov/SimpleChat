@@ -1,0 +1,264 @@
+import UIKit
+import XCTest
+
+extension DesignUI {
+    private var keyboard: XCUIElement { app.keyboards.firstMatch }
+    private var send: XCUIElement { app.buttons["Отправить"] }
+
+    private func fixture(_ action: String) {
+        var request = URLRequest(url: URL(string: "https://localhost:18443/fixture/" + action)!)
+        request.httpMethod = "POST"
+        let done = expectation(description: action)
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, action)
+            done.fulfill()
+        }.resume()
+        waitForExpectations(timeout: 5)
+    }
+
+    private func cancelBack(hold: TimeInterval = 0.4) {
+        let start = app.coordinate(withNormalizedOffset: .init(dx: 0.001, dy: 0.33))
+        let end = app.coordinate(withNormalizedOffset: .init(dx: 0.17, dy: 0.33))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: hold)
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+    }
+
+    private func message(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    func testInputHeight() {
+        openThread()
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        composer.typeText("First")
+        sleep(1)
+        let line = composer.frame
+        let sixLines = "First\n2\n3\n4\n5\n6"
+        composer.typeText(String(sixLines.dropFirst(5)))
+        sleep(1)
+        let six = composer.frame
+        capture("six-lines")
+        composer.typeText("\n7\n8")
+        sleep(1)
+        capture("overflow")
+        print("input frames", line, six, composer.frame, "keyboard", keyboard.frame)
+        XCTAssertEqual(composer.value as? String, sixLines + "\n7\n8")
+        XCTAssertGreaterThan(six.height, line.height + 80)
+        XCTAssertEqual(composer.frame.height, six.height, accuracy: 2)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY)
+        XCTAssertTrue(send.isHittable)
+        // A batch of backspaces used to leave a spare line intermittently on iOS 27.
+        let erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 14)
+        for iteration in 0..<3 {
+            if iteration > 0 {
+                composer.typeText(String(sixLines.dropFirst(5)) + "\n7\n8")
+                XCTAssertEqual(composer.frame.height, six.height, accuracy: 2)
+            }
+            composer.typeText(erase)
+            sleep(1)
+            XCTAssertEqual(composer.value as? String, "First")
+            XCTAssertEqual(composer.frame.height, line.height, accuracy: 2)
+            XCTAssertTrue(keyboard.exists)
+        }
+        composer.typeText("\n")
+        XCTAssertGreaterThan(composer.frame.height, line.height + 16)
+    }
+
+    func testLandscapeInput() {
+        openThread()
+        composer.tap()
+        let draft = "First\n2\n3\n4\n5\n6"
+        composer.typeText(draft)
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        sleep(2)
+        capture("landscape")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertTrue(send.isHittable)
+        XCTAssertEqual(composer.value as? String, draft)
+        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY)
+        XCTAssertGreaterThanOrEqual(composer.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        app.buttons["Стикеры"].tap()
+        let stickers = option("Нет доступных стикеров.")
+        XCTAssertTrue(stickers.waitForExistence(timeout: 5))
+        capture("landscape-stickers")
+        XCTAssertTrue(stickers.isHittable)
+        XCTAssertTrue(send.isHittable)
+        XCTAssertGreaterThanOrEqual(composer.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        device.orientation = .portrait
+        sleep(1)
+        XCTAssertEqual(composer.value as? String, draft)
+        XCTAssertTrue(send.isHittable)
+    }
+
+    @MainActor
+    func testThreadAccessibility() throws {
+        openThread()
+        let photo = app.buttons["Открыть example.png"]
+        XCTAssertTrue((photo.value as? String)?.contains("Анна Соколова") == true)
+        try app.performAccessibilityAudit()
+    }
+
+    private func startReading() throws -> XCUIElement {
+        let start = app.coordinate(withNormalizedOffset: .init(dx: 0.39, dy: 0.25))
+        let end = app.coordinate(withNormalizedOffset: .init(dx: 0.39, dy: 0.74))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.buttons["К последнему сообщению"].waitForExistence(timeout: 5))
+        let top = app.navigationBars.firstMatch.frame.maxY
+        let predicate = NSPredicate(format: "identifier BEGINSWITH 'message-000'")
+        let cells = app.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
+        let first = try XCTUnwrap(cells.first { $0.frame.maxY > top && $0.frame.minY < top + 60 })
+        return app.descendants(matching: .any).matching(identifier: first.identifier).firstMatch
+    }
+
+    private func checkReturn(to chat: XCUIElement) throws {
+        let anchor = try startReading()
+        let y = anchor.frame.minY
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        if !chat.isHittable { app.swipeUp(velocity: .slow) }
+        chat.tap()
+        XCTAssertTrue(app.buttons["К последнему сообщению"].waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertEqual(anchor.frame.minY, y, accuracy: 2)
+    }
+
+    func testReturnToHistory() throws {
+        openThread()
+        try checkReturn(to: row(200))
+    }
+
+    func testReadWhileTyping() throws {
+        openThread()
+        let anchor = try startReading()
+        let y = anchor.frame.minY
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        composer.typeText("First\n2\n3\n4\n5\n6")
+        sleep(1)
+        XCTAssertEqual(anchor.frame.minY, y, accuracy: 2)
+        fixture("arrive")
+        let jump = app.buttons["К новым сообщениям, 1"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 6))
+        sleep(1)
+        fixture("unread")
+        XCTAssertEqual(anchor.frame.minY, y, accuracy: 2)
+        XCTAssertLessThanOrEqual(jump.frame.maxY, composer.frame.minY)
+        capture("reading-arrival")
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        sleep(1)
+        let delivered = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS 'Ещё одно сообщение'"
+        )).allElementsBoundByIndex
+        XCTAssertTrue(try XCTUnwrap(delivered.last).isHittable)
+        fixture("read")
+    }
+
+    func testReadGuards() {
+        openThread()
+        let stickers = app.buttons["Стикеры"]
+        stickers.tap()
+        XCTAssertTrue(option("Нет доступных стикеров.").waitForExistence(timeout: 5))
+        fixture("arrive")
+        sleep(2)
+        fixture("unread")
+        stickers.tap()
+        sleep(2)
+        fixture("read")
+        let last = message("Ещё одно сообщение")
+        XCTAssertTrue(last.isHittable)
+        last.press(forDuration: 0.8)
+        let close = app.buttons["Закрыть"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        fixture("arrive")
+        sleep(2)
+        fixture("unread")
+        close.tap()
+        sleep(2)
+        fixture("read")
+        composer.tap()
+        composer.typeText("Draft 42")
+        fixture("during-pop")
+        cancelBack(hold: 2)
+        sleep(2)
+        fixture("read")
+        XCTAssertEqual(composer.value as? String, "Draft 42")
+    }
+
+    func testGroupComposer() {
+        let group = row(202)
+        XCTAssertTrue(group.waitForExistence(timeout: 30))
+        group.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        sleep(2)
+        XCTAssertTrue(option("Новые сообщения").exists)
+        capture("group")
+        composer.tap()
+        composer.typeText("Hey @fri")
+        let choice = app.buttons["Упомянуть @friend3"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(choice.frame.maxY, composer.frame.minY)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+        capture("mention")
+        choice.tap()
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((composer.value as? String)?.contains("@friend3") == true)
+        XCTAssertTrue(keyboard.exists)
+    }
+
+    func testFirstUnreadPage() throws {
+        let chat = row(207)
+        XCTAssertTrue(chat.waitForExistence(timeout: 30))
+        if !chat.isHittable { app.swipeUp(velocity: .slow) }
+        chat.tap()
+        let jump = app.buttons["К первому непрочитанному"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 6))
+        jump.tap()
+        let divider = option("Новые сообщения")
+        XCTAssertTrue(divider.waitForExistence(timeout: 6))
+        sleep(1)
+        capture("first-unread")
+        XCTAssertTrue(divider.isHittable)
+        let end = app.buttons["К последнему сообщению"]
+        XCTAssertTrue(end.isHittable)
+        end.tap()
+        XCTAssertTrue(end.waitForNonExistence(timeout: 5))
+        sleep(2)
+        // The restored message is beyond FlatList's first render window.
+        try checkReturn(to: chat)
+    }
+
+    func testUploadAndCancelBack() {
+        openThread()
+        app.buttons["Прикрепить файл"].tap()
+        let photos = app.buttons["Фото и видео"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 4))
+        photos.tap()
+        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        // The iOS 26 picker exposes an image inside a tappable grid cell.
+        let frame = photo.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: frame.midX, dy: frame.midY)).tap()
+        let uploading = option("Проверяем файл")
+        XCTAssertTrue(uploading.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Cover 42")
+        XCTAssertFalse(send.isEnabled)
+        capture("upload")
+        cancelBack()
+        XCTAssertTrue(uploading.isHittable)
+        XCTAssertEqual(composer.value as? String, "Cover 42")
+        fixture("finish")
+        XCTAssertTrue(message("Файл готов").waitForExistence(timeout: 6))
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+        capture("upload-ready")
+        app.buttons["Отменить загрузку"].tap()
+        XCTAssertEqual(composer.value as? String, "Cover 42")
+    }
+}

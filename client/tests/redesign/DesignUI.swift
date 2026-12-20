@@ -12,6 +12,12 @@ final class DesignUI: XCTestCase {
         app.launch()
     }
 
+    override func tearDown() {
+        // A simulator left on an open thread can acknowledge the next device's fixture messages.
+        app.terminate()
+        super.tearDown()
+    }
+
     func capture(_ name: String, dark: Bool? = nil) {
         let screen = XCUIScreen.main.screenshot()
         let shot = XCTAttachment(screenshot: screen)
@@ -182,14 +188,18 @@ extension DesignUI {
         XCTAssertTrue(jump.isHittable)
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
-        composer.typeText("Great shot! I really like this one. We could use it for the cover.")
+        let line = "Great shot! I really like this one. We could use it for the cover."
+        // A single copy fits the 11-inch iPad in portrait. Exercise automatic wrapping there too.
+        composer.typeText(String(repeating: line + " ", count: app.frame.width > 600 ? 4 : 1))
         sleep(1)
         capture("multiline")
         let send = app.buttons["Отправить"]
         XCTAssertTrue(send.isHittable)
         XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
         XCTAssertGreaterThan(composer.frame.height, 65)
-        XCTAssertGreaterThanOrEqual(composer.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        let header = app.navigationBars.firstMatch
+        let headerBottom = header.exists ? header.frame.maxY : app.buttons["Сведения о чате"].frame.maxY
+        XCTAssertGreaterThanOrEqual(composer.frame.minY, headerBottom)
     }
 }
 
@@ -209,15 +219,16 @@ extension DesignUI {
             format: "label BEGINSWITH[c] %@ OR identifier == %@", setting.rawValue, setting.rawValue
         )).firstMatch
         func open(_ name: String) throws {
+            let rows = [settings.buttons[name], settings.staticTexts[name], settings.cells[name]]
             for _ in 0..<4 {
-                for row in [settings.staticTexts[name], settings.buttons[name], settings.cells[name]] {
-                    if row.exists && row.isHittable {
-                        row.tap()
-                        _ = settings.navigationBars[name].waitForExistence(timeout: 3)
-                        return
-                    }
+                if let row = rows.first(where: { $0.exists && $0.isHittable }) {
+                    // A tap immediately after scrolling large text can stop the scroll.
+                    // Confirm navigation before looking for a switch on the next page.
+                    row.tap()
+                    if settings.navigationBars[name].waitForExistence(timeout: 3) { return }
+                } else {
+                    settings.swipeUp(velocity: .slow)
                 }
-                settings.swipeUp(velocity: .slow)
             }
             capture("missing-" + name)
             throw NSError(domain: "DesignUI", code: 1, userInfo: [

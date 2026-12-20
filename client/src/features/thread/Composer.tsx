@@ -1,7 +1,7 @@
 import { ArrowUp, Paperclip, Sticker } from 'lucide-react-native'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
-import { Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
-import { IconButton } from '../../ui/controls'
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ViewInstance } from 'react-native'
+import { AppText, IconButton } from '../../ui/controls'
 import { layout, radius, space, target, typography } from '../../ui/metrics'
 import { Panel, SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
@@ -13,6 +13,7 @@ import { StickerPicker, UploadCard } from '../media/Picker'
 import { media } from '../media/strings'
 import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
+import { inputLimits } from './geometry'
 import { strings } from './strings'
 
 const LINE_HEIGHT = typography.body.lineHeight
@@ -25,12 +26,18 @@ export type ComposerProps = {
   onSend: (media?: Media) => boolean
 }
 
-export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: ComposerProps) {
+export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available, onChoosing }: ComposerProps & {
+  available: number
+  onChoosing: (open: boolean) => void
+}) {
   const draft = useSyncExternalStore(subscribeDraft, getDraft, getDraft)
   const { colors } = useTheme()
   const { fontScale, height: screenHeight } = useWindowDimensions()
   const input = useRef<ComponentRef<typeof TextInput>>(null)
-  const [height, setHeight] = useState(target)
+  const footer = useRef<ViewInstance>(null)
+  const tray = useRef<ViewInstance>(null)
+  const [sizes, setSizes] = useState({ outside: 0, tray: 0 })
+  const [picking, setPicking] = useState(false)
   const [focused, setFocused] = useState(false)
   const [stickers, setStickers] = useState(false)
   const { chat } = useChats()
@@ -38,23 +45,39 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
   const { attempt } = upload
   const limit = attempt ? 1024 : 4096
   const label = attempt ? media.caption : strings.composer
-  const mentions = useMentions(draft, onDraft, input)
   const length = Array.from(draft.text).length
   const over = length > limit
   const disabled = over || !!upload.replacement || (attempt ? !attempt.ready : !draft.text.trim())
-  const minHeight = isIPhone ? Math.max(target, LINE_HEIGHT * fontScale + 22) : target
-  const maxHeight = Math.max(minHeight, Math.min(6 * LINE_HEIGHT * fontScale + 22,
-    isIPhone ? screenHeight * .28 : Infinity))
+  const counter = length >= limit * .9
+  const spaceForInput = (available || screenHeight) - sizes.outside
+  const { minHeight, maxTray, maxHeight } = inputLimits(spaceForInput, LINE_HEIGHT * fontScale, sizes.tray)
+  const mentions = useMentions(draft, onDraft, input, maxTray)
+  const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
+  const hasTray = !!(stickers || attempt || upload.error || upload.replacement || suggestions)
+  const choosing = !!(picking || stickers || suggestions || upload.replacement)
+  useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
+
+  function measure() {
+    if (!input.current || !footer.current) return
+    const height = input.current.getBoundingClientRect().height
+    const total = footer.current.getBoundingClientRect().height
+    if (!height || !total) return
+    // Measure the actual padding, controls and counter together. Only the space
+    // outside the text field changes its budget, so a keystroke needs no state update.
+    const extra = Math.ceil(tray.current?.getBoundingClientRect().height ?? 0)
+    const outside = Math.max(0, Math.round(total - height) - (extra ? extra + space.sm : 0))
+    if (outside !== sizes.outside || extra !== sizes.tray) setSizes({ outside, tray: extra })
+  }
 
   // scrollHeight includes the current box height. Reset it before measuring deletions.
   function resizeWeb() {
     if (Platform.OS !== 'web' || !input.current) return
     const node = input.current as unknown as HTMLTextAreaElement
     node.style.height = 'auto'
-    node.style.height = Math.min(maxHeight, Math.max(target, node.scrollHeight)) + 'px'
+    node.style.height = Math.min(maxHeight, Math.max(minHeight, node.scrollHeight)) + 'px'
   }
 
-  useLayoutEffect(resizeWeb, [draft.text, maxHeight])
+  useLayoutEffect(resizeWeb, [draft.text, minHeight, maxHeight])
 
   function submit() {
     if (disabled) return
@@ -66,25 +89,30 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
   }
 
   return (
-    <View style={isIPhone ? styles.phoneFooter :
+    <View ref={footer} collapsable={false} onLayout={measure} style={isIPhone ? styles.phoneFooter :
       [styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
       <View style={styles.content}>
-        {stickers ? <StickerPicker send={value => {
-          if (onSend(value)) setStickers(false)
-        }} /> : <UploadCard upload={upload} />}
-        {!attempt && !stickers && mentions.suggestions}
-        {length >= limit * 0.9 && (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[styles.counter, { color: over ? colors.danger : colors.secondary }]}
-          >
+        {hasTray && <View ref={tray} collapsable={false} onLayout={measure}
+          style={[styles.tray, { maxHeight: maxTray, backgroundColor: colors.surface }]}>
+          {suggestions || <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: maxTray }}
+            contentContainerStyle={styles.trayContent}>
+            <UploadCard upload={upload} />
+            {stickers && <StickerPicker send={value => {
+              if (onSend(value)) setStickers(false)
+            }} />}
+          </ScrollView>}
+        </View>}
+        {counter && (
+          <AppText accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
+            style={styles.counter}>
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
-          </Text>
+          </AppText>
         )}
         <Panel floating={isIPhone} style={[styles.row, isIPhone && styles.phoneRow]}>
           <IconButton icon={Paperclip} symbol="plus" label={media.attach} onPress={() => {
             setStickers(false)
-            void upload.pick()
+            setPicking(true)
+            void upload.pick().finally(() => setPicking(false))
           }} />
           <View
             style={[
@@ -96,36 +124,44 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
               isIPhone && over && { borderWidth: 1 },
             ]}
           >
-            <TextInput
-              ref={input}
-              value={draft.text}
-              onChangeText={mentions.onChangeText}
-              onSelectionChange={mentions.onSelectionChange}
-              placeholder={label}
-              accessibilityLabel={label}
-              placeholderTextColor={colors.placeholder}
-              selectionColor={colors.accent}
-              multiline
-              numberOfLines={Platform.OS === 'web' ? 1 : undefined}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onLayout={resizeWeb}
-              onContentSizeChange={isIPhone || Platform.OS === 'web' ? undefined : event => {
-                setHeight(event.nativeEvent.contentSize.height)
-              }}
-              onKeyPress={event => {
-                if (Platform.OS !== 'web') return
-                const key: Partial<WebKey> = event.nativeEvent
-                if (key.key !== 'Enter' || key.shiftKey || key.isComposing || key.keyCode === 229) return
-                event.preventDefault()
-                if (!key.repeat) submit()
-              }}
-              style={[
-                styles.input, { color: colors.text, minHeight, maxHeight },
-                Platform.OS === 'web' ? { outlineWidth: 0 } :
-                  !isIPhone && { height: draft.text ? height : minHeight },
-              ]}
-            />
+            <View>
+              {/* After rapid deletes iOS can measure the previous native value. Let
+                  the same text layout engine size the current draft at the field's
+                  exact width. A trailing newline needs an empty final line. */}
+              {Platform.OS === 'ios' && (
+                <Text aria-hidden accessible={false} numberOfLines={6}
+                  style={[styles.input, { minHeight, maxHeight, opacity: 0 }]}>
+                  {draft.text || label}{draft.text.endsWith('\n') && '\u200b'}
+                </Text>
+              )}
+              <TextInput
+                ref={input}
+                value={draft.text}
+                onChangeText={mentions.onChangeText}
+                onSelectionChange={mentions.onSelectionChange}
+                placeholder={label}
+                accessibilityLabel={label}
+                placeholderTextColor={colors.placeholder}
+                selectionColor={colors.accent}
+                multiline
+                numberOfLines={Platform.OS === 'web' ? 1 : undefined}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onLayout={() => { resizeWeb(); measure() }}
+                onKeyPress={event => {
+                  if (Platform.OS !== 'web') return
+                  const key: Partial<WebKey> = event.nativeEvent
+                  if (key.key !== 'Enter' || key.shiftKey || key.isComposing || key.keyCode === 229) return
+                  event.preventDefault()
+                  if (!key.repeat) submit()
+                }}
+                style={[
+                  styles.input, { color: colors.text, minHeight, maxHeight },
+                  Platform.OS === 'ios' && StyleSheet.absoluteFill,
+                  Platform.OS === 'web' && { outlineWidth: 0 },
+                ]}
+              />
+            </View>
           </View>
           <IconButton icon={Sticker} symbol="face.smiling" selected={stickers} label={media.stickers}
             onPress={() => setStickers(value => !value)} />
@@ -159,5 +195,7 @@ const styles = StyleSheet.create({
   field: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: radius.round, paddingHorizontal: space.lg },
   input: { paddingHorizontal: 0, paddingVertical: 11, minHeight: target, ...typography.body },
   send: { ...layout.icon, marginBottom: 1 },
-  counter: { ...typography.caption, textAlign: 'right', paddingRight: 56 },
+  tray: { overflow: 'hidden', borderRadius: radius.panel },
+  trayContent: { padding: space.md, gap: space.sm },
+  counter: { textAlign: 'right', paddingRight: space.md, fontVariant: ['tabular-nums'] },
 })

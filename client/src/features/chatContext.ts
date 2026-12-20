@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router'
 import { createContext, useCallback, useContext } from 'react'
 import type { Session } from '../api/transport'
 import { conversationPath, type Conversation } from './conversationList'
+import type { Anchor } from './thread/geometry'
 import type { useChat } from '../sync/useChat'
 
 export type ChatPanel = 'write' | 'settings' | 'devices' | 'journal' | { eventId: number }
@@ -11,7 +12,7 @@ export type ChatPanel = 'write' | 'settings' | 'devices' | 'journal' | { eventId
 export type ChatDialog = ChatPanel | { rowMembershipId: string }
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void
-  session: Session; wide: boolean; positions: Map<string, number>
+  session: Session; wide: boolean; positions: Map<string, Anchor>
   leaving: Set<string>; accessLost: boolean; dismissNotice: () => void
 }
 export const ChatContext = createContext<ChatState | null>(null)

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Platform, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PhoneTitle } from '../../features/thread/PhoneHeader'
+import type { Anchor } from '../../features/thread/geometry'
 import { isIPhone } from '../../platform/iphone'
 import { ru } from '../../ui/strings'
 import { api, type Session } from '../../api/transport'
@@ -21,7 +22,7 @@ function ChatNavigator({ session }: { session: Session }) {
   const id = usePathname().split('/')[2]
   const state = useChat(session, id)
   const [dialog, show] = useState<ChatDialog>(null)
-  const positions = useRef(new Map<string, number>()).current
+  const positions = useRef(new Map<string, Anchor>()).current
   const leaving = useRef(new Set<string>()).current
   const [accessLost, setAccessLost] = useState(false)
   const dismissNotice = useCallback(() => setAccessLost(false), [])

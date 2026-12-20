@@ -1,35 +1,40 @@
-import { Check, Ellipsis, X } from 'lucide-react-native'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react-native'
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type TextInstance, type ViewInstance } from 'react-native'
 import type { Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import { useTheme } from '../../ui/theme'
-import { IconButton } from '../../ui/controls'
+import { AppText, IconButton } from '../../ui/controls'
+import { space, target, typography } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
+import { isIPhone } from '../../platform/iphone'
 import { Attachment } from '../media/Attachment'
 import { StickerBubble } from '../media/Picker'
 import { media } from '../media/strings'
 import { LinkedText } from './Mentions'
 import { dayLabel, emoji, strings, timeLabel } from './strings'
+import { rowKey, sentAt, type Row } from './timeline'
 
-export type Row = Message | Pending
 export type Actions = {
   onRetry: (id: string) => void
   onDiscard: (id: string) => void
 }
 
-const sentAt = (row: Row) => 'created_at' in row ? Date.parse(row.created_at) : row.createdAt
-
 export const Bubble = memo(function Bubble({
-  row, previous, mine, author, showAuthor, blocked, firstUnread, onRetry, onDiscard, track, onMenu, onReaction, onView, sessionId,
+  row, day, joinedAbove, joinedBelow, mine, author, showAuthor, blocked, divider,
+  onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId,
 }: Actions & {
   row: Row
-  previous?: Row
+  day: boolean
+  joinedAbove: boolean
+  joinedBelow: boolean
+  attach: (id: string, node: ViewInstance | null) => void
   mine: boolean
   author: string
   showAuthor: boolean
   blocked: boolean
-  firstUnread: boolean
-  track: (seq: string, node: TextInstance | null) => void
+  divider?: RefObject<ViewInstance | null>
+  track: (seq: string, node: TextInstance | ViewInstance | null) => void
   onMenu: (id: string) => void
   onView: (id: string) => void
   sessionId: string
@@ -37,7 +42,8 @@ export const Bubble = memo(function Bubble({
 }) {
   const { colors } = useTheme()
   const timestamp = sentAt(row)
-  const newDay = !previous || new Date(timestamp).toDateString() !== new Date(sentAt(previous)).toDateString()
+  const key = rowKey(row)
+  const cellRef = useCallback((node: ViewInstance | null) => attach(key, node), [attach, key])
   const time = timeLabel(timestamp)
   const pending: Pending | null = 'status' in row ? row : null
   const message = 'message_id' in row ? row : undefined
@@ -71,94 +77,116 @@ export const Bubble = memo(function Bubble({
   }, [canAct, open])
   const retryable = pending?.status === 'failed' || pending?.status === 'offline'
   const status = pending ? strings[pending.status] : mine && !deleted ? strings.sent : undefined
+  // VoiceOver should land on the action for the whole attachment, including its
+  // caption and time, instead of treating the timestamp as a tiny separate target.
+  const fileButton = Platform.OS === 'ios' && !!message?.attachment && !deleted
+  const description = [author, fileButton ? row.text : label, edited && strings.edited, time, status]
+    .filter(Boolean).join(', ')
   const seq = deleted ? undefined : message?.created_seq
-  const textRef = useCallback((node: TextInstance | null) => {
+  const contentRef = useCallback((node: TextInstance | ViewInstance | null) => {
     if (seq) track(seq, node)
   }, [seq, track])
 
+  const shape = mine
+    ? { borderTopRightRadius: joinedAbove ? 6 : 18, borderBottomRightRadius: joinedBelow ? 6 : 10 }
+    : { borderTopLeftRadius: joinedAbove ? 6 : 18, borderBottomLeftRadius: joinedBelow ? 6 : 10 }
+  const action = canAct && Platform.OS !== 'web' ? open : undefined
   return (
-    <View style={styles.item}>
-      {newDay && (
-        <Text style={[styles.caption, styles.day, { color: colors.secondary }]}>
-          {dayLabel(timestamp)}
-        </Text>
-      )}
-      {firstUnread && (
-        <View style={styles.unread}>
+    <View style={[styles.item, { paddingTop: joinedAbove ? 3 : 10 }]}>
+      {day && <AppText accessibilityRole="header" variant="caption" tone="secondary" style={styles.day}>
+        {dayLabel(timestamp)}
+      </AppText>}
+      {divider && (
+        <View ref={divider} collapsable={false} style={styles.unread}>
           <View style={[styles.rule, { backgroundColor: colors.accent }]} />
-          <Text style={[styles.caption, { color: colors.accent }]}>{strings.unread}</Text>
+          <AppText accessibilityRole="header" variant="caption" tone="accent" style={styles.divider}>
+            {strings.unread}
+          </AppText>
           <View style={[styles.rule, { backgroundColor: colors.accent }]} />
         </View>
       )}
-      <View style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
+      <View ref={cellRef} collapsable={false} testID={'message-' + key}
+        style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
         <View style={{ flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'center' }}>
           <Pressable
             ref={bubble}
             accessible={!message?.attachment}
-            accessibilityLabel={[author, label, edited && strings.edited, time, status].filter(Boolean).join(', ')}
-            onLongPress={canAct && Platform.OS !== 'web' ? open : undefined}
+            accessibilityLabel={fileButton ? undefined : description}
+            onLongPress={action}
             accessibilityActions={canAct ? [{ name: 'menu', label: strings.menu }] : undefined}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') open() }}
             tabIndex={canAct ? 0 : -1}
-            style={[
-              styles.bubble,
-              mine ? { backgroundColor: colors.sent, borderBottomRightRadius: 4 }
-                : { backgroundColor: colors.surface, borderBottomLeftRadius: 4 },
-            ]}
+            style={({ pressed }) => [styles.bubble, shape, {
+              backgroundColor: pressed && action ? colors.pressed : mine ? colors.sent : colors.surface,
+            }]}
           >
-            {showAuthor && <Text numberOfLines={1} style={{ width: '100%', color: colors.accent,
-              fontSize: 14, fontWeight: '600', marginBottom: 4 }}>{author}</Text>}
-            {!deleted && !!sticker && <StickerBubble id={sticker} sessionId={sessionId} />}
-            {!deleted && !!message?.attachment && <Attachment row={message} sessionId={sessionId} open={onView} />}
-            {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
-              <Text ref={textRef} selectable style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
-                {deleted ? strings.deleted : <LinkedText text={label} mentions={row.mentions} />}
-              </Text>}
-            <View style={styles.meta}>
-              {pending && (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[styles.caption, { color: retryable ? colors.danger : colors.secondary }]}
-                >
-                  {status}
-                </Text>
-              )}
-              {edited && <Text style={[styles.caption, { color: colors.secondary }]}>{strings.edited}</Text>}
-              <Text ref={!deleted && !row.text ? textRef : undefined} style={[styles.caption, { color: colors.secondary }]}>{time}</Text>
-              {mine && !pending && !deleted && <Check size={16} color={colors.accent} />}
+            {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton} numberOfLines={1} variant="callout" tone="accent"
+              style={styles.author}>{author}</AppText>}
+            {!deleted && !!(sticker || message?.attachment) && (
+              <View ref={!row.text ? contentRef : undefined} collapsable={false} style={styles.media}>
+                {sticker ? <StickerBubble id={sticker} sessionId={sessionId} /> :
+                  message && <Attachment row={message} sessionId={sessionId} open={onView} onLongPress={action}
+                    details={fileButton ? description : undefined} />}
+              </View>
+            )}
+            <View style={styles.line} aria-hidden={fileButton}>
+              {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
+                <Text ref={contentRef} selectable dynamicTypeRamp="body"
+                  style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
+                  {deleted ? strings.deleted : <LinkedText text={label} mentions={row.mentions} />}
+                </Text>}
+              <View style={styles.meta}>
+                {pending && <View style={styles.status}>
+                  {retryable
+                    ? <SymbolIcon icon={TriangleAlert} symbol="exclamationmark.circle" color={colors.danger} size={15} />
+                    : <SymbolIcon icon={Clock} symbol="clock" color={colors.secondary} size={14} />}
+                  <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.statusText}
+                    tone={retryable ? 'danger' : 'secondary'}>{status}</AppText>
+                </View>}
+                {edited && <AppText variant="caption" tone="secondary">{strings.edited}</AppText>}
+                <View style={styles.status}>
+                  <AppText variant="caption" tone="secondary" style={styles.time}>{time}</AppText>
+                  {mine && !pending && !deleted &&
+                    <SymbolIcon icon={Check} symbol="checkmark" size={14} bold color={colors.accent} />}
+                </View>
+              </View>
             </View>
           </Pressable>
-          {!!canAct && <IconButton label={strings.menu} icon={Ellipsis} onPress={open} />}
+          {!!canAct && !isIPhone && <IconButton label={strings.menu} icon={Ellipsis} onPress={open} />}
         </View>
-        {!deleted && !!message?.reactions?.length && <View style={{ flexDirection: 'row', flexWrap: 'wrap',
-          justifyContent: mine ? 'flex-end' : 'flex-start', gap: 4 }}>
-          {message.reactions.map(value => {
-            const label = emoji[value.emoji_id] + ' ' + value.count
-            return <Pressable key={value.emoji_id} accessibilityLabel={label} accessibilityRole="button"
-              accessibilityState={{ selected: value.mine }} disabled={blocked && !value.mine}
-              onPress={() => {
-                setFailed(false)
-                void onReaction(message.message_id, value.emoji_id, !value.mine).catch(() => setFailed(true))
-              }}
-              style={{ justifyContent: 'center', minHeight: 44, minWidth: 44 }}>
-              <View style={{ flexDirection: 'row', gap: 4, paddingHorizontal: 10, paddingVertical: 5,
-                borderRadius: 16, alignItems: 'center', backgroundColor: value.mine ? colors.sent : colors.reaction }}>
-                <Text style={{ color: colors.text, fontSize: 15 }}>{label}</Text>
-                {value.mine && <Check color={colors.accent} size={14} />}
-              </View>
-            </Pressable>
-          })}
-        </View>}
-        {!deleted && failed && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{strings.reactionFailed}</Text>}
+        {!deleted && !!message?.reactions?.length &&
+          <View style={[styles.reactions, { justifyContent: mine ? 'flex-end' : 'flex-start' }]}>
+            {message.reactions.map(value => {
+              const label = emoji[value.emoji_id] + ' ' + value.count
+              return <Pressable key={value.emoji_id} accessibilityLabel={label} accessibilityRole="button"
+                accessibilityState={{ selected: value.mine }} disabled={blocked && !value.mine}
+                onPress={() => {
+                  setFailed(false)
+                  void onReaction(message.message_id, value.emoji_id, !value.mine).catch(() => setFailed(true))
+                }}
+                style={styles.action}>
+                {({ pressed }) => <View style={[styles.reaction, {
+                  backgroundColor: pressed ? colors.pressed : value.mine ? colors.selected : colors.surface,
+                  borderColor: value.mine ? colors.accent : colors.divider,
+                }]}>
+                  <AppText variant="callout" style={styles.time}>{label}</AppText>
+                  {value.mine && <SymbolIcon icon={Check} symbol="checkmark" color={colors.accent} size={13} bold />}
+                </View>}
+              </Pressable>
+            })}
+          </View>}
+        {!deleted && failed && <AppText variant="callout" tone="danger" accessibilityRole="alert">{strings.reactionFailed}</AppText>}
         {pending && pending.status !== 'sending' && (
           <View style={styles.actions}>
             {retryable && !blocked && (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => onRetry(pending.id)}
-                style={styles.action}
+                accessibilityLabel={strings.retry}
+                style={({ pressed }) => [styles.action, styles.retry, pressed && { backgroundColor: colors.pressed }]}
               >
-                <Text style={[styles.retry, { color: colors.accent }]}>{strings.retry}</Text>
+                <SymbolIcon icon={RotateCw} symbol="arrow.clockwise" color={colors.accent} size={17} />
+                <AppText tone="accent" variant="callout" style={styles.emphasis}>{strings.retry}</AppText>
               </Pressable>
             )}
             <Pressable
@@ -167,7 +195,7 @@ export const Bubble = memo(function Bubble({
               onPress={() => onDiscard(pending.id)}
               style={styles.action}
             >
-              <X size={20} color={colors.secondary} />
+              <SymbolIcon icon={X} symbol="xmark" size={18} color={colors.secondary} />
             </Pressable>
           </View>
         )}
@@ -177,22 +205,32 @@ export const Bubble = memo(function Bubble({
 })
 
 const styles = StyleSheet.create({
-  item: { width: '100%', maxWidth: 840, alignSelf: 'center', marginVertical: 4 },
-  day: { alignSelf: 'center', fontWeight: '600', paddingVertical: 12 },
-  unread: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 12 },
+  item: { width: '100%', maxWidth: 840, alignSelf: 'center' },
+  day: { alignSelf: 'center', fontWeight: '600', paddingVertical: space.md },
+  unread: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginVertical: space.md },
+  divider: { textAlign: 'center', fontWeight: '600', flexShrink: 1 },
   rule: { flex: 1, height: StyleSheet.hairlineWidth },
-  message: { maxWidth: '84%' },
+  message: { maxWidth: isIPhone ? '82%' : '84%' },
   bubble: {
-    flexShrink: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8,
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', columnGap: 8,
+    flexShrink: 1, borderRadius: 18, paddingHorizontal: 13, paddingVertical: space.sm,
+    minHeight: Platform.OS === 'ios' ? target : undefined, justifyContent: 'center',
   },
-  body: { maxWidth: '100%', fontSize: 16, lineHeight: 22 },
+  line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', columnGap: space.sm },
+  author: { fontWeight: '600', marginBottom: 2 },
+  media: { maxWidth: '100%' },
+  body: { ...typography.body, maxWidth: '100%' },
   meta: {
     marginLeft: 'auto', flexDirection: 'row', maxWidth: '100%', flexWrap: 'wrap',
-    gap: 4, alignItems: 'center', justifyContent: 'flex-end',
+    gap: space.xs, alignItems: 'center', justifyContent: 'flex-end',
   },
-  caption: { fontSize: 13, lineHeight: 18 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8 },
-  action: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  retry: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  status: { flexDirection: 'row', gap: space.xs, maxWidth: '100%', alignItems: 'center' },
+  statusText: { flexShrink: 1 },
+  time: { fontVariant: ['tabular-nums'] },
+  reactions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginHorizontal: space.xs },
+  reaction: { flexDirection: 'row', gap: space.xs, paddingHorizontal: 9, paddingVertical: 3,
+    borderRadius: 16, alignItems: 'center', borderWidth: 1 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' },
+  action: { minHeight: target, minWidth: target, alignItems: 'center', justifyContent: 'center' },
+  retry: { flexDirection: 'row', gap: space.xs, paddingHorizontal: space.sm, borderRadius: 16 },
+  emphasis: { fontWeight: '600', flexShrink: 1 },
 })

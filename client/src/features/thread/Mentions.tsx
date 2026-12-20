@@ -8,7 +8,7 @@ import { useChats } from '../chatContext'
 import { strings } from './strings'
 
 export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
-  input: RefObject<ComponentRef<typeof TextInput> | null>) {
+  input: RefObject<ComponentRef<typeof TextInput> | null>, maxHeight = 144) {
   const { colors } = useTheme()
   const { chat, session } = useChats()
   const [cursor, setCursor] = useState(draft.text.length)
@@ -20,7 +20,7 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
   })
   const options = range && data?.items.filter(member => member.username.toLowerCase().startsWith(range.query))
   const suggestions = range && options && options.length > 0 ?
-    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 144 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.min(144, maxHeight) }}>
       {options.map(person => <Pressable key={person.account_id} accessibilityRole="button"
         accessibilityLabel={strings.mention(person.username)}
         onPress={() => {
