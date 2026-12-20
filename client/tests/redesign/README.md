@@ -1,17 +1,20 @@
 # Повторяемый прогон переписки на iPhone
 
-Нужны macOS, Xcode с указанным runtime, Node 24, OpenSSL 3+, Ruby с `xcodeproj` (входит в CocoaPods), установленные зависимости клиента и Debug-сборка для симулятора. Запускайте из корня репозитория в отдельной оболочке. Для исходного вида берите `client/src` из первого коммита редизайна. Удобно создать отдельный git worktree. В этом сценарии реальные сервисы проекта не используются.
+Нужны macOS, Xcode с указанным runtime, Node 24, OpenSSL 3+, Ruby с `xcodeproj` (входит в CocoaPods), установленные зависимости клиента и Debug-сборка для симулятора. Запускайте из корня репозитория в отдельной оболочке. Для исходной версии клиента и измерительных вставок используйте отдельный git worktree на `7321cce`. При сборке применяйте настройки подписи из команды ниже, иначе Keychain может оказаться недоступен. В этом сценарии реальные сервисы проекта не используются.
 
 ## Одноразовый стенд
 
 ```bash
 root="$PWD/client"
+# При первом запуске нужен сгенерированный проект. Для существующего обновляем только Pods.
+if [ ! -d "$root/ios" ]; then (cd "$root" && pnpm exec expo prebuild --platform ios --no-install); fi
+(cd "$root/ios" && pod install)
 qa="$root/tests/redesign"
 tmp=$(mktemp -d /private/tmp/simplechat-design.XXXXXX)
 device=$(xcrun simctl create "SimpleChat Design QA" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-26-5)
 xcrun simctl bootstatus "$device" -b
 xcodebuild -workspace "$root/ios/SimpleChat.xcworkspace" -scheme SimpleChat -configuration Debug \
-  -destination "id=$device" -derivedDataPath "$tmp/Derived" CODE_SIGNING_ALLOWED=NO -quiet build
+  -destination "id=$device" -derivedDataPath "$tmp/Derived" -quiet build
 xcrun simctl install "$device" "$tmp/Derived/Build/Products/Debug-iphonesimulator/SimpleChat.app"
 cd "$tmp"
 mkdir client
@@ -48,6 +51,21 @@ node "$qa/report.mjs" baseline fixture.log
 ```
 
 Снимки находятся в каталоге результата и в `.xcresult`. Время свайпов и ввода фиксирует [probe.js](probe.js), RSS процесса симулятора — [run.sh](run.sh). Значения и ограничения описаны в [отчёте](../../../docs/redesign/README.md). [fixtures.mjs](fixtures.mjs) обслуживает только сценарии этих проверок. Использовать его как реальный backend нельзя.
+
+## Этап 2
+
+Соберите Debug после установки зависимостей. Для замера сплошной подложки на том же устройстве включите в Settings → Accessibility → Display & Text Size функцию Reduce Transparency. Перезапустите сервер с чистым логом и повторите `testMeasure`. После замера верните исходную настройку.
+
+Проверки поведения запускайте после замеров. На тестовом устройстве с английским интерфейсом iOS тест `testToggle` меняет системную настройку прозрачности в обе стороны и восстанавливает её. `testCompose` отправляет тестовое сообщение, поэтому повторная проверка исходной истории требует перезапуска сервера.
+
+```bash
+bash "$qa/run.sh" "$device" controls testCompose testReading testToggle
+xcrun simctl ui "$device" appearance dark
+xcrun simctl ui "$device" content_size extra-extra-extra-large
+bash "$qa/run.sh" "$device" large testReading
+```
+
+В итоговом прогоне без измерительных вставок скопируйте в каталог `client` приложения файлы `package.json`, `app.json`, `app.config.js`, `tsconfig.json` и папку `src` вместо вызова `instrument.mjs`.
 
 По завершении остановите тестовые процессы, удалите **только созданный для этого прогона** симулятор и временную папку с ключами.
 

@@ -40,6 +40,18 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const reads = new ReadPositions();
   const hints = new Map<string, string>();
   const drafts = new Map<string, Draft>();
+  // Typing should update the composer without rerendering navigation and the feed.
+  const emptyDraft: Draft = { text: '' };
+  const draftListeners = new Set<() => void>();
+  function subscribeDraft(notify: () => void) {
+    draftListeners.add(notify);
+    return () => { draftListeners.delete(notify); };
+  }
+  function updateDraft(id: string, value?: Draft) {
+    if (value) drafts.set(id, value);
+    else if (!drafts.delete(id)) return;
+    for (const notify of draftListeners) notify();
+  }
   const reactions = new ReactionQueue();
   const fetchingMore = new Set<string>();
   const errors = new Map<string, string>();
@@ -290,7 +302,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     client.removeQueries({ queryKey: historyKey(chat) });
     client.removeQueries({ queryKey: ['groups', sessionId, id] });
     reads.forget(id);
-    drafts.delete(id);
+    updateDraft(id);
     errors.delete(id);
     fetchingMore.delete(id);
   }
@@ -465,7 +477,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const id = chat?.membership_id;
     return {
       pending: chat ? queue.list(chat.chat_id) : [],
-      draft: (id && drafts.get(id)) || { text: '' },
+      getDraft: () => (id && drafts.get(id)) || emptyDraft,
+      subscribeDraft,
       fetchingMore: !!id && fetchingMore.has(id),
       error: notice ?? (id ? errors.get(id) : undefined),
       onRead(seq: string) {
@@ -475,8 +488,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       },
       onDraft(draft: Draft) {
         if (!chat || !id || !member(chat)) return;
-        drafts.set(id, draft);
-        render();
+        updateDraft(id, draft);
       },
       onSend(media?: Media) {
         if (!chat || !id || !chats().some(row => row.membership_id === id && !row.blocked)
@@ -487,7 +499,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         }, online());
         if (!item) errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
         else {
-          if (media?.kind !== 'sticker') drafts.delete(id);
+          if (media?.kind !== 'sticker') updateDraft(id);
           errors.delete(id);
           if (item.status === 'sending') void transmit(chat, item);
         }

@@ -1,11 +1,14 @@
+import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ArrowDown, ArrowLeft, Ellipsis, MessagesSquare } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
+  ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable,
   StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native'
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
+import { isIPhone } from '../../platform/iphone'
+import { PhoneToolbar } from './PhoneHeader'
 import { Avatar } from '../../ui/Avatar'
 import { IconButton } from '../../ui/controls'
 import { useTheme } from '../../ui/theme'
@@ -38,12 +41,13 @@ export function Thread(props: ThreadProps) {
   const { colors } = useTheme()
   const { show } = useChats()
   const { chat, onBack, error, onReload } = props
+  const headerHeight = useHeaderHeight()
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { backgroundColor: colors.canvas }]}
+      style={[styles.root, { backgroundColor: colors.canvas, paddingTop: isIPhone ? headerHeight : 0 }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={[styles.header, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+      {isIPhone && onBack ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
         {onBack && (
           <Pressable
             onPress={onBack}
@@ -65,7 +69,7 @@ export function Thread(props: ThreadProps) {
           </Text>
         </Pressable>
         <IconButton label={groups.chatInfo} icon={Ellipsis} onPress={() => show('chatInfo')} />
-      </View>
+      </View>}
       {error && (
         <View style={[styles.error, { backgroundColor: colors.surface }]}>
           <Text accessibilityRole="alert" style={[styles.text, { color: colors.danger }]}>{error}</Text>
@@ -77,7 +81,8 @@ export function Thread(props: ThreadProps) {
       <History key={chat.membership_id} {...props} />
       {chat.blocked ? <Text style={{ color: colors.secondary, backgroundColor: colors.surface,
         padding: 16, fontSize: 16, textAlign: 'center' }}>{groups.noSending}</Text> :
-        <Composer key={'composer:' + chat.membership_id} draft={props.draft} onDraft={props.onDraft} onSend={props.onSend} />}
+        <Composer key={'composer:' + chat.membership_id} getDraft={props.getDraft} subscribeDraft={props.subscribeDraft}
+          onDraft={props.onDraft} onSend={props.onSend} />}
     </KeyboardAvoidingView>
   )
 }
@@ -174,6 +179,22 @@ function History({
     setUnseenSince(value => value ?? before)
   }, [messages])
 
+  // UIKit animates the viewport after FlatList's first layout notification.
+  // Remember whether we were following the end before the keyboard moved.
+  const followKeyboard = useRef(false)
+  useEffect(() => {
+    if (!isIPhone) return
+    const willShow = Keyboard.addListener('keyboardWillShow', () => {
+      followKeyboard.current = pinned.current
+    })
+    const didShow = Keyboard.addListener('keyboardDidShow', () => {
+      if (followKeyboard.current) scrollToLatest()
+      followKeyboard.current = false
+    })
+    const hide = Keyboard.addListener('keyboardWillHide', () => { followKeyboard.current = false })
+    return () => { willShow.remove(); didShow.remove(); hide.remove() }
+  }, [])
+
   function scrollToLatest() {
     pinned.current = true
     list.current?.scrollToOffset({ offset: scroll.current.height, animated: false })
@@ -186,6 +207,7 @@ function History({
     const previous = scroll.current.y
     scroll.current.y = y
     const nearEnd = contentSize.height - y - layoutMeasurement.height < 48
+    if (!nearEnd && followKeyboard.current) return
     pinned.current = nearEnd
     setShowJump(!nearEnd)
     if (nearEnd) {
@@ -253,6 +275,7 @@ function History({
           keyboardDismissMode="interactive"
           contentContainerStyle={styles.feed}
           scrollEventThrottle={16}
+          onScrollBeginDrag={() => { followKeyboard.current = false }}
           onScroll={onScroll}
           onScrollToIndexFailed={({ index, averageItemLength }) =>
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })}

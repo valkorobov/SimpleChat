@@ -1,8 +1,8 @@
-import { ArrowUp, Paperclip, Sticker } from 'lucide-react-native'
-import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
+import { ComposerAction, ComposerBackground, SendIcon } from './ComposerControls'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import { useTheme } from '../../ui/theme'
-import { IconButton } from '../../ui/controls'
+import { isIPhone } from '../../platform/iphone'
 import type { Media } from '../../sync/media'
 import type { Draft } from '../../sync/mentions'
 import { useChats } from '../chatContext'
@@ -16,14 +16,16 @@ const LINE_HEIGHT = 22
 type WebKey = Pick<KeyboardEvent, 'key' | 'isComposing' | 'shiftKey' | 'keyCode' | 'repeat'>
 
 export type ComposerProps = {
-  draft: Draft
+  getDraft: () => Draft
+  subscribeDraft: (notify: () => void) => () => void
   onDraft: (value: Draft) => void
   onSend: (media?: Media) => boolean
 }
 
-export function Composer({ draft, onDraft, onSend }: ComposerProps) {
+export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: ComposerProps) {
+  const draft = useSyncExternalStore(subscribeDraft, getDraft, getDraft)
   const { colors } = useTheme()
-  const { fontScale } = useWindowDimensions()
+  const { fontScale, height: screenHeight } = useWindowDimensions()
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const [height, setHeight] = useState(44)
   const [focused, setFocused] = useState(false)
@@ -37,7 +39,9 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
   const length = Array.from(draft.text).length
   const over = length > limit
   const disabled = over || !!upload.replacement || (attempt ? !attempt.ready : !draft.text.trim())
-  const maxHeight = 6 * LINE_HEIGHT * fontScale + 22
+  const minHeight = isIPhone ? Math.max(44, LINE_HEIGHT * fontScale + 22) : 44
+  const maxHeight = Math.max(minHeight, Math.min(6 * LINE_HEIGHT * fontScale + 22,
+    isIPhone ? screenHeight * .28 : Infinity))
 
   // scrollHeight includes the current box height. Reset it before measuring deletions.
   function resizeWeb() {
@@ -59,7 +63,8 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
   }
 
   return (
-    <View style={[styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+    <View style={isIPhone ? styles.phoneFooter :
+      [styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
       <View style={styles.content}>
         {stickers ? <StickerPicker send={value => {
           if (onSend(value)) setStickers(false)
@@ -73,8 +78,9 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
           </Text>
         )}
-        <View style={styles.row}>
-          <IconButton icon={Paperclip} label={media.attach} onPress={() => {
+        <View style={[styles.row, isIPhone && styles.phoneRow]}>
+          {isIPhone && <ComposerBackground />}
+          <ComposerAction attach label={media.attach} onPress={() => {
             setStickers(false)
             void upload.pick()
           }} />
@@ -82,7 +88,8 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
             style={[
               styles.field,
               { borderColor: over ? colors.danger : colors.outline },
-              focused && { outlineStyle: 'solid', outlineColor: colors.focus, outlineOffset: 2, outlineWidth: 2 },
+              isIPhone && styles.phoneField,
+              focused && !isIPhone && { outlineStyle: 'solid', outlineColor: colors.focus, outlineOffset: 2, outlineWidth: 2 },
             ]}
           >
             <TextInput
@@ -99,7 +106,7 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               onLayout={resizeWeb}
-              onContentSizeChange={Platform.OS === 'web' ? undefined : event => {
+              onContentSizeChange={isIPhone || Platform.OS === 'web' ? undefined : event => {
                 setHeight(event.nativeEvent.contentSize.height)
               }}
               onKeyPress={event => {
@@ -110,12 +117,14 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
                 if (!key.repeat) submit()
               }}
               style={[
-                styles.input, { color: colors.text, maxHeight },
-                Platform.OS === 'web' ? { outlineWidth: 0 } : { height: draft.text ? height : 44 },
+                styles.input, { color: colors.text, minHeight, maxHeight },
+                isIPhone && { fontSize: 17 },
+                Platform.OS === 'web' ? { outlineWidth: 0 } :
+                  !isIPhone && { height: draft.text ? height : minHeight },
               ]}
             />
           </View>
-          <IconButton icon={Sticker} label={media.stickers} onPress={() => setStickers(value => !value)} />
+          <ComposerAction label={media.stickers} onPress={() => setStickers(value => !value)} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={strings.send}
@@ -123,11 +132,11 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
             disabled={disabled}
             onPress={submit}
             style={({ pressed }) => [
-              styles.send,
+              styles.send, isIPhone && { marginBottom: 0 },
               { backgroundColor: disabled ? colors.reaction : colors.accent, opacity: pressed ? 0.78 : 1 },
             ]}
           >
-            <ArrowUp size={24} strokeWidth={2.5} color={disabled ? colors.secondary : colors.onAccent} />
+            <SendIcon color={disabled ? colors.secondary : colors.onAccent} />
           </Pressable>
         </View>
       </View>
@@ -136,6 +145,9 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
 }
 
 const styles = StyleSheet.create({
+  phoneFooter: { paddingVertical: 8, paddingHorizontal: 10 },
+  phoneRow: { padding: 5, gap: 2 },
+  phoneField: { paddingHorizontal: 2, borderWidth: 0 },
   footer: { paddingVertical: 12, paddingHorizontal: 16, borderTopWidth: StyleSheet.hairlineWidth },
   content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: 8 },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },

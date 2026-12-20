@@ -1,6 +1,11 @@
 import { Stack, usePathname, useRouter } from 'expo-router'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, useWindowDimensions, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { PhoneTitle } from '../../features/thread/PhoneHeader'
+import { isIPhone } from '../../platform/iphone'
+import { dark } from '../../ui/colors'
+import { ru } from '../../ui/strings'
 import { api, type Session } from '../../api/transport'
 import { Chats, ChatContext, ChatDialogHost, type ChatDialog } from '../../features/Chats'
 import { NotificationProvider } from '../../features/notifications'
@@ -9,6 +14,7 @@ import { useTheme } from '../../ui/theme'
 
 function ChatNavigator({ session }: { session: Session }) {
   const { colors } = useTheme()
+  const { top, bottom } = useSafeAreaInsets()
   const { width } = useWindowDimensions()
   const wide = Platform.OS === 'web' && width >= 840
   const id = usePathname().split('/')[2]
@@ -42,8 +48,25 @@ function ChatNavigator({ session }: { session: Session }) {
         {wide && <View style={{ width: Math.min(380, Math.max(300, width * .32)), borderRightWidth: 1,
           borderColor: colors.divider }}><Chats /></View>}
         <View style={{ flex: 1 }}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas },
-            animation: Platform.OS === 'web' ? 'none' : 'default' }} />
+          <Stack screenOptions={({ route }) => {
+            const detail = isIPhone && route.name === '[id]' &&
+              (route.params as { id?: string } | undefined)?.id !== 'security'
+            return {
+              headerShown: detail,
+              title: ru.chats,
+              ...(detail && {
+                headerTransparent: true,
+                headerShadowVisible: false,
+                headerTitle: PhoneTitle,
+                headerBackButtonDisplayMode: 'minimal',
+                headerTintColor: colors.accent,
+                headerUserInterfaceStyle: colors === dark ? 'dark' : 'light',
+              }),
+              contentStyle: isIPhone && !detail ? { backgroundColor: colors.surface, paddingTop: top, paddingBottom: bottom }
+                : { backgroundColor: colors.canvas, paddingBottom: isIPhone ? bottom : 0 },
+              animation: Platform.OS === 'web' ? 'none' : 'default',
+            }
+          }} />
         </View>
       </View>
       <ChatDialogHost />

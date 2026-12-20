@@ -5,6 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ActivityIndicator, AppState, Platform, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { api, ApiError } from '../api/transport'
+import { isIPhone } from '../platform/iphone'
 import { Access } from '../features/Access'
 import { ThemeProvider, useTheme } from '../ui/theme'
 import { Center } from '../ui/controls'
@@ -62,7 +63,10 @@ function SessionGate() {
     return () => style.remove()
   }, [colors])
 
-  return <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface }}>
+  // The iPhone stack manages its own top inset, including during an interactive pop.
+  const nativeStack = session && isIPhone && !checking && !error
+  return <SafeAreaView edges={nativeStack ? ['left', 'right'] : undefined}
+    style={{ flex: 1, backgroundColor: colors.surface }}>
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       {checking ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
         : error ? <Center icon={WifiOff} text={error} action={{ label: ru.tryAgain, onPress: check }} />

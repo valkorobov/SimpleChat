@@ -16,8 +16,9 @@ function inject(file, original, replacement) {
   const path = join(dir, file)
   const code = readFileSync(path, 'utf8')
   if (code.split(original).length !== 2) throw Error('Проверьте точку замера в ' + file)
-  writeFileSync(path, "import * as probe from './probe'\n" + code.replace(original, replacement))
+  writeFileSync(path, (code.includes("import * as probe") ? "" : "import * as probe from './probe'\n") + code.replace(original, replacement))
 }
-inject('index.tsx', 'onScroll={onScroll}', 'onScrollBeginDrag={probe.drag} onScroll={event => { probe.scroll(); onScroll(event) }}')
+inject('index.tsx', 'onScroll={onScroll}', 'onScroll={event => { probe.scroll(); onScroll(event) }}')
+inject('index.tsx', 'onScrollBeginDrag={() => {', 'onScrollBeginDrag={() => { probe.drag();')
 inject('Composer.tsx', 'onChangeText={mentions.onChangeText}',
   'onChangeText={value => { probe.input(); mentions.onChangeText(value) }}')
