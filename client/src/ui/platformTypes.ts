@@ -12,12 +12,21 @@ export type SymbolProps = {
 }
 export type PanelProps = PropsWithChildren<{
   floating?: boolean
+  nativeID?: string
   style?: StyleProp<ViewStyle>
 }>
+export type MenuAnchor = {
+  element: HTMLElement
+  point?: { x: number; y: number }
+}
 export type MenuProps = PropsWithChildren<{
   hidden: boolean
   onBack: () => void
   onClose: () => void
+  title?: string
+  page?: string
+  anchor?: MenuAnchor
+  detailInset?: number
 }>
 
 export type SheetSize = 'compact' | 'medium' | 'large'

@@ -1,5 +1,5 @@
-import { ArrowUp, Sticker } from 'lucide-react-native'
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
+import { ArrowUp, FileUp, Smile } from 'lucide-react-native'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ViewInstance } from 'react-native'
 import { AppText, IconButton } from '../../ui/controls'
 import { layout, radius, space, target, typography } from '../../ui/metrics'
@@ -18,6 +18,7 @@ import { useMentions } from './Mentions'
 import { inputLimits } from './geometry'
 import { strings } from './strings'
 
+const web = Platform.OS === 'web'
 const LINE_HEIGHT = typography.body.lineHeight
 type WebKey = Pick<KeyboardEvent, 'key' | 'isComposing' | 'shiftKey' | 'keyCode' | 'repeat'>
 
@@ -44,7 +45,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const [focused, setFocused] = useState(false)
   const [stickers, setStickers] = useState(false)
   const { chat } = useChats()
-  const upload = useUpload(chat)
+  const upload = useUpload(chat, false, active)
   const { attempt } = upload
   const limit = attempt ? 1024 : 4096
   const label = attempt ? media.caption : strings.composer
@@ -60,6 +61,43 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const choosing = !!(picking || stickers || suggestions || upload.replacement)
   const canSendWithKeyboard = active && !choosing && !disabled
   useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
+  const composing = useRef(false)
+  const stickerButton = useRef<ViewInstance>(null)
+
+  useEffect(() => {
+    if (!web || !input.current) return
+    const node = input.current as unknown as HTMLTextAreaElement
+    const start = () => { composing.current = true }
+    const end = () => { composing.current = false }
+    node.addEventListener('compositionstart', start)
+    node.addEventListener('compositionend', end)
+    node.addEventListener('blur', end)
+    return () => {
+      node.removeEventListener('compositionstart', start)
+      node.removeEventListener('compositionend', end)
+      node.removeEventListener('blur', end)
+    }
+  }, [])
+  const dismissTray = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.isComposing || composing.current || event.keyCode === 229) return
+    if (event.target instanceof Element && event.target.closest('nav,[role="navigation"]')) return
+    if (stickers) {
+      setStickers(false)
+      stickerButton.current?.focus()
+    } else if (upload.replacement) {
+      upload.replace(false)
+      input.current?.focus()
+    } else if (suggestions) {
+      mentions.dismiss()
+      input.current?.focus()
+    }
+  })
+  useEffect(() => {
+    if (!web || !active || !choosing) return
+    const escape = (event: KeyboardEvent) => dismissTray(event)
+    window.addEventListener('keydown', escape, true)
+    return () => window.removeEventListener('keydown', escape, true)
+  }, [active, choosing])
 
   function measure() {
     if (!input.current || !footer.current) return
@@ -93,8 +131,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   }
 
   return (
-    <View ref={footer} collapsable={false} onLayout={measure} style={isIOS ? styles.phoneFooter :
-      [styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+    <View ref={footer} collapsable={false} onLayout={measure} style={web ? styles.webFooter : styles.phoneFooter}>
       <View style={styles.content}>
         {hasTray && <View ref={tray} collapsable={false} onLayout={measure}
           style={[styles.tray, { maxHeight: maxTray, backgroundColor: colors.surface }]}>
@@ -112,16 +149,14 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
           </AppText>
         )}
-        <Panel floating={isIOS} style={[styles.row, isIOS && styles.phoneRow]}>
+        <Panel nativeID={web ? 'message-bar' : undefined} floating style={[styles.row,
+          web && { borderColor: over ? colors.danger : colors.outline },
+          web && focused && [layout.focus, { outlineColor: colors.focus }]]}>
           <AttachButton pick={upload.pick} onChoosing={setPicking} onOpen={() => setStickers(false)} />
           <View
             style={[
               styles.field,
-              { borderColor: over ? colors.danger : colors.outline },
-              isIOS && styles.phoneField,
-              focused && !isIOS && layout.focus,
-              focused && !isIOS && { outlineColor: colors.focus },
-              isIOS && over && { borderWidth: 1 },
+              isIOS && over && { borderWidth: 1, borderColor: colors.danger },
             ]}
           >
             <ComposerField title={canSendWithKeyboard ? strings.send : undefined}
@@ -137,6 +172,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
               )}
               <TextInput
                 ref={input}
+                nativeID={web ? 'message-input' : undefined}
                 value={draft.text}
                 onChangeText={mentions.onChangeText}
                 onSelectionChange={mentions.onSelectionChange}
@@ -152,19 +188,18 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 onKeyPress={event => {
                   if (Platform.OS !== 'web') return
                   const key: Partial<WebKey> = event.nativeEvent
-                  if (key.key !== 'Enter' || key.shiftKey || key.isComposing || key.keyCode === 229) return
+                  if (key.key !== 'Enter' || key.shiftKey || key.isComposing || composing.current || key.keyCode === 229) return
                   event.preventDefault()
-                  if (!key.repeat) submit()
+                  if (active && !key.repeat) submit()
                 }}
                 style={[
                   styles.input, { color: colors.text, minHeight, maxHeight },
                   Platform.OS === 'ios' && StyleSheet.absoluteFill,
-                  Platform.OS === 'web' && { outlineWidth: 0 },
                 ]}
               />
             </ComposerField>
           </View>
-          <IconButton icon={Sticker} symbol="face.smiling" selected={stickers} label={media.stickers}
+          <IconButton ref={stickerButton} icon={Smile} symbol="face.smiling" selected={stickers} label={media.stickers}
             onPress={() => setStickers(value => !value)} />
           <Pressable
             accessibilityRole="button"
@@ -173,7 +208,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             disabled={disabled}
             onPress={submit}
             style={({ pressed }) => [
-              styles.send, isIOS && { marginBottom: 0 },
+              layout.icon,
               isIPad && !disabled && { cursor: 'pointer' },
               { backgroundColor: disabled ? colors.disabled : colors.accent, opacity: pressed ? 0.78 : 1 },
             ]}
@@ -182,6 +217,12 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
               color={disabled ? colors.onDisabled : colors.onAccent} />
           </Pressable>
         </Panel>
+        {upload.dragging && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.drop,
+          { backgroundColor: colors.sent, borderColor: colors.accent }]}>
+          <FileUp color={colors.accent} size={22} />
+          <AppText accessibilityLiveRegion="polite" variant="callout" tone="accent"
+            style={{ flexShrink: 1, fontWeight: '600' }}>{media.drop}</AppText>
+        </View>}
       </View>
     </View>
   )
@@ -189,14 +230,13 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
 
 const styles = StyleSheet.create({
   phoneFooter: { paddingVertical: space.sm, paddingHorizontal: 10 },
-  phoneRow: { padding: 5, gap: 2 },
-  phoneField: { paddingHorizontal: 2, borderWidth: 0 },
-  footer: { paddingVertical: space.md, paddingHorizontal: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
+  webFooter: { padding: space.md },
   content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: space.sm },
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: space.xs },
-  field: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: radius.round, paddingHorizontal: space.lg },
+  row: { flexDirection: 'row', alignItems: 'flex-end', padding: 5, gap: 2 },
+  field: { flex: 1, minWidth: 0, borderRadius: radius.round, paddingHorizontal: 2 },
   input: { paddingHorizontal: 0, paddingVertical: 11, minHeight: target, ...typography.body },
-  send: { ...layout.icon, marginBottom: 1 },
+  drop: { ...layout.row, borderRadius: radius.floating, paddingHorizontal: space.lg, borderStyle: 'dashed',
+    borderWidth: 2, justifyContent: 'center' },
   tray: { overflow: 'hidden', borderRadius: radius.panel },
   trayContent: { padding: space.md, gap: space.sm },
   counter: { textAlign: 'right', paddingRight: space.md, fontVariant: ['tabular-nums'] },

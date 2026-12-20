@@ -1,10 +1,10 @@
-import { Check, Pencil, Trash2 } from 'lucide-react-native'
+import { Check, Copy, Pencil, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
-import { Pressable, View, type TextInput } from 'react-native'
+import { Platform, Pressable, View, type TextInput } from 'react-native'
 import type { Chat, Message, MessageAction } from '../../api/chat'
 import { ApiError } from '../../api/transport'
 import type { Draft } from '../../sync/mentions'
-import { Action, AppText, Field, Notice } from '../../ui/controls'
+import { Action, AppText, Field, Notice, Separator } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { useSheetForm } from '../../ui/Sheet'
@@ -33,7 +33,8 @@ export function MessageMenu({ chat, messageId, mode }: { chat: Chat; messageId: 
 
 function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: () => void; mode?: MessageMode }) {
   const { colors } = useTheme()
-  const { session, thread } = useChats()
+  const { session, thread, show } = useChats()
+  const web = Platform.OS === 'web'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [version, setVersion] = useState(mode === 'edit' ? row.content_version : undefined)
@@ -112,19 +113,22 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
       {(!sheet || conflict) && <Action label={save} busy={busy} disabled={disabled} onPress={saveEdit} />}
     </View>
   }
-  return <View style={{ gap: space.md }}>
-    <AppText numberOfLines={3} tone="secondary">
+  return <View style={{ gap: web ? space.xs : space.md }}>
+    <AppText numberOfLines={web ? 1 : 3} tone="secondary"
+      style={web && { paddingHorizontal: space.sm, paddingBottom: space.sm }}>
       {row.text || row.attachment?.name || media.sticker}
     </AppText>
     {!!error && <Notice text={error} />}
-    <View style={[layout.row, { flexWrap: 'wrap', gap: space.sm }]}>
+    <View {...(web && { dataSet: { sc: 'reactions' } })}
+      style={[layout.row, { flexWrap: 'wrap', gap: web ? space.xs : space.sm }]}>
       {Object.entries(emoji).map(([id, symbol]) => {
         const selected = row.reactions?.some(value => value.emoji_id === id && value.mine) ?? false
         if (chat.blocked && !selected) return null
         return <Pressable key={id} accessibilityRole="button" disabled={busy}
           accessibilityState={{ selected, disabled: busy }} accessibilityLabel={strings.reaction(symbol, selected)}
           onPress={() => submit({ kind: 'reaction', emoji: id, add: !selected })}
-          style={({ pressed }) => ({ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+          aria-pressed={web ? selected : undefined}
+          style={({ pressed }) => ({ minWidth: web ? 44 : 48, minHeight: web ? 44 : 48, alignItems: 'center', justifyContent: 'center',
             borderRadius: 16, backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.reaction })}>
           <AppText style={{ fontSize: 24, lineHeight: 30 }}>{symbol}</AppText>
           {selected && <View style={{ position: 'absolute', right: 2, bottom: 2 }}>
@@ -133,12 +137,20 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
         </Pressable>
       })}
     </View>
+    {web && <Separator />}
+    {web && !!row.text && !!navigator.clipboard?.writeText && <Option label={strings.copy} icon={Copy} disabled={busy}
+      onPress={() => { void navigator.clipboard.writeText(row.text).then(close, () => setError(strings.copyFailed)) }} />}
     {canEdit && <Option label={strings.edit} icon={Pencil} symbol="pencil" disabled={busy} onPress={() => {
+      if (web) return show({ messageId: row.message_id, mode: 'edit' })
       setVersion(row.content_version)
       setDraft({ text: row.text, mentions: row.mentions })
       setError('')
     }} />}
     {canDelete && <Option label={strings.deleteForAll} icon={Trash2} symbol="trash" danger disabled={busy}
-      onPress={() => { setError(''); setDeleting(true) }} />}
+      onPress={() => {
+        if (web) return show({ messageId: row.message_id, mode: 'delete' })
+        setError('')
+        setDeleting(true)
+      }} />}
   </View>
 }

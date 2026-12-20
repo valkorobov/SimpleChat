@@ -44,6 +44,7 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
     </ScrollView> : null
   return {
     suggestions,
+    dismiss: () => setCursor(0),
     onChangeText(value: string) {
       setCursor(value.length)
       setDraft(changeDraft(draft, value))

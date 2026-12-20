@@ -1,5 +1,5 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
-import { ArrowDown, ArrowLeft, Ellipsis, MessagesSquare } from 'lucide-react-native'
+import { ArrowDown, ChevronLeft, Info, MessagesSquare } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
@@ -14,8 +14,10 @@ import { AppText, IconButton } from '../../ui/controls'
 import { nativeActions } from '../../ui/interactions'
 import { layout, space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
+import type { MenuAnchor } from '../../ui/platformTypes'
 import { useTheme } from '../../ui/theme'
 import { useChats, type MessageMode } from '../chatContext'
+import { SkipToComposer } from '../conversations/ChatNavigation'
 import { canModerate } from '../groups/permissions'
 import { useMembers } from '../groups/useMembers'
 import { groups } from '../groups/strings'
@@ -61,28 +63,20 @@ export function Thread(props: ThreadProps) {
       enabled={keyboardInset === undefined}
       behavior={isIOS && keyboardInset === undefined ? 'padding' : undefined}
     >
-      {isIOS ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-        {onBack && (
-          <Pressable
-            onPress={onBack}
-            accessibilityRole="button"
-            accessibilityLabel={strings.back}
-            style={styles.back}
-          >
-            <ArrowLeft size={24} color={colors.accent} />
-          </Pressable>
-        )}
-        <Avatar name={chat.title} size={44} chat={chat} />
-        <Pressable style={styles.peer} accessibilityRole="button"
+      {isIOS ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { borderColor: colors.divider,
+        backgroundColor: colors.surface }]}>
+        {onBack ? <IconButton icon={ChevronLeft} label={strings.back} onPress={onBack} /> : <View style={layout.icon} />}
+        <Pressable nativeID="thread-title" style={styles.peer} accessibilityRole="button"
           accessibilityLabel={chat.title} onPress={() => show('chatInfo')}>
-          <AppText accessibilityRole="header" variant="title" numberOfLines={1}>
-            {chat.title}
-          </AppText>
-          <AppText variant="caption" tone="secondary" numberOfLines={1}>
-            {chat.kind === 'group' ? groups.people(chat.members_count) : '@' + chat.peer?.username.replace(/^@/, '')}
-          </AppText>
+          <Avatar name={chat.title} size={38} chat={chat} />
+          <View style={{ minWidth: 0, flexShrink: 1 }}>
+            <AppText accessibilityRole="header" variant="headline" numberOfLines={1}>{chat.title}</AppText>
+            <AppText variant="caption" tone="secondary" numberOfLines={1}>
+              {chat.kind === 'group' ? groups.people(chat.members_count) : '@' + chat.peer?.username.replace(/^@/, '')}
+            </AppText>
+          </View>
         </Pressable>
-        <IconButton label={groups.chatInfo} icon={Ellipsis} onPress={() => show('chatInfo')} />
+        <IconButton label={groups.chatInfo} icon={Info} onPress={() => show('chatInfo')} />
       </View>}
       {error && (
         <View style={[styles.error, { backgroundColor: colors.surface }]}>
@@ -92,6 +86,7 @@ export function Thread(props: ThreadProps) {
           </Pressable>
         </View>
       )}
+      {Platform.OS === 'web' && !chat.blocked && <SkipToComposer />}
       <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
         <History {...props} footer={footer} active={props.active && (!choosing || chat.blocked)} />
         <View ref={footer} collapsable={false} testID="thread-footer">
@@ -114,7 +109,7 @@ function History({
   const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
   useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
   const actions = useMemo(() => ({
-    onMenu: (messageId: string, mode?: MessageMode) => show({ messageId, mode }),
+    onMenu: (messageId: string, mode?: MessageMode, anchor?: MenuAnchor) => show({ messageId, mode, anchor }),
     onView: (attachmentId: string) => show({ attachmentId }),
     onRetry: (id: string) => handlers.current.onRetry(id),
     onDiscard: (id: string) => handlers.current.onDiscard(id),
@@ -273,11 +268,11 @@ function History({
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, minWidth: 0 },
   header: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16,
-    paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginRight: -8 },
-  peer: { flex: 1, minWidth: 0 },
+  peer: { minWidth: 0, flexShrink: 1, minHeight: target, flexDirection: 'row', alignItems: 'center',
+    gap: space.sm, paddingHorizontal: space.sm, borderRadius: space.md },
   feed: { paddingVertical: space.md, paddingHorizontal: isIOS ? space.md : space.lg },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xxl, gap: space.lg },
   badge: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },

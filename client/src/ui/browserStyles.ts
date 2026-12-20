@@ -1,0 +1,86 @@
+import type { Palette } from './colors'
+
+// Keep interaction styles in CSS so changing pointer, motion or transparency
+// preferences doesn't remount a single input or add a listener to every row.
+export function browserStyles(c: Palette) {
+  return `
+    :root { accent-color: ${c.accent}; scrollbar-color: ${c.outline} transparent }
+    ::selection { background: ${c.selected}; color: ${c.text} }
+    input, textarea { caret-color: ${c.accent} }
+    /* Field and the composer draw a single focus ring around the entire control. */
+    [data-sc="field"] :is(input,textarea):focus, #message-input:focus { outline: none !important }
+    a { text-underline-offset: .15em }
+    :not(input):not(textarea):focus-visible {
+      outline: 2px solid ${c.focus} !important;
+      outline-offset: 2px;
+      scroll-margin-block: 6px;
+    }
+    html[data-high-contrast="true"] :not(input):not(textarea):focus-visible { outline-width: 3px !important }
+    html[data-reduce-motion="true"] * { scroll-behavior: auto !important }
+    .sc-skip {
+      position: absolute;
+      z-index: 1;
+      top: 8px;
+      left: 8px;
+      transform: translateY(-150%);
+      background: ${c.surface};
+      color: ${c.accent};
+      font: 600 16px/22px system-ui, sans-serif;
+      padding: 12px 16px;
+      border: 0;
+      border-radius: 12px;
+    }
+    .sc-skip:focus { transform: none }
+    .sc-dialog {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      width: 460px;
+      background: transparent;
+      color: ${c.text};
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 16px 52px rgba(0, 20, 12, .22);
+    }
+    .sc-dialog[open] { display: flex; flex-direction: column }
+    .sc-dialog::backdrop { background: ${c.backdrop} }
+    .sc-dialog[data-popup="true"] { width: 324px; box-shadow: 0 8px 36px rgba(0, 20, 12, .22) }
+    .sc-dialog[data-popup="true"]::backdrop { background: transparent }
+    .sc-dialog:has([data-sc="reactions"]) { width: 410px }
+    .sc-dialog > div { min-height: 0; max-height: inherit }
+    .sc-dialog [data-sc="dialog-header"] { flex-shrink: 0 }
+    .sc-dialog [data-sc="reactions"] { justify-content: center }
+    .sc-dialog [data-sc="reactions"] > [role="button"] { border-radius: 50% }
+    @media (max-width: 423px) {
+      .sc-dialog [data-sc="reactions"] { max-width: 210px; align-self: center }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .sc-dialog[open]:not([data-popup="true"]) { animation: sc-appear 155ms cubic-bezier(.16, 1, .3, 1) }
+      @keyframes sc-appear { from { opacity: .8; transform: translateY(6px) } }
+    }
+    @media (hover: hover) and (pointer: fine) {
+      [data-sc="icon"]:not([aria-disabled="true"]):hover,
+      [data-sc="row"]:not([aria-disabled="true"]):hover,
+      :is(nav,[role="navigation"]) [role="button"][id^="chat-"]:not([aria-current]):hover,
+      #thread-title[role="button"]:hover { background-color: ${c.pressed} !important }
+      [data-sc="message"]:not(:hover):not(:focus-within) > [data-sc="icon"] { opacity: 0 }
+      [data-sc="reactions"] > [role="button"]:hover { background-color: ${c.selected} !important }
+    }
+    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, white, black)) {
+      @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+        html[data-high-contrast="false"] .sc-dialog[data-popup="true"] > div,
+        html[data-high-contrast="false"] #message-bar {
+          background-color: color-mix(in srgb, ${c.surface} 94%, transparent) !important;
+          -webkit-backdrop-filter: blur(16px);
+          backdrop-filter: blur(16px);
+        }
+      }
+    }
+    @media (forced-colors: active) {
+      .sc-dialog, #message-bar { border: 1px solid CanvasText }
+      [aria-current="page"], [aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px }
+    }
+  `
+}

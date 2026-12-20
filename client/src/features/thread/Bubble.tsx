@@ -1,11 +1,12 @@
 import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react-native'
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useRef, useState, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type TextInstance, type ViewInstance } from 'react-native'
 import type { Pending } from '../../sync/outbox'
 import { useTheme } from '../../ui/theme'
 import { AppText, IconButton } from '../../ui/controls'
 import { ContextActions, nativeActions } from '../../ui/interactions'
-import type { ContextAction } from '../../ui/platformTypes'
+import type { ContextAction, MenuAnchor } from '../../ui/platformTypes'
+import { useBrowserMenu } from '../../ui/useBrowserMenu'
 import { space, target, typography } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { isIOS } from '../../platform/apple'
@@ -39,7 +40,7 @@ export const Bubble = memo(function Bubble({
   blocked: boolean
   divider?: RefObject<ViewInstance | null>
   track: (seq: string, node: TextInstance | ViewInstance | null) => void
-  onMenu: (id: string, mode?: MessageMode) => void
+  onMenu: (id: string, mode?: MessageMode, anchor?: MenuAnchor) => void
   onMenuVisible: (id: string, open: boolean) => void
   onView: (id: string) => void
   sessionId: string
@@ -61,26 +62,11 @@ export const Bubble = memo(function Bubble({
   const rights = message && messageRights(message, mine, blocked, moderate)
   const canAct = !!rights && (rights.react || rights.edit || rights.remove)
   const bubble = useRef<ViewInstance>(null)
+  const menuButton = useRef<ViewInstance>(null)
   const open = useCallback(() => {
     if (canAct && message) onMenu(message.message_id)
   }, [message, onMenu, canAct])
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !canAct || !bubble.current) return
-    const node = bubble.current as unknown as HTMLElement
-    function menu(event: Event) {
-      event.preventDefault()
-      open()
-    }
-    function key(event: KeyboardEvent) {
-      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) menu(event)
-    }
-    node.addEventListener('contextmenu', menu)
-    node.addEventListener('keydown', key)
-    return () => {
-      node.removeEventListener('contextmenu', menu)
-      node.removeEventListener('keydown', key)
-    }
-  }, [canAct, open])
+  const openActions = useBrowserMenu(bubble, canAct, anchor => onMenu(key, undefined, anchor))
   const retryable = pending?.status === 'failed' || pending?.status === 'offline'
   const status = pending ? strings[pending.status] : mine && !deleted ? strings.sent : undefined
   // VoiceOver should land on the action for the whole attachment, including its
@@ -130,7 +116,8 @@ export const Bubble = memo(function Bubble({
       )}
       <View ref={cellRef} collapsable={false} testID={'message-' + key}
         style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
-        <View style={{ flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'center' }}>
+        <View {...(Platform.OS === 'web' && { dataSet: { sc: 'message' } })}
+          style={{ flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'center' }}>
           <Pressable
             ref={bubble}
             collapsable={false}
@@ -178,7 +165,8 @@ export const Bubble = memo(function Bubble({
               </View>
             </View>
           </Pressable>
-          {!!canAct && !isIOS && <IconButton label={strings.menu} icon={Ellipsis} onPress={open} />}
+          {!!canAct && !isIOS && <IconButton ref={menuButton} label={strings.menu} icon={Ellipsis}
+            onPress={() => openActions(menuButton.current)} />}
         </View>
         {!deleted && !!message?.reactions?.length &&
           <View style={[styles.reactions, { justifyContent: mine ? 'flex-end' : 'flex-start' }]}>
@@ -233,9 +221,10 @@ const styles = StyleSheet.create({
   unread: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginVertical: space.md },
   divider: { textAlign: 'center', fontWeight: '600', flexShrink: 1 },
   rule: { flex: 1, height: StyleSheet.hairlineWidth },
-  message: { maxWidth: isIOS ? '82%' : '84%' },
+  message: { maxWidth: isIOS ? '82%' : '94%' },
   bubble: {
     flexShrink: 1, borderRadius: 18, paddingHorizontal: 13, paddingVertical: space.sm,
+    minWidth: 0, maxWidth: Platform.OS === 'web' ? 640 : undefined,
     minHeight: Platform.OS === 'ios' ? target : undefined, justifyContent: 'center',
   },
   line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', columnGap: space.sm },

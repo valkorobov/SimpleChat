@@ -1,7 +1,7 @@
 import { useIsFocused } from 'expo-router'
 import { Archive, CircleX, MessageCircle, Search } from 'lucide-react-native'
-import { useMemo, useState } from 'react'
-import { ActivityIndicator, FlatList, Pressable, View } from 'react-native'
+import { useMemo, useRef, useState, type ComponentRef } from 'react'
+import { ActivityIndicator, FlatList, Platform, Pressable, View, type TextInput } from 'react-native'
 import { isIOS } from '../platform/apple'
 import { AppText, Center, Field, IconButton } from '../ui/controls'
 import { space } from '../ui/metrics'
@@ -12,7 +12,6 @@ import { useChats, useSelectChat } from './chatContext'
 import { searchChats, withSecurity } from './conversationList'
 import { ConversationRow, SecurityRow } from './conversations/ConversationRow'
 import { ListHeader, ListNotices, Sidebar } from './conversations/Header'
-import { ProfileButton } from './conversations/Profile'
 import { groups } from './groups/strings'
 import { useSecurityPreview } from './security/queries'
 
@@ -23,6 +22,7 @@ export function Chats() {
   const keyboardInset = useKeyboardInset()
   const [archive, setArchive] = useState(false)
   const [query, setQuery] = useState('')
+  const search = useRef<ComponentRef<typeof TextInput>>(null)
   const { latest, unreadCount } = useSecurityPreview()
   const select = useSelectChat()
   const accountId = session.profile.account_id
@@ -34,6 +34,19 @@ export function Chats() {
   const actions = { archive, back: () => setArchive(false), onSearch: setQuery }
   const header = <ListHeader {...actions} />
   const notices = <ListNotices showLinks={!archive && !searching} openArchive={() => setArchive(true)} />
+  const web = Platform.OS === 'web'
+  const searchField = (sidebar || web) && <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
+    <Field ref={search} inset icon={Search} symbol="magnifyingglass" testID="sidebar-search"
+      nativeID={web ? 'chat-search' : undefined} accessibilityRole="search"
+      accessibilityLabel={ru.chatSearch} placeholder={ru.chatSearch} returnKeyType="search"
+      autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery}
+      onKeyPress={web ? event => {
+        const key: Partial<Pick<KeyboardEvent, 'key' | 'isComposing' | 'keyCode'>> = event.nativeEvent
+        if (key.key === 'Escape' && !key.isComposing && key.keyCode !== 229) setQuery('')
+      } : undefined}
+      trailing={!!query && <IconButton label={ru.clearSearch} icon={CircleX} symbol="xmark.circle.fill"
+        onPress={() => { setQuery(''); if (web) search.current?.focus() }} />} />
+  </View>
 
   const list = <FlatList key={archive ? 'archive' : 'chats'} data={rows}
     contentInsetAdjustmentBehavior={isIOS ? 'automatic' : 'never'}
@@ -50,14 +63,8 @@ export function Chats() {
       : <ConversationRow item={item} accountId={accountId} selected={chat?.membership_id === item.membership_id}
           select={select} />}
     ListHeaderComponent={<>
-      {sidebar && <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
-        <Field inset icon={Search} symbol="magnifyingglass" testID="sidebar-search" accessibilityRole="search"
-          accessibilityLabel={ru.chatSearch} placeholder={ru.chatSearch} returnKeyType="search"
-          autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery}
-          trailing={!!query && <IconButton label={ru.clearSearch} icon={CircleX} symbol="xmark.circle.fill"
-            onPress={() => setQuery('')} />} />
-      </View>}
-      {isIOS && notices}
+      {sidebar && searchField}
+      {notices}
       {!!chatsError && rows.length > 0 && <Pressable onPress={reloadChats} accessibilityRole="button">
         <AppText style={{ padding: space.lg }} tone="danger">{chatsError} · {ru.tryAgain}</AppText>
       </Pressable>}
@@ -73,6 +80,6 @@ export function Chats() {
   // The native stack finds its scroll view through the screen's first child.
   if (isIOS) return <>{list}{header}</>
   return <View style={{ flex: 1, backgroundColor: colors.surface }}>
-    {header}{notices}{list}<ProfileButton />
+    {header}{searchField}{list}
   </View>
 }

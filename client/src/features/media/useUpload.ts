@@ -19,7 +19,7 @@ type Attempt = {
   restart?: boolean
 }
 
-export function useUpload(chat?: Chat, avatar = false) {
+export function useUpload(chat?: Chat, avatar = false, active = true) {
   const { session, dialog } = useChats()
   const service = uploads(session.session_id, chat)
   const current = useRef<Attempt | undefined>(undefined)
@@ -27,6 +27,7 @@ export function useUpload(chat?: Chat, avatar = false) {
   const [attempt, setAttempt] = useState<Attempt>()
   const [error, setError] = useState('')
   const [replacement, setReplacement] = useState<LocalFile>()
+  const [dragging, setDragging] = useState(false)
   const replacementRef = useRef<LocalFile | undefined>(undefined)
 
   function discard(published = false, keepFile = false) {
@@ -149,8 +150,11 @@ export function useUpload(chat?: Chat, avatar = false) {
   }, [session.session_id, chat?.membership_id])
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || dialog || avatar) return
+    if (Platform.OS !== 'web' || dialog || avatar || !active) return
     function take(event: ClipboardEvent | DragEvent) {
+      setDragging(false)
+      // Pasting into the sidebar search must never start a transfer.
+      if (event.type === 'paste' && event.target instanceof Element && event.target.closest('nav,[role="navigation"]')) return
       const files = 'clipboardData' in event ? event.clipboardData?.files : event.dataTransfer?.files
       if (!files?.length) return
       event.preventDefault()
@@ -158,19 +162,28 @@ export function useUpload(chat?: Chat, avatar = false) {
       const file = files[0]
       select({ name: file.name, size: file.size, mime: file.type, file, uri: URL.createObjectURL(file) })
     }
-    const over = (event: DragEvent) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
+    function over(event: DragEvent) {
+      if (!event.dataTransfer?.types.includes('Files')) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+      setDragging(true)
+    }
+    function leave(event: DragEvent) { if (!event.relatedTarget) setDragging(false) }
     window.addEventListener('paste', take)
     window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
     window.addEventListener('drop', take)
     return () => {
+      setDragging(false)
       window.removeEventListener('paste', take)
       window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
       window.removeEventListener('drop', take)
     }
-  }, [avatar, dialog, chat?.membership_id])
+  }, [avatar, dialog, active, chat?.membership_id])
 
   return {
-    attempt, error, replacement,
+    attempt, error, replacement, dragging,
     async pick(source?: FileSource) {
       setError('')
       try {

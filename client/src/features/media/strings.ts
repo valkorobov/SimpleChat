@@ -2,6 +2,7 @@ import { maxSize, MiB } from '../../sync/media.ts'
 
 export const media = {
   attach: 'Прикрепить файл', photos: 'Фото и видео', files: 'Файлы', cancel: 'Отмена',
+  drop: 'Отпустите файл, чтобы прикрепить',
   libraryHint: 'Выбрать из медиатеки', documentsHint: 'В исходном виде до 100 МиБ',
   uploading: 'Загрузка', attached: 'Убрать вложение', retryOpen: 'Открыть снова',
   expand: 'Показать подпись', collapse: 'Свернуть подпись', zoom: 'Увеличить', zoomOut: 'Уменьшить',

@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Bell, BellOff, Crown, EyeOff, LogOut, Pencil, Pin, PinOff,
+import { Archive, ArchiveRestore, Bell, BellOff, Crown, EyeOff, Info, LogOut, Pencil, Pin, PinOff,
   ShieldCheck, ShieldMinus, Trash2, UserMinus, UserPlus, X } from 'lucide-react-native'
 import { Fragment, useEffect } from 'react'
 import { Pressable, View, useWindowDimensions } from 'react-native'
@@ -25,7 +25,7 @@ const shortcutIcons = {
   pin: Pin, 'pin.slash': PinOff, bell: Bell, 'bell.slash': BellOff, archivebox: Archive, 'tray.and.arrow.up': ArchiveRestore,
 }
 
-export function ChatInfo({ chat }: { chat: Chat }) {
+export function ChatInfo({ chat, quick = false }: { chat: Chat; quick?: boolean }) {
   const { session, show } = useChats()
   const { colors } = useTheme()
   const { width, fontScale } = useWindowDimensions()
@@ -35,8 +35,8 @@ export function ChatInfo({ chat }: { chat: Chat }) {
     run(() => commands.preferences(fields), () => show(null))
   const compact = isIOS && fontScale <= 1.15 && width >= 360
   const subtitle = chat.peer ? '@' + chat.peer.username : groups[chat.role]
-  return <View style={{ gap: isIOS ? space.lg : space.md }}>
-    {isIOS ? <View style={{ alignItems: 'center', gap: space.xs }}>
+  return <View style={{ gap: quick ? space.xs : isIOS ? space.lg : space.md }}>
+    {quick ? <Separator /> : isIOS ? <View style={{ alignItems: 'center', gap: space.xs }}>
       <Avatar name={chat.title} size={80} chat={chat} />
       <AppText variant="title" accessibilityRole="header" style={{ textAlign: 'center', marginTop: space.sm }}>
         {chat.title}
@@ -49,7 +49,7 @@ export function ChatInfo({ chat }: { chat: Chat }) {
         <Note>{subtitle}</Note>
       </View>
     </View>}
-    {!!chat.description && <Note>{chat.description}</Note>}
+    {!quick && !!chat.description && <Note>{chat.description}</Note>}
     {feedback}
     <View style={compact && { flexDirection: 'row', gap: space.sm }}>
       {chatShortcuts(chat).map(({ name, label, fields, symbol }) => {
@@ -67,12 +67,15 @@ export function ChatInfo({ chat }: { chat: Chat }) {
         </Pressable>
       })}
     </View>
+    {quick && <Separator />}
     {chat.kind === 'direct' && <Section>
       <Option label={groups.hide} icon={EyeOff} symbol="eye.slash" disabled={busy} confirmation={groups.hideHint}
         onPress={() => update({ hidden: true })} />
       <BlockOption chat={chat} />
     </Section>}
-    {chat.kind === 'group' && <Roster chat={chat} />}
+    {chat.kind === 'group' && (quick
+      ? <Option label={groups.chatInfo} icon={Info} onPress={() => show('chatInfo')} />
+      : <Roster chat={chat} />)}
   </View>
 }
 

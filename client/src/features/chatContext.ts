@@ -1,18 +1,20 @@
 import { useRouter } from 'expo-router'
 import { createContext, useCallback, useContext } from 'react'
+import { Platform } from 'react-native'
 import type { Session } from '../api/transport'
 import { conversationPath, type Conversation } from './conversationList'
 import type { Anchor } from './thread/geometry'
 import type { useChat } from '../sync/useChat'
+import type { MenuAnchor } from '../ui/platformTypes'
 
 export type MessageMode = 'edit' | 'delete'
 export type MemberMode = 'transfer' | 'remove'
 export type ChatPanel = 'write' | 'settings' | 'devices' | 'journal' | { eventId: number }
   | 'factors' | 'recovery' | 'emergency' | 'notifications'
-  | { messageId: string; mode?: MessageMode } | { attachmentId: string }
+  | { messageId: string; mode?: MessageMode; anchor?: MenuAnchor } | { attachmentId: string }
   | 'createGroup' | 'chatInfo' | 'invite' | 'editGroup' | 'incoming' | 'blocked'
   | { memberId: string; mode?: MemberMode } | null
-export type ChatDialog = ChatPanel | { rowMembershipId: string }
+export type ChatDialog = ChatPanel | { rowMembershipId: string; anchor?: MenuAnchor }
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void
   session: Session; wide: boolean; positions: Map<string, Anchor>
@@ -37,7 +39,7 @@ export function useSelectChat() {
     dismissNotice()
     if (item.kind === 'system' ? securitySelected : item.chat_id === active) return
     const path = conversationPath(item)
-    if (wide && (active || securitySelected)) router.replace(path)
+    if (Platform.OS !== 'web' && wide && (active || securitySelected)) router.replace(path)
     else router.push(path)
   }, [show, dismissNotice, active, securitySelected, wide, router])
 }

@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router'
 import { ArrowDown, ArrowLeft, LockKeyhole, PanelLeft, ShieldCheck } from 'lucide-react-native'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
@@ -17,12 +16,10 @@ import { security } from './strings'
 
 export { SecurityDetail, SecurityJournal } from './Entries'
 
-export function SecurityThread() {
+export function SecurityThread({ back }: { back: () => void }) {
   const { colors } = useTheme()
   const { wide, toggleSidebar, sidebarHidden } = useChats()
   const keyboardInset = useKeyboardInset()
-  const router = useRouter()
-  const back = () => router.canGoBack() ? router.back() : router.replace('/chats')
   const feed = useEvents(true)
   return <View style={{ flex: 1, backgroundColor: colors.canvas, paddingBottom: keyboardInset }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16,
@@ -31,7 +28,8 @@ export function SecurityThread() {
       {isIPad && wide && <IconButton icon={PanelLeft} symbol="sidebar.left" onPress={toggleSidebar}
         label={sidebarHidden ? ru.showSidebar : ru.hideSidebar} />}
       <Shield size={44} />
-      <View style={{ gap: 4, flex: 1 }}>
+      <View style={{ gap: 4, flex: 1, minWidth: 0 }} nativeID={Platform.OS === 'web' ? 'thread-title' : undefined}
+        tabIndex={Platform.OS === 'web' ? -1 : undefined}>
         <Text accessibilityRole="header" numberOfLines={1}
           style={{ fontSize: 18, fontWeight: '600', color: colors.text }}>{security.title}</Text>
         <Text style={{ fontSize: 14, color: colors.secondary }}>{security.subtitle}</Text>

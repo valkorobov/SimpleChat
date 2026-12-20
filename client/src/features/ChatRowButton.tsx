@@ -1,6 +1,6 @@
 import { Link } from 'expo-router'
 import { Pin, PinOff } from 'lucide-react-native'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, View,
   type GestureResponderEvent, type ViewInstance } from 'react-native'
 import type { Chat } from '../api/chat'
@@ -10,6 +10,7 @@ import { ContextActions, nativeActions } from '../ui/interactions'
 import { AppText } from '../ui/controls'
 import { space } from '../ui/metrics'
 import { SymbolIcon } from '../ui/platform'
+import { useBrowserMenu } from '../ui/useBrowserMenu'
 import { useTheme } from '../ui/theme'
 import { useChats } from './chatContext'
 import { canPin, chatShortcuts, conversationPath, pinSwipe } from './conversationList'
@@ -34,31 +35,18 @@ export function ChatRowButton({ item, select, label, selected, children }: {
   const start = useRef<Start | null>(null)
   const [offset] = useState(() => new Animated.Value(0))
   const swipe = Platform.OS === 'ios' && canPin(item)
+  const openActions = useBrowserMenu(row, !busy, anchor => {
+    start.current = null
+    show({ rowMembershipId: item.membership_id, anchor })
+  })
   const menu = () => {
     start.current = null
+    if (Platform.OS === 'web') return openActions()
     show({ rowMembershipId: item.membership_id })
   }
   function apply(action: typeof shortcuts[number]) {
     if (!busy) void run(() => chatCommands(session.session_id, item).preferences(action.fields))
   }
-
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !row.current) return
-    const node = row.current as unknown as HTMLElement
-    function open(event: Event) {
-      event.preventDefault()
-      show({ rowMembershipId: item.membership_id })
-    }
-    function key(event: KeyboardEvent) {
-      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) open(event)
-    }
-    node.addEventListener('contextmenu', open)
-    node.addEventListener('keydown', key)
-    return () => {
-      node.removeEventListener('contextmenu', open)
-      node.removeEventListener('keydown', key)
-    }
-  }, [show, item.membership_id])
 
   // Capture only a deliberate horizontal movement. The nested Pressable keeps
   // taps and long presses, and FlatList remains free to handle vertical scrolling.
@@ -96,6 +84,8 @@ export function ChatRowButton({ item, select, label, selected, children }: {
     onResponderTerminate: reset,
   } : {}
   const button = <Pressable ref={row} testID={'chat-row-' + item.chat_id}
+    nativeID={Platform.OS === 'web' ? 'chat-' + item.chat_id : undefined}
+    aria-current={Platform.OS === 'web' && selected ? 'page' : undefined}
     onPress={link ? undefined : () => select(item)} onLongPress={link || nativeActions ? undefined : menu}
     role="button" accessibilityLabel={label} accessibilityState={{ selected }} aria-busy={busy}
     accessibilityActions={[...shortcuts.map(({ name, label }) => ({ name, label })),

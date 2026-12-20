@@ -61,6 +61,7 @@ export function IconButton({ label, icon, symbol, onPress, selected, disabled = 
   const { colors } = useTheme()
   const color = disabled ? colors.onDisabled : danger ? colors.danger : colors.accent
   return <Pressable ref={ref} accessibilityLabel={label} accessibilityRole="button" disabled={disabled || busy}
+    {...(Platform.OS === 'web' && { dataSet: { sc: 'icon' } })}
     aria-busy={busy} aria-pressed={Platform.OS === 'web' ? selected : undefined}
     accessibilityState={{ selected }} onPress={onPress}
     style={({ pressed }) => [layout.icon, isIPad && !disabled && !busy && { cursor: 'pointer' },
@@ -78,6 +79,7 @@ export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, d
   const tone = disabled ? 'onDisabled' : danger ? 'danger' : action ? 'accent' : 'text'
   const iconColor = disabled || danger ? colors[tone] : colors.accent
   return <Pressable accessibilityLabel={label} accessibilityHint={hint ?? subtitle}
+    {...(Platform.OS === 'web' && { dataSet: { sc: 'row' } })}
     accessibilityValue={value ? { text: value } : undefined}
     accessibilityRole={checked === undefined ? 'button' : 'radio'}
     aria-checked={checked} aria-busy={busy} disabled={disabled || busy} onPress={onPress}
@@ -113,7 +115,7 @@ export function Field({ ref, icon, symbol, invalid, trailing, style, onFocus, on
   // UIKit's newPassword hint can replace the entire value at every keystroke
   // in Simulator. Keep secure entry and keep AutoFill on physical devices.
   const skipSuggestion = Platform.OS === 'ios' && !isDevice && props.autoComplete === 'new-password'
-  return <View style={[styles.field, {
+  return <View {...(Platform.OS === 'web' && { dataSet: { sc: 'field' } })} style={[styles.field, {
     backgroundColor: disabled ? colors.disabled : colors.surface,
     borderColor: invalid ? colors.danger : colors.outline, borderWidth: highContrast ? 2 : inset && !invalid ? 0 : 1,
   }, props.accessibilityRole === 'search' && { borderRadius: radius.round, backgroundColor: colors.reaction },

@@ -2,6 +2,7 @@ export const ru = {
   unread: (count: number) => `Непрочитанных: ${count}`,
   title: 'SimpleChat', chats: 'Чаты', write: 'Новый чат', settings: 'Настройки',
   hideSidebar: 'Скрыть список чатов', showSidebar: 'Показать список чатов',
+  toThread: 'Перейти к переписке', toComposer: 'Перейти к вводу сообщения', chatActions: 'Действия с чатом',
   devices: 'Устройства', journal: 'Журнал безопасности', event: 'Запись журнала',
   factors: 'Безопасность', recovery: 'Восстановление доступа',
   emergency: 'Экстренная защита', notifications: 'Уведомления',

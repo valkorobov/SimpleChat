@@ -1,5 +1,5 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
-import { ActivityIndicator } from 'react-native'
+import { ActivityIndicator, Platform } from 'react-native'
 import { useChats } from '../../features/chatContext'
 import { SecurityThread } from '../../features/security'
 import { Thread } from '../../features/thread'
@@ -13,8 +13,17 @@ export default function Detail() {
   const focused = useIsFocused()
   const { id } = useLocalSearchParams<{ id: string }>()
   const { wide, chat, session, dialog, menu, positions, thread, loadingChats, chatsError } = useChats()
-  const back = () => router.canGoBack() ? router.back() : router.replace('/chats')
-  if (id === 'security') return <SecurityThread />
+  const back = () => {
+    // Narrowing the browser after visiting several threads still needs a
+    // one-step path to the list. Browser Back keeps its normal history.
+    if (Platform.OS === 'web') return router.dismissTo('/chats')
+    if (router.canGoBack()) router.back()
+    else router.replace('/chats')
+  }
+  // The browser keeps earlier routes for Back/Forward. Only the current route
+  // should own the composer, its paste listener and its pending upload.
+  if (Platform.OS === 'web' && !focused) return null
+  if (id === 'security') return <SecurityThread back={back} />
   if (!chat) {
     return loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
       : <Center text={chatsError ?? ru.noAccess} action={{ label: ru.back, onPress: back }} />

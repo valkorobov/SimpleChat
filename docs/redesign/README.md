@@ -1,6 +1,6 @@
 # SimpleChat на iPhone · этап 1
 
-[Нативный прототип переписки и сравнение двух панелей](prototype/README.md) · [Общие компоненты и доступность](components/README.md) · [Список чатов и действия со строкой](list/README.md) · [Переписка и ввод](thread/README.md) · [Меню, медиа и группы](media/README.md) · [Настройки, вход и безопасность](settings/README.md) · [Окна и управление на iPad](ipad/README.md)
+[Нативный прототип переписки и сравнение двух панелей](prototype/README.md) · [Общие компоненты и доступность](components/README.md) · [Список чатов и действия со строкой](list/README.md) · [Переписка и ввод](thread/README.md) · [Меню, медиа и группы](media/README.md) · [Настройки, вход и безопасность](settings/README.md) · [Окна и управление на iPad](ipad/README.md) · [Web, клавиатура и контекстные меню](web/README.md)
 
 [Открыть интерактивный макет](index.html) · [Решения по ADR-007 и ADR-008](decisions.md) · [Сценарий замеров](../../client/tests/redesign/README.md) · [План](../client-redesign-plan.md)
 

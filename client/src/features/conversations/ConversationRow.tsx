@@ -1,6 +1,6 @@
 import { BellOff, Pin } from 'lucide-react-native'
 import { memo, type ReactNode } from 'react'
-import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import type { Chat } from '../../api/chat'
 import type { SecurityEvent } from '../../api/security'
 import { isIOS, isIPad } from '../../platform/apple'
@@ -22,7 +22,8 @@ type Row = {
   title: string; author?: string; text: string; time?: string
   pinned?: boolean; muted?: boolean; unread: number
 }
-const avatarSize = isIPad ? 44 : isIOS ? 52 : 48
+const web = Platform.OS === 'web'
+const avatarSize = isIPad || web ? 44 : 52
 
 export const ConversationRow = memo(function ConversationRow({ item, accountId, selected, select }: Selection & {
   item: Chat; accountId: string
@@ -51,6 +52,7 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
   const label = [security.title, security.readOnly, unread > 0 && ru.unread(unread), time, text].filter(Boolean).join(', ')
   return <Pressable onPress={() => select({ kind: 'system' })} accessibilityRole="button"
     accessibilityLabel={label} accessibilityState={{ selected }} testID="security-row"
+    nativeID={web ? 'chat-security' : undefined} aria-current={web && selected ? 'page' : undefined}
     style={({ pressed }) => [(!isIOS || wide) && styles.inset, isIPad && { cursor: 'pointer' },
       { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.surface }]}>
     <RowContent title={security.title} time={time} text={text} unread={unread}>
@@ -74,9 +76,9 @@ function RowContent({ title, author, text, time, pinned, muted, unread, children
   const count = unread > 0 && <View style={[styles.badge, styles.statusHeight,
     { backgroundColor: muted ? colors.reaction : colors.accent }]}>
     <AppText variant="caption" tone={muted ? 'secondary' : 'onAccent'} accessibilityLabel={ru.unread(unread)}
-      style={[styles.tabular, { fontWeight: '600' }]}>{isIOS && unread > 99 ? '99+' : unread}</AppText>
+      style={[styles.tabular, { fontWeight: '600' }]}>{unread > 99 ? '99+' : unread}</AppText>
   </View>
-  return <View style={[styles.row, sidebar && styles.sidebar, expanded && { alignItems: 'flex-start' }]}>
+  return <View style={[styles.row, (sidebar || web) && styles.sidebar, expanded && { alignItems: 'flex-start' }]}>
     {children}
     <View style={styles.content}>
       <View style={styles.line}>

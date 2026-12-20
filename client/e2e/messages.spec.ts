@@ -117,10 +117,12 @@ test('Упоминание, реакции, конфликт правок и у�
     expect(rejected.status()).toBe(409)
     expect(await rejected.json()).toMatchObject({ code: 'message_deleted' })
     await other.bringToFront()
-    await expect(other.getByText('Сообщение удалено', { exact: true })).toBeVisible()
+    // The compact layout keeps the sidebar preview mounted for browser Back.
+    const tombstone = (page: Page) => page.getByTestId('message-history').getByText('Сообщение удалено', { exact: true })
+    await expect(tombstone(other)).toBeVisible()
     await expect(menu(other)).toHaveCount(0)
     await author.reload()
-    await expect(author.getByText('Сообщение удалено', { exact: true })).toBeVisible()
+    await expect(tombstone(author)).toBeVisible()
     for (const page of [author, other, owner]) {
       await expect(page.getByText(second, { exact: false })).toHaveCount(0)
       await expect(page.getByText(lateText, { exact: false })).toHaveCount(0)

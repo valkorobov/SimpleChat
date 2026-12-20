@@ -1,5 +1,5 @@
 import { Stack } from 'expo-router'
-import { Archive, ChevronLeft, ChevronRight, Mail, MessageSquarePlus, Settings, X } from 'lucide-react-native'
+import { Archive, ChevronLeft, ChevronRight, Mail, SquarePen, X } from 'lucide-react-native'
 import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem } from 'react-native-screens'
@@ -65,11 +65,13 @@ export function ListHeader({ archive, back, onSearch }: ListActions) {
       hideWhenScrolling obscureBackground={false} onChangeText={event => onSearch(event.nativeEvent.text)}
       onCancelButtonPress={() => onSearch('')} />
   </>
-  return <View style={[styles.header, { borderBottomColor: colors.divider }]}>
-    {archive && <IconButton icon={ChevronLeft} onPress={back} label={ru.back} />}
+  return <View style={styles.header}>
+    {archive ? <IconButton icon={ChevronLeft} onPress={back} label={ru.back} /> : <ProfileButton />}
     <AppText accessibilityRole="header" variant="title" style={styles.title}>{title}</AppText>
-    <IconButton icon={Settings} onPress={() => show('settings')} label={ru.settings} />
-    <IconButton icon={MessageSquarePlus} onPress={write} label={ru.write} />
+    <Pressable onPress={write} accessibilityRole="button" accessibilityLabel={ru.write}
+      style={({ pressed }) => [layout.icon, { backgroundColor: colors.accent, opacity: pressed ? .82 : 1 }]}>
+      <SymbolIcon icon={SquarePen} color={colors.onAccent} size={21} />
+    </Pressable>
   </View>
 }
 
@@ -92,26 +94,25 @@ export function ListNotices({ showLinks, openArchive }: { showLinks: boolean; op
 function ListLink({ inbox, count, onPress }: { inbox?: boolean; count: number; onPress: () => void }) {
   const { colors } = useTheme()
   const { wide } = useChats()
-  const sidebar = isIOS && wide
   const label = inbox ? groups.incoming : groups.archive
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
     accessibilityValue={count ? { text: inbox ? String(count) : ru.unread(count) } : undefined}
-    style={({ pressed }) => [layout.row, styles.link, sidebar && { gap: space.sm, cursor: 'pointer' }, { borderColor: colors.divider,
+    style={({ pressed }) => [layout.row, styles.link, wide && { gap: space.sm, cursor: 'pointer' }, { borderColor: colors.divider,
       backgroundColor: pressed ? colors.pressed : colors.surface }]}>
-    <View style={{ width: isIOS ? (wide ? 44 : 52) : 20, alignItems: 'center' }}>
+    <View style={{ width: isIOS && !wide ? 52 : 44, alignItems: 'center' }}>
       <SymbolIcon icon={inbox ? Mail : Archive} symbol={inbox ? 'envelope' : 'archivebox'}
         color={colors.accent} size={21} />
     </View>
-    <AppText variant={sidebar ? 'callout' : 'body'} style={{ flex: 1, fontWeight: '500' }}>{label}</AppText>
+    <AppText variant={wide ? 'callout' : 'body'} style={{ flex: 1, fontWeight: '500' }}>{label}</AppText>
     {count > 0 && <AppText variant="callout" tone="accent" style={{ fontWeight: '600' }}>{count}</AppText>}
     <SymbolIcon icon={ChevronRight} symbol="chevron.forward" size={16} color={colors.secondary} />
   </Pressable>
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg,
-    paddingVertical: space.md, borderBottomWidth: 1 },
-  title: { flex: 1, fontSize: 24, lineHeight: 30, fontWeight: '700' },
-  link: { paddingHorizontal: isIOS ? space.lg : space.xl, paddingVertical: space.sm,
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, gap: space.md,
+    paddingTop: space.md, paddingBottom: space.xs },
+  title: { flex: 1, fontSize: 26, lineHeight: 32, fontWeight: '700', letterSpacing: -.55 },
+  link: { paddingHorizontal: space.lg, paddingVertical: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth },
 })
