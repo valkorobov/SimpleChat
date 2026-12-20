@@ -1,0 +1,329 @@
+"""Reproduce the ADR-009.6 text workload against an isolated, local API."""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import math
+import platform
+import sys
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
+from pathlib import Path
+from time import perf_counter as clock
+from uuid import UUID, uuid4
+
+import httpx
+import websockets
+from fixture import BACKEND, environment
+
+
+def summary(values, scale=1000):
+    numbers = sorted(values)
+    if not numbers:
+        return {"n": 0}
+    return {
+        "n": len(numbers),
+        **{
+            f"p{pct}": round(scale * numbers[math.ceil(len(numbers) * pct / 100) - 1], 2)
+            for pct in (50, 95, 99, 100)
+        },
+    }
+
+
+class Load:
+    def __init__(self, http, data, tls, endpoint):
+        self.http, self.tls, self.endpoint = http, tls, endpoint
+        self.headers, self.chats, self.users, self.members = data
+        self.index = {chat: i for i, chat in enumerate(self.chats)}
+        self.sockets, self.tasks = [], []
+        self.metrics = defaultdict(list)
+        self.sizes = defaultdict(list)
+        self.accepted, self.visible = {}, {}
+        self.errors, self.statuses = Counter(), Counter()
+        self.frames = self.retries = self.denied = 0
+        self.closing = False
+
+    async def api(
+        self, user, path, *, payload=None, method="GET", expected=200, label=None, membership=None
+    ):
+        headers = self.headers[user]
+        if membership:
+            headers = headers | {"X-Membership-Id": str(membership)}
+        begin = clock()
+        try:
+            response = await self.http.request(method, "/v1" + path, headers=headers, json=payload)
+        except httpx.HTTPError as error:
+            self.errors[type(error).__name__] += 1
+            return None
+        self.statuses[response.status_code] += 1
+        if response.status_code != expected:
+            self.errors[f"expected_{expected}_got_{response.status_code}"] += 1
+            return None
+        result = response.json()
+        if label:
+            self.metrics[label].append(clock() - begin)
+            if label.endswith((".list", ".history")):
+                self.sizes[label].append(len(response.content))
+        return result
+
+    async def connect(self, user, catchup=False):
+        ticket = await self.api(user, "/sessions/ws-tickets", method="POST")
+        if not ticket:
+            raise RuntimeError("ticket unavailable")
+        ws = await websockets.connect(
+            "wss://" + self.endpoint + "/v1/events",
+            ssl=self.tls,
+            additional_headers={"X-SimpleChat-Client": "ios"},
+            proxy=None,
+        )
+        self.sockets.append(ws)
+        await ws.send(json.dumps({"ticket": ticket["ticket"]}))
+        async with asyncio.timeout(10):
+            if json.loads(await ws.recv())["type"] != "ready":
+                raise RuntimeError("WSS unavailable")
+        if catchup:
+            begin = clock()
+            page = await self.events(user, 0, 100000)
+            if page and len(page["events"]) == len(page["messages"]) == 100:
+                self.metrics["catchup_100"].append(clock() - begin)
+            else:
+                self.errors["catchup"] += 1
+        self.tasks.append(asyncio.create_task(self.watch(ws, user)))
+
+    def events(self, user, i, after):
+        return self.api(user, f"/chats/{self.chats[i]}/events?after={after}&limit=100")
+
+    async def watch(self, ws, user):
+        cursor = 100000 if user < 200 else 0
+        try:
+            async for frame in ws:
+                item = json.loads(frame)
+                if item["type"] != "chat.changed":
+                    continue
+                self.frames += 1
+                i = self.index[item["chat_id"]]
+                if (i, user) not in self.members:
+                    self.errors["unrelated_signal"] += 1
+                    continue
+                # Only one active second screen per chat. Others consume and check hints.
+                if user != self.users[i][1]:
+                    continue
+                target = int(item["last_event_seq"])
+                while cursor < target:
+                    page = await self.events(user, i, cursor)
+                    if not page or int(page["next_after"]) <= cursor:
+                        self.errors["stalled_cursor"] += 1
+                        break
+                    for msg in page["messages"]:
+                        key = msg["message_id"]
+                        if key in self.visible:
+                            self.errors["duplicate_delivery"] += 1
+                        if msg["chat_id"] != self.chats[i]:
+                            self.errors["wrong_chat"] += 1
+                        self.visible[key] = (clock(), msg["text"])
+                    cursor = int(page["next_after"])
+        except Exception as error:
+            if not self.closing:
+                self.errors[type(error).__name__] += 1
+        finally:
+            if not self.closing:
+                self.errors["disconnected"] += 1
+
+    async def send(self, phase, seq, i, deadline, retry=False):
+        user = self.users[i][0]
+        path = f"/chats/{self.chats[i]}/messages"
+        body = {"client_message_id": str(uuid4()), "kind": "text", "text": f"Load · {phase} {seq}"}
+        start = clock()
+        self.metrics[f"{phase}.schedule"].append(start - deadline)
+        result = await self.api(
+            user,
+            path,
+            method="POST",
+            expected=201,
+            payload=body,
+            membership=self.members[i, user],
+            label=f"{phase}.send",
+        )
+        if not result:
+            return
+        key = result["message_id"]
+        if key in self.accepted or result["client_message_id"] != body["client_message_id"]:
+            self.errors["duplicate_ack"] += 1
+        self.accepted[key] = (phase, start, body["text"])
+        if retry:
+            repeated = await self.api(
+                user, path, method="POST", payload=body, membership=self.members[i, user]
+            )
+            if repeated and repeated["message_id"] == key:
+                self.retries += 1
+            else:
+                self.errors["retry"] += 1
+
+    async def samples(self, phase, second):
+        group = f"/chats/{self.chats[0]}"
+        listing, page = await asyncio.gather(
+            self.api(200, "/chats", label=f"{phase}.list"),
+            self.api(0, group + "/messages?limit=50", label=f"{phase}.history"),
+        )
+        if not listing or len(listing["items"]) != 200:
+            self.errors["list_size"] += 1
+        if not page or len(page["items"]) != 50:
+            self.errors["page_size"] += 1
+        if second % 5 == 0:
+            for path in ("/messages", "/events?after=100000"):
+                if await self.api(299, group + path, expected=404):
+                    self.denied += 1
+                else:
+                    self.errors["access_check"] += 1
+
+    async def phase(self, phase, rate, duration):
+        print(phase, rate, "msg/s for", duration, "seconds", flush=True)
+        begin = clock()
+        private = 0
+        async with asyncio.TaskGroup() as jobs:
+            for seq in range(rate * duration):
+                deadline = begin + seq / rate
+                await asyncio.sleep(max(0, deadline - clock()))
+                if phase == "warmup" or seq % 20 == 0:
+                    i = 0
+                else:
+                    i = private % 50 + 1
+                    private += 1
+                jobs.create_task(self.send(phase, seq, i, deadline, seq % rate == 1))
+                if seq % rate == 0:
+                    jobs.create_task(self.samples(phase, seq // rate))
+                if seq and seq % (rate * 60) == 0:
+                    print(
+                        seq,
+                        "scheduled,",
+                        len(self.accepted),
+                        "accepted,",
+                        len(self.visible),
+                        "received,",
+                        self.errors,
+                        summary(self.metrics[phase + ".send"]),
+                        flush=True,
+                    )
+            await asyncio.sleep(max(0, begin + duration - clock()))
+        self.metrics[phase + ".elapsed"].append(clock() - begin)
+
+    async def lost_signal(self):
+        # A separate screen intentionally ignores all hints. Recover via a periodic HTTP read.
+        start = clock()
+        await asyncio.sleep(55)
+        page = await self.events(3, 0, 100100)
+        if page and page["events"]:
+            self.metrics["reconciliation"].append(clock() - start)
+        else:
+            self.errors["reconciliation"] += 1
+
+    async def run(self, smoke):
+        for pos in range(0, 300, 20):
+            if pos != 180:
+                await asyncio.gather(*(self.connect(i) for i in range(pos, pos + 20)))
+        await self.phase("warmup", 20, 5)
+        await asyncio.gather(*(self.connect(i, True) for i in range(180, 200)))
+        if len(self.tasks) != 300 or any(t.done() for t in self.tasks):
+            raise RuntimeError("300 live sockets required")
+        async with asyncio.TaskGroup() as jobs:
+            if not smoke:
+                jobs.create_task(self.lost_signal())
+            await self.phase("steady", 20, 5 if smoke else 900)
+            await self.phase("burst", 60, 3 if smoke else 60)
+        # Keep the clients reading after the last scheduled write. This time is
+        # included in each delivery latency, never in the request arrival rate.
+        for _ in range(3000 if not smoke else 100):
+            if len(self.visible) >= len(self.accepted):
+                break
+            await asyncio.sleep(0.1)
+
+    async def close(self):
+        self.closing = True
+        await asyncio.gather(*(ws.close() for ws in self.sockets), return_exceptions=True)
+        await asyncio.gather(*self.tasks)
+
+    async def report(self, db, smoke):
+        stored = await db.fetch(
+            """
+          SELECT id,text FROM messages WHERE id=ANY($1::uuid[])
+        """,
+            [UUID(k) for k in self.accepted],
+        )
+        messages = {str(r["id"]): r["text"] for r in stored}
+        for key, (phase, start, text) in self.accepted.items():
+            if messages.get(key) != text:
+                self.errors["missing_acknowledged"] += 1
+            if key not in self.visible or self.visible[key][1] != text:
+                self.errors["missing_display"] += 1
+            else:
+                self.metrics[phase + ".display"].append(self.visible[key][0] - start)
+        count = await db.fetchval("SELECT count(*) FROM messages")
+        if count != 100199 + len(self.accepted):
+            self.errors["unexpected_row_count"] += 1
+        if len(self.accepted) != (380 if smoke else 21700):
+            self.errors["incomplete_workload"] += 1
+        source = hashlib.sha256()
+        for path in sorted((BACKEND / "src").rglob("*.py")):
+            source.update(
+                path.relative_to(BACKEND).as_posix().encode() + b"\x00" + path.read_bytes()
+            )
+        return {
+            "finished_utc": datetime.now(UTC).isoformat(),
+            "smoke": smoke,
+            "backend_sha256": source.hexdigest(),
+            "python": sys.version.split()[0],
+            "os": platform.platform(),
+            "postgres": await db.fetchval("SHOW server_version"),
+            "revision": await db.fetchval("SELECT version_num FROM alembic_version"),
+            "database_bytes": await db.fetchval("SELECT pg_database_size(current_database())"),
+            "wss": len(self.sockets),
+            "frames": self.frames,
+            "denied": self.denied,
+            "retries": self.retries,
+            "accepted": len(self.accepted),
+            "delivered": len(self.visible),
+            "rows": count,
+            "http": dict(self.statuses),
+            "errors": dict(self.errors),
+            "response_bytes": {label: summary(values, 1) for label, values in self.sizes.items()},
+            "milliseconds": {label: summary(values) for label, values in self.metrics.items()},
+        }
+
+
+async def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--output", type=Path, required=True)
+    options = parser.parse_args()
+    async with environment() as (db, data, tls, endpoint, server):
+        async with httpx.AsyncClient(
+            base_url="https://" + endpoint, verify=tls, trust_env=False, timeout=10
+        ) as http:
+            for _ in range(100):
+                try:
+                    await http.get("/")
+                    break
+                except httpx.ConnectError:
+                    if server.returncode is not None:
+                        raise RuntimeError("API failed to start") from None
+                    await asyncio.sleep(0.1)
+            load = Load(http, data, tls, endpoint)
+            try:
+                for _ in range(30):
+                    started = clock()
+                    await http.get("/")
+                    load.metrics["loopback_http"].append(clock() - started)
+                await load.run(options.smoke)
+            finally:
+                await load.close()
+            report = await load.report(db, options.smoke)
+            output = json.dumps(report, indent=2, ensure_ascii=False)
+            options.output.write_text(output + "\n")
+            print(output)
+            if report["errors"]:
+                raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

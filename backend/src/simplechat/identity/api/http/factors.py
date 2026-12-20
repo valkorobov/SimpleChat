@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from simplechat.identity.api.http.sessions import IssuedSession, _issue
 from simplechat.identity.application.use_cases.factors import FactorService, Status
+from simplechat.identity.domain.approvals import Pending
 from simplechat.identity.domain.factors import Options, Proof
 from simplechat.identity.domain.sessions import Client, DeviceInfo, Session
 
@@ -52,8 +53,10 @@ def make_router(
         service: Factors,
         client: Client = Depends(checked_client),
         device: DeviceInfo = Depends(device_info),
-    ) -> IssuedSession:
+    ) -> IssuedSession | Pending:
         pair = await service.key_login(data, client, device)
+        if isinstance(pair, Pending):
+            return pair
         return _issue(response, client, pair, await service.accounts.me(pair.account_id))
 
     @router.get("/factors")

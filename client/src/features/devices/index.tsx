@@ -2,11 +2,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Monitor, Smartphone } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import type { Proof } from '../../api/factors'
 import { listDevices, revokeDevice, type Device } from '../../api/security'
 import { ApiError } from '../../api/transport'
 import { Action } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
+import { useChats } from '../chatContext'
+import { Verify } from '../factors/Verify'
 import { nextRestrictionCheck, restrictionDelay } from './restrictions'
 import { deviceText as text, localDate, unlockTime } from './strings'
 
@@ -54,12 +57,14 @@ function EndButton({ label, hint, onPress, disabled, busy }: {
 
 export function Devices({ sessionId }: { sessionId: string }) {
   const { colors } = useTheme()
+  const { show } = useChats()
   const client = useQueryClient()
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['devices', sessionId], queryFn: ({ signal }) => listDevices(sessionId, signal),
     retry: false, gcTime: 0, networkMode: 'always',
   })
-  const [target, setTarget] = useState<string>()
+  const [request, setRequest] = useState<{ target: string; verify?: boolean }>()
+  const target = request?.target
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const submitting = useRef(false)
@@ -71,7 +76,7 @@ export function Devices({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     // Another device may already have ended this session while the dialog was open.
     if (target && !busy && !active) {
-      setTarget(undefined)
+      setRequest(undefined)
       setError(text.expired)
     }
   }, [target, busy, active])
@@ -93,22 +98,32 @@ export function Devices({ sessionId }: { sessionId: string }) {
   const restricted = restrictionDelay(current.restricted_until, data.server_time) > 0
   const blocked = restricted || isError
 
-  async function confirm() {
+  async function confirm(proof?: Proof) {
     if (!target || !active || blocked || submitting.current) return
     submitting.current = true
     setBusy(true)
     setError('')
+    let keepOpen = false
     try {
-      await revokeDevice(sessionId, target)
+      await revokeDevice(sessionId, target, proof)
     } catch (reason) {
       const code = reason instanceof ApiError ? reason.code : undefined
+      if (!proof && code === 'reauth_required') {
+        keepOpen = true
+        setRequest({ target, verify: true })
+        return
+      }
+      if (proof && code !== 'session_restricted' && code !== 'session_not_found') {
+        keepOpen = true
+        throw reason // Verify displays the error and clears the credentials for another attempt.
+      }
       setError(code === 'session_restricted' ? text.denied : code === 'session_not_found' ? text.expired
         : reason instanceof ApiError && reason.status === 429 ? ru.slowDown : ru.network)
     } finally {
       // An interrupted response may still correspond to a committed revocation.
       void client.invalidateQueries({ queryKey: ['security', sessionId] })
       await client.invalidateQueries({ queryKey: ['devices', sessionId] })
-      setTarget(undefined)
+      if (!keepOpen) setRequest(undefined)
       submitting.current = false
       setBusy(false)
     }
@@ -120,8 +135,11 @@ export function Devices({ sessionId }: { sessionId: string }) {
     <Text accessibilityRole="header" style={title}>{target === 'others' ? text.endAllTitle : text.endOneTitle}</Text>
     {selected && <Details device={selected} />}
     {!busy && <Text style={note}>{target === 'others' ? text.endAll : selected?.client === 'web' ? text.endWeb : text.endIos}</Text>}
-    <EndButton label={text.confirm} busy={busy} onPress={confirm} />
-    <Action label={text.cancel} disabled={busy} onPress={() => setTarget(undefined)} />
+    {request.verify ? <>
+      <Text style={note}>{text.verify}</Text>
+      <Verify action="revoke" target={target === 'others' ? undefined : target} disabled={busy} onConfirm={confirm} />
+    </> : <EndButton label={text.confirm} busy={busy} onPress={() => confirm()} />}
+    <Action label={text.cancel} disabled={busy} onPress={() => setRequest(undefined)} />
   </View>
   return <View style={{ gap: 14 }}>
     {isError && retry}
@@ -130,15 +148,16 @@ export function Devices({ sessionId }: { sessionId: string }) {
     <Details device={current} />
     {restricted && current.restricted_until && <Text style={{ ...note, backgroundColor: colors.canvas,
       padding: 12, borderRadius: 12 }}>{text.wait(unlockTime(current.restricted_until))}</Text>}
+    {restricted && <Action label="Подтверждение устройства" onPress={() => show('factors')} />}
     {others.length ? <>
       <Text accessibilityRole="header" style={{ ...title, marginTop: 6 }}>{text.other}</Text>
-      <EndButton label={text.endOthers} disabled={blocked} onPress={() => setTarget('others')} />
+      <EndButton label={text.endOthers} disabled={blocked} onPress={() => setRequest({ target: 'others' })} />
       {others.map(device => <View key={device.session_id} style={{ gap: 8, paddingTop: 14,
         borderTopColor: colors.divider, borderTopWidth: 1 }}>
         <Details device={device} hideNetwork={restricted} />
         {device.restricted_until && restrictionDelay(device.restricted_until, data.server_time) > 0 &&
           <Text style={note}>{text.limited(unlockTime(device.restricted_until))}</Text>}
-        <EndButton label={text.end} disabled={blocked} onPress={() => setTarget(device.session_id)}
+        <EndButton label={text.end} disabled={blocked} onPress={() => setRequest({ target: device.session_id })}
           hint={[device.device_name, device.os, localDate(device.created_at)].filter(Boolean).join(', ')} />
       </View>)}
     </> : <Text style={note}>{text.only}</Text>}

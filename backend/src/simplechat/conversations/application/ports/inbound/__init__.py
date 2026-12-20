@@ -24,6 +24,7 @@ class ChatAccess(Protocol):
         self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
     ) -> Access: ...
 
+    async def readers(self, chat_id: UUID) -> set[UUID]: ...
     async def roles(self, chat_id: UUID) -> dict[UUID, str]: ...
 
     async def advance(self, chat_id: UUID) -> int: ...
@@ -77,6 +78,13 @@ class ChatItem:
 
 
 SystemEventKind = Literal[
+    "approval_requested",
+    "approval_granted",
+    "approval_rejected",
+    "emergency",
+    "emergency_completed",
+    "suspicious",
+    "approval_changed",
     "factors_changed",
     "recovery_changed",
     "recovery_started",

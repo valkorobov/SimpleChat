@@ -1,9 +1,11 @@
+import secrets
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from simplechat.identity.application.ports.inbound.sessions import Pair
 from simplechat.identity.application.ports.outbound import Passwords
+from simplechat.identity.application.ports.outbound.approvals import Approvals
 from simplechat.identity.application.ports.outbound.factors import (
     CodeStatus,
     FactorCryptoPort,
@@ -13,8 +15,9 @@ from simplechat.identity.application.use_cases import AccountService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.domain import InvalidField, normalize_display_name, validate_password
+from simplechat.identity.domain.approvals import Approval, Entry, Pending
 from simplechat.identity.domain.factors import Challenge, Key, KeyInfo, Options, Proof, State
-from simplechat.identity.domain.recovery import SETUP_LIFETIME
+from simplechat.identity.domain.recovery import SETUP_LIFETIME, digest, phrase
 from simplechat.identity.domain.sessions import Client, DeviceInfo, Session
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
@@ -56,10 +59,12 @@ class FactorService:
     security: SecurityService
     clock: Clock
     ids: Ids
+    approvals: Approvals
 
     async def status(self, session: Session) -> Status:
         async with self.uow.transaction():
             state = await self.store.lock(session.account_id)
+            await self.sessions._owned_sessions(session, ids={session.session_id}, lock=True)
             keys = await self.store.keys(session.account_id)
             return Status(
                 state.password_hash is not None,
@@ -69,16 +74,42 @@ class FactorService:
                 [KeyInfo(k.id, k.name, k.trusted, k.created_at, k.last_used_at) for k in keys],
             )
 
+    async def request(
+        self, state: State, client: Client, device: DeviceInfo, secret: str, sid: UUID | None
+    ) -> Approval:
+        now = self.clock.now()
+        approval = Approval(
+            self.ids.new(),
+            phrase(),
+            now,
+            now + timedelta(minutes=5),
+            device.device_name,
+            client,
+            sid,
+        )
+        await self.approvals.put(
+            Entry(approval, state.account_id, state.version, digest(secret), device)
+        )
+        await self.security.record(state.account_id, "approval_requested", now, sid, device)
+        return approval
+
+    async def _login(self, state: State, client: Client, device: DeviceInfo) -> Pair | Pending:
+        if not state.approval:
+            return await self.sessions.issue(state.account_id, client, device=device)
+        secret = secrets.token_urlsafe(32)
+        r = await self.request(state, client, device, secret, None)
+        return Pending(r.request_id, secret, r.phrase, r.expires_at)
+
     async def password_login(
         self, login: str, password: str, code: str | None, client: Client, device: DeviceInfo
-    ) -> Pair:
+    ) -> Pair | Pending:
         credentials = await self.accounts.verify_password(login, password, device=device)
         async with self.uow.transaction():
             state = await self.store.lock(credentials.profile.account_id)
             if not state.password_hash or state.password_hash != credentials.password_hash:
                 raise AppError("invalid_credentials", 401)
             if state.totp is None:
-                return await self.sessions.issue(state.account_id, client, device=device)
+                return await self._login(state, client, device)
             if not code:
                 raise AppError("totp_required", 401)
             try:
@@ -91,7 +122,7 @@ class FactorService:
                 )
             else:
                 await self.store.save(state)
-                return await self.sessions.issue(state.account_id, client, device=device)
+                return await self._login(state, client, device)
         raise AppError("invalid_totp", 401)
 
     async def _issue(
@@ -212,14 +243,14 @@ class FactorService:
         await self.store.update(replace(key, counter=counter, last_used_at=self.clock.now()))
         return key.id
 
-    async def key_login(self, proof: Proof, client: Client, device: DeviceInfo) -> Pair:
+    async def key_login(self, proof: Proof, client: Client, device: DeviceInfo) -> Pair | Pending:
         async with self.uow.transaction():
             owner = await self.store.owner(self.crypto.identifier(proof.credential or {}))
             if owner is None:
                 raise AppError("invalid_passkey", 403)
-            await self.store.lock(owner)
+            state = await self.store.lock(owner)
             await self.assertion(proof, "login", None, owner)
-            return await self.sessions.issue(owner, client, device=device)
+            return await self._login(state, client, device)
 
     async def register_key(
         self,
@@ -254,9 +285,7 @@ class FactorService:
 
     async def _active(self, session: Session) -> State:
         state = await self.store.lock(session.account_id)
-        current, _, now = await self.sessions._owned_sessions(
-            session, ids={session.session_id}, lock=True
-        )
+        current, _, now = await self.sessions._owned_sessions(session, lock=True)
         if current.restricted(now):
             raise AppError("session_restricted", 403)
         return state
@@ -311,6 +340,7 @@ class FactorService:
                 state = await self.authorize(session, action, target, proof)
             uid = state.account_id
             renew = False
+            event = "factors_changed"
             if action in {"key_start", "device_start"}:
                 options = await self.options(
                     action.replace("_start", "_finish"),
@@ -322,6 +352,22 @@ class FactorService:
                 return Result(options=options)
             if action in {"key_finish", "device_finish"}:
                 await self.register_key(state, proof, action, None, name or "", session=session)
+            elif action in {"approval_enable", "approval_disable"}:
+                if action == "approval_enable":
+                    if not any(k.trusted for k in await self.store.keys(uid)):
+                        raise AppError("device_required", 409)
+                    if not await self.codes.codes_ready(uid):
+                        raise AppError("codes_required", 409)
+                state.approval = action == "approval_enable"
+                event = "approval_changed"
+            elif action == "emergency":
+                if target is None:
+                    raise AppError("operation_required", 422)
+                if not await self.approvals.protect(uid, target, self.clock.now()):
+                    return Result()
+                await self.codes.invalidate(uid)
+                renew = True
+                event = "emergency"
             elif action in {"key_remove", "key_rename"}:
                 keys = await self.store.keys(uid)
                 key = next((k for k in keys if k.id == target), None)
@@ -358,7 +404,7 @@ class FactorService:
             await self.store.save(state)
             pair = await self.sessions.renew(session) if renew else None
             await self.security.record(
-                uid, "factors_changed", self.clock.now(), session.session_id, session.device
+                uid, event, self.clock.now(), session.session_id, session.device
             )
             return Result(pair=pair)
 

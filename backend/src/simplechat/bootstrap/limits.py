@@ -1,5 +1,6 @@
 """Small, process-local admission limits for the prototype's public HTTP surface."""
 
+import asyncio
 import os
 from collections import OrderedDict
 from collections.abc import Callable
@@ -49,18 +50,57 @@ class BucketSet:
 
 
 class RequestLimits:
-    def __init__(self, clock: Callable[[], float] = monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = monotonic,
+        *,
+        failure_threshold: int = 5,
+        social_limit: int = 3,
+    ) -> None:
+        self.clock = clock
+        self.failure_threshold = failure_threshold
+        self.social_limit = social_limit
+        self.errors: OrderedDict[bytes, list[float]] = OrderedDict()
+        self.social: OrderedDict[bytes, list[float]] = OrderedDict()
+        self.approvals = BucketSet(_per_minute("APPROVAL", 180), clock)
         self.logins = BucketSet(_per_minute("LOGIN", 30), clock)
         self.factors = BucketSet(_per_minute("FACTOR", 40), clock)
         self.registrations = BucketSet(_per_minute("REGISTRATION", 20), clock)
         self.lookups = BucketSet(_per_minute("LOOKUP", 240), clock)
         self.account_lookups = BucketSet(_per_minute("ACCOUNT_LOOKUP", 30), clock)
 
+    def _recent(
+        self, history: OrderedDict[bytes, list[float]], value: str, window: int, limit: int
+    ) -> list[float]:
+        key = blake2s(value.encode(), digest_size=16).digest()
+        now = self.clock()
+        samples = [t for t in history.pop(key, []) if now - t < window][-limit:]
+        if len(history) >= 2048:
+            history.popitem(last=False)
+        history[key] = samples
+        return samples
+
+    async def failed(self, login: str) -> None:
+        # Apply the same delay for unknown names and invalid factors. Never hold a DB lock.
+        attempts = self._recent(self.errors, login.lower(), 600, self.failure_threshold + 3)
+        attempts.append(self.clock())
+        if len(attempts) >= self.failure_threshold:
+            await asyncio.sleep(min(2, 0.25 * 2 ** (len(attempts) - self.failure_threshold)))
+
+    async def check_social(self, host: str) -> None:
+        requests = self._recent(self.social, host, 3600, self.social_limit)
+        slow = len(requests) >= self.social_limit
+        requests.append(self.clock())
+        if slow:
+            await asyncio.sleep(1)
+
     def check_peer(self, method: str, path: str, host: str) -> None:
         # Use the ASGI peer only. The local Caddy proxy shares one coarse budget.
         # Neither forwarded headers, request bodies nor searched names become keys.
         if method == "POST" and path == "/v1/sessions":
             buckets = self.logins
+        elif method == "POST" and path.startswith("/v1/approvals/"):
+            buckets = self.approvals
         elif method == "POST" and path.startswith(
             ("/v1/recovery/", "/v1/factors/", "/v1/passkeys/")
         ):

@@ -7,8 +7,15 @@ from simplechat.identity.domain.sessions import DeviceInfo
 
 RETENTION = timedelta(days=90)
 FAILURE_WINDOW = timedelta(minutes=10)
-FAILURE_THRESHOLD = 3
+FAILURE_THRESHOLD = 5
 SecurityKind = Literal[
+    "approval_requested",
+    "approval_granted",
+    "approval_rejected",
+    "emergency",
+    "emergency_completed",
+    "suspicious",
+    "approval_changed",
     "factors_changed",
     "recovery_changed",
     "recovery_started",
@@ -36,9 +43,10 @@ class SecurityEvent:
     important: bool
 
 
-def is_important(kind: str, count: int) -> bool:
+def is_important(kind: str, count: int, threshold: int = FAILURE_THRESHOLD) -> bool:
     return (
-        kind.startswith("recovery_")
+        kind.startswith(("recovery_", "approval_"))
+        or kind in {"emergency", "emergency_completed", "suspicious"}
         or kind in {"factors_changed", "login", "session_revoked", "refresh_reuse"}
-        or (kind == "login_failed" and count >= FAILURE_THRESHOLD)
+        or (kind == "login_failed" and count >= threshold)
     )

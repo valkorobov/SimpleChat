@@ -1,5 +1,5 @@
 import base64
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -81,7 +81,10 @@ class Finish(Body):
 
 
 def make_router(
-    get_recovery: Callable[..., object], current: Callable[..., object], web_origin: str
+    get_recovery: Callable[..., object],
+    current: Callable[..., object],
+    web_origin: str,
+    check_social: Callable[[str], Awaitable[None]],
 ) -> APIRouter:
     async def transport(request: Request, client: ClientHeader) -> None:
         _check_transport(request, web_origin, client)
@@ -131,7 +134,9 @@ def make_router(
         await service.vote(user, request_id, vote == "approve", body.proof)
 
     @router.post("/start")
-    async def start_recovery(body: Start, service: Service) -> Started:
+    async def start_recovery(body: Start, service: Service, request: Request) -> Started:
+        if body.method == "contacts":
+            await check_social(request.client.host if request.client else "")
         return await service.start(
             body.login, body.method, body.purpose, decode(body.public_key, 32)
         )

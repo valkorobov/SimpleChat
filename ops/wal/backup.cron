@@ -1,0 +1,4 @@
+# Entries for the postgres user's crontab, host time UTC.
+PATH=/usr/local/bin:/usr/bin:/bin
+15 2 * * * pgbackrest --stanza=simplechat check && pgbackrest --stanza=simplechat --type=full backup
+30 8 * * 0 pgbackrest --stanza=simplechat verify

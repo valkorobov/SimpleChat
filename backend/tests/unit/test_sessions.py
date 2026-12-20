@@ -58,6 +58,7 @@ class TestSessionService(IsolatedAsyncioTestCase):
         self.uow = create_autospec(UnitOfWork, instance=True)
         self.uow.transaction.side_effect = lambda **kwargs: nullcontext()
         self.store = create_autospec(SessionStore, instance=True)
+        self.store.requires_proof.return_value = False
         self.secrets = create_autospec(Secrets, instance=True)
         self.secrets.digest.return_value = b"digest"
         self.clock = create_autospec(Clock, instance=True)

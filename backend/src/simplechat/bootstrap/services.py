@@ -14,6 +14,7 @@ from simplechat.conversations.infrastructure.integrations import (
 from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
 from simplechat.conversations.infrastructure.persistence.repository import SqlConversationRepository
 from simplechat.identity.application.use_cases import AccountService
+from simplechat.identity.application.use_cases.approvals import ApprovalService
 from simplechat.identity.application.use_cases.factors import FactorService
 from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
@@ -21,6 +22,7 @@ from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
 from simplechat.identity.infrastructure.integrations.factors import FactorCrypto
 from simplechat.identity.infrastructure.integrations.sessions import TokenSecrets
+from simplechat.identity.infrastructure.persistence.approvals import SqlApprovals
 from simplechat.identity.infrastructure.persistence.factors import SqlFactorStore
 from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
 from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
@@ -37,6 +39,9 @@ from simplechat.messaging.infrastructure.integrations import (
     JournalAdapter,
 )
 from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
+from simplechat.notifications.application.use_cases import NotificationService
+from simplechat.notifications.infrastructure.apns import APNs
+from simplechat.notifications.infrastructure.persistence import SqlPushStore
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
@@ -44,12 +49,24 @@ from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJou
 
 class Services:
     def __init__(
-        self, session: AsyncSession, settings: Settings, storage: Storage | None = None
+        self,
+        session: AsyncSession,
+        settings: Settings,
+        storage: Storage | None = None,
+        apns: APNs | None = None,
     ) -> None:
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
         journal = PostgresChangeJournal(session)
-        self.security = SecurityService(uow, SqlSecurityStore(session), journal, clock)
+        self.security = SecurityService(
+            uow,
+            SqlSecurityStore(session, settings.failed_logins, settings.unusual_activity),
+            journal,
+            clock,
+        )
+        self.notifications = NotificationService(
+            uow, SqlPushStore(session, settings.refresh_key), enabled=apns is not None
+        )
         self.accounts = AccountService(
             uow,
             SqlAccountStore(session),
@@ -79,7 +96,9 @@ class Services:
             self.security,
             clock,
             ids,
+            SqlApprovals(session),
         )
+        self.approvals = ApprovalService(self.factors)
         self.recovery = RecoveryService(self.factors, recovery)
         messages = SqlMessageStore(session)
         self.conversations = ConversationService(

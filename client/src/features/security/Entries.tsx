@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, LogIn, LogOut, ShieldAlert, UserPlus } from 'lucide-react-native'
+import { ChevronRight, LogIn, LogOut, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react-native'
 import { useCallback, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View, type TextInstance } from 'react-native'
 import { getSecurityEvent, type SecurityEvent } from '../../api/security'
@@ -21,9 +21,9 @@ type ItemProps = {
 export function EventButton({ event, onPress, expanded, track }: ItemProps) {
   const { colors } = useTheme()
   const ref = useCallback((node: TextInstance | null) => track?.(String(event.id), node), [event.id, track])
-  const warning = event.kind === 'login_failed' || event.kind === 'refresh_reuse'
+  const warning = ['login_failed', 'refresh_reuse', 'suspicious', 'approval_requested', 'emergency'].includes(event.kind)
   const Icon = warning ? ShieldAlert : event.kind === 'login' ? LogIn
-    : event.kind === 'registration' ? UserPlus : LogOut
+    : event.kind === 'registration' ? UserPlus : event.kind === 'logout' || event.kind === 'session_revoked' ? LogOut : ShieldCheck
   const text = titleFor(event)
   const date = when(event)
   return <Pressable onPress={onPress} accessibilityRole="button"
@@ -104,6 +104,11 @@ export function SecurityDetail({ eventId, inline = false }: { eventId: number; i
       </View>)}
     </View>
     {explanation && <Text style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>{explanation}</Text>}
+    {(event.kind.startsWith('approval_') || event.kind === 'factors_changed') &&
+      <Action label={ru.factors} onPress={() => show('factors')} />}
+    {event.kind.startsWith('recovery_') && <Action label={ru.recovery} onPress={() => show('recovery')} />}
+    {(event.kind === 'emergency' || event.kind === 'suspicious') &&
+      <Action label={ru.emergency} onPress={() => show('emergency')} />}
     <Action label={security.devices} onPress={() => show('devices')} />
     {!inline && <Pressable onPress={() => show('journal')} accessibilityRole="button"
       style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>

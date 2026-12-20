@@ -17,8 +17,9 @@ from simplechat.conversations.api.http import groups
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
 from simplechat.identity.api import http as identity
-from simplechat.identity.api.http import recovery, security, sessions
+from simplechat.identity.api.http import approvals, recovery, security, sessions
 from simplechat.identity.application.use_cases import AccountService
+from simplechat.identity.application.use_cases.approvals import ApprovalService
 from simplechat.identity.application.use_cases.factors import FactorService
 from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
@@ -29,6 +30,9 @@ from simplechat.media.application.use_cases import MediaService
 from simplechat.media.infrastructure.storage import Storage
 from simplechat.messaging.api import http as messaging
 from simplechat.messaging.application.use_cases import MessagingService
+from simplechat.notifications.api import http as notifications
+from simplechat.notifications.application.use_cases import NotificationService
+from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.shared.errors import AppError
 from simplechat.sync.api import http as sync
 from simplechat.sync.infrastructure.integrations import AccessScope, SocketAccessAdapter
@@ -40,14 +44,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
     database = async_sessionmaker(engine, expire_on_commit=False)
     storage = Storage.from_env()
+    apns = APNs.from_env()
     runtime = SyncRuntime(config.database_url)
-    limits = RequestLimits()
+    limits = RequestLimits(failure_threshold=config.failed_logins, social_limit=config.social_limit)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             await runtime.start()
-            async with maintenance(database, storage):
+            async with maintenance(database, storage, apns, config.refresh_key):
                 yield
         finally:
             await runtime.stop()
@@ -90,13 +95,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def graph() -> AsyncIterator[Services]:
         async with database() as session:
-            yield Services(session, config, storage)
+            yield Services(session, config, storage, apns)
 
     @asynccontextmanager
     async def access_scope() -> AsyncIterator[AccessScope]:
         async with database() as session:
-            services = Services(session, config, storage)
+            services = Services(session, config, storage, apns)
             yield services.sessions, services.conversations, services.uow
+
+    async def get_notifications(services: Services = Depends(graph)) -> NotificationService:
+        return services.notifications
 
     async def get_accounts(services: Services = Depends(graph)) -> AccountService:
         return services.accounts
@@ -106,6 +114,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def get_factors(services: Services = Depends(graph)) -> FactorService:
         return services.factors
+
+    async def get_approvals(services: Services = Depends(graph)) -> ApprovalService:
+        return services.approvals
 
     async def get_recovery(services: Services = Depends(graph)) -> RecoveryService:
         return services.recovery
@@ -132,9 +143,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return session.account_id
 
     for router in (
-        sessions.make_router(get_accounts, get_factors, get_sessions, current, config.web_origin),
+        sessions.make_router(
+            get_accounts, get_factors, get_sessions, current, config.web_origin, limits.failed
+        ),
+        notifications.make_router(get_notifications, current),
         security.make_router(get_security, current),
-        recovery.make_router(get_recovery, current, config.web_origin),
+        approvals.make_router(get_approvals, current, config.web_origin),
+        recovery.make_router(get_recovery, current, config.web_origin, limits.check_social),
         identity.make_router(get_accounts, actor),
         conversations.make_router(get_conversations, actor),
         media.make_router(get_media, actor, sessions.make_viewer(get_sessions, config.web_origin)),

@@ -1,0 +1,450 @@
+"""Encrypted PostgreSQL and S3 snapshots with an independent, ordered access ledger.
+
+Use one writer per archive. Never attach a restore target to a live API.
+"""
+
+import argparse
+import asyncio
+import base64
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+from botocore.exceptions import ClientError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from simplechat.media.infrastructure.storage import Storage
+from sqlalchemy.engine import make_url
+
+CHUNK = 4 * 1024 * 1024
+RETENTION = timedelta(days=30)
+
+
+def require(condition: bool, reason: str) -> None:
+    if not condition:
+        raise ValueError(reason)
+
+
+def encode(value: Any) -> bytes:
+    return json.dumps(
+        value, default=str, separators=(",", ":"), sort_keys=True
+    ).encode()
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@dataclass
+class Archive:
+    root: Path
+    ledger: Path
+    cipher: AESGCM
+
+    def __post_init__(self) -> None:
+        require(
+            self.root.resolve() != self.ledger.resolve(),
+            "Use separate locations for archives and the access ledger",
+        )
+
+    def path(self, name: str) -> Path:
+        return (self.ledger if name.startswith("access/") else self.root) / name
+
+    def write(self, name: str, raw: bytes) -> str:
+        path = self.path(name)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        nonce = os.urandom(12)
+        sealed = nonce + self.cipher.encrypt(nonce, raw, name.encode())
+        with path.open("xb") as file:
+            file.write(sealed)
+            file.flush()
+            os.fsync(file.fileno())
+        return digest(sealed)
+
+    def read(self, name: str, checksum: str | None = None) -> bytes:
+        sealed = self.path(name).read_bytes()
+        if checksum is not None:
+            require(digest(sealed) == checksum, "Archive digest mismatch")
+        return self.cipher.decrypt(sealed[:12], sealed[12:], name.encode())
+
+    def prune(self) -> int:
+        # Only remove completed, authenticated snapshots inside the dedicated directory.
+        removed = 0
+        for manifest in self.root.glob("*/manifest"):
+            if not re.fullmatch(r"[a-f0-9]{32}", manifest.parent.name):
+                continue
+            sid = manifest.parent.name
+            data = json.loads(self.read(sid + "/manifest"))
+            if datetime.fromisoformat(data["created"]) + RETENTION <= datetime.now(UTC):
+                shutil.rmtree(self.path(sid))
+                journal = self.path("access/" + sid)
+                if journal.exists():
+                    shutil.rmtree(journal)
+                removed += 1
+        return removed
+
+
+def postgres(program: str, url: str, *args: str) -> tuple[list[str], dict[str, str]]:
+    db = make_url(url)
+    env = os.environ.copy()
+    container = env.get("SIMPLECHAT_PG_CONTAINER")
+    env.update(
+        PGUSER=db.username or "postgres",
+        PGDATABASE=db.database or "",
+        PGPASSWORD=db.password or "",
+        PGHOST="127.0.0.1" if container else db.host or "127.0.0.1",
+        PGPORT="5432" if container else str(db.port or 5432),
+    )
+    prefix = (
+        [
+            "docker",
+            "exec",
+            "-i",
+            "-e",
+            "PGUSER",
+            "-e",
+            "PGDATABASE",
+            "-e",
+            "PGPASSWORD",
+            "-e",
+            "PGHOST",
+            "-e",
+            "PGPORT",
+            container,
+        ]
+        if container
+        else []
+    )
+    return [*prefix, program, *args], env
+
+
+async def connect(url: str) -> asyncpg.Connection:
+    return await asyncpg.connect(url.replace("postgresql+asyncpg:", "postgresql:", 1))
+
+
+# Each checkpoint is a complete allow-list. A deleted/changed row cannot leak from
+# the old dump, even when multiple transactions took place between checkpoints.
+QUERIES = {
+    "accounts": """SELECT a.id,a.security_version AS version,a.totp_step,a.is_admin,
+       COALESCE((SELECT cardinality(hashes) FROM recovery_codes c WHERE c.account_id=a.id AND c.session_id IS NULL),0) AS codes
+       FROM accounts a""",
+    "keys": "SELECT id,counter FROM auth_keys",
+    "members": "SELECT memberships.id,chat_id,account_id,role,muted,hidden,archived FROM memberships JOIN chats ON chats.id=memberships.chat_id WHERE chats.closed_at IS NULL",
+    "blocks": "SELECT blocker_id,blocked_id FROM user_blocks",
+    "messages": "SELECT id,content_version AS version FROM messages WHERE deleted_at IS NULL",
+    "assets": "SELECT id FROM media_assets WHERE status='attached'",
+}
+
+
+async def checkpoint(archive: Archive, url: str, sid: str) -> str:
+    manifest = json.loads(archive.read(sid + "/manifest"))
+    connection = await connect(url)
+    try:
+        async with connection.transaction(isolation="repeatable_read", readonly=True):
+            require(
+                await connection.fetchval("SELECT version_num FROM alembic_version")
+                == manifest["schema"],
+                "Incompatible schema",
+            )
+            require(
+                await connection.fetchval("SELECT current_database()")
+                == manifest["source"],
+                "Wrong source database",
+            )
+            state = {
+                name: [dict(row) for row in await connection.fetch(query)]
+                for name, query in QUERIES.items()
+            }
+            at = await connection.fetchval("SELECT transaction_timestamp()")
+    finally:
+        await connection.close()
+    records = sorted(archive.path("access/" + sid).glob("*.sealed"))
+    previous = digest(records[-1].read_bytes()) if records else manifest["snapshot"]
+    number = len(records) + 1
+    entry = {"previous": previous, "at": at.isoformat(), "state": state}
+    value = archive.write(
+        f"access/{sid}/{number:08}.sealed",
+        gzip.compress(encode(entry), compresslevel=3),
+    )
+    return f"{number}-{value}"
+
+
+def latest(
+    archive: Archive, sid: str, receipt: str, manifest: dict[str, Any]
+) -> dict[str, Any]:
+    number, checksum = receipt.split("-", 1)
+    records = sorted(archive.path("access/" + sid).glob("*.sealed"))
+    require(
+        len(records) == int(number) > 0,
+        "Access ledger is incomplete or receipt is stale",
+    )
+    previous = manifest["snapshot"]
+    at = datetime.fromisoformat(manifest["created"])
+    state: dict[str, Any] = {}
+    for index, path in enumerate(records, 1):
+        name = f"access/{sid}/{index:08}.sealed"
+        require(path == archive.path(name), "Missing access checkpoint")
+        value = digest(path.read_bytes())
+        entry = json.loads(gzip.decompress(archive.read(name, value)))
+        require(
+            entry["previous"] == previous and datetime.fromisoformat(entry["at"]) >= at,
+            "Invalid checkpoint order",
+        )
+        previous = value
+        at = datetime.fromisoformat(entry["at"])
+        state = entry["state"]
+    require(checksum == previous, "Unverified access checkpoint")
+    return state
+
+
+def dump(archive: Archive, sid: str, url: str, snapshot: str) -> list[str]:
+    cmd, env = postgres(
+        "pg_dump",
+        url,
+        "--no-owner",
+        "--no-acl",
+        "--snapshot=" + snapshot,
+        "--format=plain",
+    )
+    chunks = []
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, env=env) as process:
+        assert process.stdout
+        try:
+            while data := process.stdout.read(CHUNK):
+                chunks.append(archive.write(f"{sid}/db/{len(chunks)}", data))
+        except BaseException:
+            process.kill()
+            raise
+        require(process.wait() == 0 and bool(chunks), "PostgreSQL backup failed")
+    return chunks
+
+
+async def capture(archive: Archive, url: str, objects: Storage) -> str:
+    sid = uuid4().hex
+    connection = await connect(url)
+    try:
+        async with connection.transaction(isolation="repeatable_read", readonly=True):
+            snap = await connection.fetchval("SELECT pg_export_snapshot()")
+            at = await connection.fetchval("SELECT transaction_timestamp()")
+            schema = await connection.fetchval(
+                "SELECT version_num FROM alembic_version"
+            )
+            database = await connection.fetchval("SELECT current_database()")
+            rows = await connection.fetch(
+                "SELECT id,content_type,content_size,has_preview FROM media_assets WHERE status='attached'"
+            )
+            chunks = await asyncio.to_thread(dump, archive, sid, url, snap)
+        files = []
+        for row in rows:
+            for variant in (
+                ["content", "preview"] if row["has_preview"] else ["content"]
+            ):
+                name = f"objects/{row['id']}/{variant}"
+                data = await asyncio.to_thread(objects.get, name, 104857600)
+                if variant == "content":
+                    require(
+                        len(data) == row["content_size"], "Attachment size mismatch"
+                    )
+                checksum = archive.write(sid + "/" + name, data)
+                files.append(
+                    {
+                        "name": name,
+                        "type": row["content_type"]
+                        if variant == "content"
+                        else "image/jpeg",
+                        "sealed": checksum,
+                        "sha256": digest(data),
+                    }
+                )
+        manifest = {
+            "schema": schema,
+            "source": database,
+            "bucket": objects.bucket,
+            "created": at.isoformat(),
+            "chunks": chunks,
+            "files": files,
+            "snapshot": digest(encode([chunks, files])),
+        }
+        archive.write(sid + "/manifest", encode(manifest))
+        return sid
+    finally:
+        await connection.close()
+
+
+def import_sql(
+    archive: Archive, url: str, sid: str, chunks: list[str], state: dict[str, Any]
+) -> None:
+    # Let psql commit schema, rows, revocations and purge as one transaction.
+    # An interrupted stream closes the session without the final COMMIT.
+    cmd, env = postgres("psql", url, "-X", "--quiet", "--set=ON_ERROR_STOP=1")
+    sql = Path(__file__).with_name("reconcile.sql").read_bytes()
+    access = base64.b64encode(encode(state))
+    with subprocess.Popen(
+        cmd,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as p:
+        assert p.stdin
+        try:
+            p.stdin.write(b"""BEGIN;
+DO $guard$
+BEGIN
+    IF current_database() !~ '^simplechat_restore_[a-zA-Z0-9_]+$'
+       OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public')
+    THEN RAISE EXCEPTION 'Restore requires an isolated, empty database'; END IF;
+END
+$guard$;
+""")
+            for index, check in enumerate(chunks):
+                p.stdin.write(archive.read(f"{sid}/db/{index}", check))
+            p.stdin.write(b"\n" + sql.replace(b"__ACCESS__", access) + b"\nCOMMIT;\n")
+            p.stdin.close()
+        except BaseException:
+            p.kill()
+            raise
+        require(
+            p.wait() == 0,
+            "Database restore rejected. Check permissions and access checkpoint, including credential changes.",
+        )
+
+
+async def restore(
+    archive: Archive, url: str, objects: Storage, sid: str, receipt: str
+) -> dict[str, Any]:
+    require(re.fullmatch(r"[0-9a-f]{32}", sid) is not None, "Invalid snapshot id")
+    manifest = json.loads(archive.read(sid + "/manifest"))
+    require(
+        datetime.fromisoformat(manifest["created"]) + RETENTION > datetime.now(UTC),
+        "Snapshot expired",
+    )
+    target = make_url(url).database or ""
+    require(
+        target.startswith("simplechat_restore_") and target != manifest["source"],
+        "Specify an isolated restore database",
+    )
+    require(
+        objects.bucket.startswith("simplechat-restore-")
+        and objects.bucket != manifest["bucket"],
+        "Specify an isolated restore bucket",
+    )
+    state = latest(archive, sid, receipt, manifest)
+    connection = await connect(url)
+    try:
+        require(
+            not await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')"
+            ),
+            "Target database must be empty",
+        )
+        client = objects._objects
+        try:
+            client.head_bucket(Bucket=objects.bucket)
+        except ClientError as error:
+            if error.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+                raise
+        else:
+            raise ValueError("Restore requires a new private bucket")
+        client.create_bucket(Bucket=objects.bucket)
+        require(
+            not client.list_objects_v2(Bucket=objects.bucket, MaxKeys=1).get(
+                "KeyCount"
+            ),
+            "Target bucket must be empty",
+        )
+        await asyncio.to_thread(
+            import_sql, archive, url, sid, manifest["chunks"], state
+        )
+        attached = {
+            str(row["id"]): row["has_preview"]
+            for row in await connection.fetch(
+                "SELECT id,has_preview FROM media_assets WHERE status='attached'"
+            )
+        }
+        expected = {
+            f"objects/{key}/{v}"
+            for key, preview in attached.items()
+            for v in (("content", "preview") if preview else ("content",))
+        }
+        count = 0
+        for item in manifest["files"]:
+            name = item["name"]
+            if name not in expected:
+                continue
+            data = archive.read(sid + "/" + name, item["sealed"])
+            await asyncio.to_thread(objects.put, name, data, item["type"])
+            require(
+                digest(await asyncio.to_thread(objects.get, name, len(data)))
+                == item["sha256"],
+                "Object readback failed",
+            )
+            expected.remove(name)
+            count += 1
+        require(not expected, "Missing archived objects")
+        return {
+            "objects": count,
+            "assets": len(attached),
+            "snapshot_at": manifest["created"],
+            "messages": await connection.fetchval(
+                "SELECT count(*) FROM messages WHERE deleted_at IS NULL"
+            ),
+        }
+    finally:
+        await connection.close()
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command", choices=["capture", "checkpoint", "restore", "prune"]
+    )
+    parser.add_argument("--snapshot", type=UUID)
+    parser.add_argument("--receipt")
+    args = parser.parse_args()
+    os.umask(0o077)
+    archive = Archive(
+        Path(os.environ["SIMPLECHAT_BACKUP_DIR"]),
+        Path(os.environ["SIMPLECHAT_LEDGER_DIR"]),
+        AESGCM(bytes.fromhex(os.environ["SIMPLECHAT_BACKUP_KEY"])),
+    )
+    if args.command == "prune":
+        print(json.dumps({"expired": archive.prune()}))
+        return
+    url = os.environ["SIMPLECHAT_DATABASE_URL"]
+    if args.command == "checkpoint":
+        require(bool(args.snapshot), "Snapshot required")
+        print(await checkpoint(archive, url, args.snapshot.hex))
+        return
+    objects = Storage.from_env()
+    require(objects is not None, "Set the S3 parameters")
+    assert objects
+    if args.command == "capture":
+        sid = await capture(archive, url, objects)
+        print(
+            json.dumps(
+                {"snapshot": sid, "receipt": await checkpoint(archive, url, sid)}
+            )
+        )
+    else:
+        require(
+            bool(args.snapshot and args.receipt), "Snapshot and latest receipt required"
+        )
+        print(
+            json.dumps(
+                await restore(archive, url, objects, args.snapshot.hex, args.receipt)
+            )
+        )
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

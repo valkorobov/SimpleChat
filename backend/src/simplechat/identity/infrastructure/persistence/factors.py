@@ -47,7 +47,7 @@ class SqlFactorStore:
         row = await self.db.scalar(
             select(AccountRow)
             .where(AccountRow.id == account_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         if row is None:

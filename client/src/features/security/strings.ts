@@ -35,6 +35,13 @@ export function titleFor(event: Pick<SecurityEvent, 'kind' | 'count'>) {
     case 'recovery_cancelled': return 'Восстановление отменено'
     case 'recovery_completed': return 'Доступ восстановлен'
     case 'recovery_invite': return 'Приглашение стать доверенным контактом'
+    case 'approval_requested': return 'Запрошено подтверждение устройства'
+    case 'approval_granted': return 'Устройство подтверждено'
+    case 'approval_rejected': return 'Запрос отклонён'
+    case 'approval_changed': return 'Изменено подтверждение входа'
+    case 'emergency': return 'Запущена экстренная защита'
+    case 'emergency_completed': return 'Проверка безопасности завершена'
+    case 'suspicious': return 'Обнаружена подозрительная активность'
     default: return 'Событие безопасности'
   }
 }
@@ -49,6 +56,9 @@ export function explanationFor(event: SecurityEvent) {
     case 'recovery_started':
     case 'recovery_waiting': return 'Если заявку создали не вы, отмените её в разделе «Восстановление доступа».'
     case 'recovery_invite': return 'В разделе «Восстановление доступа» можно принять или отклонить приглашение.'
+    case 'approval_requested': return 'Отклоните незнакомый запрос. Подтверждайте только свои устройства после сверки контрольной фразы.'
+    case 'emergency': return 'Другие сессии завершены. Проверьте способы входа и восстановления доступа.'
+    case 'suspicious': return 'Проверьте список устройств и настройки безопасности. Если вы не узнаёте действия, запустите экстренную защиту.'
   }
 }
 

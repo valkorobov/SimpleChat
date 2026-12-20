@@ -16,10 +16,17 @@ class Settings:
     refresh_key: bytes = field(repr=False)
     web_origin: str = "https://localhost"
     apple_app_id: str = ""
+    failed_logins: int = 5
+    unusual_activity: int = 3
+    social_limit: int = 3
 
     def __post_init__(self) -> None:
         if len(self.refresh_key) != 32:
             raise ValueError("Set SIMPLECHAT_REFRESH_KEY to 32 random bytes encoded as hex")
+        if not all(
+            1 <= n <= 1000 for n in (self.failed_logins, self.unusual_activity, self.social_limit)
+        ):
+            raise ValueError("Invalid security threshold")
         web = urlsplit(self.web_origin)
         if (
             web.scheme != "https"
@@ -33,6 +40,9 @@ class Settings:
     def from_env(cls) -> "Settings":
         return cls(
             database_url=database_url(),
+            failed_logins=int(os.getenv("SIMPLECHAT_FAILED_LOGINS", "5")),
+            unusual_activity=int(os.getenv("SIMPLECHAT_ACTIVITY_LIMIT", "3")),
+            social_limit=int(os.getenv("SIMPLECHAT_SOCIAL_LIMIT", "3")),
             apple_app_id=os.getenv("SIMPLECHAT_APPLE_APP_ID", ""),
             refresh_key=bytes.fromhex(os.getenv("SIMPLECHAT_REFRESH_KEY", "")),
             web_origin=os.getenv("SIMPLECHAT_WEB_ORIGIN", "https://localhost"),

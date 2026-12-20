@@ -107,3 +107,22 @@ class TestAdmission(IsolatedAsyncioTestCase):
         finally:
             release.set()
             pool.executor.shutdown(wait=True, cancel_futures=True)
+
+
+async def test_thresholds_delay_only_the_affected_requests() -> None:
+    from unittest.mock import patch
+
+    now = [0.0]
+    limits = RequestLimits(lambda: now[0], failure_threshold=2, social_limit=1)
+    with patch("simplechat.bootstrap.limits.asyncio.sleep") as delay:
+        await limits.failed("private_name")
+        await limits.failed("other_name")
+        await limits.check_social("local")
+        delay.assert_not_called()
+        await limits.failed("PRIVATE_NAME")
+        await limits.check_social("local")
+        assert delay.await_count == 2
+        now[0] = 3601
+        await limits.failed("private_name")
+        await limits.check_social("local")
+        assert delay.await_count == 2

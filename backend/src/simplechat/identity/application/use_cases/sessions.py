@@ -52,6 +52,7 @@ class SessionService:
         *,
         device: DeviceInfo | None = None,
         registration: bool = False,
+        approved: bool = False,
     ) -> Pair:
         """Issue in the same transaction that verified the final factor."""
         now = self.clock.now()
@@ -65,7 +66,7 @@ class SessionService:
             revoked_at=None,
             created_at=now,
             device=device or DeviceInfo(client, None, None, None),
-            restricted_until=None if registration else now + NEW_SESSION_RESTRICTION,
+            restricted_until=None if registration or approved else now + NEW_SESSION_RESTRICTION,
         )
         access, refresh = self.secrets.generate(), self.secrets.generate()
         await self.store.create(session, self.secrets.digest(access), self.secrets.digest(refresh))
@@ -222,29 +223,45 @@ class SessionService:
     ) -> None:
         """A missing target denotes all other live sessions, never the caller."""
         async with self.uow.transaction():
-            ids = None if target_id is None else {session.session_id, target_id}
-            current, owned, now = await self._owned_sessions(session, ids=ids, lock=True)
-            logout = current.session_id == target_id
-            if not logout and current.restricted(now):
-                raise AppError("session_restricted", 403)
-            if target_id is None:
-                del owned[current.session_id]
-            elif target_id not in owned:
-                raise AppError("session_not_found", 404)
-            else:
-                owned = {target_id: owned[target_id]}
-            for sid, target in owned.items():
-                await self.store.revoke(sid, now)
-                if self.security is not None:
-                    # A remote target can have been offline for nearly 90 days.
-                    # Never copy its old IP into a new 90-day journal entry.
-                    await self.security.record(
-                        current.account_id,
-                        "logout" if logout else "session_revoked",
-                        now,
-                        sid,
-                        replace(target.device, ip=ip if logout else None, region=None),
-                    )
+            await self.revoke_locked(session, target_id, ip=ip)
+
+    async def revoke_locked(
+        self,
+        session: Session,
+        target_id: UUID | None,
+        *,
+        ip: str | None = None,
+        confirmed: bool = False,
+    ) -> None:
+        ids = None if target_id is None else {session.session_id, target_id}
+        current, owned, now = await self._owned_sessions(session, ids=ids, lock=True)
+        logout = current.session_id == target_id
+        if not logout and current.restricted(now):
+            raise AppError("session_restricted", 403)
+        if (
+            not logout
+            and not confirmed
+            and await self.store.requires_proof(session.account_id, now)
+        ):
+            raise AppError("reauth_required", 403)
+        if target_id is None:
+            del owned[current.session_id]
+        elif target_id not in owned:
+            raise AppError("session_not_found", 404)
+        else:
+            owned = {target_id: owned[target_id]}
+        for sid, target in owned.items():
+            await self.store.revoke(sid, now)
+            if self.security is not None:
+                # A remote target can have been offline for nearly 90 days.
+                # Never copy its old IP into a new 90-day journal entry.
+                await self.security.record(
+                    current.account_id,
+                    "logout" if logout else "session_revoked",
+                    now,
+                    sid,
+                    replace(target.device, ip=ip if logout else None, region=None),
+                )
 
     async def ticket(self, session: Session) -> str:
         secret = self.secrets.generate()
@@ -262,6 +279,10 @@ class SessionService:
             if session is None or session.client != client or not session.active(now):
                 raise denied()
             return session
+
+    async def active_batch(self, ids: set[UUID]) -> set[tuple[UUID, UUID, int]]:
+        async with self.uow.transaction():
+            return await self.store.active_batch(ids, self.clock.now())
 
     async def active(self, account_id: UUID, session_id: UUID, generation: int) -> bool:
         async with self.uow.transaction():

@@ -4,12 +4,14 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from simplechat.conversations.infrastructure.persistence.models import ChatRow
+from simplechat.identity.infrastructure.persistence.approvals import ApprovalRow, ProtectionRow
 from simplechat.identity.infrastructure.persistence.factors import ChallengeRow
 from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
@@ -18,6 +20,9 @@ from simplechat.media.infrastructure.persistence.models import AssetRow
 from simplechat.media.infrastructure.storage import Storage
 from simplechat.media.infrastructure.worker import worker
 from simplechat.messaging.infrastructure.persistence.models import MessageRow
+from simplechat.notifications.infrastructure.apns import APNs
+from simplechat.notifications.infrastructure.persistence import cleanup as push_cleanup
+from simplechat.notifications.infrastructure.worker import worker as send_push
 from simplechat.shared.runtime import SystemClock
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from simplechat.sync.infrastructure.persistence.models import ChatEventRow
@@ -53,6 +58,14 @@ async def _purge(database: async_sessionmaker[AsyncSession]) -> None:
             async with database.begin() as session:
                 await SqlSessionStore(session).cleanup(SystemClock().now())
                 await SqlRecoveryStore(session).cleanup(SystemClock().now())
+                await push_cleanup(session, SystemClock().now())
+                now = SystemClock().now()
+                await session.execute(delete(ApprovalRow).where(ApprovalRow.expires_at <= now))
+                await session.execute(
+                    delete(ProtectionRow).where(
+                        ProtectionRow.created_at <= now - timedelta(days=90)
+                    )
+                )
                 await session.execute(
                     delete(ChallengeRow).where(ChallengeRow.expires_at <= SystemClock().now())
                 )
@@ -82,9 +95,17 @@ async def _purge_journal(
 
 @asynccontextmanager
 async def maintenance(
-    database: async_sessionmaker[AsyncSession], storage: Storage | None = None
+    database: async_sessionmaker[AsyncSession],
+    storage: Storage | None = None,
+    apns: APNs | None = None,
+    refresh_key: bytes | None = None,
 ) -> AsyncIterator[None]:
     async with asyncio.TaskGroup() as group:
+        push = (
+            group.create_task(send_push(database, apns, refresh_key))
+            if apns and refresh_key
+            else None
+        )
         media = group.create_task(worker(database, storage)) if storage else None
         credentials = group.create_task(_purge(database), name="simplechat-session-cleanup")
         journal = group.create_task(_purge_journal(database), name="simplechat-journal-cleanup")
@@ -94,6 +115,8 @@ async def maintenance(
         try:
             yield
         finally:
+            if push:
+                push.cancel()
             if media:
                 media.cancel()
             credentials.cancel()

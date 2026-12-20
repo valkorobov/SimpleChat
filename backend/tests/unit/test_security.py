@@ -38,8 +38,8 @@ def security() -> SecurityService:
         ("session_revoked", 1, True),
         ("refresh_reuse", 1, True),
         ("login_failed", 2, False),
-        ("login_failed", 3, True),
-        ("login_failed", 4, True),
+        ("login_failed", 4, False),
+        ("login_failed", 5, True),
     ],
 )
 def test_system_alert_visibility(kind: str, count: int, visible: bool) -> None:

@@ -3,6 +3,7 @@ export const ru = {
   title: 'SimpleChat', chats: 'Чаты', write: 'Новый чат', settings: 'Настройки',
   devices: 'Устройства', journal: 'Журнал безопасности', event: 'Запись журнала',
   factors: 'Безопасность', recovery: 'Восстановление доступа',
+  emergency: 'Экстренная защита', notifications: 'Уведомления',
   backSettings: 'К настройкам',
   theme: 'Оформление', system: 'Системная', dark: 'Тёмная', light: 'Светлая',
   logout: 'Выйти из аккаунта', logoutFailed: 'Не удалось выйти. Проверьте соединение и повторите попытку.',

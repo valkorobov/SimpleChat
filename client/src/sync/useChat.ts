@@ -13,6 +13,7 @@ import { catchUp, prependHistory } from './catchUp';
 import type { Draft } from './mentions';
 import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
+import { canOpenPush, type MessageHint } from './push';
 import { ReactionQueue } from './reactions';
 import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
@@ -31,7 +32,8 @@ function describe(error: unknown, fallback: string) {
 function createSync(client: QueryClient, accountId: string, sessionId: string, render: () => void) {
   const owner = { accountId, sessionId };
   const prefix = ['chat', accountId, sessionId] as const;
-  const personalKeys = [['security', sessionId], ['devices', sessionId], ['groups', sessionId]];
+  const personalKeys = [['security', sessionId], ['devices', sessionId], ['groups', sessionId],
+    ['factors', sessionId], ['approvals', sessionId]];
   const listKey = [...prefix, 'list'];
   const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
   const queue = new Outbox(owner);
@@ -207,34 +209,25 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
   }
 
-  async function refresh(signal: AbortSignal, includeHistory: boolean, accessChecks: Set<string>) {
-    const requested = new Set(manual);
-    const uncertain = new Set(queue.list().filter(item => item.status === 'uncertain').map(item => item.id));
-    manual.clear();
+  async function syncList(signal: AbortSignal) {
     const before = chats();
-    let rows: Chat[];
     let request: AbortSignal | undefined;
-    try {
-      const page = await client.fetchQuery({
-        ...options, queryKey: listKey, queryFn: async ({ signal }) => {
-          request = signal;
-          // Only the first foreground request counts. Polls and WSS reconnects
-          // must never keep an unattended session alive.
-          const activity = justOpened && foreground;
-          justOpened = false;
-          const incoming = await getChats(sessionId, signal, activity);
-          return { ...incoming, items: mergeChatList(chats(), incoming.items, before) };
-        },
-      });
-      rows = page.items;
-    } catch {
-      return;
-    }
-    if (!current(signal)) return;
-    if (!request || request.aborted) {
-      for (const id of requested) manual.add(id);
-      return;
-    }
+    const page = await client.fetchQuery({
+      ...options, queryKey: listKey, queryFn: async ({ signal }) => {
+        request = signal;
+        // Only the first foreground request counts. Polls and WSS reconnects
+        // must never keep an unattended session alive.
+        const activity = justOpened && foreground;
+        justOpened = false;
+        const incoming = await getChats(sessionId, signal, activity);
+        return { ...incoming, items: mergeChatList(chats(), incoming.items, before) };
+      },
+    });
+    if (!current(signal) || request?.aborted) return;
+    const rows = page.items;
+    // When a foreground refresh and a push tap share one query, its initiator
+    // reconciles removed memberships before either caller opens any history.
+    if (!request) return rows;
     queue.retain(owner, rows);
     const listed = new Map(rows.map(chat => [chat.chat_id, chat.last_event_seq]));
     for (const [chatId, seq] of hints) {
@@ -253,6 +246,27 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       forget(old);
     }
     for (const chat of rows) void flushRead(chat);
+    return rows;
+  }
+
+  async function checkPush(hint: MessageHint, signal: AbortSignal) {
+    // A snapshot requested before the tap cannot vouch for a new membership.
+    await client.cancelQueries({ queryKey: listKey });
+    if (!current(signal)) return false;
+    const rows = await syncList(controller.signal);
+    return !!rows && current(signal) && canOpenPush(hint, rows) && canOpenPush(hint, chats());
+  }
+
+  async function refresh(signal: AbortSignal, includeHistory: boolean, accessChecks: Set<string>) {
+    const requested = new Set(manual);
+    const uncertain = new Set(queue.list().filter(item => item.status === 'uncertain').map(item => item.id));
+    manual.clear();
+    const rows = await syncList(signal).catch(() => undefined);
+    if (!current(signal)) return;
+    if (!rows) {
+      for (const id of requested) manual.add(id);
+      return;
+    }
     const active = rows.find(row => row.chat_id === selected);
     const targets = new Set<string>();
     if (active) {
@@ -514,7 +528,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
-    start, listKey, historyKey, reload, open, actions,
+    start, listKey, historyKey, reload, open, actions, checkPush,
     select(id?: string) {
       if (selected === id) return;
       selected = id;
@@ -549,7 +563,7 @@ export function useChat(session: Session, selectedId?: string) {
   const messages: Message[] = feed.data?.items ?? [];
   return {
     chats, chat, securitySelected, system: list.data?.system, loadingChats: list.isPending, chatsError,
-    reloadChats: sync.reload, incoming,
+    reloadChats: sync.reload, checkPush: sync.checkPush, incoming,
     openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),
     createGroup: (title: string, description: string | null) =>
       sync.open(() => createGroup(sessionId, { title, description })),

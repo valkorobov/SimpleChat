@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, useWindowDimensions, View } from 'react-native'
 import { api, type Session } from '../../api/transport'
 import { Chats, ChatContext, ChatDialogHost, type ChatDialog } from '../../features/Chats'
+import { NotificationProvider } from '../../features/notifications'
 import { useChat } from '../../sync/useChat'
 import { useTheme } from '../../ui/theme'
 
@@ -37,15 +38,17 @@ function ChatNavigator({ session }: { session: Session }) {
   }, [state.chats, positions])
   return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show, avatar, setAvatar,
     leaving, accessLost, dismissNotice: () => setAccessLost(false) }}>
-    <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas }}>
-      {wide && <View style={{ width: Math.min(380, Math.max(300, width * .32)), borderRightWidth: 1,
-        borderColor: colors.divider }}><Chats /></View>}
-      <View style={{ flex: 1 }}>
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas },
-          animation: Platform.OS === 'web' ? 'none' : 'default' }} />
+    <NotificationProvider>
+      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas }}>
+        {wide && <View style={{ width: Math.min(380, Math.max(300, width * .32)), borderRightWidth: 1,
+          borderColor: colors.divider }}><Chats /></View>}
+        <View style={{ flex: 1 }}>
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas },
+            animation: Platform.OS === 'web' ? 'none' : 'default' }} />
+        </View>
       </View>
-    </View>
-    <ChatDialogHost />
+      <ChatDialogHost />
+    </NotificationProvider>
   </ChatContext.Provider>
 }
 

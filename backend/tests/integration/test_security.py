@@ -131,23 +131,23 @@ async def test_failed_logins_are_grouped_without_erasing_history(
     bad = {**LOGIN, "password": "wrong-password"}
     unknown = await api.post("sessions", json={**bad, "login": "nonexistent_user"})
     assert unknown.status_code == 401
-    for _ in range(2):
+    for _ in range(4):
         failed = await api.post("sessions", json=bad)
         assert failed.status_code == 401 and failed.json() == unknown.json()
     assert (await events(api, alice, important=True))["items"] == []
     assert (await api.post("sessions", json=bad)).status_code == 401
     [alert] = (await events(api, alice, important=True))["items"]
-    assert alert["count"] == 3 and alert["kind"] == "login_failed"
+    assert alert["count"] == 5 and alert["kind"] == "login_failed"
     assert (await read(api, alice, alert["id"])).status_code == 204
     assert (await api.post("sessions", json=bad)).status_code == 401
     page = await events(api, alice, important=True)
     [newest] = page["items"]
-    assert newest["count"] == 4 and newest["id"] > alert["id"]
+    assert newest["count"] == 6 and newest["id"] > alert["id"]
     assert page["unread_count"] == 1
     system = (await api.get("chats", headers=auth(alice))).json()["system"]
-    assert system["last_event"]["count"] == 4 and system["unread_count"] == 1
+    assert system["last_event"]["count"] == 6 and system["unread_count"] == 1
     journal = await events(api, alice)
-    assert [event["kind"] for event in journal["items"]] == ["login_failed"] * 4 + ["registration"]
+    assert [event["kind"] for event in journal["items"]] == ["login_failed"] * 6 + ["registration"]
     assert bad["password"] not in str(journal)
     assert (await read(api, alice, alert["id"])).status_code == 204
     assert (await events(api, alice))["unread_count"] == 1

@@ -7,7 +7,8 @@ import type { Proof } from '../../api/factors'
 import { recoverySettings, type Codes, type RequestInfo } from '../../api/recovery'
 import { Action } from '../../ui/controls'
 import { useChats } from '../chatContext'
-import { Verify } from '../factors/Verify'
+import { useFactors, Verify } from '../factors/Verify'
+import { unlockTime } from '../devices/strings'
 import { Label, LoadState, Note, Option, Person } from '../groups/controls'
 import { approveDevice, CodesList, Input, methods, Phrase, purposes, useTask, when } from './common'
 
@@ -30,6 +31,8 @@ function Request({ item }: { item: RequestInfo }) {
 export function RecoverySettings() {
   const { session: { session_id: sessionId, profile } } = useChats()
   const service = recoverySettings(sessionId)
+  const factors = useFactors()
+  const restricted = !factors.data || !!factors.data.restricted_until
   const { data, isPending, refetch } = useQuery({
     queryKey: ['security', sessionId, 'recovery'], queryFn: ({ signal }) => service.overview(signal),
     retry: false, gcTime: 0, networkMode: 'always',
@@ -59,7 +62,7 @@ export function RecoverySettings() {
       await service.confirm(batch.batch_id)
       setBatch(undefined)
       setSaved(false)
-      await refetch()
+      await Promise.all([refetch(), factors.refetch()])
     })} />
     <Option label="Отмена" disabled={task.busy} icon={X} onPress={() => { setBatch(undefined); setSaved(false) }} />
   </View>
@@ -81,6 +84,7 @@ export function RecoverySettings() {
   const count = data.contacts.filter(person => person.accepted).length
   return <View style={{ gap: 14 }}>
     {task.feedback}
+    {!!factors.data?.restricted_until && <Note>Изменения доступны с {unlockTime(factors.data.restricted_until)}. Подозрительную заявку можно отменить сейчас.</Note>}
     <Option icon={RefreshCw} label="Обновить заявки" disabled={task.busy} onPress={() => void refetch()} />
     {data.requests.map(item => <View key={item.request_id} style={{ gap: 8 }}>
       <Request item={item} />
@@ -97,7 +101,7 @@ export function RecoverySettings() {
       <Person person={item.owner} />
       <Request item={item} />
       <Note>Свяжитесь с владельцем лично или по знакомому номеру и сверьте фразу. Не запрашивайте коды и пароли.</Note>
-      <Option icon={item.voted ? Undo2 : Check} label={item.voted ? 'Отозвать голос' : 'Подтвердить личность'}
+      <Option disabled={restricted} icon={item.voted ? Undo2 : Check} label={item.voted ? 'Отозвать голос' : 'Подтвердить личность'}
         onPress={() => setVerify({
           action: 'recovery_vote', target: item.request_id,
           description: (item.voted ? 'Отозвать голос за @' : 'Подтвердить личность @') + item.owner.username + ' · ' + item.phrase,
@@ -107,7 +111,7 @@ export function RecoverySettings() {
     <Label>Резервные коды</Label>
     <Note>{data.issued_at ? 'Осталось ' + data.remaining + ' из 10. Выпущены ' + when(data.issued_at)
       : 'Сохраните одноразовые коды на случай потери доступа к устройству.'}</Note>
-    <Option icon={KeyRound} label={data.issued_at ? 'Заменить коды' : 'Получить коды'}
+    <Option disabled={restricted} icon={KeyRound} label={data.issued_at ? 'Заменить коды' : 'Получить коды'}
       onPress={() => setVerify({
         action: 'recovery_codes', description: data.issued_at
           ? 'Старые коды перестанут действовать после активации новых.' : 'Выпустить 10 резервных кодов',
@@ -119,9 +123,9 @@ export function RecoverySettings() {
       Выбирайте людей, которые могут независимо проверить вашу личность. Вдвоём они смогут одобрить чужую заявку.</Note>
     {data.contacts.map(person => <View key={person.account_id}>
       <Person person={person} subtitle={person.accepted ? 'Подтверждён' : 'Ждём ответа'} />
-      <Option label="Удалить контакт" danger icon={X} onPress={() => contact(person, 'remove', 'Удалить контакт')} />
+      <Option label="Удалить контакт" disabled={restricted} danger icon={X} onPress={() => contact(person, 'remove', 'Удалить контакт')} />
     </View>)}
-    {data.contacts.length < 3 && <>
+    {!restricted && data.contacts.length < 3 && <>
       <Input label="Публичное имя контакта" placeholder="@username" value={name}
         editable={!task.busy} onChangeText={value => { setName(value); setFound(undefined); task.clear() }} />
       {found ? <>
@@ -135,9 +139,9 @@ export function RecoverySettings() {
     {data.trusted_for.length > 0 && <Label>Вы в доверенных контактах</Label>}
     {data.trusted_for.map(person => <View key={person.account_id}>
       <Person person={person} subtitle={person.accepted ? 'Подтверждено' : 'Приглашение'} />
-      {!person.accepted && <Option label="Принять приглашение" icon={Check}
+      {!person.accepted && <Option disabled={restricted} label="Принять приглашение" icon={Check}
         onPress={() => contact(person, 'accept', 'Принять приглашение')} />}
-      <Option label={person.accepted ? 'Отказаться от роли' : 'Отклонить'} icon={X} danger
+      <Option disabled={restricted} label={person.accepted ? 'Отказаться от роли' : 'Отклонить'} icon={X} danger
         onPress={() => contact(person, 'decline', 'Отказаться от роли')} />
     </View>)}
   </View>

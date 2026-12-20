@@ -4,7 +4,7 @@ import {
   Platform, Pressable, ScrollView, StyleSheet, Text, TextInput,
   useWindowDimensions, View, type TextInputProps,
 } from 'react-native'
-import { api, ApiError, type Registration } from '../api/transport'
+import { api, ApiError, type Registration, type LoginApproval } from '../api/transport'
 import { passkeyLogin } from '../api/factors'
 import { Action, IconButton } from '../ui/controls'
 import { ru } from '../ui/strings'
@@ -14,6 +14,7 @@ import { access as s } from './accessStrings'
 import { factors, factorError } from './factors/strings'
 import { Field as CodeField } from './factors/Verify'
 import { RecoveryAccess } from './recovery'
+import { WaitForApproval } from './approvals/WaitForApproval'
 
 type Field = keyof Registration
 type Problem = { field?: Field; message: string }
@@ -73,6 +74,7 @@ export function Access() {
   const wide = useWindowDimensions().width >= 520
   const [register, setRegister] = useState(false)
   const [recover, setRecover] = useState(false)
+  const [approval, setApproval] = useState<LoginApproval>()
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: wide ? colors.canvas : colors.surface }}
@@ -93,16 +95,19 @@ export function Access() {
         <Text accessibilityRole="header" style={[styles.heading, { color: colors.secondary }]}>
           {recover ? s.recover : register ? s.join : s.signIn}
         </Text>
-        {recover ? <RecoveryAccess onBack={() => setRecover(false)} /> :
+        {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
+          recover ? <RecoveryAccess onBack={() => setRecover(false)} /> :
           <AccessForm key={register ? 'join' : 'login'} register={register}
-            recover={() => setRecover(true)} toggle={() => setRegister(!register)} />}
+            pending={setApproval} recover={() => setRecover(true)} toggle={() => setRegister(!register)} />}
       </View>
       <View style={styles.theme}><ThemeSwitch /></View>
     </ScrollView>
   )
 }
 
-function AccessForm({ register, toggle, recover }: { register: boolean; toggle: () => void; recover: () => void }) {
+function AccessForm({ register, toggle, recover, pending }: {
+  register: boolean; toggle: () => void; recover: () => void; pending: (approval: LoginApproval) => void
+}) {
   const { colors } = useTheme()
   const [values, setValues] = useState<Registration>({
     code: '', login: '', password: '', username: '', display_name: '',
@@ -139,7 +144,10 @@ function AccessForm({ register, toggle, recover }: { register: boolean; toggle: 
     submitting.current = true
     try {
       if (register) await api.register(data)
-      else await api.login({ login: data.login, password: data.password, totp })
+      else {
+        const result = await api.login({ login: data.login, password: data.password, totp })
+        if ('request_id' in result) pending(result)
+      }
     } catch (error) {
       submitting.current = false
       setBusy(false)
@@ -155,7 +163,10 @@ function AccessForm({ register, toggle, recover }: { register: boolean; toggle: 
     setBusy(true)
     setUsingKey(true)
     setIssue(undefined)
-    try { await passkeyLogin() }
+    try {
+      const result = await passkeyLogin()
+      if ('request_id' in result) pending(result)
+    }
     catch (error) { report({ message: factorError(error) }) }
     finally { submitting.current = false; setBusy(false); setUsingKey(false) }
   }

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import (
@@ -24,6 +24,7 @@ from simplechat.identity.domain.sessions import (
     PriorOperation,
     Session,
 )
+from simplechat.identity.infrastructure.persistence.security import SecurityEventRow
 from simplechat.shared.database import Base
 
 
@@ -133,6 +134,33 @@ class SqlSessionStore:
     async def access(self, digest: bytes) -> Session | None:
         row = await self.db.scalar(select(SessionRow).where(SessionRow.access_hash == digest))
         return row.domain() if row is not None else None
+
+    async def active_batch(self, ids: set[UUID], now: datetime) -> set[tuple[UUID, UUID, int]]:
+        s = SessionRow
+        rows = await self.db.execute(
+            select(s.account_id, s.id, s.generation).where(
+                s.id.in_(ids),
+                s.revoked_at.is_(None),
+                s.access_expires_at > now,
+                s.last_user_activity_at > now - INACTIVITY,
+            )
+        )
+        return {r._tuple() for r in rows}
+
+    async def requires_proof(self, account_id: UUID, now: datetime) -> bool:
+        row = SecurityEventRow
+        return (
+            await self.db.scalar(
+                select(row.id)
+                .where(
+                    row.account_id == account_id,
+                    row.kind == "suspicious",
+                    row.created_at > now - timedelta(hours=1),
+                )
+                .limit(1)
+            )
+            is not None
+        )
 
     async def find(self, session_id: UUID) -> Session | None:
         row = await self.db.get(SessionRow, session_id, populate_existing=True)

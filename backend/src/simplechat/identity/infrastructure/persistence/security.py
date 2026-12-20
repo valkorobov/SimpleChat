@@ -1,6 +1,6 @@
 """One owner-scoped journal, with a filtered read-only projection for system alerts."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import (
@@ -23,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.identity.application.ports.inbound.security import SecurityPreview
 from simplechat.identity.domain.security import (
+    FAILURE_THRESHOLD,
     FAILURE_WINDOW,
     RETENTION,
     SecurityEvent,
@@ -78,7 +79,11 @@ class SecurityEventRow(Base):
 
 
 class SqlSecurityStore:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(
+        self, db: AsyncSession, failed_logins: int = FAILURE_THRESHOLD, activity_limit: int = 3
+    ) -> None:
+        self.failed_logins = failed_logins
+        self.activity_limit = activity_limit
         self.db = db
 
     async def append(
@@ -105,7 +110,7 @@ class SqlSecurityStore:
         )
         count = 1
         if kind == "login_failed":
-            count = await self._group_failures(account_id, device.ip, now)
+            count = await self._group_failures(account_id, now)
         await self.db.execute(
             insert(SecurityEventRow).values(
                 account_id=account_id,
@@ -118,26 +123,71 @@ class SqlSecurityStore:
                 ip=device.ip,
                 region=device.region,
                 count=count,
-                important=is_important(kind, count),
+                important=is_important(kind, count, self.failed_logins),
             )
         )
 
-    async def _group_failures(self, account_id: UUID, ip: str | None, now: datetime) -> int:
+        if kind in {"login", "factors_changed", "approval_changed", "recovery_changed"}:
+            row = SecurityEventRow
+            kinds = (
+                ("login",)
+                if kind == "login"
+                else ("factors_changed", "approval_changed", "recovery_changed")
+            )
+            # The account-level preferences lock also serializes threshold crossings.
+            total = await self.db.scalar(
+                select(func.count())
+                .select_from(row)
+                .where(
+                    row.account_id == account_id,
+                    row.kind.in_(kinds),
+                    row.created_at > now - timedelta(hours=1),
+                )
+            )
+            if (
+                total is not None
+                and total >= self.activity_limit
+                and not await self.db.scalar(
+                    select(row.id)
+                    .where(
+                        row.account_id == account_id,
+                        row.kind == "suspicious",
+                        row.created_at > now - timedelta(hours=1),
+                    )
+                    .limit(1)
+                )
+            ):
+                await self.db.execute(
+                    insert(row).values(
+                        account_id=account_id,
+                        kind="suspicious",
+                        created_at=now,
+                        session_id=session_id,
+                        device_name=device.device_name,
+                        os=device.os,
+                        version=device.version,
+                        ip=device.ip,
+                        region=device.region,
+                        count=total,
+                        important=True,
+                    )
+                )
+
+    async def _group_failures(self, account_id: UUID, now: datetime) -> int:
         # Keep individual attempts in the journal. Only the most recent warning
-        # from this source is shown in the system chat. It gets its own ID so
+        # for this account is shown in the system chat. It gets its own ID so
         # that new attempts after reading the earlier warning are unread again.
         row = SecurityEventRow
         previous = await self.db.execute(
             select(func.count(), func.max(row.id).filter(row.important, ~row.superseded)).where(
                 row.account_id == account_id,
                 row.kind == "login_failed",
-                row.ip == ip,
                 row.created_at > now - FAILURE_WINDOW,
             )
         )
         attempts, latest = previous.one()._tuple()
         count = attempts + 1
-        if latest is not None and is_important("login_failed", count):
+        if latest is not None and is_important("login_failed", count, self.failed_logins):
             await self.db.execute(
                 update(row)
                 .where(row.account_id == account_id, row.id == latest, row.important)

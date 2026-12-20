@@ -191,6 +191,14 @@ class SqlConversationRepository:
             bool(pair and await blocked(self.session, pair)),
         )
 
+    async def readers(self, chat_id: UUID) -> set[UUID]:
+        query = (
+            select(MembershipRow.account_id)
+            .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
+            .where(MembershipRow.chat_id == chat_id, ChatRow.closed_at.is_(None))
+        )
+        return set(await self.session.scalars(query))
+
     async def roles(self, chat_id: UUID) -> dict[UUID, str]:
         query = select(MembershipRow.account_id, MembershipRow.role).where(
             MembershipRow.chat_id == chat_id

@@ -107,6 +107,30 @@ test('pre-login challenges never open a session or exchange a refresh token', as
   assert.deepEqual(api.current(), session);
 });
 
+test('a pending device approval does not persist credentials or authorize requests before claim', async t => {
+  const pending = { request_id: 'id', secret: 'claim-secret', phrase: 'phrase', expires_at: '2026-12-20T14:00:00Z' };
+  let approved = false;
+  const { api, storage, requests } = environment(t, 'ios', path => {
+    if (path === '/v1/sessions') return Response.json(pending);
+    if (path === '/v1/approvals/id/claim') return approved ? Response.json(grant) :
+      Response.json({ code: 'approval_pending' }, { status: 409 });
+    return denied();
+  });
+  assert.deepEqual(await api.login(login), pending);
+  const claim = () => api.authenticate('/approvals/id/claim', { secret: pending.secret });
+  await assert.rejects(claim(), { code: 'approval_pending' });
+  await assert.rejects(api.request('/chats'), { code: 'session_changed' });
+  assert.equal(api.current(), null);
+  assert.deepEqual(await storage.read(), {});
+  assert.equal(requests.length, 2);
+  approved = true;
+  assert.deepEqual(await claim(), session);
+  assert.deepEqual(await storage.read(), { session_id: session.session_id, refresh_token: grant.refresh_token });
+  assert.ok(requests.every(req => !req.url.includes(pending.secret)));
+  await assert.rejects(claim(), { code: 'session_changed' });
+  assert.equal(requests.length, 3);
+});
+
 test('changing factors installs rotated tokens in the same session and fails closed on a different account', async t => {
   const renewed = { ...grant, access_token: 'access-2', refresh_token: 'refresh-2' };
   let response = renewed;
@@ -206,6 +230,8 @@ test('forbidden chat and offline errors preserve session, logout clears secrets'
   await api.logout();
   assert.equal(api.current(), null);
   assert.deepEqual(await storage.read(), {});
+  assert.equal(new URL(requests.at(-2)!.url).pathname, '/v1/notifications/device');
+  assert.equal(requests.at(-2)?.method, 'DELETE');
 });
 
 test('a slow response from an earlier session is discarded after logout', async t => {

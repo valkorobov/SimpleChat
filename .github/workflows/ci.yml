@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Python, PostgreSQL and API contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: simplechat
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: simplechat
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U simplechat -d simplechat"
+          --health-interval 3s --health-timeout 5s --health-retries 20
+    env:
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/simplechat
+      SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/simplechat
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install system tools and locked Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg poppler-utils util-linux
+          python -m pip install uv==0.12.19
+          uv sync --locked
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Check formatting, lint and types
+        run: |
+          ruff format --check
+          ruff check
+          mypy
+      - name: Migrate a clean database and compare with the ORM
+        run: |
+          alembic upgrade head
+          alembic check
+      - name: Verify the checked-in OpenAPI contract
+        run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
+      - name: Run unit and PostgreSQL tests, including migration rollback
+        id: pytest
+        run: |
+          pytest -q --tb=no --ignore=tests/integration/test_media.py \
+            --junitxml="$RUNNER_TEMP/pytest.xml"
+      - name: Strip exception details and captured output from failed test reports
+        if: failure() && steps.pytest.outcome == 'failure'
+        id: redact
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          folder = Path(os.environ["RUNNER_TEMP"])
+          report = ET.parse(folder / "pytest.xml")
+          for item in report.iter():
+              if item.tag in {"failure", "error", "skipped", "system-out", "system-err"}:
+                  item.clear()
+          report.write(folder / "tests.xml", encoding="utf-8", xml_declaration=True)
+          PY
+      - name: Preserve only the sanitized JUnit report
+        if: failure() && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-junit
+          path: ${{ runner.temp }}/tests.xml
+          retention-days: 7
+
+  client:
+    name: Client, TypeScript contract and unsigned iOS bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.20.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:api
+      - run: pnpm run typecheck
+      - run: pnpm run test
+      - run: pnpm run export:ios
+
+  web:
+    name: Compose, MinIO, ClamAV, Chromium and WebKit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.20.0
+      # The repository helper installs the frozen lockfile, exports Web and
+      # starts the API, PostgreSQL, MinIO, ClamAV and Caddy on this runner only.
+      - name: Build Web and start the isolated stack
+        run: ./simplechat up
+      - name: Install Playwright browsers and system dependencies
+        working-directory: client
+        run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Check Caddy and wait for the antivirus signature database
+        run: |
+          docker compose -f backend/compose.yaml cp web:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/ca.crt"
+          curl --silent --show-error --fail --cacert "$RUNNER_TEMP/ca.crt" https://localhost:8443/ >/dev/null
+          docker compose -f backend/compose.yaml exec -T api python - <<'PY'
+          import socket
+          import time
+          deadline = time.monotonic() + 180
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection(("clamav", 3310), timeout=3) as sock:
+                      sock.sendall(b"zPING\0")
+                      if sock.recv(32).startswith(b"PONG"):
+                          break
+              except OSError:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("ClamAV did not become ready")
+          PY
+      - name: Test upload, scan, attachment access and cleanup in a separate bucket
+        run: ./simplechat check-media
+      - name: Run the browser scenarios over HTTPS
+        run: ./simplechat e2e
+      - name: Stop the disposable stack
+        if: always()
+        run: docker compose -f backend/compose.yaml down --volumes --remove-orphans

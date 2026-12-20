@@ -45,13 +45,27 @@ async function settings(page: Page, section: 'Устройства' | 'Журн�
   await button(page, section).click()
 }
 
-async function revoke(page: Page, target: string) {
+async function revoke(page: Page, target: string, password?: string) {
   await button(page, target === 'others' ? others : single).click()
   const [response] = await Promise.all([
     responseFor(page, 'DELETE', '/sessions/' + target),
     button(page, 'Завершить').click(),
   ])
-  expect(response.status()).toBe(204)
+  if (password) {
+    expect(response.status()).toBe(403)
+    const verify = async (value: string) => {
+      try { await page.getByLabel('Текущий пароль', { exact: true }).fill(value) }
+      catch { throw new Error('Не удалось заполнить пароль для повторной проверки') }
+      const [verified] = await Promise.all([
+        responseFor(page, 'POST', '/approvals/revoke'),
+        button(page, 'Подтвердить паролем').click(),
+      ])
+      return verified.status()
+    }
+    expect(await verify('wrong-password')).toBe(403)
+    await expect(page.getByText('Проверьте данные для входа и повторите попытку.')).toBeVisible()
+    expect(await verify(password)).toBe(204)
+  } else expect(response.status()).toBe(204)
   await expect(page.getByText('Это устройство', { exact: true })).toBeVisible()
   await expect(button(page, single)).toHaveCount(0)
   await button(page, 'Закрыть').click()
@@ -153,7 +167,8 @@ test('Устройства, журнал и синхронизация сист�
     await phone.bringToFront()
     await settings(phone, 'Устройства')
     await expect(button(phone, single)).toHaveCount(2)
-    await revoke(phone, 'others')
+    // Three new sessions within an hour now require a fresh proof.
+    await revoke(phone, 'others', owner.password)
     await Promise.all([signedOut(desktop), signedOut(third)])
     for (const page of [phone, peer]) {
       await page.reload()

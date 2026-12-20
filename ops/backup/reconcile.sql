@@ -1,0 +1,92 @@
+-- Executed after the dump, before COMMIT. No application may use the isolated
+-- target until both this transaction and the subsequent object readback succeed.
+SET LOCAL search_path = pg_catalog, public;
+CREATE TEMP TABLE restore_policy ON COMMIT DROP AS
+SELECT convert_from(decode('__ACCESS__', 'base64'), 'UTF8')::jsonb AS data;
+
+CREATE TEMP TABLE current_accounts ON COMMIT DROP AS
+SELECT x.* FROM restore_policy,
+jsonb_to_recordset(data->'accounts') AS x(id uuid, version integer, totp_step integer, is_admin boolean, codes integer);
+CREATE UNIQUE INDEX ON current_accounts(id);
+
+-- Do not restore a previous password, lost key, admin privilege or spent code.
+-- A newer PITR point is required if the authentication state has diverged.
+DO $guard$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM accounts a LEFT JOIN current_accounts n USING (id)
+        LEFT JOIN recovery_codes c ON c.account_id = a.id AND c.session_id IS NULL
+        WHERE n.id IS NULL OR a.security_version <> n.version OR a.is_admin <> n.is_admin
+            OR coalesce(cardinality(c.hashes),0) <> n.codes
+    ) THEN RAISE EXCEPTION 'Stale account state'; END IF;
+END
+$guard$;
+UPDATE accounts a SET totp_step = greatest(a.totp_step,n.totp_step)
+FROM current_accounts n WHERE a.id=n.id;
+UPDATE auth_keys k SET counter=greatest(k.counter,n.counter)
+FROM restore_policy,jsonb_to_recordset(data->'keys') AS n(id uuid,counter bigint)
+WHERE n.id=k.id;
+
+TRUNCATE push_jobs, push_devices;
+DELETE FROM recovery_requests;
+DELETE FROM recovery_codes WHERE session_id IS NOT NULL;
+DELETE FROM auth_challenges;
+DELETE FROM approval_requests;
+DELETE FROM sessions;
+UPDATE invites SET revoked_at=now() WHERE revoked_at IS NULL;
+UPDATE group_invites SET resolved_at=now() WHERE resolved_at IS NULL;
+DELETE FROM security_events WHERE created_at<now()-interval '90 days';
+
+CREATE TEMP TABLE current_members ON COMMIT DROP AS
+SELECT m.* FROM restore_policy,
+jsonb_to_recordset(data->'members') AS m(id uuid,chat_id uuid,account_id uuid,role text,muted boolean,hidden boolean,archived boolean);
+CREATE UNIQUE INDEX ON current_members(id);
+
+-- A changed group owner or closed group requires a newer snapshot. Keep the
+-- group closed in this copy. No new memberships or promotions are granted.
+UPDATE chats c SET closed_at=now()
+WHERE kind='group' AND closed_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM memberships m JOIN current_members n USING(id,account_id,chat_id)
+    WHERE m.chat_id=c.id AND m.role='owner' AND n.role='owner'
+);
+DELETE FROM memberships m WHERE NOT EXISTS (
+    SELECT 1 FROM current_members n JOIN chats c ON c.id=n.chat_id
+    WHERE n.id=m.id AND n.chat_id=m.chat_id AND n.account_id=m.account_id AND c.closed_at IS NULL
+);
+UPDATE memberships m SET
+    role=CASE WHEN n.role='member' THEN 'member' ELSE m.role END,
+    muted=n.muted, hidden=n.hidden, archived=n.archived, pinned_at=NULL
+FROM current_members n WHERE m.id=n.id AND
+    (m.role<>n.role OR m.muted<>n.muted OR m.hidden<>n.hidden OR m.archived<>n.archived);
+INSERT INTO user_blocks (blocker_id,blocked_id,created_at)
+SELECT n.blocker_id,n.blocked_id,now() FROM restore_policy,
+jsonb_to_recordset(data->'blocks') AS n(blocker_id uuid,blocked_id uuid)
+JOIN accounts a ON n.blocker_id=a.id JOIN accounts b ON n.blocked_id=b.id
+ON CONFLICT DO NOTHING;
+
+CREATE TEMP TABLE current_messages ON COMMIT DROP AS
+SELECT m.* FROM restore_policy,jsonb_to_recordset(data->'messages') AS m(id uuid,version integer);
+CREATE UNIQUE INDEX ON current_messages(id);
+CREATE TEMP TABLE current_assets ON COMMIT DROP AS
+SELECT a.* FROM restore_policy,jsonb_to_recordset(data->'assets') AS a(id uuid);
+CREATE UNIQUE INDEX ON current_assets(id);
+
+-- Prefer a tombstone to exposing a pre-edit version. The original deduplication
+-- key stays in place. Skip uploading any object or preview no longer authorized.
+UPDATE messages m SET deleted_at=now(), text='', mentions='[]', sticker_id=NULL,
+    asset_id=NULL, content_version=content_version+1
+WHERE deleted_at IS NULL AND (
+    NOT EXISTS (SELECT 1 FROM current_messages n WHERE n.id=m.id AND n.version=m.content_version)
+    OR EXISTS (SELECT 1 FROM chats c WHERE c.id=m.chat_id AND c.closed_at IS NOT NULL)
+    OR (asset_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM current_assets a WHERE a.id=m.asset_id))
+);
+DELETE FROM message_reactions r USING messages m WHERE r.message_id=m.id AND m.deleted_at IS NOT NULL;
+UPDATE media_assets a SET status='expired', removed=true, input_removed=true, lease=NULL
+WHERE status<>'attached' OR NOT EXISTS (SELECT 1 FROM current_assets n WHERE n.id=a.id)
+    OR (a.message_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.asset_id=a.id))
+    OR EXISTS (SELECT 1 FROM chats c WHERE c.id=a.chat_id AND c.closed_at IS NOT NULL);
+
+-- Old deltas must not overwrite the reconciled snapshot.
+DELETE FROM chat_events;
+INSERT INTO chat_event_floors (chat_id,floor) SELECT id,last_event_seq FROM chats WHERE last_event_seq>0
+ON CONFLICT (chat_id) DO UPDATE SET floor=EXCLUDED.floor;

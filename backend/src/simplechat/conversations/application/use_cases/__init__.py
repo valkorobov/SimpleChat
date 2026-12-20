@@ -137,6 +137,9 @@ class ConversationService:
             raise AppError("stale_membership", 409)
         return access
 
+    async def readers(self, chat_id: UUID) -> set[UUID]:
+        return await self.repository.readers(chat_id)
+
     async def roles(self, chat_id: UUID) -> dict[UUID, str]:
         return await self.repository.roles(chat_id)
 

@@ -1,13 +1,16 @@
-from collections.abc import Callable
+import asyncio
+import logging
+from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from simplechat.conversations.application.ports.inbound import ChatAccess
 from simplechat.identity.application.ports.inbound.sessions import Sessions
-from simplechat.shared.errors import AppError
 from simplechat.shared.ports import UnitOfWork
-from simplechat.sync.application.ports.outbound import Grant
+from simplechat.sync.application.ports.outbound import Grant, ResyncRequired
+
+logger = logging.getLogger(__name__)
 
 AccessScope = tuple[Sessions, ChatAccess, UnitOfWork]
 
@@ -17,21 +20,69 @@ class SocketAccessAdapter:
     # Each check borrows a new session. An idle socket must not hold a DB connection.
     scope: Callable[[], AbstractAsyncContextManager[AccessScope]]
 
+    _active: dict[Grant, list[asyncio.Future[bool]]] = field(default_factory=dict)
+    _members: dict[UUID, list[tuple[UUID, asyncio.Future[bool]]]] = field(default_factory=dict)
+    _tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    def _schedule(self, job: Coroutine[object, object, None]) -> None:
+        task = asyncio.create_task(job)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
     async def consume(self, ticket: str, web: bool) -> Grant:
         async with self.scope() as (sessions, _, _uow):
             session = await sessions.consume(ticket, "web" if web else "ios")
             return Grant(session.account_id, session.session_id, session.generation)
 
+    # Only share a query with waiters already queued when the query starts.
+    # A later signal always checks revocation and membership against fresh data.
     async def active(self, grant: Grant) -> bool:
-        async with self.scope() as (sessions, _, _uow):
-            return await sessions.active(grant.account_id, grant.session_id, grant.generation)
+        future = asyncio.get_running_loop().create_future()
+        schedule = not self._active
+        self._active.setdefault(grant, []).append(future)
+        if schedule:
+            self._schedule(self._check_active())
+        return bool(await future)
+
+    async def _check_active(self) -> None:
+        batch, self._active = self._active, {}
+        valid: set[tuple[UUID, UUID, int]] = set()
+        try:
+            async with self.scope() as (sessions, _, _uow):
+                valid = await sessions.active_batch({g.session_id for g in batch})
+        except (Exception, asyncio.CancelledError):
+            logger.warning("Session checks interrupted, requesting WebSocket resync")
+            for waiters in batch.values():
+                for waiter in waiters:
+                    if not waiter.done():
+                        waiter.set_exception(ResyncRequired())
+            return
+        for grant, waiters in batch.items():
+            allowed = (grant.account_id, grant.session_id, grant.generation) in valid
+            for waiter in waiters:
+                if not waiter.done():
+                    waiter.set_result(allowed)
 
     async def member(self, grant: Grant, chat_id: UUID) -> bool:
-        async with self.scope() as (_, chats, uow), uow.transaction(snapshot=True):
-            try:
-                await chats.authorize(grant.account_id, chat_id, None, write=False)
-            except AppError as error:
-                if error.code == "chat_not_found":
-                    return False
-                raise
-            return True
+        future = asyncio.get_running_loop().create_future()
+        schedule = chat_id not in self._members
+        self._members.setdefault(chat_id, []).append((grant.account_id, future))
+        if schedule:
+            self._schedule(self._check_readers(chat_id))
+        return bool(await future)
+
+    async def _check_readers(self, chat_id: UUID) -> None:
+        batch = self._members.pop(chat_id)
+        readers: set[UUID] = set()
+        try:
+            async with self.scope() as (_, chats, uow), uow.transaction():
+                readers = await chats.readers(chat_id)
+        except (Exception, asyncio.CancelledError):
+            logger.warning("Membership checks interrupted, requesting WebSocket resync")
+            for _, waiter in batch:
+                if not waiter.done():
+                    waiter.set_exception(ResyncRequired())
+            return
+        for uid, waiter in batch:
+            if not waiter.done():
+                waiter.set_result(uid in readers)

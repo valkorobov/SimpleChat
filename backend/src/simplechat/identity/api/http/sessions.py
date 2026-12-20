@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from simplechat.identity.application.ports.inbound import Accounts, Profile, ProfileService
 from simplechat.identity.application.ports.inbound.sessions import Pair, SessionList, Sessions
 from simplechat.identity.application.use_cases.factors import FactorService
+from simplechat.identity.domain.approvals import Pending
 from simplechat.identity.domain.sessions import (
     ACCESS_TTL,
     INACTIVITY,
@@ -212,6 +213,7 @@ def make_router(
     get_sessions: Callable[..., object],
     get_current: Callable[..., object],
     web_origin: str,
+    failed: Callable[[str], Coroutine[Any, Any, None]],
 ) -> APIRouter:
     router = APIRouter(tags=["sessions"])
 
@@ -265,8 +267,17 @@ def make_router(
         client: Client = Depends(checked_client),
         device: DeviceInfo = Depends(device_info),
         factors: FactorService = Depends(get_factors),
-    ) -> IssuedSession:
-        pair = await factors.password_login(data.login, data.password, data.totp, client, device)
+    ) -> IssuedSession | Pending:
+        try:
+            pair = await factors.password_login(
+                data.login, data.password, data.totp, client, device
+            )
+        except AppError as error:
+            if error.code in {"invalid_credentials", "invalid_totp"}:
+                await failed(data.login)
+            raise
+        if isinstance(pair, Pending):
+            return pair
         return _issue(response, client, pair, await factors.accounts.me(pair.account_id))
 
     @router.post("/sessions/refresh", response_model_exclude_none=True)

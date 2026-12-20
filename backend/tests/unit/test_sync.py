@@ -242,3 +242,37 @@ async def test_runtime_shares_one_listener_and_releases_it_on_shutdown() -> None
         connection.terminate.assert_called_once()
         with pytest.raises(ResyncRequired), runtime.subscribe(GRANT.account_id):
             pytest.fail("subscribed to a stopped runtime")
+
+
+async def test_socket_batch_failures_trigger_resync_without_caching_permissions() -> None:
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from simplechat.sync.infrastructure.integrations import SocketAccessAdapter
+
+    sessions = AsyncMock()
+    sessions.active_batch.return_value = {(GRANT.account_id, GRANT.session_id, GRANT.generation)}
+    chats = AsyncMock()
+    chats.readers.return_value = {GRANT.account_id}
+
+    @asynccontextmanager
+    async def transaction():
+        yield
+
+    @asynccontextmanager
+    async def scope():
+        yield sessions, chats, Mock(transaction=transaction)
+
+    adapter = SocketAccessAdapter(scope)
+    for check, mock in (
+        (lambda: adapter.active(GRANT), sessions.active_batch),
+        (lambda: adapter.member(GRANT, CHAT), chats.readers),
+    ):
+        assert all(await asyncio.gather(*(check() for _ in range(10))))
+        assert mock.await_count == 1
+        mock.side_effect = OSError()
+        results = await asyncio.gather(check(), check(), return_exceptions=True)
+        assert all(isinstance(e, ResyncRequired) for e in results)
+        mock.side_effect = None
+        mock.return_value = set()
+        assert not await check()

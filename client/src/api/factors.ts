@@ -9,7 +9,8 @@ export type FactorKey = Schema['KeyInfo']
 export type Factors = Schema['simplechat__identity__application__use_cases__factors__Status']
 export type FactorAction = 'totp_start' | 'totp_remove' | 'key_start' | 'device_start' | 'key_remove' |
   'key_rename' | 'password_disable' | 'password_enable' | 'password_change'
-type Change = Schema['Change'] & { action: FactorAction | 'totp_finish' | 'key_finish' | 'device_finish' }
+type Change = Schema['Change'] & { action: FactorAction | 'totp_finish' | 'key_finish' | 'device_finish' |
+  'approval_enable' | 'approval_disable' | 'emergency' }
 
 export function listFactors(sessionId: string, signal?: AbortSignal) {
   return api.request<Factors>('/factors', { sessionId, signal })

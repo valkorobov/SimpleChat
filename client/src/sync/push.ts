@@ -1,0 +1,26 @@
+import type { Chat } from '../api/chat'
+
+export type MessageHint = { kind: 'message'; chatId: string; membershipId: string }
+type Hint = MessageHint | { kind: 'security'; eventId: number }
+const uuid = (id: unknown): id is string => typeof id === 'string' &&
+  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+
+// A push can only suggest a read. Never forward a URL or a command from it.
+export function decodePush(value: unknown): Hint | null {
+  if (!value || typeof value !== 'object') return null
+  const data = value as Record<string, unknown>
+  const eventId = data.event_id
+  if (data.kind === 'security' && typeof eventId === 'number' && Number.isSafeInteger(eventId) && eventId > 0) {
+    return { kind: 'security', eventId }
+  }
+  if (data.kind === 'message' && uuid(data.chat_id) && uuid(data.membership_id)) {
+    return { kind: 'message', chatId: data.chat_id, membershipId: data.membership_id }
+  }
+  return null
+}
+
+export function canOpenPush(hint: MessageHint,
+  chats: Pick<Chat, 'chat_id' | 'membership_id' | 'hidden' | 'muted' | 'blocked'>[]) {
+  return chats.some(chat => chat.chat_id === hint.chatId && chat.membership_id === hint.membershipId &&
+    !chat.hidden && !chat.muted && !chat.blocked)
+}

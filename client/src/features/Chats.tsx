@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router'
-import { Archive, Ban, BellOff, ChevronLeft, ChevronRight, KeyRound, LogOut, Mail, MessageCircle, MessageSquarePlus,
+import { Archive, Ban, Bell, BellOff, ChevronLeft, ChevronRight, KeyRound, LogOut, Mail, MessageCircle, MessageSquarePlus,
   MonitorSmartphone, Pin, Search, Settings, ShieldCheck, UserPlus, Users, X } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable,
@@ -16,6 +16,8 @@ import { useChats } from './chatContext'
 import { withSecurity, type Conversation } from './conversationList'
 import { Devices } from './devices'
 import { SecuritySettings } from './factors'
+import { Emergency } from './approvals/Emergency'
+import { NotificationSettings } from './notifications'
 import { RecoverySettings } from './recovery'
 import { ChatInfo, Roster } from './groups/ChatInfo'
 import { Note, Option } from './groups/controls'
@@ -141,6 +143,7 @@ function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?:
 
 const sections = [
   { key: 'factors', icon: KeyRound },
+  { key: 'notifications', icon: Bell },
   { key: 'devices', icon: MonitorSmartphone },
   { key: 'journal', icon: ShieldCheck },
   { key: 'blocked', icon: Ban },
@@ -287,8 +290,8 @@ export function ChatDialogHost() {
   if (typeof dialog === 'object' && 'attachmentId' in dialog) return <Viewer id={dialog.attachmentId} hidden={hidden} />
   const close = () => show(null)
   const member = typeof dialog === 'object' && 'memberId' in dialog
-  const parent = dialog === 'recovery' ? 'factors'
-    : dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' || dialog === 'factors' ? 'settings'
+  const parent = dialog === 'recovery' || dialog === 'emergency' ? 'factors'
+    : dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' || dialog === 'factors' || dialog === 'notifications' ? 'settings'
     : dialog === 'createGroup' ? 'write'
     : dialog === 'invite' || dialog === 'editGroup' || member ? 'chatInfo' : null
   const message = typeof dialog === 'object' && 'messageId' in dialog
@@ -317,6 +320,8 @@ export function ChatDialogHost() {
             : dialog === 'devices' ? <Devices sessionId={session.session_id} />
             : dialog === 'factors' ? <SecuritySettings />
             : dialog === 'recovery' ? <RecoverySettings />
+            : dialog === 'emergency' ? <Emergency />
+            : dialog === 'notifications' ? <NotificationSettings />
             : dialog === 'journal' ? <SecurityJournal />
             : dialog === 'settings' ? <Preferences />
             : dialog === 'createGroup' ? <GroupEditor select={select} />

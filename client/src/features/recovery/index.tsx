@@ -87,7 +87,7 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
   const [request, setRequest] = useState<Pending>()
   const [purpose, setPurpose] = useState<Purpose>('full')
   const [login, setLogin] = useState('')
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState<Purpose>()
   const task = useTask()
   useEffect(() => {
     let active = true
@@ -111,13 +111,16 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
   }
 
   if (request) return <Request request={request} back={onBack} done={completed => {
-    setSuccess(completed)
+    if (completed) setSuccess(request.purpose)
     setRequests(items => items.filter(item => item.request_id !== request.request_id))
     setRequest(undefined)
   }} />
   if (success) return <View style={{ gap: 12 }}>
     <Label>Восстановление завершено</Label>
-    <Note>Войдите заново. Проверьте доверенные контакты и при необходимости снова добавьте доверенное устройство.</Note>
+    {success === 'full'
+      ? <Note>Войдите заново. Через 24 часа вы сможете снова добавить доверенное устройство и включить подтверждение входа.</Note>
+      : <Note>Войдите заново. Если включено подтверждение входа, вам понадобится доверенное устройство.</Note>}
+    <Note>Проверьте список доверенных контактов.</Note>
     <Action label="Перейти ко входу" onPress={onBack} />
   </View>
 
@@ -131,8 +134,10 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
     <Note>Если вы можете войти обычным способом, войдите и обновите настройки безопасности.</Note>
     <Label>{purposes[purpose]}</Label>
     {purpose === 'full'
-      ? <Note>После восстановления прежние способы входа и ключи доверенных устройств перестанут действовать.</Note>
-      : <Note>Для замены TOTP понадобится действующий ключ доступа. Пароль, ключи и режим входа сохранятся.</Note>}
+      ? <Note>Прежние способы входа и ключи доверенных устройств перестанут действовать.
+        Обязательное подтверждение входа отключится. После нового входа настройки безопасности будут ограничены на 24 часа.</Note>
+      : <Note>Для замены TOTP понадобится действующий ключ доступа. Пароль, ключи, доверенные устройства и правила подтверждения входа сохранятся.
+        Если для входа нужно подтверждение, а доступ к доверенным устройствам потерян, выберите полное восстановление.</Note>}
     <Note>Все сессии завершатся, а резервные коды будут заменены.</Note>
     <Option icon={RefreshCw} label={purpose === 'full' ? purposes.totp : 'Полное восстановление'} disabled={task.busy}
       onPress={() => setPurpose(purpose === 'full' ? 'totp' : 'full')} />

@@ -3,7 +3,7 @@ import { credentials } from '../../platform/credentials';
 import { connect, type Change } from './events';
 import { Transport } from './http';
 
-export { ApiError, type Session, type Login, type Registration, type RequestOptions } from './http';
+export { ApiError, type Session, type Login, type LoginApproval, type Registration, type RequestOptions } from './http';
 
 export const api = new Transport(credentials, randomUUID);
 

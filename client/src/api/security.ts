@@ -1,3 +1,4 @@
+import type { Proof } from './factors'
 import type { components } from './generated/schema'
 import { api } from './transport'
 
@@ -11,9 +12,13 @@ export function listDevices(sessionId: string, signal?: AbortSignal) {
   return api.request<DevicePage>('/sessions', { sessionId, signal })
 }
 
-export function revokeDevice(sessionId: string, target: string) {
+export function revokeDevice(sessionId: string, target: string, proof?: Proof) {
   // Only logout() may end the current session and clear its local credentials.
   if (target === sessionId) throw new Error('Use logout for the current session')
+  if (proof) {
+    const body: Schema['RevokeRequest'] = { target: target === 'others' ? null : target, proof }
+    return api.request<void>('/approvals/revoke', { sessionId, method: 'POST', activity: true, body })
+  }
   return api.request<void>('/sessions/' + encodeURIComponent(target), {
     sessionId, method: 'DELETE', activity: true,
   })

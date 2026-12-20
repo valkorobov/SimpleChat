@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Fingerprint, KeyRound, Pencil, ShieldCheck, Smartphone, Trash2 } from 'lucide-react-native'
+import { Fingerprint, KeyRound, Pencil, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
@@ -10,6 +10,7 @@ import { Action } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { access } from '../accessStrings'
+import { Approvals } from '../approvals'
 import { useChats } from '../chatContext'
 import { localDate, unlockTime } from '../devices/strings'
 import { ErrorText, Label, LoadState, Note, Option } from '../groups/controls'
@@ -123,7 +124,6 @@ export function SecuritySettings() {
   const [selection, select] = useState<Selection>()
   const [saved, setSaved] = useState(false)
   const until = data?.restricted_until
-  const left = until ? Date.parse(until) - Date.now() : 0
   useEffect(() => {
     if (!until) return
     const delay = Date.parse(until) - Date.now()
@@ -132,7 +132,7 @@ export function SecuritySettings() {
     return () => clearTimeout(handle)
   }, [until, refetch])
   if (!data) return <LoadState pending={isPending} retry={refetch} />
-  const restricted = left > 0
+  const restricted = !!until
   const loginKeys = data.keys.filter(key => !key.trusted)
   const devices = data.keys.filter(key => key.trusted)
   function edit(action: FactorAction, key?: FactorKey) {
@@ -162,6 +162,8 @@ export function SecuritySettings() {
   return <View style={{ gap: 12 }}>
     {saved && <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{s.verified}</Text>}
     {restricted && until && <Note>{s.wait(unlockTime(until))}</Note>}
+    <Approvals factors={data} restricted={restricted} />
+    <Option icon={ShieldAlert} label="Мой аккаунт взломан" danger onPress={() => show('emergency')} />
     <Label>{s.passwordTitle}</Label>
     <Note>{password ? s.passwordOn : s.passwordOff}</Note>
     {password && <Option label={s.password_change} icon={KeyRound} disabled={restricted} onPress={() => edit('password_change')} />}

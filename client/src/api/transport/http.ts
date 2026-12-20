@@ -5,6 +5,7 @@ export type Registration = Schema['Registration'];
 export type Session = Schema['CurrentSession'];
 
 type Grant = Schema['IssuedSession'];
+export type LoginApproval = Schema['Pending'];
 
 export type StoredSession = {
   session_id?: string;
@@ -181,11 +182,15 @@ export class Transport {
     return this.send<T>(path, { ...options, sessionId: undefined });
   }
 
-  authenticate(path: string, body: unknown) {
-    return this.storage.exclusive(async () =>
-      this.accept(await this.send<Grant>(path, {
-        method: 'POST', body, headers: this.storage.deviceHeaders,
-      })));
+  authenticate(path: string, body: unknown, signal?: AbortSignal): Promise<Session | LoginApproval> {
+    return this.storage.exclusive(async () => {
+      if (this.session || (await this.storage.read()).session_id) throw new ApiError(401, 'session_changed');
+      const result = await this.send<Grant | LoginApproval>(path, {
+        method: 'POST', body, signal, headers: this.storage.deviceHeaders,
+      });
+      if ('request_id' in result) return result;
+      return this.accept(result);
+    });
   }
 
   login(body: Login) {
@@ -318,6 +323,10 @@ export class Transport {
         return;
       }
       const revoke = () => this.send<void>('/sessions/' + sessionId, { method: 'DELETE', sessionId });
+      // Session revocation remains authoritative even if push is unavailable.
+      if (this.storage.client === 'ios') {
+        await this.send('/notifications/device', { method: 'DELETE', sessionId }).catch(() => {});
+      }
       try {
         await revoke();
       } catch (error) {
