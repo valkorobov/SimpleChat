@@ -151,6 +151,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   }
 
   const transfer = { active: false, ready: false, puts: 0 }
+  let lastSeen
   const group = threads[2]
   const studio = threads[5]
   const roster = [profile, group.chat.last_message.author, threads[0].chat.peer, threads[1].chat.peer]
@@ -216,6 +217,9 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     }
     const body = raw ? JSON.parse(raw) : {}
     const method = req.method
+    if (path === '/presence') return send({ server_time: iso(Date.now()), items: lastSeen === undefined ? [] : [
+      { chat_id: threads[1].chat.chat_id, online: lastSeen === null, last_seen_at: lastSeen },
+    ] })
     if (settings) {
       const reply = await settings(method, path, body)
       if (reply) return send(...reply)
@@ -253,6 +257,14 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     }
     if (threadTests) {
       const check = condition => send(null, condition ? 204 : 409)
+      if (method === 'POST' && path.startsWith('/fixture/presence-')) {
+        const ages = { online: null, seconds: 23, minutes: 22 * 60, hours: 5 * 3600, days: 2 * 86400, hidden: undefined }
+        const state = path.slice('/fixture/presence-'.length)
+        if (!Object.hasOwn(ages, state)) return send(null, 404)
+        lastSeen = ages[state] == null ? ages[state] : iso(Date.now() - ages[state] * 1000)
+        notify({ type: 'presence.changed' })
+        return send(null, 204)
+      }
       if (method === 'POST' && path.startsWith('/fixture/')) {
         switch (path.slice(9)) {
           case 'arrive': arrive(); return send(null, 204)
@@ -409,7 +421,13 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   const sockets = new WebSocket.Server({ server, path: '/v1/events', maxPayload: 4096 })
   sockets.on('connection', socket => {
     socket.on('error', () => socket.terminate())
-    socket.once('message', () => socket.send(JSON.stringify({ v: 1, type: 'ready' })))
+    socket.once('message', () => {
+      socket.send(JSON.stringify({ v: 1, type: 'ready', presence: true }))
+      const timer = setInterval(() => {
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ v: 1, type: 'ping' }))
+      }, 10000)
+      socket.once('close', () => clearInterval(timer))
+    })
   })
   function notify(change) {
     for (const socket of sockets.clients) {

@@ -2,15 +2,18 @@ import type { Transport } from './http';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-export type Change = 'user.changed' | { chatId: string; lastEventSeq: string };
+export type Change = 'user.changed' | 'presence.changed' | { chatId: string; lastEventSeq: string };
+type Ready = { presence: boolean };
 
-export function decodeEvent(data: unknown): 'ready' | 'resync' | Change {
+export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
   if (typeof data !== 'string' || data.length > 4096
     || new TextEncoder().encode(data).length > 4096) return 'resync';
   try {
     const event = JSON.parse(data);
     if (event?.v !== 1) return 'resync';
-    if (event.type === 'ready') return 'ready';
+    if (event.type === 'ready') return { presence: event.presence === true };
+    if (event.type === 'ping') return 'ping';
+    if (event.type === 'presence.changed') return 'presence.changed';
     if (event.type === 'user.changed') return 'user.changed';
     if (event.type === 'chat.changed' && typeof event.chat_id === 'string'
       && uuid.test(event.chat_id) && typeof event.last_event_seq === 'string'
@@ -27,7 +30,7 @@ export function decodeEvent(data: unknown): 'ready' | 'resync' | Change {
 export function connect(
   api: Transport,
   onChange: (change?: Change) => void,
-  onStatus?: (connected: boolean) => void,
+  onStatus?: (connected: boolean, presence: boolean) => void,
 ): () => void {
   const sessionId = api.current()?.session_id;
   if (!sessionId) return () => {};
@@ -41,7 +44,7 @@ export function connect(
     if (signal.aborted) return;
     clearTimeout(timer);
     socket = undefined;
-    onStatus?.(false);
+    onStatus?.(false, false);
     timer = setTimeout(start, Math.min(30000, delay * (1 + Math.random() / 4)));
     delay = Math.min(30000, delay * 2);
   }
@@ -54,25 +57,37 @@ export function connect(
       if (signal.aborted) return;
       const ws = api.openSocket();
       socket = ws;
-      let ready = false;
-      timer = setTimeout(() => {
+      let ready: Ready | undefined;
+      function reconnect() {
         if (socket === ws) {
-          ws.close();
           retry();
+          ws.close();
         }
-      }, 10000);
+      }
+      function expectPing() {
+        // A half-open socket may never report an error on mobile networks.
+        clearTimeout(timer);
+        timer = setTimeout(reconnect, 30000);
+      }
+      timer = setTimeout(reconnect, 10000);
       ws.onopen = () => {
         if (socket === ws) ws.send(JSON.stringify({ ticket }));
       };
       ws.onmessage = ({ data }) => {
         if (socket !== ws) return;
         const event = decodeEvent(data);
-        if (event === 'ready') {
+        if (typeof event === 'object' && 'presence' in event) {
           clearTimeout(timer);
-          ready = true;
+          ready = event;
+          if (ready.presence) expectPing();
           delay = 1000;
-          onStatus?.(true);
+          onStatus?.(true, ready.presence);
           onChange();
+        } else if (event === 'ping') {
+          if (!ready?.presence) return;
+          expectPing();
+          try { ws.send(JSON.stringify({ v: 1, type: 'pong' })); }
+          catch { reconnect(); }
         } else if (event === 'resync') {
           onChange();
         } else if (ready) {

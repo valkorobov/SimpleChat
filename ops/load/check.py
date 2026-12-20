@@ -21,6 +21,10 @@ def violations(report):
     if failures * 200 >= sum(statuses.values()):
         yield "Доля ответов HTTP 5xx достигла 0,5%"
     timing = report["milliseconds"]
+    if report.get("presence") and (
+        report["pongs"] < 280 or timing.get("presence", {}).get("n") != 300
+    ):
+        yield "Неполная проверка статусов подключённых пользователей"
     for phase, rate, duration in (
         ("warmup", 20, 5),
         ("steady", 20, 5 if smoke else 900),

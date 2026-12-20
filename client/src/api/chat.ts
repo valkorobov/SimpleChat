@@ -6,6 +6,7 @@ import { api } from './transport'
 type Schema = components['schemas']
 export type Chat = Schema['ChatResponse']
 export type ChatList = Schema['ChatListResponse']
+export type PresenceSnapshot = Schema['PresenceResponse']
 export type ReadState = Schema['ReadResponse']
 export type Message = Schema['MessageResponse']
 export type History = Schema['HistoryResponse']
@@ -14,6 +15,10 @@ export type Profile = Schema['Profile']
 
 export function getChats(sessionId: string, signal: AbortSignal, activity = false) {
   return api.request<ChatList>('/chats', { sessionId, signal, activity })
+}
+
+export function getPresence(sessionId: string, signal: AbortSignal) {
+  return api.request<PresenceSnapshot>('/presence', { sessionId, signal })
 }
 
 export function openDirect(sessionId: string, accountId: string) {

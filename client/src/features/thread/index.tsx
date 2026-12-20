@@ -22,6 +22,7 @@ import { SkipToComposer } from '../conversations/ChatNavigation'
 import { canModerate } from '../groups/permissions'
 import { useMembers } from '../groups/useMembers'
 import { groups } from '../groups/strings'
+import { WebSubtitle } from '../presence'
 import { Bubble, type Actions } from './Bubble'
 import type { Anchor } from './geometry'
 import { firstUnread, joins, newDay, rowKey, timeline } from './timeline'
@@ -50,9 +51,10 @@ type ThreadProps = ComposerProps & Actions & {
 
 export function Thread(props: ThreadProps) {
   const { colors } = useTheme()
-  const { show } = useChats()
+  const { show, detailWidth } = useChats()
   const keyboardInset = useKeyboardInset()
   const { chat, onBack, error, onReload } = props
+  const compactTitle = detailWidth < 358 && chat.kind === 'direct'
   const headerHeight = useHeaderHeight()
   const footer = useRef<ViewInstance>(null)
   const [available, setAvailable] = useState(0)
@@ -67,14 +69,12 @@ export function Thread(props: ThreadProps) {
       {isIOS ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { borderColor: colors.divider,
         backgroundColor: colors.surface }]}>
         {onBack ? <IconButton icon={ChevronLeft} label={strings.back} onPress={onBack} /> : <View style={layout.icon} />}
-        <Pressable nativeID="thread-title" style={styles.peer} accessibilityRole="button"
-          accessibilityLabel={chat.title} onPress={() => show('chatInfo')}>
+        <Pressable nativeID="thread-title" style={[styles.peer, compactTitle && styles.compactPeer]} accessibilityRole="button"
+          accessibilityLabel={chat.title} aria-describedby="thread-subtitle" onPress={() => show('chatInfo')}>
           <Avatar name={chat.title} size={38} chat={chat} />
           <View style={{ minWidth: 0, flexShrink: 1 }}>
             <AppText accessibilityRole="header" variant="headline" numberOfLines={1}>{chat.title}</AppText>
-            <AppText variant="caption" tone="secondary" numberOfLines={1}>
-              {chat.kind === 'group' ? groups.people(chat.members_count) : '@' + chat.peer?.username.replace(/^@/, '')}
-            </AppText>
+            <WebSubtitle chat={chat} compact={compactTitle} />
           </View>
         </Pressable>
         <IconButton label={groups.chatInfo} icon={Info} onPress={() => show('chatInfo')} />
@@ -275,6 +275,7 @@ const styles = StyleSheet.create({
   },
   peer: { minWidth: 0, flexShrink: 1, minHeight: target, flexDirection: 'row', alignItems: 'center',
     gap: space.sm, paddingHorizontal: space.sm, borderRadius: space.md },
+  compactPeer: { gap: space.xs, paddingHorizontal: 0 },
   feed: { paddingVertical: space.md, paddingHorizontal: isIOS ? space.md : space.lg },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xxl, gap: space.lg },
   badge: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },

@@ -114,6 +114,47 @@ extension DesignUI {
         try app.performAccessibilityAudit()
     }
 
+    func testPresence() throws {
+        let chat = row(201)
+        XCTAssertTrue(chat.waitForExistence(timeout: 30))
+        func checkTitle(_ status: String) {
+            XCTAssertTrue(app.buttons["Максим Лебедев, " + status].waitForExistence(timeout: 6))
+        }
+        fixture("presence-online")
+        expectation(for: NSPredicate(format: "label BEGINSWITH 'Максим Лебедев, Онлайн,'"), evaluatedWith: chat)
+        waitForExpectations(timeout: 6)
+        capture("presence-list")
+        chat.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        checkTitle("Онлайн")
+        capture("presence-online")
+        app.buttons["Сведения о чате"].tap()
+        let info = app.staticTexts["info-presence"]
+        XCTAssertTrue(info.waitForExistence(timeout: 6))
+        XCTAssertEqual(info.label, "Онлайн")
+        XCTAssertTrue(app.staticTexts["@friend2"].exists)
+        fixture("presence-minutes")
+        let minutes = "Был в сети 22 минуты назад"
+        XCTAssertTrue(info.wait(for: \.label, toEqual: minutes, timeout: 6))
+        capture("presence-info")
+        app.buttons["Закрыть"].tap()
+        checkTitle(minutes)
+        fixture("presence-hours")
+        checkTitle("Был в сети 5 часов назад")
+        fixture("presence-days")
+        checkTitle("Был в сети 2 суток назад")
+        fixture("presence-seconds")
+        let seconds = NSPredicate(format: "label MATCHES 'Максим Лебедев, Был в сети [0-9]+ секунд[ыу]? назад'")
+        XCTAssertTrue(app.buttons.matching(seconds).firstMatch.waitForExistence(timeout: 6))
+        capture("presence-seconds")
+        try app.performAccessibilityAudit()
+        fixture("presence-hidden")
+        checkTitle("@friend2")
+        if !app.buttons["Скрыть список чатов"].exists { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(chat.waitForExistence(timeout: 6))
+        XCTAssertFalse(chat.label.contains("Онлайн"))
+    }
+
     func testReadReceipts() throws {
         let chat = row(201)
         XCTAssertTrue(chat.waitForExistence(timeout: 30))

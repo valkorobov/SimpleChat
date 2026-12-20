@@ -32,8 +32,10 @@ def summary(values, scale=1000):
 
 
 class Load:
-    def __init__(self, http, data, tls, endpoint):
+    def __init__(self, http, data, tls, endpoint, presence=False):
         self.http, self.tls, self.endpoint = http, tls, endpoint
+        self.presence = presence
+        self.pulses = Counter()
         self.headers, self.chats, self.users, self.members = data
         self.index = {chat: i for i, chat in enumerate(self.chats)}
         self.sockets, self.tasks = [], []
@@ -67,12 +69,15 @@ class Load:
                 self.sizes[label].append(len(response.content))
         return result
 
-    async def connect(self, user, catchup=False):
+    async def connect(self, user, catchup=False, *, stagger=False):
+        if stagger:
+            # Spread the initial connections over most of a heartbeat interval.
+            await asyncio.sleep(0.025 * (1 + user % 20))
         ticket = await self.api(user, "/sessions/ws-tickets", method="POST")
         if not ticket:
             raise RuntimeError("ticket unavailable")
         ws = await websockets.connect(
-            "wss://" + self.endpoint + "/v1/events",
+            "wss://" + self.endpoint + "/v1/events" + ("?presence=1" if self.presence else ""),
             ssl=self.tls,
             additional_headers={"X-SimpleChat-Client": "ios"},
             proxy=None,
@@ -80,7 +85,8 @@ class Load:
         self.sockets.append(ws)
         await ws.send(json.dumps({"ticket": ticket["ticket"]}))
         async with asyncio.timeout(10):
-            if json.loads(await ws.recv())["type"] != "ready":
+            ready = json.loads(await ws.recv())
+            if ready["type"] != "ready" or ready.get("presence", False) != self.presence:
                 raise RuntimeError("WSS unavailable")
         if catchup:
             begin = clock()
@@ -99,6 +105,10 @@ class Load:
         try:
             async for frame in ws:
                 item = json.loads(frame)
+                if item["type"] == "ping" and self.presence:
+                    await ws.send(json.dumps({"v": 1, "type": "pong"}))
+                    self.pulses[user] += 1
+                    continue
                 if item["type"] != "chat.changed":
                     continue
                 self.frames += 1
@@ -219,9 +229,12 @@ class Load:
             self.errors["reconciliation"] += 1
 
     async def run(self, smoke):
+        stagger = self.presence and not smoke
         for pos in range(0, 300, 20):
             if pos != 180:
-                await asyncio.gather(*(self.connect(i) for i in range(pos, pos + 20)))
+                await asyncio.gather(
+                    *(self.connect(i, stagger=stagger) for i in range(pos, pos + 20))
+                )
         await self.phase("warmup", 20, 5)
         await asyncio.gather(*(self.connect(i, True) for i in range(180, 200)))
         if len(self.tasks) != 300 or any(t.done() for t in self.tasks):
@@ -237,6 +250,24 @@ class Load:
             if len(self.visible) >= len(self.accepted):
                 break
             await asyncio.sleep(0.1)
+
+        if self.presence:
+            # The first 280 sockets have been connected for at least 13 seconds.
+            if any(not self.pulses[i] for i in range(300) if not 180 <= i < 200):
+                self.errors["missing_heartbeat"] += 1
+            for pos in range(0, 300, 20):
+                await asyncio.gather(*(self.check_presence(i) for i in range(pos, pos + 20)))
+
+    async def check_presence(self, user):
+        # Users 0..199 only share a group. The 100 direct contacts form 50
+        # pairs. Account 200's other 199 peers have never connected.
+        page = await self.api(user, "/presence", label="presence")
+        expected = []
+        if user >= 200:
+            chat = self.chats[1 + (user - 200) // 2]
+            expected = [{"chat_id": chat, "online": True, "last_seen_at": None}]
+        if not page or page["items"] != expected:
+            self.errors["unexpected_presence"] += 1
 
     async def close(self):
         self.closing = True
@@ -278,6 +309,8 @@ class Load:
             "revision": await db.fetchval("SELECT version_num FROM alembic_version"),
             "database_bytes": await db.fetchval("SELECT pg_database_size(current_database())"),
             "wss": len(self.sockets),
+            "presence": self.presence,
+            "pongs": sum(self.pulses.values()),
             "frames": self.frames,
             "denied": self.denied,
             "retries": self.retries,
@@ -294,6 +327,7 @@ class Load:
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--presence", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     options = parser.parse_args()
     async with environment() as (db, data, tls, endpoint, server):
@@ -308,7 +342,7 @@ async def main():
                     if server.returncode is not None:
                         raise RuntimeError("API failed to start") from None
                     await asyncio.sleep(0.1)
-            load = Load(http, data, tls, endpoint)
+            load = Load(http, data, tls, endpoint, options.presence)
             try:
                 for _ in range(30):
                     started = clock()

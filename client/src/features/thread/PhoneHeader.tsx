@@ -8,21 +8,33 @@ import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
+import { useThreadSubtitle } from '../presence'
 import { strings } from './strings'
 
 export function PhoneTitle() {
   const { chat, show, detailWidth } = useChats()
   const { fontScale } = useWindowDimensions()
+  const subtitle = useThreadSubtitle(chat)
   if (!chat) return null
-  const subtitle = chat.kind === 'group' ? groups.people(chat.members_count) : '@' + chat.peer?.username.replace(/^@/, '')
-  return <Pressable accessibilityRole="button" accessibilityLabel={chat.title + ', ' + subtitle}
+  const maxWidth = Math.max(target, detailWidth - 152)
+  const available = Math.max(0, maxWidth - 36 - space.sm)
+  const scale = Math.min(fontScale, 1.08)
+  const compact = available / scale < 162
+  // Reserve the widest caption while counting, including on iPhone SE.
+  const width = subtitle.online === false ? Math.min(available, (compact ? 154 : 186) * scale) : undefined
+  return <Pressable accessibilityRole="button" accessibilityLabel={chat.title + ', ' + subtitle.full}
     onPress={() => show('chatInfo')}
     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.sm, cursor: isIPad ? 'pointer' : undefined,
-      maxWidth: Math.max(target, detailWidth - 152), minHeight: target, opacity: pressed ? .65 : 1 })}>
+      maxWidth, minHeight: target, opacity: pressed ? .65 : 1 })}>
     <Avatar name={chat.title} size={36} chat={chat} />
     <View style={{ flexShrink: 1 }}>
-      <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={1.5}>{chat.title}</AppText>
-      {fontScale <= 1.15 && <AppText variant="caption" tone="secondary" numberOfLines={1}>{subtitle}</AppText>}
+      <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={subtitle.hasStatus ? 1.12 : 1.5}>
+        {chat.title}
+      </AppText>
+      {(fontScale <= 1.15 || subtitle.hasStatus) &&
+        <AppText variant="caption" testID="thread-subtitle" tone={subtitle.online ? 'accent' : 'secondary'}
+          numberOfLines={1} maxFontSizeMultiplier={1.08} adjustsFontSizeToFit minimumFontScale={0.85}
+          style={{ fontVariant: ['tabular-nums'], width }}>{compact ? subtitle.compact : subtitle.full}</AppText>}
     </View>
   </Pressable>
 }

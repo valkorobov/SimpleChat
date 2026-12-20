@@ -15,6 +15,7 @@ import { useTheme } from '../../ui/theme'
 import { useChats, type MemberMode } from '../chatContext'
 import { chatShortcuts } from '../conversationList'
 import { AvatarEditor } from '../media/Picker'
+import { InfoPresence } from '../presence'
 import { Confirmation, Label, LoadState, Note, Option, Person, Section, useGroupTask } from './controls'
 import { BlockOption } from './Manage'
 import { permissions } from './permissions'
@@ -41,11 +42,13 @@ export function ChatInfo({ chat, quick = false }: { chat: Chat; quick?: boolean 
       <AppText variant="title" accessibilityRole="header" style={{ textAlign: 'center', marginTop: space.sm }}>
         {chat.title}
       </AppText>
+      {chat.peer && <InfoPresence chat={chat} />}
       <Note>{subtitle}</Note>
     </View> : <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
       <Avatar name={chat.title} size={52} chat={chat} />
       <View style={{ flex: 1, gap: space.xs }}>
         <Label>{chat.title}</Label>
+        {chat.peer && <InfoPresence chat={chat} />}
         <Note>{subtitle}</Note>
       </View>
     </View>}

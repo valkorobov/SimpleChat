@@ -4,7 +4,7 @@ import * as Network from 'expo-network';
 import { useEffect, useMemo, useReducer } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
-  changeMessage, getChats, getEvents, getHistory, markRead, openDirect, sendMessage,
+  changeMessage, getChats, getEvents, getHistory, getPresence, markRead, openDirect, sendMessage,
   type Chat, type ChatList, type History, type Message, type MessageAction,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
@@ -13,6 +13,7 @@ import { catchUp, prependHistory } from './catchUp';
 import type { Draft } from './mentions';
 import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
+import { PresenceTracker } from './presence';
 import { canOpenPush, type MessageHint } from './push';
 import { ReactionQueue } from './reactions';
 import { applyRead, mergeChatList, ReadPositions } from './read';
@@ -38,6 +39,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
   const queue = new Outbox(owner);
   const reads = new ReadPositions();
+  const presence = new PresenceTracker(signal => getPresence(sessionId, signal));
   const hints = new Map<string, string>();
   const drafts = new Map<string, Draft>();
   // Typing should update the composer without rerendering navigation and the feed.
@@ -240,6 +242,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     // When a foreground refresh and a push tap share one query, its initiator
     // reconciles removed memberships before either caller opens any history.
     if (!request) return rows;
+    presence.reconcile(rows);
     queue.retain(owner, rows);
     const listed = new Map(rows.map(chat => [chat.chat_id, chat.last_event_seq]));
     for (const [chatId, seq] of hints) {
@@ -407,26 +410,35 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     syncing = false;
     let stop: (() => void) | undefined;
     let connected = false;
+    function connect() {
+      if (stop || !foreground || !online()) return;
+      stop = watchEvents(change => {
+        if (!change) reload();
+        else if (change === 'presence.changed') presence.refresh();
+        else if (change === 'user.changed') {
+          refreshPersonal(true);
+          requestRefresh(false);
+        } else changed(change.chatId, change.lastEventSeq);
+      }, (ready, supportsPresence) => {
+        presence.connected(ready && supportsPresence);
+        if (connected && !ready) reload();
+        connected = ready;
+      });
+    }
+    function disconnect() {
+      stop?.();
+      stop = undefined;
+      connected = false;
+      presence.connected(false);
+    }
     function activate(active: boolean) {
       if (foreground === active) return;
       foreground = active;
       if (active) {
         justOpened = true;
-        stop = watchEvents(change => {
-          if (!change) reload();
-          else if (change === 'user.changed') {
-            refreshPersonal(true);
-            requestRefresh(false);
-          } else changed(change.chatId, change.lastEventSeq);
-        }, ready => {
-          if (connected && !ready) reload();
-          connected = ready;
-        });
+        connect();
         reload();
-      } else {
-        stop?.();
-        connected = false;
-      }
+      } else disconnect();
     }
     activate(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
     const subscription = AppState.addEventListener('change', state => activate(state === 'active'));
@@ -435,15 +447,28 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       if (signal.aborted) return;
       const previous = reachable;
       reachable = network.isConnected !== false && network.isInternetReachable !== false;
-      if (!previous && reachable) reload();
+      if (!reachable) disconnect();
+      else if (!previous) {
+        connect();
+        reload();
+      }
     }
+    const webNetwork = () => networkChanged({ isConnected: online() });
     let networkSubscription: ReturnType<typeof Network.addNetworkStateListener> | undefined;
-    if (Platform.OS === 'web') window.addEventListener('online', reload);
-    else {
+    if (Platform.OS === 'web') {
+      window.addEventListener('online', webNetwork);
+      window.addEventListener('offline', webNetwork);
+      webNetwork();
+    } else {
       networkSubscription = Network.addNetworkStateListener(networkChanged);
       void Network.getNetworkStateAsync().then(networkChanged).catch(() => {});
     }
-    const poll = setInterval(() => { if (connected) reload(); }, 60_000);
+    const poll = setInterval(() => {
+      if (connected) {
+        presence.refresh();
+        reload();
+      }
+    }, 60_000);
     const fallback = setInterval(() => { if (!connected) reload(); }, 5000);
     const expiration = setInterval(() => {
       if (queue.expire()) {
@@ -458,7 +483,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       activate(false);
       subscription.remove();
       networkSubscription?.remove();
-      if (Platform.OS === 'web') window.removeEventListener('online', reload);
+      if (Platform.OS === 'web') {
+        window.removeEventListener('online', webNetwork);
+        window.removeEventListener('offline', webNetwork);
+      }
       clearInterval(poll);
       clearInterval(fallback);
       clearInterval(expiration);
@@ -540,7 +568,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
-    start, listKey, historyKey, reload, open, actions, checkPush,
+    start, listKey, historyKey, reload, open, actions, checkPush, presence,
     select(id?: string) {
       if (selected === id) return;
       selected = id;
@@ -574,7 +602,7 @@ export function useChat(session: Session, selectedId?: string) {
   const chatsError = describe(list.error, strings.chats);
   const messages: Message[] = feed.data?.items ?? [];
   return {
-    chats, chat, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
+    chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError,
     reloadChats: sync.reload, checkPush: sync.checkPush, incoming,
     openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),

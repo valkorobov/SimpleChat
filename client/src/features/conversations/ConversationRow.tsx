@@ -16,6 +16,8 @@ import { ReadMark } from '../ReadMark'
 import { useChats } from '../chatContext'
 import { previewFor, type Conversation } from '../conversationList'
 import { groups } from '../groups/strings'
+import { useOnline } from '../presence'
+import { onlineLabel } from '../presence/labels'
 import { Shield } from '../security/Shield'
 import { security, titleFor } from '../security/strings'
 import { strings } from '../thread/strings'
@@ -32,15 +34,22 @@ export const ConversationRow = memo(function ConversationRow({ item, accountId, 
   item: Chat; accountId: string
 }) {
   const { author, text } = previewFor(item, accountId)
+  const online = useOnline(item)
+  const { colors } = useTheme()
   const receipt = outgoingStatus(item, item.last_message, accountId)
   const time = item.last_message ? localTime(item.last_message.created_at) : undefined
-  const label = [item.title, item.kind === 'group' && groups.people(item.members_count),
+  const label = [item.title, online && onlineLabel, item.kind === 'group' && groups.people(item.members_count),
     item.pinned_at && groups.pinned, item.muted && groups.muted, item.unread_count > 0 && ru.unread(item.unread_count),
     time, author, text, receipt && strings[receipt]].filter(Boolean).join(', ')
   return <ChatRowButton item={item} selected={selected} select={select} label={label}>
     <RowContent title={item.title} author={author} text={text} time={time} receipt={receipt}
       pinned={!!item.pinned_at} muted={item.muted} unread={item.unread_count}>
-      <Avatar name={item.title} size={avatarSize} chat={item} />
+      <View>
+        <Avatar name={item.title} size={avatarSize} chat={item} />
+        {online && <View aria-hidden pointerEvents="none" testID={'online-' + item.chat_id}
+          style={[styles.online, { backgroundColor: colors.accent,
+            borderColor: selected ? colors.selected : colors.surface }]} />}
+      </View>
     </RowContent>
   </ChatRowButton>
 })
@@ -113,6 +122,7 @@ function RowContent({ title, author, text, time, receipt, pinned, muted, unread,
 }
 
 const styles = StyleSheet.create({
+  online: { position: 'absolute', right: 0, bottom: 0, width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   inset: { marginHorizontal: space.sm, borderRadius: 16 },
   sidebar: { paddingHorizontal: space.sm, paddingVertical: 10, gap: space.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md,
