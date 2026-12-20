@@ -153,6 +153,8 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     .map((person, i) => ({ ...person, role: ['owner', 'admin', 'member', 'member'][i], avatar_id: id(450 + i) }))
   const cover = studio.messages[6]
   const poster = threads[3].messages[6]
+  const document = threads[4].messages[6]
+  const contents = Buffer.from('SimpleChat · План поездки')
   const portrait = mediaTests ? artwork(450, 1250) : undefined
   let removed = false
   if (mediaTests) {
@@ -163,6 +165,9 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       text: 'Новый вариант обложки для выставки. ' + 'Сравним цвета на большом экране и решим, какой оставить. '.repeat(5) })
     Object.assign(poster, { kind: 'photo', text: '', attachment: {
       ...photo, asset_id: id(4), name: 'Афиша.png', width: 450, height: 1250, size: portrait.length,
+    } })
+    Object.assign(document, { kind: 'file', text: '', attachment: {
+      asset_id: id(5), name: 'План.txt', mime: 'text/plain', size: contents.length, has_preview: false,
     } })
   }
   const uploadPath = '/uploads/' + id(701)
@@ -225,6 +230,11 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
         }
       }
       if (path === '/profiles/by-username/friend4') return send(threads[3].chat.peer)
+      if (path === '/messages/' + document.message_id + '/attachment') {
+        if (!req.headers.authorization) return send({ code: 'not_found' }, 404)
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' })
+        return res.end(contents)
+      }
       const vertical = path === '/messages/' + poster.message_id + '/attachment'
       if (vertical || path === '/messages/' + cover.message_id + '/attachment') {
         if ((!vertical && removed) || !req.headers.authorization) return send({ code: 'not_found' }, 404)

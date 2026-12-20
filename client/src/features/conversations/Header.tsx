@@ -1,7 +1,9 @@
 import { Stack } from 'expo-router'
 import { Archive, ChevronLeft, ChevronRight, Mail, MessageSquarePlus, Settings, X } from 'lucide-react-native'
+import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
-import { isIPhone } from '../../platform/iphone'
+import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem } from 'react-native-screens'
+import { isIOS } from '../../platform/apple'
 import { AppText, IconButton } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -11,14 +13,43 @@ import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
 import { ProfileButton } from './Profile'
 
-export function ListHeader({ archive, back, onSearch }: {
+type ListActions = {
   archive: boolean; back: () => void; onSearch: (text: string) => void
-}) {
+}
+
+// The iPad list has its own navigation bar. Mounting Stack.Toolbar here would
+// write to the selected conversation's navigation item in Expo Router.
+export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch'> & { children: ReactNode }) {
+  const { colors, scheme } = useTheme()
+  const { show } = useChats()
+  return <ScreenStack style={{ flex: 1 }}>
+    <ScreenStackItem screenId="sidebar" style={StyleSheet.absoluteFill} activityState={2}
+      contentStyle={{ flex: 1, backgroundColor: colors.surface }}
+      headerConfig={{
+        title: archive ? groups.archive : ru.chats, color: colors.accent, titleColor: colors.text,
+        largeTitle: true, largeTitleColor: colors.text, largeTitleHideShadow: true, hideShadow: true,
+        experimental_userInterfaceStyle: scheme, translucent: true, backgroundColor: 'transparent',
+        headerLeftBarButtonItems: archive ? [{
+          type: 'button', icon: { type: 'sfSymbol', name: 'chevron.backward' },
+          accessibilityLabel: ru.back, onPress: back,
+        }] : undefined,
+        headerRightBarButtonItems: [{
+          type: 'button', icon: { type: 'sfSymbol', name: 'square.and.pencil' }, variant: 'prominent',
+          tintColor: colors.accent, accessibilityLabel: ru.write, onPress: () => show('write'),
+        }],
+        children: !archive && <ScreenStackHeaderLeftView hidesSharedBackground><ProfileButton /></ScreenStackHeaderLeftView>,
+      }}>
+      {children}
+    </ScreenStackItem>
+  </ScreenStack>
+}
+
+export function ListHeader({ archive, back, onSearch }: ListActions) {
   const { colors } = useTheme()
   const { show } = useChats()
   const title = archive ? groups.archive : ru.chats
   const write = () => show('write')
-  if (isIPhone) return <>
+  if (isIOS) return <>
     <Stack.Screen options={{ title }} />
     <Stack.Toolbar placement="left">
       {archive
@@ -60,16 +91,18 @@ export function ListNotices({ showLinks, openArchive }: { showLinks: boolean; op
 
 function ListLink({ inbox, count, onPress }: { inbox?: boolean; count: number; onPress: () => void }) {
   const { colors } = useTheme()
+  const { wide } = useChats()
+  const sidebar = isIOS && wide
   const label = inbox ? groups.incoming : groups.archive
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
     accessibilityValue={count ? { text: inbox ? String(count) : ru.unread(count) } : undefined}
-    style={({ pressed }) => [layout.row, styles.link, { borderColor: colors.divider,
+    style={({ pressed }) => [layout.row, styles.link, sidebar && { gap: space.sm, cursor: 'pointer' }, { borderColor: colors.divider,
       backgroundColor: pressed ? colors.pressed : colors.surface }]}>
-    <View style={{ width: isIPhone ? 52 : 20, alignItems: 'center' }}>
+    <View style={{ width: isIOS ? (wide ? 44 : 52) : 20, alignItems: 'center' }}>
       <SymbolIcon icon={inbox ? Mail : Archive} symbol={inbox ? 'envelope' : 'archivebox'}
         color={colors.accent} size={21} />
     </View>
-    <AppText style={{ flex: 1, fontWeight: '500' }}>{label}</AppText>
+    <AppText variant={sidebar ? 'callout' : 'body'} style={{ flex: 1, fontWeight: '500' }}>{label}</AppText>
     {count > 0 && <AppText variant="callout" tone="accent" style={{ fontWeight: '600' }}>{count}</AppText>}
     <SymbolIcon icon={ChevronRight} symbol="chevron.forward" size={16} color={colors.secondary} />
   </Pressable>
@@ -79,6 +112,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg,
     paddingVertical: space.md, borderBottomWidth: 1 },
   title: { flex: 1, fontSize: 24, lineHeight: 30, fontWeight: '700' },
-  link: { paddingHorizontal: isIPhone ? space.lg : space.xl, paddingVertical: space.sm,
+  link: { paddingHorizontal: isIOS ? space.lg : space.xl, paddingVertical: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth },
 })

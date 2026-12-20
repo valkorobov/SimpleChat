@@ -7,7 +7,7 @@ import { getReview, updateReview, type Review } from '../../api/approvals'
 import { changeFactors } from '../../api/factors'
 import { listDevices } from '../../api/security'
 import { ApiError } from '../../api/transport'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { Action, AppText, ListRow } from '../../ui/controls'
 import { layout, radius, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -86,7 +86,7 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
     {checks.map(([target, label], index) => {
       const checked = state.done.includes(index)
       return <View key={label} style={{ backgroundColor: colors.surface, borderColor: colors.divider,
-        borderWidth: isIPhone ? 0 : 1, borderRadius: radius.panel, padding: space.sm }}>
+        borderWidth: isIOS ? 0 : 1, borderRadius: radius.panel, padding: space.sm }}>
         <ListRow label={label} disclosure disabled={saving} onPress={() => show(target)} />
         <Pressable accessibilityRole="checkbox" accessibilityLabel={'Проверено · ' + label} disabled={saving}
           accessibilityState={{ checked, disabled: saving }} onPress={() => void save({ ...state, done: checked ?
@@ -106,8 +106,8 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
   </View>
   return <View style={{ gap: space.lg }}>
     <Section>
-      <View style={[layout.row, isIPhone && { padding: space.md }]}>
-        {isIPhone && <SymbolIcon icon={Smartphone} symbol="iphone" size={28} color={colors.accent} />}
+      <View style={[layout.row, isIOS && { padding: space.md }]}>
+        {isIOS && <SymbolIcon icon={Smartphone} symbol="iphone" size={28} color={colors.accent} />}
         <View style={{ flex: 1, gap: space.xs }}>
           <Label>Вы останетесь в аккаунте здесь</Label>
           <Note>{current.device_name} · {current.os}</Note>

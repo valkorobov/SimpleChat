@@ -12,7 +12,7 @@ export default function Detail() {
   const router = useRouter()
   const focused = useIsFocused()
   const { id } = useLocalSearchParams<{ id: string }>()
-  const { wide, chat, session, dialog, positions, thread, loadingChats, chatsError } = useChats()
+  const { wide, chat, session, dialog, menu, positions, thread, loadingChats, chatsError } = useChats()
   const back = () => router.canGoBack() ? router.back() : router.replace('/chats')
   if (id === 'security') return <SecurityThread />
   if (!chat) {
@@ -20,5 +20,5 @@ export default function Detail() {
       : <Center text={chatsError ?? ru.noAccess} action={{ label: ru.back, onPress: back }} />
   }
   return <Thread key={chat.membership_id} {...thread} chat={chat} accountId={session.profile.account_id}
-    active={focused && !dialog && id === chat.chat_id} positions={positions} onBack={wide ? undefined : back} />
+    active={focused && !dialog && !menu && id === chat.chat_id} positions={positions} onBack={wide ? undefined : back} />
 }

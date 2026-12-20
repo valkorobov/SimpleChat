@@ -2,6 +2,7 @@ import { useNavigation, type NativeStackNavigationProp } from 'expo-router'
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 import { AppState, Dimensions, Keyboard, Platform, type KeyboardEvent, type TextInstance, type ViewInstance } from 'react-native'
 import { intersect, readable } from './geometry'
+import { isIPad } from '../../platform/apple'
 
 type Content = TextInstance | ViewInstance
 type Footer = RefObject<ViewInstance | null>
@@ -11,7 +12,9 @@ function visibleArea(view: ViewInstance, footer?: Footer) {
   const { height, width } = visual ?? Dimensions.get('window')
   const left = visual?.offsetLeft ?? 0
   const top = visual?.offsetTop ?? 0
-  const keyboard = Platform.OS === 'ios' ? Keyboard.metrics() : undefined
+  // iPad keyboard frames are in display coordinates. The local viewport and
+  // footer already account for the keyboard guide in the current window.
+  const keyboard = Platform.OS === 'ios' && !isIPad ? Keyboard.metrics() : undefined
   const panel = footer?.current?.getBoundingClientRect()
   // The list starts after the measured header. Clip again while the keyboard and
   // footer are moving independently of the list and when the browser is zoomed.

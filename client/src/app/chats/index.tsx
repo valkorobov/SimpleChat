@@ -6,5 +6,6 @@ import { ru } from '../../ui/strings'
 
 export default function List() {
   const { wide, chats, system } = useChats()
-  return wide ? <Center icon={MessagesSquare} text={chats.length || system ? ru.choose : ru.title} /> : <Chats />
+  return wide ? <Center icon={MessagesSquare} symbol="bubble.left.and.bubble.right"
+    text={chats.length || system ? ru.choose : ru.title} /> : <Chats />
 }

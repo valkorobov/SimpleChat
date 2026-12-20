@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { approve, liftRestriction, listApprovals, rejectApproval, type Approval } from '../../api/approvals'
 import { changeFactors, type Factors } from '../../api/factors'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { passkeyNotice } from '../../platform/passkeys'
 import { SheetDetail } from '../../ui/Sheet'
 import { useTheme } from '../../ui/theme'
@@ -92,7 +92,7 @@ export function Approvals({ factors, restricted }: { factors: Factors; restricte
     {restricted && trust && !data.requests.some(item => item.session_id === id) &&
       <Option icon={KeyRound} label="Запросить снятие ограничений" disabled={busy} onPress={lift} />}
     {!available && <Note>Для обязательного подтверждения добавьте доверенное устройство и сохраните резервные коды.</Note>}
-    {!restricted && available && (!edit || isIPhone) && <Section>
+    {!restricted && available && (!edit || isIOS) && <Section>
       <Option label={label} icon={ShieldCheck} symbol="checkmark.shield" onPress={() =>
         setEdit(data.required ? 'approval_disable' : 'approval_enable')} />
     </Section>}
@@ -106,7 +106,7 @@ export function Approvals({ factors, restricted }: { factors: Factors; restricte
           await changeFactors(id, { action: edit, proof })
           done('Порядок входа обновлён.')
         }} />
-        {!isIPhone && <Option label="Отмена" icon={X} onPress={() => setEdit(undefined)} />}
+        {!isIOS && <Option label="Отмена" icon={X} onPress={() => setEdit(undefined)} />}
       </View>
     </SheetDetail>}
   </View>

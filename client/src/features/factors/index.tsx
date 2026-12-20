@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Fingerprint, KeyRound, Pencil, RefreshCw, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Keyboard, Platform, Text, View, type ScrollViewInstance } from 'react-native'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { changeFactors, registerKey, type FactorAction, type FactorKey, type Factors, type Options,
   type Proof } from '../../api/factors'
 import { ApiError } from '../../api/transport'
@@ -99,7 +99,7 @@ function Edit({ data, selection, cancel, done, scroll }: {
   }
 
   return <View style={{ gap: 14 }}>
-    {!isIPhone && <Label>{replace ? s.replace : s[action]}</Label>}
+    {!isIOS && <Label>{replace ? s.replace : s[action]}</Label>}
     {key && <Note>{key.name}</Note>}
     {rotating && <Note>{s.rotate}</Note>}
     {device && <Note>{s.trusted}</Note>}
@@ -128,7 +128,7 @@ function Edit({ data, selection, cancel, done, scroll }: {
       <Action label={device ? s.trust : s.register} busy={busy} onPress={finish} />
     </>}
     {!!error && <ErrorText text={error} />}
-    {!isIPhone && <Action label={s.cancel} onPress={cancel} disabled={busy} />}
+    {!isIOS && <Action label={s.cancel} onPress={cancel} disabled={busy} />}
   </View>
 }
 
@@ -167,7 +167,7 @@ export function SecuritySettings({ scroll, section, open }: {
   const password = data.password_enabled
   function keyRow(key: FactorKey) {
     const last = !key.trusted && !password && loginKeys.length === 1
-    return <View key={key.id} style={{ gap: 4, padding: 12, borderRadius: 12, backgroundColor: isIPhone ? colors.surface : colors.canvas }}>
+    return <View key={key.id} style={{ gap: 4, padding: 12, borderRadius: 12, backgroundColor: isIOS ? colors.surface : colors.canvas }}>
       <Label>{key.name}</Label>
       <Note>{s.created(localDate(key.created_at))}</Note>
       <Note>{key.last_used_at ? s.lastUse(localDate(key.last_used_at)) : s.notUsed}</Note>

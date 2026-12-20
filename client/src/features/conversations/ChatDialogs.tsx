@@ -1,7 +1,7 @@
 import { ChevronLeft, X } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, Platform, ScrollView, View, type ScrollViewInstance } from 'react-native'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { PhoneSheet } from '../../ui/Sheet'
 import { AppText, IconButton } from '../../ui/controls'
 import { space } from '../../ui/metrics'
@@ -70,7 +70,7 @@ function DialogContent({ dialog }: { dialog: ChatPanel }) {
   const restricted = editingGroup && (chat?.kind !== 'group' || chat.role === 'member')
   useEffect(() => { if (restricted) show(chat ? 'chatInfo' : null) }, [restricted, chat, show])
   if (!dialog) return null
-  if (isIPhone && isSettingsPanel(dialog)) {
+  if (isIOS && isSettingsPanel(dialog)) {
     return <PhoneSettings key={pageKey(dialog)} start={dialog} hidden={hidden} />
   }
   if (typeof dialog === 'object' && 'attachmentId' in dialog) return <Viewer id={dialog.attachmentId} hidden={hidden} />
@@ -104,7 +104,7 @@ function DialogContent({ dialog }: { dialog: ChatPanel }) {
     : member ? <Roster chat={chat} selected={dialog.memberId} mode={dialog.mode} />
     : <ChatInfo chat={chat} />
 
-  if (isIPhone && (dialog === 'write' || dialog === 'createGroup' || dialog === 'incoming' ||
+  if (isIOS && (dialog === 'write' || dialog === 'createGroup' || dialog === 'incoming' ||
     dialog === 'chatInfo' || editingGroup || message)) {
     const pages = []
     // Keep the search, roster and scroll position alive under the pushed editor.

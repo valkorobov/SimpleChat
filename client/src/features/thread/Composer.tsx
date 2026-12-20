@@ -4,8 +4,9 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, use
 import { AppText, IconButton } from '../../ui/controls'
 import { layout, radius, space, target, typography } from '../../ui/metrics'
 import { Panel, SymbolIcon } from '../../ui/platform'
+import { ComposerField } from '../../ui/tablet'
 import { useTheme } from '../../ui/theme'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS, isIPad } from '../../platform/apple'
 import type { Media } from '../../sync/media'
 import type { Draft } from '../../sync/mentions'
 import { useChats } from '../chatContext'
@@ -27,7 +28,8 @@ export type ComposerProps = {
   onSend: (media?: Media) => boolean
 }
 
-export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available, onChoosing }: ComposerProps & {
+export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, available, onChoosing }: ComposerProps & {
+  active: boolean
   available: number
   onChoosing: (open: boolean) => void
 }) {
@@ -56,6 +58,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
   const hasTray = !!(stickers || attempt || upload.error || upload.replacement || suggestions)
   const choosing = !!(picking || stickers || suggestions || upload.replacement)
+  const canSendWithKeyboard = active && !choosing && !disabled
   useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
 
   function measure() {
@@ -90,7 +93,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
   }
 
   return (
-    <View ref={footer} collapsable={false} onLayout={measure} style={isIPhone ? styles.phoneFooter :
+    <View ref={footer} collapsable={false} onLayout={measure} style={isIOS ? styles.phoneFooter :
       [styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
       <View style={styles.content}>
         {hasTray && <View ref={tray} collapsable={false} onLayout={measure}
@@ -109,19 +112,20 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
           </AppText>
         )}
-        <Panel floating={isIPhone} style={[styles.row, isIPhone && styles.phoneRow]}>
+        <Panel floating={isIOS} style={[styles.row, isIOS && styles.phoneRow]}>
           <AttachButton pick={upload.pick} onChoosing={setPicking} onOpen={() => setStickers(false)} />
           <View
             style={[
               styles.field,
               { borderColor: over ? colors.danger : colors.outline },
-              isIPhone && styles.phoneField,
-              focused && !isIPhone && layout.focus,
-              focused && !isIPhone && { outlineColor: colors.focus },
-              isIPhone && over && { borderWidth: 1 },
+              isIOS && styles.phoneField,
+              focused && !isIOS && layout.focus,
+              focused && !isIOS && { outlineColor: colors.focus },
+              isIOS && over && { borderWidth: 1 },
             ]}
           >
-            <View>
+            <ComposerField title={canSendWithKeyboard ? strings.send : undefined}
+              send={() => { if (canSendWithKeyboard && input.current?.isFocused()) submit() }}>
               {/* After rapid deletes iOS can measure the previous native value. Let
                   the same text layout engine size the current draft at the field's
                   exact width. A trailing newline needs an empty final line. */}
@@ -158,7 +162,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
                   Platform.OS === 'web' && { outlineWidth: 0 },
                 ]}
               />
-            </View>
+            </ComposerField>
           </View>
           <IconButton icon={Sticker} symbol="face.smiling" selected={stickers} label={media.stickers}
             onPress={() => setStickers(value => !value)} />
@@ -169,7 +173,8 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
             disabled={disabled}
             onPress={submit}
             style={({ pressed }) => [
-              styles.send, isIPhone && { marginBottom: 0 },
+              styles.send, isIOS && { marginBottom: 0 },
+              isIPad && !disabled && { cursor: 'pointer' },
               { backgroundColor: disabled ? colors.disabled : colors.accent, opacity: pressed ? 0.78 : 1 },
             ]}
           >

@@ -6,7 +6,7 @@ import {
 } from 'react-native'
 import { api, ApiError, type Registration, type LoginApproval } from '../api/transport'
 import { passkeyLogin } from '../api/factors'
-import { isIPhone } from '../platform/iphone'
+import { isIOS } from '../platform/apple'
 import { passkeyNotice } from '../platform/passkeys'
 import { Action, AppText, Field as FormField, IconButton, ListRow, Notice, Separator } from '../ui/controls'
 import { FormScroll } from '../ui/FormScroll'
@@ -86,11 +86,11 @@ export function Access() {
   const [approval, setApproval] = useState<LoginApproval>()
   const [hidden, setHidden] = useState(false)
   useEffect(() => {
-    if (!isIPhone) return
+    if (!isIOS) return
     const sub = AppState.addEventListener('change', state => setHidden(state !== 'active'))
     return () => sub.remove()
   }, [])
-  if (isIPhone) {
+  if (isIOS) {
     const close = () => { setRegister(false); setRecover(false) }
     return <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <FormScroll key={approval ? 'pending' : 'sign-in'} keyboardDismissMode="interactive" style={{ flex: 1 }}
@@ -160,7 +160,7 @@ function AccessForm({ register, toggle, recover, pending }: {
   const submitting = useRef(false)
   const inputs = useRef<Partial<Record<Field, ComponentRef<typeof TextInput> | null>>>({})
   const visible = register ? registration : credentials
-  useSheetForm(register && isIPhone ? {
+  useSheetForm(register && isIOS ? {
     dirty: Object.values(values).some(Boolean), disabled: busy,
   } : undefined)
   useEffect(() => {
@@ -230,13 +230,13 @@ function AccessForm({ register, toggle, recover, pending }: {
       register && field === 'login' ? s.createLogin : s.placeholders[field]
     return (
       <View key={field} style={styles.group}>
-        {(!isIPhone || register) && <AppText variant="callout" style={styles.label} onPress={() => inputs.current[field]?.focus()}>
+        {(!isIOS || register) && <AppText variant="callout" style={styles.label} onPress={() => inputs.current[field]?.focus()}>
           {s.labels[field]}
         </AppText>}
         <FormField
           ref={node => { inputs.current[field] = node }}
-          nativeID={(isIPhone && register ? 'join-' : 'access-') + field}
-          inset={isIPhone && !register}
+          nativeID={(isIOS && register ? 'join-' : 'access-') + field}
+          inset={isIOS && !register}
           confirmation={!next}
           icon={icons[field]}
           symbol={symbols[field]}
@@ -252,7 +252,7 @@ function AccessForm({ register, toggle, recover, pending }: {
           returnKeyType={next ? 'next' : 'done'}
           submitBehavior={next ? 'submit' : 'blurAndSubmit'}
           onSubmitEditing={() => next ? inputs.current[next]?.focus() : void submit()}
-          placeholder={isIPhone && !register ? s.labels[field] : placeholder}
+          placeholder={isIOS && !register ? s.labels[field] : placeholder}
           value={values[field]}
           onChangeText={value => {
             setValues(old => ({ ...old, [field]: value }))
@@ -267,7 +267,7 @@ function AccessForm({ register, toggle, recover, pending }: {
       </View>
     )
   })
-  if (isIPhone) {
+  if (isIOS) {
     const submitButton = <Action confirmation label={register ? s.register : s.login} onPress={submit} busy={busy && !usingKey}
       disabled={usingKey || (totp !== undefined && totp.length !== 6)} />
     const feedback = issue && !issue.field && <Notice text={issue.message} />

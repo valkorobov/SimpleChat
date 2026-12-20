@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import type { Proof } from '../../api/factors'
 import { listDevices, revokeDevice, type Device } from '../../api/security'
 import { ApiError } from '../../api/transport'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { Action, AppText, ListRow } from '../../ui/controls'
 import { space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -30,7 +30,7 @@ function Details({ device, hideNetwork = false }: { device: Device; hideNetwork?
     [text.lastActive, localDate(device.last_user_activity_at)],
   ]
   if (!hideNetwork) rows.push([text.ip, device.ip ?? text.unknown], [text.region, device.region ?? text.unknown])
-  return <View style={{ gap: space.sm, padding: isIPhone ? space.md : 0 }}>
+  return <View style={{ gap: space.sm, padding: isIOS ? space.md : 0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }}>
       <View style={{ padding: 10, borderRadius: 22, backgroundColor: colors.sent }}>
         <SymbolIcon icon={Icon} symbol={ios ? 'iphone' : 'desktopcomputer'} size={22} color={colors.accent} />
@@ -52,7 +52,7 @@ function EndButton({ label, hint, onPress, disabled, busy }: {
   label: string; hint?: string; onPress: () => void; disabled?: boolean; busy?: boolean
 }) {
   const { colors } = useTheme()
-  if (isIPhone) return <ListRow label={label} hint={hint} danger disabled={disabled} busy={busy} onPress={onPress}
+  if (isIOS) return <ListRow label={label} hint={hint} danger disabled={disabled} busy={busy} onPress={onPress}
     icon={Trash2} symbol="rectangle.portrait.and.arrow.right" />
   return <Pressable accessibilityLabel={label} accessibilityHint={hint} accessibilityRole="button"
     accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
@@ -149,7 +149,7 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
     </> : <Action label={text.confirm} danger busy={busy} onPress={() => confirm()} />}
     <ListRow action label={text.cancel} disabled={busy} onPress={cancel} />
   </View>
-  if (confirmation && !isIPhone) return confirmation
+  if (confirmation && !isIOS) return confirmation
   return <View style={{ gap: space.lg }}>
     {confirmation && <SheetDetail title="Завершение сессии" back={cancel}>{confirmation}</SheetDetail>}
     {isError && retry}

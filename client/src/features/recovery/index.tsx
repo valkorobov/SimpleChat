@@ -2,7 +2,7 @@ import { ArrowLeft, Ban, Clock, KeyRound, RefreshCw, ShieldCheck, Smartphone, Us
 import { useEffect, useState } from 'react'
 import { Keyboard, View } from 'react-native'
 import { startRecovery, submitStep, type Progress, type Setup } from '../../api/recovery'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { passkeyNotice } from '../../platform/passkeys'
 import { Action, ListRow } from '../../ui/controls'
 import { useFormScroll } from '../../ui/FormScroll'
@@ -30,7 +30,7 @@ function Request({ request, done, back }: { request: Pending; done: (success: bo
   const [setup, setSetup] = useState<Setup>()
   const task = useTask()
   const view = useFormScroll()?.view
-  useSheetForm(setup && isIPhone ? { dirty: true, disabled: task.busy } : undefined)
+  useSheetForm(setup && isIOS ? { dirty: true, disabled: task.busy } : undefined)
   useEffect(() => { if (setup) view?.current?.scrollTo({ y: 0, animated: false }) }, [setup, view])
   useEffect(() => {
     if (method === 'code' || setup || task.busy) return
@@ -83,7 +83,7 @@ function Request({ request, done, back }: { request: Pending; done: (success: bo
         onPress={() => task.run(async () => {
           setSetup(await submit(id, 'claim', method === 'code' ? { code: code.trim() } : {}))
           setCode('')
-          if (isIPhone) Keyboard.dismiss()
+          if (isIOS) Keyboard.dismiss()
         })} />
       <Option icon={Clock} symbol="clock" label="Продолжить позже на этом устройстве" disabled={task.busy} onPress={back} />
     </>}
@@ -114,7 +114,7 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
   }, [])
 
   function start(method: Method) {
-    if (isIPhone) Keyboard.dismiss()
+    if (isIOS) Keyboard.dismiss()
     void task.run(async () => {
       const key = await generate()
       const started = await startRecovery(login.trim(), method, purpose, key.public_key)
@@ -131,7 +131,7 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
     setRequests(items => items.filter(item => item.request_id !== request.request_id))
     setRequest(undefined)
   }} />
-  if (detail && !isIPhone) return detail
+  if (detail && !isIOS) return detail
   if (success) return <View style={{ gap: 12 }}>
     <Label>Восстановление завершено</Label>
     {success === 'full'
@@ -145,13 +145,13 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
   const disabled = unavailable || task.busy || !login.trim()
   return <View style={{ gap: space.lg }}>
     {detail && <SheetDetail title="Заявка" back={() => setRequest(undefined)}>{detail}</SheetDetail>}
-    {!isIPhone && <Option icon={ArrowLeft} label="Вернуться ко входу" onPress={onBack} disabled={task.busy} />}
+    {!isIOS && <Option icon={ArrowLeft} label="Вернуться ко входу" onPress={onBack} disabled={task.busy} />}
     {requests.map(item => <View key={item.request_id}>
       <Note>{purposes[item.purpose]} · {methods[item.method]} · до {when(item.expires_at)}</Note>
       <Option icon={Clock} symbol="clock" label={'Продолжить · ' + item.phrase} disabled={task.busy} onPress={() => setRequest(item)} />
     </View>)}
     <Note>Если вы можете войти обычным способом, войдите и обновите настройки безопасности.</Note>
-    {isIPhone ? <SettingsGroup title="Что нужно восстановить?">
+    {isIOS ? <SettingsGroup title="Что нужно восстановить?">
       <ListRow label="Доступ к аккаунту" icon={KeyRound} symbol="key" checked={purpose === 'full'}
         disabled={task.busy} onPress={() => setPurpose('full')} />
       <ListRow label={purposes.totp} icon={Smartphone} symbol="number.square" checked={purpose === 'totp'}
@@ -163,14 +163,14 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
       : <Note>Для замены TOTP понадобится действующий ключ доступа. Пароль, ключи, доверенные устройства и правила подтверждения входа сохранятся.
         Если для входа нужно подтверждение, а доступ к доверенным устройствам потерян, выберите полное восстановление.</Note>}
     <Note>Все сессии завершатся, а резервные коды будут заменены.</Note>
-    {!isIPhone && <Option icon={RefreshCw} label={purpose === 'full' ? purposes.totp : 'Полное восстановление'} disabled={task.busy}
+    {!isIOS && <Option icon={RefreshCw} label={purpose === 'full' ? purposes.totp : 'Полное восстановление'} disabled={task.busy}
       onPress={() => setPurpose(purpose === 'full' ? 'totp' : 'full')} />}
     <Label>Как подтвердить заявку?</Label>
     <Note>Выберите способ, который настроили заранее. Продолжить можно только на этом устройстве.</Note>
     {unavailable && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
     <Input confirmation label="Приватный логин" value={login} onChangeText={setLogin} maxLength={128} editable={!task.busy} />
     {task.feedback}
-    {isIPhone ? <Action confirmation icon={KeyRound} symbol="key" label={methods.code} onPress={() => start('code')}
+    {isIOS ? <Action confirmation icon={KeyRound} symbol="key" label={methods.code} onPress={() => start('code')}
       disabled={disabled} /> : <Option icon={KeyRound} label={methods.code} onPress={() => start('code')} disabled={disabled} />}
     <SettingsGroup>
       <Option icon={Smartphone} symbol="iphone" label={methods.device} onPress={() => start('device')} disabled={disabled} />

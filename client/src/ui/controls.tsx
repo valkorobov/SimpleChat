@@ -1,8 +1,8 @@
 import { isDevice } from 'expo-device'
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react-native'
-import { useImperativeHandle, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextProps } from 'react-native'
-import { isIPhone } from '../platform/iphone'
+import { useImperativeHandle, useRef, useState, type ComponentPropsWithRef, type Ref } from 'react'
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextProps, type ViewInstance } from 'react-native'
+import { isIOS, isIPad } from '../platform/apple'
 import type { Palette } from './colors'
 import { useFormScroll } from './FormScroll'
 import { layout, radius, space, textRamp, typography } from './metrics'
@@ -56,14 +56,15 @@ export function Action({ label, onPress, disabled = false, busy = false, icon, s
   </Pressable>
 }
 
-export function IconButton({ label, icon, symbol, onPress, selected, disabled = false, busy = false, danger }:
-  ButtonProps & { icon: LucideIcon; selected?: boolean }) {
+export function IconButton({ label, icon, symbol, onPress, selected, disabled = false, busy = false, danger, ref }:
+  ButtonProps & { icon: LucideIcon; selected?: boolean; ref?: Ref<ViewInstance> }) {
   const { colors } = useTheme()
   const color = disabled ? colors.onDisabled : danger ? colors.danger : colors.accent
-  return <Pressable accessibilityLabel={label} accessibilityRole="button" disabled={disabled || busy}
+  return <Pressable ref={ref} accessibilityLabel={label} accessibilityRole="button" disabled={disabled || busy}
     aria-busy={busy} aria-pressed={Platform.OS === 'web' ? selected : undefined}
     accessibilityState={{ selected }} onPress={onPress}
-    style={({ pressed }) => [layout.icon, { backgroundColor: disabled ? colors.disabled :
+    style={({ pressed }) => [layout.icon, isIPad && !disabled && !busy && { cursor: 'pointer' },
+      { backgroundColor: disabled ? colors.disabled :
       pressed ? colors.pressed : selected ? colors.selected : 'transparent' }]}>
     {busy ? <ActivityIndicator color={color} /> : <SymbolIcon icon={icon} symbol={symbol} size={22} color={color} />}
   </Pressable>
@@ -81,7 +82,7 @@ export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, d
     accessibilityRole={checked === undefined ? 'button' : 'radio'}
     aria-checked={checked} aria-busy={busy} disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => [layout.row, styles.option, { backgroundColor: disabled ? colors.disabled :
-      pressed ? colors.pressed : checked && !isIPhone ? colors.selected : 'transparent' }]}>
+      pressed ? colors.pressed : checked && !isIOS ? colors.selected : 'transparent' }]}>
     {icon && <SymbolIcon icon={icon} symbol={symbol} size={20} color={iconColor} />}
     <View style={styles.grow}>
       {value ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: space.sm }}>
@@ -91,7 +92,7 @@ export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, d
       {!!subtitle && <AppText variant="callout" tone="secondary">{subtitle}</AppText>}
     </View>
     {busy ? <ActivityIndicator color={iconColor} /> : checked !== undefined ?
-      isIPhone ? checked && <SymbolIcon icon={Check} symbol="checkmark" size={19} color={colors.accent} /> :
+      isIOS ? checked && <SymbolIcon icon={Check} symbol="checkmark" size={19} color={colors.accent} /> :
         <View style={[styles.radio, { borderWidth: checked ? 5 : 1, borderColor: checked ? colors.accent : colors.outline }]} /> :
       disclosure && <SymbolIcon icon={ChevronRight} symbol="chevron.forward" size={17} color={colors.secondary} />}
   </Pressable>
@@ -115,7 +116,8 @@ export function Field({ ref, icon, symbol, invalid, trailing, style, onFocus, on
   return <View style={[styles.field, {
     backgroundColor: disabled ? colors.disabled : colors.surface,
     borderColor: invalid ? colors.danger : colors.outline, borderWidth: highContrast ? 2 : inset && !invalid ? 0 : 1,
-  }, focused && layout.focus, focused && { outlineColor: colors.focus }]}>
+  }, props.accessibilityRole === 'search' && { borderRadius: radius.round, backgroundColor: colors.reaction },
+    focused && layout.focus, focused && { outlineColor: colors.focus }]}>
     {icon && <SymbolIcon icon={icon} symbol={symbol} size={19} color={colors.secondary} />}
     <TextInput ref={native} placeholderTextColor={colors.placeholder} selectionColor={colors.accent} {...props}
       autoComplete={skipSuggestion ? 'off' : props.autoComplete}

@@ -4,7 +4,7 @@ import { Fragment, useEffect } from 'react'
 import { Pressable, View, useWindowDimensions } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { chatCommands, type Member } from '../../api/groups'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, Separator } from '../../ui/controls'
 import { nativeActions } from '../../ui/interactions'
@@ -33,10 +33,10 @@ export function ChatInfo({ chat }: { chat: Chat }) {
   const commands = chatCommands(session.session_id, chat)
   const update = (fields: Parameters<typeof commands.preferences>[0]) =>
     run(() => commands.preferences(fields), () => show(null))
-  const compact = isIPhone && fontScale <= 1.15 && width >= 360
+  const compact = isIOS && fontScale <= 1.15 && width >= 360
   const subtitle = chat.peer ? '@' + chat.peer.username : groups[chat.role]
-  return <View style={{ gap: isIPhone ? space.lg : space.md }}>
-    {isIPhone ? <View style={{ alignItems: 'center', gap: space.xs }}>
+  return <View style={{ gap: isIOS ? space.lg : space.md }}>
+    {isIOS ? <View style={{ alignItems: 'center', gap: space.xs }}>
       <Avatar name={chat.title} size={80} chat={chat} />
       <AppText variant="title" accessibilityRole="header" style={{ textAlign: 'center', marginTop: space.sm }}>
         {chat.title}
@@ -143,7 +143,7 @@ export function Roster({ chat, selected, mode }: { chat: Chat; selected?: string
     <Section>{data.items.map((member, index) => {
       const { manage, remove } = permissions(role, me, member)
       return <Fragment key={member.account_id}>
-        {isIPhone && index > 0 && <View style={{ marginLeft: 64 }}><Separator /></View>}
+        {isIOS && index > 0 && <View style={{ marginLeft: 64 }}><Separator /></View>}
         <Person person={member} subtitle={groups[member.role]}
           actions={nativeActions && remove && !busy ? actions(member, manage) : undefined}
           onPress={remove && !busy ? () => show({ memberId: member.account_id }) : undefined} />

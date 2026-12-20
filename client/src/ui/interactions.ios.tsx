@@ -1,7 +1,6 @@
 import { requireNativeView, requireOptionalNativeModule } from 'expo'
 import { useLayoutEffect, useRef } from 'react'
 import { type NativeSyntheticEvent, type ViewProps } from 'react-native'
-import { isIPhone } from '../platform/iphone'
 import type { ContextAction, ContextActionsProps } from './platformTypes'
 
 type Bridge = { copyText: (text: string) => Promise<void> }
@@ -10,7 +9,7 @@ type NativeProps = ViewProps & {
   onMenuVisibility: (event: NativeSyntheticEvent<{ visible: boolean }>) => void
   onMenuChoice: (event: NativeSyntheticEvent<{ id: string }>) => void
 }
-const bridge = isIPhone ? requireOptionalNativeModule<Bridge>('ChatInteractions') : null
+const bridge = requireOptionalNativeModule<Bridge>('ChatInteractions')
 const Anchor = bridge && requireNativeView<NativeProps>('ChatInteractions', 'ContextActionsView')
 export const nativeActions = !!Anchor
 

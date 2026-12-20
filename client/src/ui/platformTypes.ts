@@ -21,6 +21,11 @@ export type MenuProps = PropsWithChildren<{
 }>
 
 export type SheetSize = 'compact' | 'medium' | 'large'
+export type TabletGeometry = { compact: boolean; top: number; bottom: number }
+export type ChatWindowProps = PropsWithChildren<{
+  onCompact: (compact: boolean) => void; onTop: (inset: number) => void; safeBottom: number
+}>
+export type ComposerFieldProps = PropsWithChildren<{ send: () => void; title?: string }>
 export type ContextAction = {
   id: string
   title: string

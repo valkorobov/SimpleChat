@@ -3,17 +3,11 @@ import { File, Paths, Directory } from 'expo-file-system'
 import { launchImageLibraryAsync, UIImagePickerPreferredAssetRepresentationMode } from 'expo-image-picker'
 import { randomUUID } from 'expo-crypto'
 import { shareAsync } from 'expo-sharing'
-import { ActionSheetIOS } from 'react-native'
 import { api } from '../api/transport'
-import { media } from '../features/media/strings'
 import { downloadName, type FileSource, type LocalFile } from '../sync/media'
 
 export async function chooseFile(avatar = false, source?: FileSource): Promise<LocalFile | undefined> {
-  const choice = avatar || source === 'library' ? 0 : source === 'documents' ? 1 :
-    await new Promise<number>(resolve => ActionSheetIOS.showActionSheetWithOptions({
-      options: [media.photos, media.files, media.cancel], cancelButtonIndex: 2,
-    }, resolve))
-  if (choice === 0) {
+  if (avatar || source === 'library') {
     const picked = await launchImageLibraryAsync({
       mediaTypes: avatar ? ['images'] : ['images', 'videos'], allowsEditing: avatar, aspect: [1, 1],
       preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current, quality: 1,
@@ -26,7 +20,7 @@ export async function chooseFile(avatar = false, source?: FileSource): Promise<L
     return { name: extension ? name.replace(/\.[^.]*$/, '') + extension : name, uri: asset.uri,
       size: file.size, mime: file.type || asset.mimeType || '' }
   }
-  if (choice === 1) {
+  if (source === 'documents') {
     const picked = await getDocumentAsync({ copyToCacheDirectory: true, type: '*/*' })
     if (picked.canceled) return
     const file = picked.assets[0]
@@ -56,14 +50,23 @@ export async function transfer(file: LocalFile, url: string, headers: Record<str
   if (result.status < 200 || result.status >= 300) throw new Error('upload_failed')
 }
 
-export async function download(sessionId: string, messageId: string, name: string, signal: AbortSignal) {
+export async function download(sessionId: string, messageId: string, name: string, signal: AbortSignal,
+  measure?: () => { x: number; y: number; width: number; height: number } | undefined) {
   const { uri, headers } = api.mediaSource(sessionId, messageId)
   const dir = new Directory(Paths.cache, randomUUID())
   dir.create()
   try {
     const file = new File(dir, downloadName(name))
     await File.downloadFileAsync(uri, file, { headers, signal })
-    if (!signal.aborted && api.current()?.session_id === sessionId) await shareAsync(file.uri)
+    if (signal.aborted || api.current()?.session_id !== sessionId) return
+    // Measure after the download: the window may have moved or been resized.
+    if (!measure) return await shareAsync(file.uri)
+    const rect = measure()
+    if (!rect?.width || !rect.height) return
+    // DOMRect stores these values on its prototype. Expo records require an
+    // object with own properties, otherwise UIKit falls back to the window edge.
+    const { x, y, width, height } = rect
+    await shareAsync(file.uri, { anchor: { x, y, width, height } })
   } finally {
     if (dir.exists) dir.delete()
   }

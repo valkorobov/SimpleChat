@@ -1,16 +1,17 @@
 import { useIsFocused } from 'expo-router'
-import { Archive, MessageCircle, Search } from 'lucide-react-native'
+import { Archive, CircleX, MessageCircle, Search } from 'lucide-react-native'
 import { useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native'
-import { isIPhone } from '../platform/iphone'
-import { AppText, Center } from '../ui/controls'
+import { isIOS } from '../platform/apple'
+import { AppText, Center, Field, IconButton } from '../ui/controls'
 import { space } from '../ui/metrics'
 import { ru } from '../ui/strings'
+import { useKeyboardInset } from '../ui/tablet'
 import { useTheme } from '../ui/theme'
 import { useChats, useSelectChat } from './chatContext'
 import { searchChats, withSecurity } from './conversationList'
 import { ConversationRow, SecurityRow } from './conversations/ConversationRow'
-import { ListHeader, ListNotices } from './conversations/Header'
+import { ListHeader, ListNotices, Sidebar } from './conversations/Header'
 import { ProfileButton } from './conversations/Profile'
 import { groups } from './groups/strings'
 import { useSecurityPreview } from './security/queries'
@@ -18,7 +19,8 @@ import { useSecurityPreview } from './security/queries'
 export function Chats() {
   const { colors } = useTheme()
   const focused = useIsFocused()
-  const { chats, chat, session, loadingChats, chatsError, reloadChats, show, securitySelected } = useChats()
+  const { chats, chat, session, loadingChats, chatsError, reloadChats, show, securitySelected, wide } = useChats()
+  const keyboardInset = useKeyboardInset()
   const [archive, setArchive] = useState(false)
   const [query, setQuery] = useState('')
   const { latest, unreadCount } = useSecurityPreview()
@@ -27,25 +29,35 @@ export function Chats() {
   const conversations = useMemo(() => withSecurity(chats, latest?.created_at, archive),
     [chats, latest?.created_at, archive])
   const rows = useMemo(() => searchChats(conversations, query), [conversations, query])
+  const sidebar = isIOS && wide
   const searching = !!query.trim()
-  const header = <ListHeader archive={archive} back={() => setArchive(false)} onSearch={setQuery} />
+  const actions = { archive, back: () => setArchive(false), onSearch: setQuery }
+  const header = <ListHeader {...actions} />
   const notices = <ListNotices showLinks={!archive && !searching} openArchive={() => setArchive(true)} />
 
   const list = <FlatList key={archive ? 'archive' : 'chats'} data={rows}
-    contentInsetAdjustmentBehavior={isIPhone ? 'automatic' : 'never'}
+    contentInsetAdjustmentBehavior={isIOS ? 'automatic' : 'never'}
     keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
     // The native large title uses a negative scroll offset. RN otherwise clamps it
     // to zero when the keyboard appears or disappears, covering the first results.
-    scrollToOverflowEnabled={isIPhone}
-    automaticallyAdjustKeyboardInsets={isIPhone && focused}
-    contentContainerStyle={{ flexGrow: 1, paddingVertical: isIPhone ? 0 : space.sm }}
+    scrollToOverflowEnabled={isIOS}
+    automaticallyAdjustKeyboardInsets={isIOS && focused && keyboardInset === undefined}
+    style={keyboardInset ? { marginBottom: keyboardInset } : undefined}
+    contentContainerStyle={{ flexGrow: 1, paddingVertical: isIOS ? 0 : space.sm }}
     keyExtractor={item => item.kind === 'system' ? 'security:' + accountId : item.membership_id}
     renderItem={({ item }) => item.kind === 'system'
       ? latest && <SecurityRow latest={latest} unread={unreadCount} selected={securitySelected} select={select} />
       : <ConversationRow item={item} accountId={accountId} selected={chat?.membership_id === item.membership_id}
           select={select} />}
     ListHeaderComponent={<>
-      {isIPhone && notices}
+      {sidebar && <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
+        <Field inset icon={Search} symbol="magnifyingglass" testID="sidebar-search" accessibilityRole="search"
+          accessibilityLabel={ru.chatSearch} placeholder={ru.chatSearch} returnKeyType="search"
+          autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery}
+          trailing={!!query && <IconButton label={ru.clearSearch} icon={CircleX} symbol="xmark.circle.fill"
+            onPress={() => setQuery('')} />} />
+      </View>}
+      {isIOS && notices}
       {!!chatsError && rows.length > 0 && <Pressable onPress={reloadChats} accessibilityRole="button">
         <AppText style={{ padding: space.lg }} tone="danger">{chatsError} · {ru.tryAgain}</AppText>
       </Pressable>}
@@ -57,8 +69,9 @@ export function Chats() {
       : <Center icon={MessageCircle} symbol="bubble.left.and.bubble.right" text={ru.noChats} subtitle={ru.start}
           action={{ label: ru.findPerson, icon: Search, symbol: 'magnifyingglass', onPress: () => show('write') }} />} />
 
+  if (sidebar) return <Sidebar archive={archive} back={actions.back}>{list}</Sidebar>
   // The native stack finds its scroll view through the screen's first child.
-  if (isIPhone) return <>{list}{header}</>
+  if (isIOS) return <>{list}{header}</>
   return <View style={{ flex: 1, backgroundColor: colors.surface }}>
     {header}{notices}{list}<ProfileButton />
   </View>

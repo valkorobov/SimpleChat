@@ -106,7 +106,7 @@ bash "$qa/run.sh" "$device" navigation testListNavigation testCompose testSettin
 
 В `testRowActions` второй диалог заканчивается на `0201`. При выполнении команд в логе для него должны быть только запросы `PATCH … preferences`. Тест `testMembershipChange` через локальный `POST /fixture/rejoin` дважды меняет идентификатор членства. Первый раз открыто системное меню, второй раз показаны сведения. Маршрут есть только в тестовом сервере с флагом `--list`.
 
-Для прогона на iPad используйте `testTabletList testSettings`. Для проверки размера текста на iPhone повторите `testListAccessibility` с `xcrun simctl ui "$device" content_size accessibility-large`. Приложение на устройстве с VoiceOver нужно дополнительно проверить вручную. Выберите строку, перейдите к действиям ротора и проверьте доступность тех же команд, что в меню.
+Для прогона на iPad см. [этап 8](#этап-8). Для проверки размера текста на iPhone повторите `testListAccessibility` с `xcrun simctl ui "$device" content_size accessibility-large`. Приложение на устройстве с VoiceOver нужно дополнительно проверить вручную. Выберите строку, перейдите к действиям ротора и проверьте доступность тех же команд, что в меню.
 
 ## Этап 5
 
@@ -202,6 +202,44 @@ bash "$qa/run.sh" "$device" second-factor testSignInCode
 - `testSwitcherPrivacy` раскрывает тестовый секрет и переводит приложение в переключатель. Сценарий проверяет однородность центральной части карточки и скрытие секрета при возврате. На снимке `app-switcher` должен остаться замок. Сохраняйте результаты XCTest только для синтетических данных. В видеозаписях и вложениях при ошибках могут остаться секреты.
 
 Для сквозной проверки используйте изолированный backend и одноразовые приглашения. Проверьте [вход с TOTP и ключом](../../e2e/factors.spec.ts), [подтверждение и защиту](../../e2e/approvals.spec.ts), [восстановление](../../e2e/recovery.spec.ts) и [отзыв сессий](../../e2e/security.spec.ts). Для проверки между платформами включите одобрение на доверенном устройстве в браузере, запросите вход с iPhone, сверьте фразы и подтвердите вход. Отзовите с телефона сессию браузера и проверьте, что тот вернулся ко входу. Для проверки ключа непосредственно на iOS нужен [подготовленный домен](../../../docs/ios-factors.md).
+
+## Этап 8
+
+Подготовьте [одноразовый стенд](#одноразовый-стенд) без измерительных вставок, [как на этапе 4](#этап-4). После добавления `TabletWindowView.swift` обновите Pods и пересоберите приложение. Для iPad Air используйте тип `com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4` с iOS 26.5, для iPad mini — `com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro` с iOS 27.0. Интерфейс симулятора английский, экранная клавиатура включена. Перед каждым прогоном загрузки запустите свежий сервер с флагом `--media`. Он проверяет, что получил ровно один PUT. Пока тест проверяет прочтение, на других устройствах тестовый клиент должен быть закрыт.
+
+```bash
+kill "$api"
+node "$qa/fixtures.mjs" key.pem cert.pem --media > fixture-ipad.log 2>&1 &
+api=$!
+xcrun simctl addmedia "$device" "$root/../docs/redesign/photo-1.jpg"
+# Один раз после установки приложения и сертификата на каждый симулятор.
+bash "$qa/run.sh" "$device" ipad-login testLogin
+```
+
+Для проверки в Release после входа выполните команды `xcodebuild` и `xcrun simctl install` из [этапа 6](#этап-6). Оставьте сервер в режиме `--media`.
+
+На iPad Air включите в Settings → Multitasking & Gestures режим Windowed Apps и разверните SimpleChat на весь экран в книжной ориентации. Два теста с `Window` в названии перетаскивают системный маркер изменения размера и возвращают прежнюю ширину. Для этих тестов в симуляторе должна быть видна кнопка скрытия экранной клавиатуры.
+
+```bash
+bash "$qa/run.sh" "$device" ipad-list testListAccessibility testTabletList testTabletPointer \
+  testTabletSecurity testTabletShare testSettings
+bash "$qa/run.sh" "$device" ipad-reading testTabletReading testTabletWindowResize testTabletWindowUpload
+bash "$qa/run.sh" "$device" ipad-input testInputHeight testTabletReadGuards testTabletKeyboard
+```
+
+На iPad mini начните с полноэкранного окна в книжной ориентации. Поворот должен переключить стек в две колонки и обратно.
+
+```bash
+xcrun simctl ui "$device" appearance dark
+bash "$qa/run.sh" "$device" mini-widths testTabletCollapse testTabletUpload
+xcrun simctl ui "$device" content_size accessibility-large
+bash "$qa/run.sh" "$device" mini-large testTabletLargeText
+xcrun simctl ui "$device" content_size large
+bash "$qa/run.sh" "$device" mini-regression testRowActions testMembershipChange \
+  testInputHeight testReading testPhotoAndReturn
+```
+
+[Сценарии iPad](TabletUI.swift) сравнивают положение первого видимого сообщения относительно верхней границы ленты с допуском 2 pt. Для проверки меню учитывают положение кнопки вложений и карточки документа. Тест системного меню общего доступа закрывает его, не отправляя документ. Для проверки на устройстве подключите клавиатуру и трекпад. Выберите чат, прокрутите историю, введите подпись и прикрепите фото. Вызовите меню соседнего чата вторичным щелчком, закройте его и измените ширину окна. Проверьте позицию, подпись, вложение и видимость кнопки отправки. В поле сообщения Return добавляет строку, ⌘Return отправляет готовое сообщение.
 
 ## Завершение
 

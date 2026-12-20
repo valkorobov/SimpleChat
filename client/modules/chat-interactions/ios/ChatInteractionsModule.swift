@@ -4,6 +4,18 @@ import UIKit
 public final class ChatInteractionsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ChatInteractions")
+    Constant("tabletLayout") { true }
+
+    View(TabletWindowView.self) {
+      Events("onGeometry")
+    }
+
+    View(TabletComposerView.self) {
+      Events("onSend")
+      Prop("sendTitle") { (view, title: String?) in
+        view.sendTitle = title
+      }
+    }
 
     View(ContextActionsView.self) {
       Events("onMenuVisibility", "onMenuChoice")

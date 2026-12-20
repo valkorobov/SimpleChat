@@ -2,7 +2,7 @@ import { Ban, Bell, ChevronRight, KeyRound, LifeBuoy, LogOut, MonitorSmartphone,
 import { useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { api } from '../../api/transport'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS, isIPad } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, ListRow, Notice, Separator } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
@@ -20,13 +20,13 @@ export function ProfileButton() {
   const { colors } = useTheme()
   const { session: { profile }, show, avatar } = useChats()
   return <Pressable onPress={() => show('settings')} accessibilityRole="button"
-    accessibilityLabel={isIPhone ? ru.settings : undefined}
-    style={({ pressed }) => isIPhone ? [layout.icon, pressed && { opacity: 0.65 }] : [layout.row, {
+    accessibilityLabel={isIOS ? ru.settings : undefined}
+    style={({ pressed }) => isIOS ? [layout.icon, isIPad && { cursor: 'pointer' }, pressed && { opacity: 0.65 }] : [layout.row, {
       padding: space.lg, borderTopWidth: 1, borderColor: colors.divider,
       backgroundColor: pressed ? colors.pressed : colors.surface,
     }]}>
-    <Avatar name={profile.display_name} size={isIPhone ? 38 : 40} accountId={profile.account_id} revision={avatar} />
-    {!isIPhone && <View style={{ flex: 1 }}>
+    <Avatar name={profile.display_name} size={isIOS ? 38 : 40} accountId={profile.account_id} revision={avatar} />
+    {!isIOS && <View style={{ flex: 1 }}>
       <AppText numberOfLines={1} variant="headline">{profile.display_name}</AppText>
       <AppText numberOfLines={1} variant="caption" tone="secondary">@{profile.username}</AppText>
     </View>}

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppState, Text, View } from 'react-native'
 import { approve, cancelApproval, claimApproval } from '../../api/approvals'
 import { ApiError, type LoginApproval } from '../../api/transport'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { passkeyNotice } from '../../platform/passkeys'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
@@ -14,7 +14,7 @@ import { ErrorText, Label, Note, Option } from '../groups/controls'
 
 export function Phrase({ phrase }: { phrase: string }) {
   const { colors } = useTheme()
-  return <View style={{ padding: 14, gap: 6, backgroundColor: isIPhone ? colors.surface : colors.canvas, borderRadius: 12 }}>
+  return <View style={{ padding: 14, gap: 6, backgroundColor: isIOS ? colors.surface : colors.canvas, borderRadius: 12 }}>
     <Note>Контрольная фраза</Note>
     <Text selectable style={{ color: colors.text, fontSize: 18, fontWeight: '600' }}>{phrase}</Text>
   </View>

@@ -1,10 +1,11 @@
 import { Folder, Images, Paperclip } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { AppState } from 'react-native'
-import { isIPhone } from '../../platform/iphone'
+import { ActionSheetIOS, AppState, findNodeHandle, type ViewInstance } from 'react-native'
+import { isIOS, isIPad } from '../../platform/apple'
 import type { FileSource } from '../../sync/media'
 import { IconButton, ListRow, Separator } from '../../ui/controls'
 import { PhoneSheet } from '../../ui/Sheet'
+import { useTheme } from '../../ui/theme'
 import { Section } from '../groups/controls'
 import { media } from './strings'
 
@@ -15,6 +16,8 @@ export function AttachButton({ pick, onChoosing, onOpen }: {
 }) {
   const [presenting, setPresenting] = useState(false)
   const [visible, setVisible] = useState(false)
+  const { colors, scheme } = useTheme()
+  const sourceButton = useRef<ViewInstance>(null)
   const choice = useRef<FileSource | undefined>(undefined)
   const mounted = useRef(false)
   useEffect(() => {
@@ -39,11 +42,22 @@ export function AttachButton({ pick, onChoosing, onOpen }: {
   }
 
   return <>
-    <IconButton icon={Paperclip} symbol="plus" label={media.attach} onPress={() => {
+    <IconButton ref={sourceButton} icon={Paperclip} symbol="plus" label={media.attach} onPress={() => {
       onOpen()
       onChoosing(true)
-      if (!isIPhone) {
+      if (!isIOS) {
         void pick().finally(() => onChoosing(false))
+        return
+      }
+      const anchor = isIPad && findNodeHandle(sourceButton.current)
+      if (anchor) {
+        ActionSheetIOS.showActionSheetWithOptions({
+          anchor, options: [media.photos, media.files, media.cancel], cancelButtonIndex: 2,
+          tintColor: colors.accent, userInterfaceStyle: scheme,
+        }, index => {
+          choice.current = index === 0 ? 'library' : index === 1 ? 'documents' : undefined
+          dismissed()
+        })
         return
       }
       setPresenting(true)

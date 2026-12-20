@@ -1,14 +1,15 @@
 import { Download, PlayCircle } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, Pressable, View, type ViewInstance } from 'react-native'
 import type { Message } from '../../api/chat'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS, isIPad } from '../../platform/apple'
 import { download } from '../../platform/files'
 import { AppText } from '../../ui/controls'
 import { SymbolIcon } from '../../ui/platform'
 import { nativeActions } from '../../ui/interactions'
 import { useTheme } from '../../ui/theme'
 import { strings } from '../thread/strings'
+import { useChats } from '../chatContext'
 import { PrivateImage } from './PrivateImage'
 import { bytes, media } from './strings'
 
@@ -20,17 +21,18 @@ export function Attachment({ row, sessionId, open, onLongPress, details }: {
   const request = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const { width } = useWindowDimensions()
+  const { detailWidth: width, onMenuVisible } = useChats()
+  const button = useRef<ViewInstance>(null)
   useEffect(() => () => request.current?.abort(), [])
   const file = row.attachment
   if (!file) return null
   const document = row.kind === 'file'
-  const size = isIPhone ? Math.min(320, Math.floor((width - 24) * .82) - 26)
+  const size = isIOS ? Math.min(320, Math.floor((width - 24) * .82) - 26)
     : Math.max(100, Math.min(280, Math.floor(width * .65) - 48))
   const ratio = file.height && file.width ? Math.max(.5, Math.min(1.25, file.height / file.width)) : .72
   const time = Math.round(file.duration ?? 0)
   const subtitle = bytes(file.size) + (time ? ' · ' + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : '')
-  return <Pressable accessibilityRole="button" onLongPress={nativeActions ? undefined : onLongPress} disabled={busy}
+  return <Pressable ref={button} accessibilityRole="button" onLongPress={nativeActions ? undefined : onLongPress} disabled={busy}
     style={{ maxWidth: '100%', gap: 6, paddingVertical: 6 }}
     accessibilityActions={onLongPress ? [{ name: 'menu', label: strings.menu }] : undefined}
     onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') onLongPress?.() }}
@@ -43,8 +45,17 @@ export function Attachment({ row, sessionId, open, onLongPress, details }: {
       setError(false)
       const controller = new AbortController()
       request.current = controller
-      try { await download(sessionId, row.message_id, file.name, controller.signal) }
-      catch { if (!controller.signal.aborted) setError(true) } finally {
+      const menu = 'share:' + row.message_id
+      try {
+        await download(sessionId, row.message_id, file.name, controller.signal,
+          isIPad ? () => {
+            onMenuVisible(menu, true)
+            return button.current?.getBoundingClientRect()
+          } : undefined)
+      } catch {
+        if (!controller.signal.aborted) setError(true)
+      } finally {
+        if (isIPad) onMenuVisible(menu, false)
         request.current = null
         if (!controller.signal.aborted) setBusy(false)
       }

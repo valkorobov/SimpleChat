@@ -5,7 +5,7 @@ import { View } from 'react-native'
 import { findProfile, type Profile } from '../../api/chat'
 import type { Proof } from '../../api/factors'
 import { recoverySettings, type Codes, type RequestInfo } from '../../api/recovery'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { passkeyNotice } from '../../platform/passkeys'
 import { Action, ListRow } from '../../ui/controls'
 import { SheetDetail } from '../../ui/Sheet'
@@ -88,7 +88,7 @@ export function RecoverySettings() {
       setVerify(undefined)
       setAdding(false)
     }} />
-    {!isIPhone && <Option label="Отмена" icon={X} onPress={cancel} />}
+    {!isIOS && <Option label="Отмена" icon={X} onPress={cancel} />}
   </View>
 
   const codes = batch && <View style={{ gap: space.lg }}>
@@ -101,10 +101,10 @@ export function RecoverySettings() {
       setSaved(false)
       await Promise.all([refetch(), factors.refetch()])
     })} />
-    {!isIPhone && <Option label="Отмена" disabled={task.busy} icon={X} onPress={cancel} />}
+    {!isIOS && <Option label="Отмена" disabled={task.busy} icon={X} onPress={cancel} />}
   </View>
 
-  if (!isIPhone && (identity || codes)) return identity || codes
+  if (!isIOS && (identity || codes)) return identity || codes
 
   function contact(person: Profile, action: 'invite' | 'accept' | 'decline' | 'remove', label: string) {
     const target = person.account_id
@@ -132,7 +132,7 @@ export function RecoverySettings() {
         : <Option label="Пригласить контакт" icon={UserPlus} symbol="person.badge.plus" onPress={() => contact(found, 'invite', 'Пригласить контакт')} />}
     </> : <Action confirmation label="Найти контакт" busy={task.busy} disabled={!name.trim()}
       onPress={() => task.run(async () => setFound(await findProfile(sessionId, name, new AbortController().signal)))} />}
-    {isIPhone && task.feedback}
+    {isIOS && task.feedback}
   </View>
   const detail = identity || codes || (adding && canAdd && search)
   return <View style={{ gap: space.lg }}>
@@ -184,7 +184,7 @@ export function RecoverySettings() {
       <Person person={person} subtitle={person.accepted ? 'Подтверждён' : 'Ждём ответа'} />
       <Option label="Удалить контакт" disabled={restricted} danger icon={X} onPress={() => contact(person, 'remove', 'Удалить контакт')} />
     </View>)}
-    {canAdd && (isIPhone ? <SettingsGroup>
+    {canAdd && (isIOS ? <SettingsGroup>
       <ListRow label="Добавить контакт" icon={UserPlus} symbol="person.badge.plus" action disclosure
         onPress={() => { setName(''); setFound(undefined); setAdding(true) }} />
     </SettingsGroup> : search)}

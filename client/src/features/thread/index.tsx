@@ -1,13 +1,13 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ArrowDown, ArrowLeft, Ellipsis, MessagesSquare } from 'lucide-react-native'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
 } from 'react-native'
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
+import { useKeyboardInset } from '../../ui/tablet'
 import { PhoneToolbar } from './PhoneHeader'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, IconButton } from '../../ui/controls'
@@ -48,19 +48,20 @@ type ThreadProps = ComposerProps & Actions & {
 export function Thread(props: ThreadProps) {
   const { colors } = useTheme()
   const { show } = useChats()
+  const keyboardInset = useKeyboardInset()
   const { chat, onBack, error, onReload } = props
   const headerHeight = useHeaderHeight()
-  const { top } = useSafeAreaInsets()
   const footer = useRef<ViewInstance>(null)
   const [available, setAvailable] = useState(0)
   const [choosing, setChoosing] = useState(false)
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { backgroundColor: colors.canvas, paddingTop: isIPhone ? headerHeight : 0 }]}
-      keyboardVerticalOffset={Platform.OS === 'ios' && !isIPhone ? top : 0}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[styles.root, { backgroundColor: colors.canvas, paddingTop: isIOS ? headerHeight : 0,
+        paddingBottom: keyboardInset }]}
+      enabled={keyboardInset === undefined}
+      behavior={isIOS && keyboardInset === undefined ? 'padding' : undefined}
     >
-      {isIPhone && onBack ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+      {isIOS ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
         {onBack && (
           <Pressable
             onPress={onBack}
@@ -96,7 +97,7 @@ export function Thread(props: ThreadProps) {
         <View ref={footer} collapsable={false} testID="thread-footer">
           {chat.blocked ? <AppText tone="secondary" style={[styles.text, { backgroundColor: colors.surface,
             padding: space.lg }]}>{groups.noSending}</AppText> :
-            <Composer available={available} onChoosing={setChoosing} getDraft={props.getDraft}
+            <Composer active={props.active} available={available} onChoosing={setChoosing} getDraft={props.getDraft}
               subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={props.onSend} />}
         </View>
       </View>
@@ -108,11 +109,7 @@ function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
   onLoadMore, onRetry, onDiscard, positions, active, onRead, footer,
 }: ThreadProps & { footer: RefObject<ViewInstance | null> }) {
-  const { show, thread: { onChangeMessage }, session } = useChats()
-  const [contextMenu, setContextMenu] = useState<string>()
-  const onMenuVisible = useCallback((key: string, open: boolean) => {
-    setContextMenu(current => open ? key : current === key ? undefined : current)
-  }, [])
+  const { show, thread: { onChangeMessage }, session, onMenuVisible } = useChats()
   const roster = useMembers(chat, nativeActions && chat.role === 'admin')
   const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
   useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
@@ -134,7 +131,7 @@ function History({
     [boundary, loadedBoundary, messages, accountId])
   const [seeking, setSeeking] = useState(false)
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
-  const read = useReadPosition(active && !contextMenu && caughtUp && !seeking && !loading, onRead, footer)
+  const read = useReadPosition(active && caughtUp && !seeking && !loading, onRead, footer)
   const { list, divider, pinned, away, attach, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
     membershipId: chat.membership_id, positions, rows, read,
     loadEarlier: hasMore && !fetchingMore && !error ? onLoadMore : undefined,
@@ -281,7 +278,7 @@ const styles = StyleSheet.create({
   },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginRight: -8 },
   peer: { flex: 1, minWidth: 0 },
-  feed: { paddingVertical: space.md, paddingHorizontal: isIPhone ? space.md : space.lg },
+  feed: { paddingVertical: space.md, paddingHorizontal: isIOS ? space.md : space.lg },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xxl, gap: space.lg },
   badge: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
   text: { textAlign: 'center' },

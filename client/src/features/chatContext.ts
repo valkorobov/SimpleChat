@@ -16,6 +16,9 @@ export type ChatDialog = ChatPanel | { rowMembershipId: string }
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void
   session: Session; wide: boolean; positions: Map<string, Anchor>
+  listWidth: number; detailWidth: number
+  sidebarHidden: boolean; toggleSidebar: () => void
+  onMenuVisible: (key: string, visible: boolean) => void; menu?: string
   leaving: Set<string>; accessLost: boolean; dismissNotice: () => void
 }
 export const ChatContext = createContext<ChatState | null>(null)

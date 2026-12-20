@@ -3,7 +3,7 @@ import { memo, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import type { Chat } from '../../api/chat'
 import type { SecurityEvent } from '../../api/security'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS, isIPad } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
 import { AppText } from '../../ui/controls'
 import { space } from '../../ui/metrics'
@@ -11,6 +11,7 @@ import { SymbolIcon } from '../../ui/platform'
 import { localTime, ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { ChatRowButton } from '../ChatRowButton'
+import { useChats } from '../chatContext'
 import { previewFor, type Conversation } from '../conversationList'
 import { groups } from '../groups/strings'
 import { Shield } from '../security/Shield'
@@ -21,7 +22,7 @@ type Row = {
   title: string; author?: string; text: string; time?: string
   pinned?: boolean; muted?: boolean; unread: number
 }
-const avatarSize = isIPhone ? 52 : 48
+const avatarSize = isIPad ? 44 : isIOS ? 52 : 48
 
 export const ConversationRow = memo(function ConversationRow({ item, accountId, selected, select }: Selection & {
   item: Chat; accountId: string
@@ -44,12 +45,13 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
   latest: Pick<SecurityEvent, 'kind' | 'count' | 'created_at'>; unread: number
 }) {
   const { colors } = useTheme()
+  const { wide } = useChats()
   const text = titleFor(latest)
   const time = localTime(latest.created_at)
   const label = [security.title, security.readOnly, unread > 0 && ru.unread(unread), time, text].filter(Boolean).join(', ')
   return <Pressable onPress={() => select({ kind: 'system' })} accessibilityRole="button"
     accessibilityLabel={label} accessibilityState={{ selected }} testID="security-row"
-    style={({ pressed }) => [!isIPhone && styles.inset,
+    style={({ pressed }) => [(!isIOS || wide) && styles.inset, isIPad && { cursor: 'pointer' },
       { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.surface }]}>
     <RowContent title={security.title} time={time} text={text} unread={unread}>
       <Shield size={avatarSize} />
@@ -59,8 +61,10 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
 
 function RowContent({ title, author, text, time, pinned, muted, unread, children }: Row & { children: ReactNode }) {
   const { colors, highContrast } = useTheme()
-  const { width, fontScale } = useWindowDimensions()
-  const expanded = isIPhone && (fontScale > 1.25 || width / fontScale < 325)
+  const { fontScale } = useWindowDimensions()
+  const { listWidth, wide } = useChats()
+  const sidebar = isIOS && wide
+  const expanded = isIOS && (fontScale > 1.25 || listWidth / fontScale < (sidebar ? 300 : 325))
   const statusSize = expanded ? Math.min(24, Math.round(14 * fontScale)) : 14
   // Match the badge height so clearing unread counts above a chat doesn't shift it on return.
   const date = time && <AppText variant="caption" tone={unread && !muted ? 'accent' : 'secondary'}
@@ -70,9 +74,9 @@ function RowContent({ title, author, text, time, pinned, muted, unread, children
   const count = unread > 0 && <View style={[styles.badge, styles.statusHeight,
     { backgroundColor: muted ? colors.reaction : colors.accent }]}>
     <AppText variant="caption" tone={muted ? 'secondary' : 'onAccent'} accessibilityLabel={ru.unread(unread)}
-      style={[styles.tabular, { fontWeight: '600' }]}>{isIPhone && unread > 99 ? '99+' : unread}</AppText>
+      style={[styles.tabular, { fontWeight: '600' }]}>{isIOS && unread > 99 ? '99+' : unread}</AppText>
   </View>
-  return <View style={[styles.row, expanded && { alignItems: 'flex-start' }]}>
+  return <View style={[styles.row, sidebar && styles.sidebar, expanded && { alignItems: 'flex-start' }]}>
     {children}
     <View style={styles.content}>
       <View style={styles.line}>
@@ -94,15 +98,16 @@ function RowContent({ title, author, text, time, pinned, muted, unread, children
         {date}<View style={styles.grow} />{quiet}{pin}{count}
       </View>}
     </View>
-    {isIPhone && <View style={[styles.rule, { backgroundColor: colors.divider,
+    {isIOS && !wide && <View style={[styles.rule, { backgroundColor: colors.divider,
       height: highContrast ? 1 : StyleSheet.hairlineWidth }]} />}
   </View>
 }
 
 const styles = StyleSheet.create({
   inset: { marginHorizontal: space.sm, borderRadius: 16 },
+  sidebar: { paddingHorizontal: space.sm, paddingVertical: 10, gap: space.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md,
-    paddingHorizontal: isIPhone ? space.lg : space.md, paddingVertical: space.md },
+    paddingHorizontal: isIOS ? space.lg : space.md, paddingVertical: space.md },
   content: { flex: 1, minWidth: 0, gap: space.xs },
   rule: { position: 'absolute', bottom: 0, right: 0, left: space.lg + avatarSize + space.md },
   line: { flexDirection: 'row', alignItems: 'center', gap: 6 },

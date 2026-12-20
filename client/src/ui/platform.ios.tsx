@@ -3,14 +3,13 @@ import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'ex
 import { SymbolView } from 'expo-symbols'
 import { useEffect, useState } from 'react'
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, Pressable, StyleSheet, View } from 'react-native'
-import { isIPhone } from '../platform/iphone'
 import { layout, radius } from './metrics'
 import type { MenuProps, PanelProps, SymbolProps } from './platformTypes'
 import { useTheme } from './theme'
 import { watchTransparency } from './transparency'
 
-const symbols = isIPhone && !!requireOptionalNativeModule('SymbolModule')
-const available = isIPhone && !!requireOptionalNativeModule('ExpoGlassEffect') &&
+const symbols = !!requireOptionalNativeModule('SymbolModule')
+const available = !!requireOptionalNativeModule('ExpoGlassEffect') &&
   isLiquidGlassAvailable() && isGlassEffectAPIAvailable()
 
 export function SymbolIcon({ icon: Icon, symbol, size, color, bold }: SymbolProps) {

@@ -32,10 +32,10 @@ export function useSecurityPreview() {
 }
 
 export function useSecurityReads({ lastRead, dataUpdatedAt }: ReturnType<typeof useEvents>) {
-  const { session: { session_id: sessionId }, securitySelected, dialog, reloadChats } = useChats()
+  const { session: { session_id: sessionId }, securitySelected, dialog, menu, reloadChats } = useChats()
   const focused = useIsFocused()
   const [cursor] = useState(() => new SecurityReadCursor())
-  const read = useReadPosition(focused && securitySelected && !dialog, seq => {
+  const read = useReadPosition(focused && securitySelected && !dialog && !menu, seq => {
     void cursor.observe(Number(seq), lastRead, id => markSecurityRead(sessionId, id))
       .then(saved => {
         if (saved) reloadChats()

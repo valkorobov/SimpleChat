@@ -2,7 +2,7 @@ import { ChevronRight, type LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, View } from 'react-native'
 import type { Profile } from '../../api/chat'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
 import { Action, AppText, ListRow, Notice } from '../../ui/controls'
 import { ContextActions } from '../../ui/interactions'
@@ -62,7 +62,7 @@ export function LoadState({ pending, retry }: { pending: boolean; retry: () => v
 
 export function Section({ children }: { children: ReactNode }) {
   const { colors } = useTheme()
-  return <View style={isIPhone && { backgroundColor: colors.surface, borderRadius: radius.panel,
+  return <View style={isIOS && { backgroundColor: colors.surface, borderRadius: radius.panel,
     padding: space.xs, overflow: 'hidden' }}>{children}</View>
 }
 
@@ -79,7 +79,7 @@ export function Person({ person, subtitle, onPress, actions }: {
       <Note>@{person.username}{subtitle ? ' · ' + subtitle : ''}</Note>
     </View>
   </>
-  const padding = isIPhone && { paddingHorizontal: space.md, paddingVertical: space.sm }
+  const padding = isIOS && { paddingHorizontal: space.md, paddingVertical: space.sm }
   return onPress ? <Pressable onPress={onPress} accessibilityRole="button" collapsable={false}
     accessibilityLabel={groups.memberLabel(person.username)} accessibilityValue={{ text: person.display_name }}
     accessibilityHint={subtitle}

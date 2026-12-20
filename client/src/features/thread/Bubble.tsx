@@ -8,7 +8,7 @@ import { ContextActions, nativeActions } from '../../ui/interactions'
 import type { ContextAction } from '../../ui/platformTypes'
 import { space, target, typography } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS } from '../../platform/apple'
 import type { MessageMode } from '../chatContext'
 import { messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
@@ -178,7 +178,7 @@ export const Bubble = memo(function Bubble({
               </View>
             </View>
           </Pressable>
-          {!!canAct && !isIPhone && <IconButton label={strings.menu} icon={Ellipsis} onPress={open} />}
+          {!!canAct && !isIOS && <IconButton label={strings.menu} icon={Ellipsis} onPress={open} />}
         </View>
         {!deleted && !!message?.reactions?.length &&
           <View style={[styles.reactions, { justifyContent: mine ? 'flex-end' : 'flex-start' }]}>
@@ -233,7 +233,7 @@ const styles = StyleSheet.create({
   unread: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginVertical: space.md },
   divider: { textAlign: 'center', fontWeight: '600', flexShrink: 1 },
   rule: { flex: 1, height: StyleSheet.hairlineWidth },
-  message: { maxWidth: isIPhone ? '82%' : '84%' },
+  message: { maxWidth: isIOS ? '82%' : '84%' },
   bubble: {
     flexShrink: 1, borderRadius: 18, paddingHorizontal: 13, paddingVertical: space.sm,
     minHeight: Platform.OS === 'ios' ? target : undefined, justifyContent: 'center',

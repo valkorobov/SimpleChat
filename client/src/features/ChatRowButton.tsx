@@ -5,7 +5,8 @@ import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, View,
   type GestureResponderEvent, type ViewInstance } from 'react-native'
 import type { Chat } from '../api/chat'
 import { chatCommands } from '../api/groups'
-import { isIPhone } from '../platform/iphone'
+import { isIOS, isIPad } from '../platform/apple'
+import { ContextActions, nativeActions } from '../ui/interactions'
 import { AppText } from '../ui/controls'
 import { space } from '../ui/metrics'
 import { SymbolIcon } from '../ui/platform'
@@ -22,7 +23,9 @@ export function ChatRowButton({ item, select, label, selected, children }: {
   item: Chat; select: (chat: Chat) => void; label: string; selected: boolean; children: ReactNode
 }) {
   const { colors, reduceMotion } = useTheme()
-  const { session, show, dismissNotice } = useChats()
+  const { session, show, dismissNotice, wide, onMenuVisible } = useChats()
+  const link = isIOS && !isIPad
+  const rounded = !isIOS || wide
   const { busy, run, feedback } = useGroupTask()
   const shortcuts = chatShortcuts(item)
   const pinned = !!item.pinned_at
@@ -93,7 +96,7 @@ export function ChatRowButton({ item, select, label, selected, children }: {
     onResponderTerminate: reset,
   } : {}
   const button = <Pressable ref={row} testID={'chat-row-' + item.chat_id}
-    onPress={isIPhone ? undefined : () => select(item)} onLongPress={isIPhone ? undefined : menu}
+    onPress={link ? undefined : () => select(item)} onLongPress={link || nativeActions ? undefined : menu}
     role="button" accessibilityLabel={label} accessibilityState={{ selected }} aria-busy={busy}
     accessibilityActions={[...shortcuts.map(({ name, label }) => ({ name, label })),
       { name: 'menu', label: groups.chatInfo }]}
@@ -102,15 +105,23 @@ export function ChatRowButton({ item, select, label, selected, children }: {
       const action = shortcuts.find(action => action.name === actionName)
       if (action) apply(action)
     }}
-    style={{ borderRadius: isIPhone ? 0 : 16, backgroundColor: selected ? colors.selected : colors.surface }}>
-    {({ pressed }) => <View style={[styles.button, pressed && { backgroundColor: colors.pressed }]}>
+    style={{ borderRadius: rounded ? 16 : 0, cursor: isIPad ? 'pointer' : undefined,
+      backgroundColor: selected ? colors.selected : colors.surface }}>
+    {({ pressed }) => <View style={[styles.button, rounded && { borderRadius: 16 },
+      pressed && { backgroundColor: colors.pressed }]}>
+      {isIPad && <ContextActions onVisible={visible => onMenuVisible('row:' + item.membership_id, visible)} items={[
+        ...(busy ? [] : shortcuts).map(action => ({
+          id: action.label, title: action.label, symbol: action.symbol, run: () => apply(action),
+        })),
+        { id: 'info', title: groups.chatInfo, symbol: 'info.circle', run: menu },
+      ]} />}
       <View style={{ flex: 1 }}>{children}</View>
       {busy && <ActivityIndicator style={{ marginRight: space.md }} color={colors.accent} />}
     </View>}
   </Pressable>
 
   // No Link.Preview: a long press must not mount the thread, load history or move the read cursor.
-  const trigger = isIPhone ? <Link href={conversationPath(item)} push asChild onPress={dismissNotice}>
+  const trigger = link ? <Link href={conversationPath(item)} push asChild onPress={dismissNotice}>
     <Link.Trigger>{button}</Link.Trigger>
     <Link.Menu>
       {shortcuts.map(action => <Link.MenuAction key={action.label} icon={action.symbol}
@@ -119,8 +130,8 @@ export function ChatRowButton({ item, select, label, selected, children }: {
     </Link.Menu>
   </Link> : button
 
-  return <View style={!isIPhone && styles.inset}>
-    <View {...handlers} style={swipe && { overflow: 'hidden', borderRadius: isIPhone ? 0 : 16 }}>
+  return <View style={rounded && styles.inset}>
+    <View {...handlers} style={swipe && { overflow: 'hidden', borderRadius: rounded ? 16 : 0 }}>
       {swipe && pin ? <>
         {/* UIKit lifts the pressed row for its menu. Reveal this layer only during a swipe. */}
         <Animated.View pointerEvents="none" aria-hidden style={[styles.swipe, { backgroundColor: colors.accent,
@@ -138,7 +149,7 @@ export function ChatRowButton({ item, select, label, selected, children }: {
 
 const styles = StyleSheet.create({
   inset: { marginHorizontal: space.sm },
-  button: { flexDirection: 'row', alignItems: 'center', borderRadius: isIPhone ? 0 : 16 },
+  button: { flexDirection: 'row', alignItems: 'center' },
   swipe: { position: 'absolute', right: 0, top: 0, bottom: 0, width: actionWidth,
     alignItems: 'center', justifyContent: 'center', gap: space.xs },
 })

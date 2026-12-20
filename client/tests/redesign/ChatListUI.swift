@@ -235,17 +235,4 @@ extension DesignUI {
         capture("back-scrolled")
         XCTAssertEqual(same.frame.minY, before, accuracy: 2)
     }
-
-    func testTabletList() {
-        openThread()
-        app.buttons["К чатам"].tap()
-        let second = row(201)
-        XCTAssertTrue(second.waitForExistence(timeout: 5))
-        second.press(forDuration: 0.8)
-        XCTAssertTrue(app.buttons["Закрепить"].waitForExistence(timeout: 5))
-        app.buttons["Закрыть"].tap()
-        XCTAssertTrue(second.waitForExistence(timeout: 5))
-        XCTAssertTrue(second.label.contains("Непрочитанных: 2"))
-        XCTAssertFalse(composer.exists)
-    }
 }

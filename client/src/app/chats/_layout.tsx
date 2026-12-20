@@ -1,10 +1,12 @@
 import { Stack, usePathname, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Platform, useWindowDimensions, View } from 'react-native'
+import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PhoneTitle } from '../../features/thread/PhoneHeader'
 import type { Anchor } from '../../features/thread/geometry'
-import { isIPhone } from '../../platform/iphone'
+import { isIOS, isIPad } from '../../platform/apple'
+import { sidebarWidth } from '../../features/chatLayout'
+import { ChatWindow } from '../../ui/tablet'
 import { ru } from '../../ui/strings'
 import { api, type Session } from '../../api/transport'
 import { ChatContext, type ChatDialog } from '../../features/chatContext'
@@ -16,10 +18,24 @@ import { useTheme } from '../../ui/theme'
 
 function ChatNavigator({ session }: { session: Session }) {
   const { colors, scheme, reduceMotion } = useTheme()
-  const { top, bottom } = useSafeAreaInsets()
-  const { width } = useWindowDimensions()
-  const wide = Platform.OS === 'web' && width >= 840
+  const { top, bottom, left, right } = useSafeAreaInsets()
+  const { width, fontScale } = useWindowDimensions()
+  const [measured, setMeasured] = useState<number>()
+  const [compact, setCompact] = useState(false)
+  const [barInset, setBarInset] = useState(0)
+  const available = isIPad ? measured ?? width - left - right : width
+  const sidebar = sidebarWidth(isIPad ? 'ipad' : Platform.OS === 'web' ? 'web' : 'phone',
+    available, compact, fontScale)
+  const wide = sidebar > 0
   const id = usePathname().split('/')[2]
+  const [hidden, setHidden] = useState(false)
+  const toggleSidebar = useCallback(() => setHidden(value => !value), [])
+  const [menu, setMenu] = useState<string>()
+  const onMenuVisible = useCallback((key: string, open: boolean) => {
+    setMenu(current => open ? key : current === key ? undefined : current)
+  }, [])
+  const sidebarHidden = isIPad && wide && !!id && hidden
+  const detailWidth = available - (sidebarHidden ? 0 : sidebar)
   const state = useChat(session, id)
   // A chat can disappear and reappear with the same id but a new membership.
   // Do not render a previous member's commands even for the first new frame.
@@ -54,41 +70,50 @@ function ChatNavigator({ session }: { session: Session }) {
     for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)
   }, [state.chats, positions])
   return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show,
+    listWidth: sidebar || available, detailWidth, sidebarHidden, toggleSidebar, onMenuVisible, menu,
     leaving, accessLost, dismissNotice }}>
     <NotificationProvider>
-      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas }}>
-        {wide && <View style={{ width: Math.min(380, Math.max(300, width * .32)), borderRightWidth: 1,
-          borderColor: colors.divider }}><Chats /></View>}
-        <View style={{ flex: 1 }}>
-          <Stack screenOptions={({ route }) => {
-            const list = isIPhone && route.name === 'index'
-            const detail = isIPhone && route.name === '[id]' &&
-              (route.params as { id?: string } | undefined)?.id !== 'security'
-            return {
-              headerShown: list || detail,
-              title: ru.chats,
-              statusBarStyle: scheme === 'dark' ? 'light' : 'dark',
-              headerTintColor: colors.accent,
-              headerUserInterfaceStyle: scheme,
-              headerTransparent: list || detail,
-              headerShadowVisible: false,
-              ...(list && {
-                headerLargeTitleEnabled: true,
-                headerLargeTitleShadowVisible: false,
-                headerLargeTitleStyle: { color: colors.text },
-                headerTitleStyle: { color: colors.text },
-              }),
-              ...(detail && {
-                headerTitle: PhoneTitle,
-                headerBackButtonDisplayMode: 'minimal',
-              }),
-              contentStyle: list ? { backgroundColor: colors.surface }
-                : isIPhone && !detail ? { backgroundColor: colors.surface, paddingTop: top, paddingBottom: bottom }
-                : { backgroundColor: colors.canvas, paddingBottom: isIPhone ? bottom : 0 },
-              animation: Platform.OS === 'web' || reduceMotion ? 'none' : 'default',
-            }
-          }} />
-        </View>
+      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas, paddingTop: barInset }}
+        onLayout={isIPad ? event => setMeasured(event.nativeEvent.layout.width) : undefined}>
+        <ChatWindow onCompact={setCompact} onTop={setBarInset} safeBottom={bottom}>
+          {wide && <View testID="chat-sidebar" style={{ width: sidebar, display: sidebarHidden ? 'none' : 'flex',
+            borderRightWidth: isIPad ? StyleSheet.hairlineWidth : 1, borderColor: colors.divider }}>
+            <Chats />
+          </View>}
+          {/* Never change the parent, key or route of an active thread when the sidebar changes. */}
+          <View key="detail" style={{ flex: 1, minWidth: 0 }}>
+            <Stack screenOptions={({ route }) => {
+              const list = isIOS && !wide && route.name === 'index'
+              const detail = isIOS && route.name === '[id]' &&
+                (route.params as { id?: string } | undefined)?.id !== 'security'
+              return {
+                headerShown: list || detail,
+                title: ru.chats,
+                statusBarStyle: scheme === 'dark' ? 'light' : 'dark',
+                headerTintColor: colors.accent,
+                headerUserInterfaceStyle: scheme,
+                headerTransparent: list || detail,
+                headerShadowVisible: false,
+                ...(list && {
+                  headerLargeTitleEnabled: true,
+                  headerLargeTitleShadowVisible: false,
+                  headerLargeTitleStyle: { color: colors.text },
+                  headerTitleStyle: { color: colors.text },
+                }),
+                ...(detail && {
+                  headerTitle: PhoneTitle,
+                  headerBackVisible: !wide,
+                  headerBackButtonDisplayMode: 'minimal',
+                }),
+                ...(isIPad && wide && { gestureEnabled: false }),
+                contentStyle: list ? { backgroundColor: colors.surface }
+                  : isIOS && !detail ? { backgroundColor: colors.surface, paddingTop: top, paddingBottom: bottom }
+                  : { backgroundColor: colors.canvas, paddingBottom: isIOS ? bottom : 0 },
+                animation: wide || Platform.OS === 'web' || reduceMotion ? 'none' : 'default',
+              }
+            }} />
+          </View>
+        </ChatWindow>
       </View>
       <ChatDialogHost />
     </NotificationProvider>

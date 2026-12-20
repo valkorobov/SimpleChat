@@ -1,10 +1,12 @@
 import { useRouter } from 'expo-router'
-import { ArrowDown, ArrowLeft, LockKeyhole, ShieldCheck } from 'lucide-react-native'
+import { ArrowDown, ArrowLeft, LockKeyhole, PanelLeft, ShieldCheck } from 'lucide-react-native'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FlatList, Platform, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import type { SecurityEvent } from '../../api/security'
+import { isIPad } from '../../platform/apple'
 import { Center, IconButton } from '../../ui/controls'
 import { ru } from '../../ui/strings'
+import { useKeyboardInset } from '../../ui/tablet'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { EventButton, MoreEvents, Status } from './Entries'
@@ -17,14 +19,17 @@ export { SecurityDetail, SecurityJournal } from './Entries'
 
 export function SecurityThread() {
   const { colors } = useTheme()
-  const { wide } = useChats()
+  const { wide, toggleSidebar, sidebarHidden } = useChats()
+  const keyboardInset = useKeyboardInset()
   const router = useRouter()
   const back = () => router.canGoBack() ? router.back() : router.replace('/chats')
   const feed = useEvents(true)
-  return <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+  return <View style={{ flex: 1, backgroundColor: colors.canvas, paddingBottom: keyboardInset }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16,
       borderBottomWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface }}>
-      {!wide && <IconButton icon={ArrowLeft} label={ru.back} onPress={back} />}
+      {!wide && <IconButton icon={ArrowLeft} symbol="chevron.backward" label={ru.back} onPress={back} />}
+      {isIPad && wide && <IconButton icon={PanelLeft} symbol="sidebar.left" onPress={toggleSidebar}
+        label={sidebarHidden ? ru.showSidebar : ru.hideSidebar} />}
       <Shield size={44} />
       <View style={{ gap: 4, flex: 1 }}>
         <Text accessibilityRole="header" numberOfLines={1}

@@ -1,6 +1,7 @@
 export const ru = {
   unread: (count: number) => `Непрочитанных: ${count}`,
   title: 'SimpleChat', chats: 'Чаты', write: 'Новый чат', settings: 'Настройки',
+  hideSidebar: 'Скрыть список чатов', showSidebar: 'Показать список чатов',
   devices: 'Устройства', journal: 'Журнал безопасности', event: 'Запись журнала',
   factors: 'Безопасность', recovery: 'Восстановление доступа',
   emergency: 'Экстренная защита', notifications: 'Уведомления',
@@ -13,7 +14,7 @@ export const ru = {
   urlMissing: 'Проверьте EXPO_PUBLIC_API_URL. Нужен HTTPS-адрес сервера без пути /v1.',
   secureStorage: 'Не удалось получить доступ к связке ключей iOS. Разблокируйте устройство и повторите попытку.',
   iosConnection: 'Не удалось подключиться к серверу. Проверьте адрес API и доверие к его сертификату в iOS.',
-  chatSearch: 'Поиск чатов', noMatches: 'Чатов не найдено',
+  chatSearch: 'Поиск чатов', clearSearch: 'Очистить поиск', noMatches: 'Чатов не найдено',
   searchHint: 'Проверьте название чата или имя собеседника.',
   search: 'Поиск по имени', find: 'Найти', username: '@username', open: 'Открыть чат',
   searchInfo: 'Введите точное публичное имя собеседника.',
