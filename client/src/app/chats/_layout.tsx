@@ -4,7 +4,6 @@ import { Platform, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PhoneTitle } from '../../features/thread/PhoneHeader'
 import { isIPhone } from '../../platform/iphone'
-import { dark } from '../../ui/colors'
 import { ru } from '../../ui/strings'
 import { api, type Session } from '../../api/transport'
 import { Chats, ChatContext, ChatDialogHost, type ChatDialog } from '../../features/Chats'
@@ -13,7 +12,7 @@ import { useChat } from '../../sync/useChat'
 import { useTheme } from '../../ui/theme'
 
 function ChatNavigator({ session }: { session: Session }) {
-  const { colors } = useTheme()
+  const { colors, scheme, reduceMotion } = useTheme()
   const { top, bottom } = useSafeAreaInsets()
   const { width } = useWindowDimensions()
   const wide = Platform.OS === 'web' && width >= 840
@@ -54,17 +53,18 @@ function ChatNavigator({ session }: { session: Session }) {
             return {
               headerShown: detail,
               title: ru.chats,
+              statusBarStyle: scheme === 'dark' ? 'light' : 'dark',
               ...(detail && {
                 headerTransparent: true,
                 headerShadowVisible: false,
                 headerTitle: PhoneTitle,
                 headerBackButtonDisplayMode: 'minimal',
                 headerTintColor: colors.accent,
-                headerUserInterfaceStyle: colors === dark ? 'dark' : 'light',
+                headerUserInterfaceStyle: scheme,
               }),
               contentStyle: isIPhone && !detail ? { backgroundColor: colors.surface, paddingTop: top, paddingBottom: bottom }
                 : { backgroundColor: colors.canvas, paddingBottom: isIPhone ? bottom : 0 },
-              animation: Platform.OS === 'web' ? 'none' : 'default',
+              animation: Platform.OS === 'web' || reduceMotion ? 'none' : 'default',
             }
           }} />
         </View>

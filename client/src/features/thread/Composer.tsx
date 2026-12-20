@@ -1,6 +1,9 @@
-import { ComposerAction, ComposerBackground, SendIcon } from './ComposerControls'
+import { ArrowUp, Paperclip, Sticker } from 'lucide-react-native'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
+import { IconButton } from '../../ui/controls'
+import { layout, radius, space, target, typography } from '../../ui/metrics'
+import { Panel, SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
 import { isIPhone } from '../../platform/iphone'
 import type { Media } from '../../sync/media'
@@ -12,7 +15,7 @@ import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
 import { strings } from './strings'
 
-const LINE_HEIGHT = 22
+const LINE_HEIGHT = typography.body.lineHeight
 type WebKey = Pick<KeyboardEvent, 'key' | 'isComposing' | 'shiftKey' | 'keyCode' | 'repeat'>
 
 export type ComposerProps = {
@@ -27,7 +30,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
   const { colors } = useTheme()
   const { fontScale, height: screenHeight } = useWindowDimensions()
   const input = useRef<ComponentRef<typeof TextInput>>(null)
-  const [height, setHeight] = useState(44)
+  const [height, setHeight] = useState(target)
   const [focused, setFocused] = useState(false)
   const [stickers, setStickers] = useState(false)
   const { chat } = useChats()
@@ -39,7 +42,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
   const length = Array.from(draft.text).length
   const over = length > limit
   const disabled = over || !!upload.replacement || (attempt ? !attempt.ready : !draft.text.trim())
-  const minHeight = isIPhone ? Math.max(44, LINE_HEIGHT * fontScale + 22) : 44
+  const minHeight = isIPhone ? Math.max(target, LINE_HEIGHT * fontScale + 22) : target
   const maxHeight = Math.max(minHeight, Math.min(6 * LINE_HEIGHT * fontScale + 22,
     isIPhone ? screenHeight * .28 : Infinity))
 
@@ -48,7 +51,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
     if (Platform.OS !== 'web' || !input.current) return
     const node = input.current as unknown as HTMLTextAreaElement
     node.style.height = 'auto'
-    node.style.height = Math.min(maxHeight, Math.max(44, node.scrollHeight)) + 'px'
+    node.style.height = Math.min(maxHeight, Math.max(target, node.scrollHeight)) + 'px'
   }
 
   useLayoutEffect(resizeWeb, [draft.text, maxHeight])
@@ -78,9 +81,8 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
           </Text>
         )}
-        <View style={[styles.row, isIPhone && styles.phoneRow]}>
-          {isIPhone && <ComposerBackground />}
-          <ComposerAction attach label={media.attach} onPress={() => {
+        <Panel floating={isIPhone} style={[styles.row, isIPhone && styles.phoneRow]}>
+          <IconButton icon={Paperclip} symbol="plus" label={media.attach} onPress={() => {
             setStickers(false)
             void upload.pick()
           }} />
@@ -89,7 +91,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
               styles.field,
               { borderColor: over ? colors.danger : colors.outline },
               isIPhone && styles.phoneField,
-              focused && !isIPhone && { outlineStyle: 'solid', outlineColor: colors.focus, outlineOffset: 2, outlineWidth: 2 },
+              focused && !isIPhone && layout.focus,
+              focused && !isIPhone && { outlineColor: colors.focus },
+              isIPhone && over && { borderWidth: 1 },
             ]}
           >
             <TextInput
@@ -99,7 +103,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
               onSelectionChange={mentions.onSelectionChange}
               placeholder={label}
               accessibilityLabel={label}
-              placeholderTextColor={colors.secondary}
+              placeholderTextColor={colors.placeholder}
               selectionColor={colors.accent}
               multiline
               numberOfLines={Platform.OS === 'web' ? 1 : undefined}
@@ -118,13 +122,13 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
               }}
               style={[
                 styles.input, { color: colors.text, minHeight, maxHeight },
-                isIPhone && { fontSize: 17 },
                 Platform.OS === 'web' ? { outlineWidth: 0 } :
                   !isIPhone && { height: draft.text ? height : minHeight },
               ]}
             />
           </View>
-          <ComposerAction label={media.stickers} onPress={() => setStickers(value => !value)} />
+          <IconButton icon={Sticker} symbol="face.smiling" selected={stickers} label={media.stickers}
+            onPress={() => setStickers(value => !value)} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={strings.send}
@@ -133,26 +137,27 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend }: Composer
             onPress={submit}
             style={({ pressed }) => [
               styles.send, isIPhone && { marginBottom: 0 },
-              { backgroundColor: disabled ? colors.reaction : colors.accent, opacity: pressed ? 0.78 : 1 },
+              { backgroundColor: disabled ? colors.disabled : colors.accent, opacity: pressed ? 0.78 : 1 },
             ]}
           >
-            <SendIcon color={disabled ? colors.secondary : colors.onAccent} />
+            <SymbolIcon icon={ArrowUp} symbol="arrow.up" size={22} bold
+              color={disabled ? colors.onDisabled : colors.onAccent} />
           </Pressable>
-        </View>
+        </Panel>
       </View>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  phoneFooter: { paddingVertical: 8, paddingHorizontal: 10 },
+  phoneFooter: { paddingVertical: space.sm, paddingHorizontal: 10 },
   phoneRow: { padding: 5, gap: 2 },
   phoneField: { paddingHorizontal: 2, borderWidth: 0 },
-  footer: { paddingVertical: 12, paddingHorizontal: 16, borderTopWidth: StyleSheet.hairlineWidth },
-  content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
-  field: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 22, paddingHorizontal: 16 },
-  input: { paddingHorizontal: 0, paddingVertical: 11, minHeight: 44, fontSize: 16, lineHeight: LINE_HEIGHT },
-  send: { width: 44, height: 44, marginBottom: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  counter: { fontSize: 13, lineHeight: 18, textAlign: 'right', paddingRight: 56 },
+  footer: { paddingVertical: space.md, paddingHorizontal: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
+  content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: space.sm },
+  row: { flexDirection: 'row', alignItems: 'flex-end', gap: space.xs },
+  field: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: radius.round, paddingHorizontal: space.lg },
+  input: { paddingHorizontal: 0, paddingVertical: 11, minHeight: target, ...typography.body },
+  send: { ...layout.icon, marginBottom: 1 },
+  counter: { ...typography.caption, textAlign: 'right', paddingRight: 56 },
 })

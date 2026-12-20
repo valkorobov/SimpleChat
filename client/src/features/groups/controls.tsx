@@ -1,9 +1,11 @@
 import { ChevronRight, type LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 import type { Profile } from '../../api/chat'
 import { Avatar } from '../../ui/Avatar'
-import { Action } from '../../ui/controls'
+import { Action, AppText, ListRow, Notice } from '../../ui/controls'
+import { layout, radius, space, target } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
@@ -34,30 +36,23 @@ export function useGroupTask() {
       if (mounted.current) setBusy(false)
     }
   }
-  return { busy, run, feedback: error ? <ErrorText text={error} /> : null }
+  return { busy, run, feedback: error ? <Notice text={error} /> : null }
 }
 
-export function ErrorText({ text }: { text: string }) {
-  const { colors } = useTheme()
-  return <Text accessibilityRole="alert" style={{ fontSize: 16, color: colors.danger }}>{text}</Text>
-}
+export { Notice as ErrorText }
 
 export function Note({ children }: { children: ReactNode }) {
-  const { colors } = useTheme()
-  return <Text style={{ color: colors.secondary, fontSize: 15, lineHeight: 21 }}>{children}</Text>
+  return <AppText tone="secondary" variant="callout">{children}</AppText>
 }
 
 export function Label({ children }: { children: ReactNode }) {
-  const { colors } = useTheme()
-  return <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: '600', color: colors.text }}>
-    {children}
-  </Text>
+  return <AppText accessibilityRole="header" variant="headline">{children}</AppText>
 }
 
 export function LoadState({ pending, retry }: { pending: boolean; retry: () => void }) {
   const { colors } = useTheme()
   return pending ? <ActivityIndicator color={colors.accent} /> : <>
-    <ErrorText text={groups.loadFailed} />
+    <Notice text={groups.loadFailed} />
     <Action label={ru.tryAgain} onPress={retry} />
   </>
 }
@@ -70,42 +65,36 @@ export function Person({ person, subtitle, onPress }: {
     <Avatar name={person.display_name} size={40}
       accountId={person.avatar_id ? person.account_id : undefined} revision={person.avatar_id} />
     <View style={{ flex: 1 }}>
-      <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{person.display_name}</Text>
+      <AppText variant="headline">{person.display_name}</AppText>
       <Note>@{person.username}{subtitle ? ' · ' + subtitle : ''}</Note>
     </View>
   </>
-  const style = { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 } as const
   return onPress ? <Pressable onPress={onPress} accessibilityRole="button"
     accessibilityLabel={groups.memberLabel(person.username)} accessibilityHint={subtitle}
-    style={({ pressed }) => [style, { borderRadius: 12, backgroundColor: pressed ? colors.sent : colors.surface }]}>
-    {row}<ChevronRight color={colors.secondary} size={18} />
-  </Pressable> : <View style={style}>{row}</View>
+    style={({ pressed }) => [layout.row, { borderRadius: radius.field, backgroundColor: pressed ? colors.pressed : colors.surface }]}>
+    {row}<SymbolIcon icon={ChevronRight} symbol="chevron.forward" color={colors.secondary} size={18} />
+  </Pressable> : <View style={layout.row}>{row}</View>
 }
 
-export function Option({ icon: Icon, label, onPress, danger, disabled, confirmation, confirmLabel }: {
+export function Option({ icon, label, onPress, danger, disabled, confirmation, confirmLabel }: {
   label: string; icon: LucideIcon; onPress: () => void; danger?: boolean; disabled?: boolean
   confirmation?: string; confirmLabel?: string
 }) {
   const { colors } = useTheme()
   const [confirm, setConfirm] = useState(false)
-  const color = danger ? colors.danger : colors.accent
-  if (confirm && confirmation) return <View style={{ gap: 8, padding: 12, borderRadius: 12, backgroundColor: colors.canvas }}>
+  if (confirm && confirmation) return <View style={{
+    gap: space.sm, padding: space.md, borderRadius: radius.field, backgroundColor: colors.canvas,
+  }}>
     <Note>{confirmation}</Note>
-    <Action label={confirmLabel ?? label} disabled={disabled} onPress={() => {
+    <Action label={confirmLabel ?? label} disabled={disabled} danger={danger} onPress={() => {
       setConfirm(false)
       onPress()
     }} />
     <Pressable accessibilityRole="button" onPress={() => setConfirm(false)}
-      style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
-      <Text style={{ fontSize: 16, color: colors.accent }}>{groups.cancel}</Text>
+      style={{ minHeight: target, justifyContent: 'center', alignItems: 'center' }}>
+      <AppText tone="accent">{groups.cancel}</AppText>
     </Pressable>
   </View>
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
-    onPress={confirmation ? () => setConfirm(true) : onPress}
-    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8,
-      minHeight: 46, borderRadius: 12, backgroundColor: pressed ? colors.sent : colors.surface,
-      opacity: disabled ? .55 : 1 })}>
-    <Icon color={color} size={20} />
-    <Text style={{ flex: 1, color, fontSize: 16, fontWeight: '500' }}>{label}</Text>
-  </Pressable>
+  return <ListRow action icon={icon} label={label} disabled={disabled} danger={danger}
+    onPress={confirmation ? () => setConfirm(true) : onPress} />
 }

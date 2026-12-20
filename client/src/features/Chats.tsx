@@ -2,13 +2,15 @@ import { useRouter } from 'expo-router'
 import { Archive, Ban, Bell, BellOff, ChevronLeft, ChevronRight, KeyRound, LogOut, Mail, MessageCircle, MessageSquarePlus,
   MonitorSmartphone, Pin, Search, Settings, ShieldCheck, UserPlus, Users, X } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable,
-  ScrollView, Text, TextInput, View, type ScrollViewInstance } from 'react-native'
+import { ActivityIndicator, AppState, FlatList, Platform, Pressable,
+  ScrollView, Text, View, type ScrollViewInstance } from 'react-native'
 import { findProfile, type Chat, type Profile } from '../api/chat'
 import { chatCommands } from '../api/groups'
 import { api, ApiError } from '../api/transport'
 import { Avatar } from '../ui/Avatar'
-import { Action, Center, IconButton } from '../ui/controls'
+import { Action, AppText, Center, Field, IconButton, ListRow, Notice, Separator } from '../ui/controls'
+import { layout, space } from '../ui/metrics'
+import { Menu, Panel } from '../ui/platform'
 import { localTime, ru } from '../ui/strings'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
 import { useTheme } from '../ui/theme'
@@ -67,7 +69,6 @@ function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
 }
 
 function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?: Chat }) {
-  const { colors } = useTheme()
   const { session, openDirect, show, reloadChats } = useChats()
   const [name, setName] = useState('')
   const [peer, setPeer] = useState<Profile>()
@@ -109,9 +110,9 @@ function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?:
   }
   return <View style={{ gap: 16 }}>
     {!inviteTo && <Option label={groups.createGroup} icon={Users} onPress={() => show('createGroup')} />}
-    <Text style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>{ru.searchInfo}</Text>
-    <TextInput autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
-      placeholder={ru.username} placeholderTextColor={colors.secondary} accessibilityLabel={ru.search}
+    <AppText tone="secondary">{ru.searchInfo}</AppText>
+    <Field icon={Search} symbol="magnifyingglass" invalid={!!error} autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
+      placeholder={ru.username} accessibilityLabel={ru.search}
       value={name} onChangeText={value => {
         request.current?.abort()
         setBusy(false)
@@ -119,17 +120,16 @@ function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?:
         setPeer(undefined)
         setError('')
       }}
-      onSubmitEditing={submit} style={{ minHeight: 48, paddingHorizontal: 14, fontSize: 16,
-        color: colors.text, borderRadius: 12, borderWidth: 1, borderColor: colors.outline }} />
+      onSubmitEditing={submit} />
     {!!peer && <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
       <Avatar name={peer.display_name} accountId={peer.account_id} />
       <View style={{ flex: 1 }}>
-        <Text style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}>{peer.display_name}</Text>
-        <Text style={{ color: colors.secondary, fontSize: 15 }}>@{peer.username}</Text>
+        <AppText variant="headline">{peer.display_name}</AppText>
+        <AppText variant="callout" tone="secondary">@{peer.username}</AppText>
       </View>
     </View>}
     {!!peer && !!inviteTo && <Note>{groups.history}</Note>}
-    {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{error}</Text>}
+    {!!error && <Notice text={error} />}
     <Action label={!peer ? ru.find : inviteTo ? groups.inviteAction : ru.open}
       icon={!peer ? Search : inviteTo ? UserPlus : MessageCircle} onPress={submit}
       busy={busy} disabled={!name.trim()} />
@@ -137,15 +137,14 @@ function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?:
 }
 
 const sections = [
-  { key: 'factors', icon: KeyRound },
-  { key: 'notifications', icon: Bell },
-  { key: 'devices', icon: MonitorSmartphone },
-  { key: 'journal', icon: ShieldCheck },
-  { key: 'blocked', icon: Ban },
+  { key: 'factors', icon: KeyRound, symbol: 'key' },
+  { key: 'notifications', icon: Bell, symbol: 'bell' },
+  { key: 'devices', icon: MonitorSmartphone, symbol: 'desktopcomputer' },
+  { key: 'journal', icon: ShieldCheck, symbol: 'checkmark.shield' },
+  { key: 'blocked', icon: Ban, symbol: 'nosign' },
 ] as const
 
 function Preferences() {
-  const { colors } = useTheme()
   const { session: { profile }, show, avatar } = useChats()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -154,37 +153,26 @@ function Preferences() {
     try { await api.logout() }
     catch { setError(true); setBusy(false) }
   }
-  return <View style={{ gap: 16 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+  return <View style={{ gap: space.lg }}>
+    <View style={layout.row}>
       <Avatar name={profile.display_name} size={56} accountId={profile.account_id} revision={avatar} />
       <View style={{ flex: 1 }}>
-        <Text style={{ color: colors.text, fontWeight: '600', fontSize: 18 }}>{profile.display_name}</Text>
-        <Text style={{ color: colors.secondary, fontSize: 15 }}>@{profile.username}</Text>
+        <AppText variant="headline">{profile.display_name}</AppText>
+        <AppText variant="callout" tone="secondary">@{profile.username}</AppText>
       </View>
     </View>
     <AvatarEditor />
-    <Text style={{ color: colors.secondary, fontSize: 15, fontWeight: '600', marginTop: 8 }}>{ru.theme}</Text>
+    <AppText variant="callout" tone="secondary" accessibilityRole="header">{ru.theme}</AppText>
     <ThemeSwitch expanded />
-    <View style={{ borderTopColor: colors.divider, borderTopWidth: 1, paddingTop: 8 }}>
-      {sections.map(({ key, icon: Icon }) => <Pressable key={key} accessibilityRole="button"
-        accessibilityLabel={titles[key]} disabled={busy} onPress={() => show(key)}
-        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
-          paddingHorizontal: 12, borderRadius: 12, backgroundColor: pressed ? colors.sent : colors.surface })}>
-        <Icon size={20} color={colors.accent} />
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: colors.text, fontSize: 16 }}>{titles[key]}</Text>
-          {key === 'factors' && <Text style={{ color: colors.secondary, fontSize: 14 }}>TOTP, Passkey и пароль</Text>}
-        </View>
-        <ChevronRight size={18} color={colors.secondary} />
-      </Pressable>)}
+    <Separator />
+    <View>
+      {sections.map(({ key, icon, symbol }) => <ListRow key={key} label={titles[key]} icon={icon} symbol={symbol}
+        subtitle={key === 'factors' ? 'TOTP, Passkey и пароль' : undefined}
+        disclosure disabled={busy} onPress={() => show(key)} />)}
     </View>
-    {error && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{ru.logoutFailed}</Text>}
-    <Pressable accessibilityRole="button" disabled={busy} onPress={logout}
-      style={{ minHeight: 48, alignItems: 'center', flexDirection: 'row', gap: 12,
-        paddingHorizontal: 12, borderTopColor: colors.divider, borderTopWidth: 1 }}>
-      <LogOut size={20} color={colors.danger} />
-      <Text style={{ color: colors.danger, fontSize: 16, flex: 1 }}>{ru.logout}</Text>
-    </Pressable>
+    <Separator />
+    {error && <Notice text={ru.logoutFailed} />}
+    <ListRow label={ru.logout} icon={LogOut} symbol="rectangle.portrait.and.arrow.right" danger busy={busy} onPress={logout} />
   </View>
 }
 
@@ -214,16 +202,16 @@ export function Chats() {
   return <View style={{ flex: 1, backgroundColor: colors.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12,
       borderBottomColor: colors.divider, borderBottomWidth: 1 }}>
-      {archive && <IconButton icon={ChevronLeft} onPress={() => setArchive(false)} label={ru.back} />}
+      {archive && <IconButton icon={ChevronLeft} symbol="chevron.backward" onPress={() => setArchive(false)} label={ru.back} />}
       <Text accessibilityRole="header" style={{ flex: 1, fontSize: 24, fontWeight: '700', color: colors.text }}>
         {archive ? groups.archive : ru.chats}
       </Text>
-      <IconButton icon={Settings} onPress={() => show('settings')} label={ru.settings} />
-      <IconButton icon={MessageSquarePlus} onPress={write} label={ru.write} />
+      <IconButton icon={Settings} symbol="gearshape" onPress={() => show('settings')} label={ru.settings} />
+      <IconButton icon={MessageSquarePlus} symbol="square.and.pencil" onPress={write} label={ru.write} />
     </View>
     {accessLost && <View style={{ paddingLeft: 16, alignItems: 'center', flexDirection: 'row', gap: 8 }}>
       <Text accessibilityRole="alert" style={{ flex: 1, color: colors.danger, fontSize: 16 }}>{groups.accessLost}</Text>
-      <IconButton label={ru.close} icon={X} onPress={dismissNotice} />
+      <IconButton label={ru.close} icon={X} symbol="xmark" onPress={dismissNotice} />
     </View>}
     {!archive && (invitations > 0 || incoming.isError) &&
       <ListLink icon={Mail} label={groups.incoming} count={invitations} onPress={() => show('incoming')} />}
@@ -264,7 +252,7 @@ function ListLink({ icon: Icon, label, count, onPress }: {
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20,
       minHeight: 48, borderBottomWidth: 1, borderColor: colors.divider,
-      backgroundColor: pressed ? colors.sent : colors.surface })}>
+      backgroundColor: pressed ? colors.pressed : colors.surface })}>
     <Icon color={colors.accent} size={20} />
     <Text style={{ flex: 1, fontSize: 16, fontWeight: '500', color: colors.text }}>{label}</Text>
     {count > 0 && <Text style={{ fontSize: 15, fontWeight: '600', color: colors.accent }}>{count}</Text>}
@@ -298,7 +286,6 @@ function RowDialog({ membershipId }: { membershipId: string }) {
 }
 
 function DialogContent({ dialog }: { dialog: ChatPanel }) {
-  const { colors } = useTheme()
   const { show, session, chat } = useChats()
   const select = useSelectChat()
   // A native modal is presented above SessionGate's privacy cover.
@@ -323,46 +310,38 @@ function DialogContent({ dialog }: { dialog: ChatPanel }) {
   const key = typeof dialog !== 'object' ? dialog : member ? dialog.memberId : message ? dialog.messageId : dialog.eventId
   const back = () => show(parent)
   const restricted = parent === 'chatInfo' && chat?.role === 'member'
-  return <Modal visible transparent onRequestClose={back}>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 }}>
-      <Pressable onPress={close} accessible={false} style={{ position: 'absolute', inset: 0,
-        backgroundColor: 'rgba(7,24,17,0.42)' }} />
-      <View accessibilityViewIsModal style={{ backgroundColor: colors.surface, maxWidth: parent || dialog === 'chatInfo' ? 460 : 400, maxHeight: '90%',
-        borderRadius: 20, width: '100%', padding: 20, gap: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          {!!parent && <IconButton onPress={back} icon={ChevronLeft}
-            label={parent === 'chatInfo' ? groups.chatInfo : parent === 'settings' ? ru.backSettings : titles[parent]} />}
-          <Text accessibilityRole="header" style={{ flex: 1, fontSize: 20, color: colors.text, fontWeight: '600' }}>
-            {title}
-          </Text>
-          <IconButton onPress={close} icon={X} label={ru.close} />
-        </View>
-        <ScrollView key={key} ref={scroll} keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={dialog === 'factors' && Platform.OS === 'ios' ? 'interactive' : undefined}
-          style={{ flexGrow: 0, marginHorizontal: -4 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
-          {dialog === 'write' ? <Lookup select={select} />
-            : dialog === 'devices' ? <Devices sessionId={session.session_id} />
-            : dialog === 'factors' ? <SecuritySettings scroll={scroll} />
-            : dialog === 'recovery' ? <RecoverySettings />
-            : dialog === 'emergency' ? <Emergency />
-            : dialog === 'notifications' ? <NotificationSettings />
-            : dialog === 'journal' ? <SecurityJournal />
-            : dialog === 'settings' ? <Preferences />
-            : dialog === 'createGroup' ? <GroupEditor select={select} />
-            : dialog === 'incoming' ? <Incoming select={select} />
-            : dialog === 'blocked' ? <Blocked />
-            : typeof dialog === 'object' && 'eventId' in dialog ? <SecurityDetail eventId={dialog.eventId} />
-            : !chat ? null
-            : message ? <MessageMenu chat={chat} messageId={dialog.messageId} />
-            : restricted ? <Note>{groups.noRights}</Note>
-            : dialog === 'invite' ? <Lookup select={select} inviteTo={chat} />
-            : dialog === 'editGroup' ? <GroupEditor select={select} chat={chat} />
-            : member ? <Roster chat={chat} selected={dialog.memberId} />
-            : <ChatInfo chat={chat} />}
-        </ScrollView>
+  return <Menu hidden={hidden} onBack={back} onClose={close}>
+    <Panel style={{ maxWidth: parent || dialog === 'chatInfo' ? 460 : 400, maxHeight: '90%',
+      width: '100%', padding: space.xl, gap: space.md }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {!!parent && <IconButton onPress={back} icon={ChevronLeft} symbol="chevron.backward"
+          label={parent === 'chatInfo' ? groups.chatInfo : parent === 'settings' ? ru.backSettings : titles[parent]} />}
+        <AppText variant="title" accessibilityRole="header" style={{ flex: 1 }}>{title}</AppText>
+        <IconButton onPress={close} icon={X} symbol="xmark" label={ru.close} />
       </View>
-    </KeyboardAvoidingView>
-    {hidden && <View accessibilityViewIsModal style={{ position: 'absolute', inset: 0, backgroundColor: colors.canvas }} />}
-  </Modal>
+      <ScrollView key={key} ref={scroll} keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={dialog === 'factors' && Platform.OS === 'ios' ? 'interactive' : undefined}
+        style={{ flexGrow: 0, marginHorizontal: -4 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
+        {dialog === 'write' ? <Lookup select={select} />
+          : dialog === 'devices' ? <Devices sessionId={session.session_id} />
+          : dialog === 'factors' ? <SecuritySettings scroll={scroll} />
+          : dialog === 'recovery' ? <RecoverySettings />
+          : dialog === 'emergency' ? <Emergency />
+          : dialog === 'notifications' ? <NotificationSettings />
+          : dialog === 'journal' ? <SecurityJournal />
+          : dialog === 'settings' ? <Preferences />
+          : dialog === 'createGroup' ? <GroupEditor select={select} />
+          : dialog === 'incoming' ? <Incoming select={select} />
+          : dialog === 'blocked' ? <Blocked />
+          : typeof dialog === 'object' && 'eventId' in dialog ? <SecurityDetail eventId={dialog.eventId} />
+          : !chat ? null
+          : message ? <MessageMenu chat={chat} messageId={dialog.messageId} />
+          : restricted ? <Note>{groups.noRights}</Note>
+          : dialog === 'invite' ? <Lookup select={select} inviteTo={chat} />
+          : dialog === 'editGroup' ? <GroupEditor select={select} chat={chat} />
+          : member ? <Roster chat={chat} selected={dialog.memberId} />
+          : <ChatInfo chat={chat} />}
+      </ScrollView>
+    </Panel>
+  </Menu>
 }

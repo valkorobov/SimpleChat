@@ -1,39 +1,89 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import { createContext, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react'
-import { Platform, useColorScheme } from 'react-native'
-import { dark, light, type Palette } from './colors'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type PropsWithChildren } from 'react'
+import { AccessibilityInfo, Appearance, Platform, useColorScheme } from 'react-native'
+import { paletteFor, type Palette } from './colors'
+import { resolveScheme, restoreMode, watchNativeAccessibility, watchWebAccessibility,
+  type Mode, type Scheme } from './preferences'
 
-export type Mode = 'system' | 'light' | 'dark'
+export type { Mode, Scheme } from './preferences'
+
 const key = 'simplechat.theme'
-const Theme = createContext<{ colors: Palette; mode: Mode; setMode: (mode: Mode) => void } | null>(null)
+const Theme = createContext<{
+  colors: Palette
+  mode: Mode
+  scheme: Scheme
+  setMode: (mode: Mode) => void
+  reduceMotion: boolean
+  highContrast: boolean
+} | null>(null)
 
 export function ThemeProvider({ children }: PropsWithChildren) {
   const system = useColorScheme()
   const [selected, select] = useState<Mode>()
+  // Avoid starting an animation before iOS reports Reduce Motion.
+  const [reduceMotion, setReduceMotion] = useState(true)
+  const [highContrast, setHighContrast] = useState(false)
   const mode = selected ?? 'system'
-  const colors = (mode === 'system' ? system : mode) === 'dark' ? dark : light
+  const scheme = resolveScheme(mode, system)
+  const colors = paletteFor(scheme, highContrast)
+
   useEffect(() => {
-    void AsyncStorage.getItem(key).then(value => {
-      if (value === 'dark' || value === 'light') select(old => old ?? value)
+    let active = true
+    void AsyncStorage.getItem(key).then(stored => {
+      if (active) select(current => restoreMode(current, stored))
     }).catch(() => {})
+    return () => { active = false }
   }, [])
-  useEffect(() => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.documentElement.style.colorScheme = colors === dark ? 'dark' : 'light'
-      document.documentElement.lang = 'ru'
+
+  const writes = useRef(Promise.resolve())
+  const setMode = useCallback((next: Mode) => {
+    select(next)
+    writes.current = writes.current.then(() => AsyncStorage.setItem(key, next)).catch(() => {})
+  }, [])
+
+  useLayoutEffect(() => {
+    if (Platform.OS === 'ios') return watchNativeAccessibility(AccessibilityInfo, setReduceMotion, setHighContrast)
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      return watchWebAccessibility(query => window.matchMedia(query), setReduceMotion, setHighContrast)
     }
-  }, [colors])
-  const value = useMemo(() => ({
-    mode, colors,
-    setMode(next: Mode) {
-      select(next)
-      void AsyncStorage.setItem(key, next).catch(() => {})
+  }, [])
+
+  // Appearance overrides the app's windows, including native sheets and keyboard.
+  // Never feed the resolved scheme back as an override in system mode.
+  useLayoutEffect(() => {
+    if (Platform.OS === 'ios') Appearance.setColorScheme(mode === 'system' ? 'auto' : mode)
+  }, [mode])
+  useLayoutEffect(() => {
+    if (Platform.OS === 'ios') return () => Appearance.setColorScheme('auto')
+  }, [])
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return
+    const root = document.documentElement
+    root.style.colorScheme = scheme
+    root.lang = 'ru'
+    root.dataset.reduceMotion = String(reduceMotion)
+    root.dataset.highContrast = String(highContrast)
+  }, [scheme, reduceMotion, highContrast])
+
+  const navigation = useMemo(() => ({
+    ...(scheme === 'dark' ? DarkTheme : DefaultTheme),
+    colors: {
+      primary: colors.accent, background: colors.canvas, card: colors.surface,
+      text: colors.text, border: colors.divider, notification: colors.danger,
     },
-  }), [mode, colors])
+  }), [scheme, colors])
+  const value = useMemo(() => ({ mode, setMode, scheme, colors, reduceMotion, highContrast }),
+    [mode, setMode, scheme, colors, reduceMotion, highContrast])
+
   return <Theme.Provider value={value}>
-    <StatusBar style={colors === dark ? 'light' : 'dark'} />
-    {children}
+    <NavigationThemeProvider value={navigation}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      {children}
+    </NavigationThemeProvider>
   </Theme.Provider>
 }
 

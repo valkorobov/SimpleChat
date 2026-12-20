@@ -1,12 +1,13 @@
 import { AtSign, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, MessagesSquare, UserRound } from 'lucide-react-native'
 import { useRef, useState, type ComponentRef } from 'react'
 import {
-  Platform, Pressable, ScrollView, StyleSheet, Text, TextInput,
+  Platform, Pressable, ScrollView, StyleSheet, type TextInput,
   useWindowDimensions, View, type TextInputProps,
 } from 'react-native'
 import { api, ApiError, type Registration, type LoginApproval } from '../api/transport'
 import { passkeyLogin } from '../api/factors'
-import { Action, IconButton } from '../ui/controls'
+import { Action, AppText, Field as FormField, IconButton, Notice } from '../ui/controls'
+import { layout, space, target } from '../ui/metrics'
 import { ru } from '../ui/strings'
 import { useTheme } from '../ui/theme'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
@@ -21,6 +22,7 @@ type Problem = { field?: Field; message: string }
 const credentials: Field[] = ['login', 'password']
 const registration: Field[] = ['code', ...credentials, 'username', 'display_name']
 const icons = { code: KeyRound, login: UserRound, password: LockKeyhole, username: AtSign, display_name: UserRound }
+const symbols = { code: 'key', login: 'person', password: 'lock', username: 'at', display_name: 'person' } as const
 const errors = {
   invalid_invite: 'code', invalid_login: 'login', login_taken: 'login', invalid_password: 'password',
   invalid_username: 'username', username_taken: 'username', invalid_display_name: 'display_name',
@@ -80,7 +82,7 @@ export function Access() {
       style={{ flex: 1, backgroundColor: wide ? colors.canvas : colors.surface }}
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[styles.page, !wide && { paddingBottom: 24 }]}
+      contentContainerStyle={[styles.page, !wide && { paddingBottom: space.xxl }]}
     >
       <View style={[
         styles.panel,
@@ -90,11 +92,11 @@ export function Access() {
           <View style={[styles.logo, { backgroundColor: colors.accent }]}>
             <MessagesSquare color={colors.onAccent} size={27} strokeWidth={2} />
           </View>
-          <Text style={[styles.wordmark, { color: colors.text }]}>{s.brand}</Text>
+          <AppText dynamicTypeRamp="title1" style={styles.wordmark}>{s.brand}</AppText>
         </View>
-        <Text accessibilityRole="header" style={[styles.heading, { color: colors.secondary }]}>
+        <AppText accessibilityRole="header" tone="secondary" style={styles.heading}>
           {recover ? s.recover : register ? s.join : s.signIn}
-        </Text>
+        </AppText>
         {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
           recover ? <RecoveryAccess onBack={() => setRecover(false)} /> :
           <AccessForm key={register ? 'join' : 'login'} register={register}
@@ -108,13 +110,11 @@ export function Access() {
 function AccessForm({ register, toggle, recover, pending }: {
   register: boolean; toggle: () => void; recover: () => void; pending: (approval: LoginApproval) => void
 }) {
-  const { colors } = useTheme()
   const [values, setValues] = useState<Registration>({
     code: '', login: '', password: '', username: '', display_name: '',
   })
   const [reveal, setReveal] = useState(false)
   const [issue, setIssue] = useState<Problem>()
-  const [focus, setFocus] = useState<Field>()
   const [busy, setBusy] = useState(false)
   const [usingKey, setUsingKey] = useState(false)
   const [totp, setTotp] = useState<string>()
@@ -172,10 +172,9 @@ function AccessForm({ register, toggle, recover, pending }: {
   }
 
   const body = (
-    <View style={[styles.form, { gap: register ? 12 : 16 }]}>
+    <View style={[styles.form, { gap: register ? space.md : space.lg }]}>
       {visible.map((field, index) => {
         const next = visible[index + 1]
-        const Icon = icons[field]
         const password = field === 'password'
         const invalid = issue?.field === field
         const hint = register && (field === 'login' ? s.privateLogin : field === 'username' ? s.publicName : undefined)
@@ -183,71 +182,57 @@ function AccessForm({ register, toggle, recover, pending }: {
           register && field === 'login' ? s.createLogin : s.placeholders[field]
         return (
           <View key={field} style={styles.group}>
-            <Text style={[styles.label, { color: colors.text }]} onPress={() => inputs.current[field]?.focus()}>
+            <AppText variant="callout" style={styles.label} onPress={() => inputs.current[field]?.focus()}>
               {s.labels[field]}
-            </Text>
-            <View style={[
-              styles.field, { borderColor: invalid ? colors.danger : colors.outline },
-              focus === field && { outlineColor: colors.focus, outlineOffset: 2, outlineWidth: 2, outlineStyle: 'solid' },
-            ]}>
-              <Icon size={19} color={colors.secondary} />
-              <TextInput
-                ref={node => { inputs.current[field] = node }}
-                nativeID={'access-' + field}
-                accessibilityLabel={s.labels[field]}
-                accessibilityHint={invalid ? issue.message : hint || undefined}
-                autoComplete={autofill(field, register)}
-                autoCapitalize={field === 'display_name' ? 'words' : 'none'}
-                autoCorrect={false}
-                spellCheck={false}
-                secureTextEntry={password && !reveal}
-                editable={!busy}
-                returnKeyType={next ? 'next' : 'done'}
-                submitBehavior={next ? 'submit' : 'blurAndSubmit'}
-                onSubmitEditing={() => next ? inputs.current[next]?.focus() : void submit()}
-                onFocus={() => setFocus(field)}
-                onBlur={() => setFocus(undefined)}
-                placeholder={placeholder}
-                placeholderTextColor={colors.secondary}
-                value={values[field]}
-                onChangeText={value => {
-                  setValues(old => ({ ...old, [field]: value }))
-                  setTotp(undefined)
-                  if (issue && (!issue.field || invalid)) setIssue(undefined)
-                }}
-                style={[styles.input, { color: colors.text }, password && { paddingRight: 0 }]}
-              />
-              {password && (
-                <IconButton
-                  label={reveal ? s.hide : s.reveal}
-                  icon={reveal ? EyeOff : Eye}
-                  onPress={() => setReveal(!reveal)}
-                />
-              )}
-            </View>
-            {invalid ? (
-              <Text accessibilityRole="alert" style={[styles.note, { color: colors.danger }]}>{issue.message}</Text>
-            ) : hint ? <Text style={[styles.note, { color: colors.secondary }]}>{hint}</Text> : null}
+            </AppText>
+            <FormField
+              ref={node => { inputs.current[field] = node }}
+              nativeID={'access-' + field}
+              icon={icons[field]}
+              symbol={symbols[field]}
+              invalid={invalid}
+              accessibilityLabel={s.labels[field]}
+              accessibilityHint={invalid ? issue.message : hint || undefined}
+              autoComplete={autofill(field, register)}
+              autoCapitalize={field === 'display_name' ? 'words' : 'none'}
+              autoCorrect={false}
+              spellCheck={false}
+              secureTextEntry={password && !reveal}
+              editable={!busy}
+              returnKeyType={next ? 'next' : 'done'}
+              submitBehavior={next ? 'submit' : 'blurAndSubmit'}
+              onSubmitEditing={() => next ? inputs.current[next]?.focus() : void submit()}
+              placeholder={placeholder}
+              value={values[field]}
+              onChangeText={value => {
+                setValues(old => ({ ...old, [field]: value }))
+                setTotp(undefined)
+                if (issue && (!issue.field || invalid)) setIssue(undefined)
+              }}
+              trailing={password && <IconButton label={reveal ? s.hide : s.reveal}
+                icon={reveal ? EyeOff : Eye} symbol={reveal ? 'eye.slash' : 'eye'} onPress={() => setReveal(!reveal)} />}
+            />
+            {invalid ? <Notice text={issue.message} />
+              : hint ? <AppText variant="caption" tone="secondary">{hint}</AppText> : null}
           </View>
         )
       })}
       {totp !== undefined && <>
-        <Text style={{ color: colors.secondary, fontSize: 15 }}>{s.totp}</Text>
+        <AppText variant="callout" tone="secondary">{s.totp}</AppText>
         <CodeField label={factors.code} type="code" value={totp} set={setTotp} disabled={busy} onSubmit={submit} />
       </>}
-      {issue && !issue.field && (
-        <Text accessibilityRole="alert" style={[styles.note, { color: colors.danger }]}>{issue.message}</Text>
-      )}
-      <View style={{ marginTop: 8 }}>
+      {issue && !issue.field && <Notice text={issue.message} />}
+      <View style={{ marginTop: space.sm }}>
         <Action label={register ? s.register : s.login} onPress={submit} busy={busy && !usingKey}
           disabled={usingKey || (totp !== undefined && totp.length !== 6)} />
       </View>
-      {!register && <Action label={s.passkeyLogin} onPress={loginKey} busy={usingKey} disabled={busy} icon={Fingerprint} />}
+      {!register && <Action label={s.passkeyLogin} onPress={loginKey} busy={usingKey} disabled={busy}
+        icon={Fingerprint} symbol="person.badge.key" />}
       {!register && <Pressable accessibilityRole="button" disabled={busy} onPress={recover} style={styles.switch}>
-        <Text style={[styles.link, { color: colors.accent }]}>{s.recover}</Text>
+        <AppText tone={busy ? 'onDisabled' : 'accent'} style={styles.link}>{s.recover}</AppText>
       </Pressable>}
       <Pressable accessibilityRole="button" disabled={busy} onPress={toggle} style={styles.switch}>
-        <Text style={[styles.link, { color: colors.accent }]}>{register ? s.back : s.invite}</Text>
+        <AppText tone={busy ? 'onDisabled' : 'accent'} style={styles.link}>{register ? s.back : s.invite}</AppText>
       </Pressable>
     </View>
   )
@@ -256,19 +241,16 @@ function AccessForm({ register, toggle, recover, pending }: {
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 72 },
+  page: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.xl, paddingVertical: 72 },
   panel: { width: '100%', maxWidth: 440, borderRadius: 24 },
-  brand: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 12 },
+  brand: { ...layout.row, justifyContent: 'center' },
   logo: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 15 },
   wordmark: { fontWeight: '700', fontSize: 28, lineHeight: 34, letterSpacing: -1, flexShrink: 1 },
-  heading: { fontSize: 16, lineHeight: 22, textAlign: 'center', marginTop: 12, marginBottom: 24 },
-  theme: { position: 'absolute', top: 16, right: 16 },
+  heading: { textAlign: 'center', marginTop: space.md, marginBottom: space.xxl },
+  theme: { position: 'absolute', top: space.lg, right: space.lg },
   form: { width: '100%' },
-  group: { gap: 6 },
-  label: { fontSize: 15, lineHeight: 20, fontWeight: '600', alignSelf: 'flex-start' },
-  field: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, paddingLeft: 12, gap: 8 },
-  input: { flex: 1, minWidth: 0, minHeight: 46, paddingVertical: 12, paddingRight: 12, fontSize: 16, outlineWidth: 0 },
-  note: { fontSize: 13, lineHeight: 18 },
-  switch: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  link: { fontSize: 16, lineHeight: 22, textAlign: 'center', textDecorationLine: 'underline' },
+  group: { gap: space.sm },
+  label: { fontWeight: '600', alignSelf: 'flex-start' },
+  switch: { minHeight: target, alignItems: 'center', justifyContent: 'center' },
+  link: { textAlign: 'center', textDecorationLine: 'underline' },
 })

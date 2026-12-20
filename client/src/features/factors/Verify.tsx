@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fingerprint } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { View } from 'react-native'
 import { listFactors, verifyKey, type Proof } from '../../api/factors'
-import { Action } from '../../ui/controls'
-import { useTheme } from '../../ui/theme'
+import { Action, AppText, Field as FormField, Notice } from '../../ui/controls'
+import { space } from '../../ui/metrics'
 import { useChats } from '../chatContext'
-import { ErrorText, Label, LoadState } from '../groups/controls'
+import { Label, LoadState } from '../groups/controls'
 import { factors as s, factorError } from './strings'
 import { factorRecheck } from './recheck'
 
@@ -14,17 +14,14 @@ export function Field({ label, value, set, type = 'name', disabled, onSubmit }: 
   label: string; value: string; set: (value: string) => void; disabled?: boolean
   type?: 'name' | 'password' | 'new-password' | 'code'; onSubmit?: () => void
 }) {
-  const { colors } = useTheme()
   const code = type === 'code'
-  return <View style={{ gap: 6 }}>
-    <Text style={{ color: colors.text, fontSize: 15, fontWeight: '500' }}>{label}</Text>
-    <TextInput value={value} onChangeText={value => set(code ? value.replace(/\D/g, '').slice(0, 6) : value)}
+  return <View style={{ gap: space.sm }}>
+    <AppText variant="callout" style={{ fontWeight: '500' }}>{label}</AppText>
+    <FormField value={value} onChangeText={value => set(code ? value.replace(/\D/g, '').slice(0, 6) : value)}
       editable={!disabled} accessibilityLabel={label} autoCorrect={false} autoCapitalize="none" spellCheck={false}
       secureTextEntry={type === 'password' || type === 'new-password'} onSubmitEditing={onSubmit}
       autoComplete={code ? 'one-time-code' : type === 'name' ? 'off' : type === 'password' ? 'current-password' : type}
-      keyboardType={code ? 'number-pad' : 'default'} maxLength={type === 'name' ? 80 : undefined}
-      style={{ minHeight: 46, paddingHorizontal: 12, fontSize: 16, color: colors.text, borderRadius: 12,
-        borderColor: colors.outline, borderWidth: 1 }} />
+      keyboardType={code ? 'number-pad' : 'default'} maxLength={type === 'name' ? 80 : undefined} />
   </View>
 }
 
@@ -73,9 +70,9 @@ export function Verify({ action, target, onConfirm, disabled }: {
       if (active.current) { setTotp(''); setPassword(''); setBusy(undefined) }
     }
   }
-  return <View style={{ gap: 12 }}>
+  return <View style={{ gap: space.md }}>
     <Label>{s.confirm}</Label>
-    {withKey && <Action label={s.keyConfirm} icon={Fingerprint} disabled={disabled || !!busy}
+    {withKey && <Action label={s.keyConfirm} icon={Fingerprint} symbol="person.badge.key" disabled={disabled || !!busy}
       busy={busy === 'key'} onPress={() => submit('key')} />}
     {withPassword && <>
       <Field label={s.password} type="password" value={password} set={setPassword} disabled={!!busy}
@@ -85,7 +82,7 @@ export function Verify({ action, target, onConfirm, disabled }: {
       <Action label={s.passwordConfirm} disabled={!canSubmit || !!busy} busy={busy === 'password'}
         onPress={() => submit('password')} />
     </>}
-    {!withPassword && !withKey && <ErrorText text={s.lastKey} />}
-    {!!error && <ErrorText text={error} />}
+    {!withPassword && !withKey && <Notice text={s.lastKey} />}
+    {!!error && <Notice text={error} />}
   </View>
 }

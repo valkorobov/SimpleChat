@@ -30,14 +30,18 @@ test('Возобновление заявки, отмена и восстано�
     const codes = (await field(phone, 'Резервные коды').textContent())?.trim().split(/\s+/) ?? []
     expect(new Set(codes).size).toBe(10)
     await expect(button(phone, 'Активировать коды')).toBeDisabled()
-    await phone.getByRole('checkbox', { name: 'Я сохранил коды' }).click()
+    const saved = phone.getByRole('checkbox', { name: 'Я сохранил коды' })
+    await saved.click()
+    await expect(saved).toBeChecked()
     await button(phone, 'Активировать коды').click()
     await expect(button(phone, 'Заменить коды')).toBeVisible()
 
     await page.goto('/')
     await button(page, 'Восстановить доступ').click()
     const start = async () => {
-      await field(page, 'Приватный логин').fill(login)
+      const username = field(page, 'Приватный логин')
+      await username.fill(login)
+      await expect(username).toHaveValue(login)
       await button(page, 'Резервный код').click()
       await expect(page.getByText('Контрольная фраза', { exact: true })).toBeVisible()
     }

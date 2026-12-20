@@ -16,7 +16,7 @@ const actionWidth = 108
 export function ChatRowButton({ item, select, children }: {
   item: Chat; select: (chat: Chat) => void; children: ReactNode
 }) {
-  const { colors } = useTheme()
+  const { colors, reduceMotion } = useTheme()
   const { chat, session, show } = useChats()
   const { busy, run, feedback } = useGroupTask()
   const active = chat?.membership_id === item.membership_id
@@ -69,6 +69,7 @@ export function ChatRowButton({ item, select, children }: {
   }
   function reset() {
     start.current = null
+    if (reduceMotion) return offset.setValue(0)
     Animated.timing(offset, { toValue: 0, duration: 160, useNativeDriver: true }).start()
   }
   const handlers = swipe ? {
@@ -100,7 +101,7 @@ export function ChatRowButton({ item, select, children }: {
     }}
     style={({ pressed }) => ({
       flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12,
-      backgroundColor: active ? colors.sent : pressed ? colors.reaction : colors.surface,
+      backgroundColor: pressed ? colors.pressed : active ? colors.selected : colors.surface,
     })}>
     {children}
     {busy && <ActivityIndicator color={colors.accent} />}

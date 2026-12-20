@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { watchTransparency } from '../src/features/thread/transparency.ts'
+import { watchTransparency } from '../src/ui/transparency.ts'
 
 function observe() {
   const request = Promise.withResolvers<boolean>()

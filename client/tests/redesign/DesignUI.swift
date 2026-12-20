@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class DesignUI: XCTestCase {
@@ -11,18 +12,31 @@ final class DesignUI: XCTestCase {
         app.launch()
     }
 
-    func capture(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    func capture(_ name: String, dark: Bool? = nil) {
+        let screen = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+        // Check the visible UI as well as the device setting. With these fixtures the
+        // background and keyboard dominate the frame in both light and dark mode.
+        guard let dark else { return }
+        guard let image = screen.image.cgImage,
+              let gray = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let pixel = gray.data else { return XCTFail("Could not read " + name) }
+        gray.interpolationQuality = .high
+        gray.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(pixel.load(as: UInt8.self) < 128, dark, name)
     }
 
     func testLogin() {
         let login = app.textFields.firstMatch
         XCTAssertTrue(login.waitForExistence(timeout: 45))
         login.tap()
-        login.typeText("UserMobile")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        for letter in "UserMobile" { login.typeText(String(letter)) }
+        XCTAssertEqual(login.value as? String, "UserMobile")
         let password = app.secureTextFields.firstMatch
         password.tap()
         password.typeText("local-qa-test-only")
@@ -48,6 +62,25 @@ final class DesignUI: XCTestCase {
         XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5))
         sleep(1)
         capture("settings")
+    }
+
+    // This fixture starts in system mode. Leave it there for the other tests.
+    func testThemeChoice() {
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
+        settings.tap()
+        let close = app.buttons["Закрыть"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        for (label, name) in [("Светлая", "light"), ("Тёмная", "dark"), ("Системная", "system")] {
+            let option = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            if !option.isHittable { app.swipeUp() }
+            option.tap()
+            XCTAssertTrue(close.isHittable)
+            sleep(1)
+            capture("choice-" + name, dark: name == "system" ? XCUIDevice.shared.appearance == .dark : name == "dark")
+        }
+        close.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
     }
 
     func testMeasure() {
@@ -153,11 +186,18 @@ extension DesignUI {
 
 // English Settings on the isolated simulator. Preserve the original value even if a check fails.
 extension DesignUI {
-    private func transparencySwitch(_ settings: XCUIApplication) throws -> XCUIElement {
+    private enum AccessibilitySetting: String {
+        case transparency = "Reduce Transparency"
+        case contrast = "Increase Contrast"
+        case motion = "Reduce Motion"
+
+        var page: String { self == .motion ? "Motion" : "Display & Text Size" }
+    }
+
+    private func accessibilitySwitch(_ setting: AccessibilitySetting, in settings: XCUIApplication) throws -> XCUIElement {
         settings.activate()
-        let display = "Display & Text Size"
         let toggle = settings.switches.matching(NSPredicate(
-            format: "label BEGINSWITH[c] 'Reduce Transparency' OR identifier == 'Reduce Transparency'"
+            format: "label BEGINSWITH[c] %@ OR identifier == %@", setting.rawValue, setting.rawValue
         )).firstMatch
         func open(_ name: String) throws {
             for _ in 0..<4 {
@@ -170,68 +210,121 @@ extension DesignUI {
                 }
                 settings.swipeUp(velocity: .slow)
             }
+            capture("missing-" + name)
             throw NSError(domain: "DesignUI", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Missing Settings row " + name
             ])
         }
-        if !toggle.exists && !settings.navigationBars[display].exists {
+        if !toggle.exists && !settings.navigationBars[setting.page].exists {
+            // Settings retains its last page between the two tests and between launches.
+            let previous = setting == .motion ? "Display & Text Size" : "Motion"
+            if settings.navigationBars[previous].exists {
+                settings.navigationBars[previous].buttons.firstMatch.tap()
+                _ = settings.navigationBars["Accessibility"].waitForExistence(timeout: 3)
+            }
             if !settings.navigationBars["Accessibility"].exists { try open("Accessibility") }
-            try open(display)
+            try open(setting.page)
         }
         for _ in 0..<4 {
             if toggle.exists && toggle.isHittable { return toggle }
             settings.swipeUp(velocity: .slow)
         }
+        capture("missing-" + setting.rawValue)
         throw NSError(domain: "DesignUI", code: 2, userInfo: [
-            NSLocalizedDescriptionKey: "Missing Reduce Transparency"
+            NSLocalizedDescriptionKey: "Missing " + setting.rawValue
         ])
     }
 
-    private func setReduced(_ value: Bool, in settings: XCUIApplication) throws {
-        let control = try transparencySwitch(settings)
+    private func set(_ setting: AccessibilitySetting, to value: Bool, in settings: XCUIApplication) throws {
         let expected = value ? "1" : "0"
-        guard control.value as? String != expected else { return }
-        let x: CGFloat = control.frame.width > 100 ? 0.91 : 0.5
-        control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
-        let deadline = Date().addingTimeInterval(5)
-        repeat {
-            if control.value as? String == expected { return }
-            Thread.sleep(forTimeInterval: 0.2)
-        } while Date() < deadline
-        XCTFail("Could not change Reduce Transparency")
+        // Settings can still be resuming on iOS 27. Re-read the switch before retrying a missed tap.
+        for _ in 0..<2 {
+            let control = try accessibilitySwitch(setting, in: settings)
+            guard control.value as? String != expected else { return }
+            let x: CGFloat = control.frame.width > 100 ? 0.91 : 0.5
+            control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+            let deadline = Date().addingTimeInterval(3)
+            repeat {
+                if control.value as? String == expected { return }
+                Thread.sleep(forTimeInterval: 0.2)
+            } while Date() < deadline
+        }
+        throw NSError(domain: "DesignUI", code: 3, userInfo: [
+            NSLocalizedDescriptionKey: "Could not change " + setting.rawValue
+        ])
     }
 
-    func testToggle() throws {
+    private func startDraft(_ screenshot: String) -> String {
         openThread()
         composer.tap()
-        var draft = "Draft 42"
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let draft = "Draft 42"
         composer.typeText(draft)
-        capture("transparency-before")
+        XCTAssertEqual(composer.value as? String, draft)
+        capture(screenshot)
+        continueAfterFailure = true
+        return draft
+    }
+
+    private func checkDraft(_ draft: inout String, screenshot: String, suffix: String, dark: Bool? = nil) {
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        let keyboard = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        sleep(1)
+        capture(screenshot, dark: dark)
+        XCTAssertEqual(composer.value as? String, draft, screenshot)
+        XCTAssertTrue(keyboard, screenshot)
+        guard keyboard else { return }
+        // No tap or explicit focus after a change. The same field must still accept typing.
+        composer.typeText(suffix)
+        draft += suffix
+        XCTAssertEqual(composer.value as? String, draft, screenshot)
+    }
+
+    private func exercise(_ setting: AccessibilitySetting, draft: inout String, on: String, off: String) throws {
         let prefs = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        let initial = try transparencySwitch(prefs).value as? String == "1"
+        let control = try accessibilitySwitch(setting, in: prefs)
+        let value = try XCTUnwrap(control.value as? String)
+        guard value == "0" || value == "1" else {
+            throw NSError(domain: "DesignUI", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "Unknown initial state for " + setting.rawValue
+            ])
+        }
+        let initial = value == "1"
         var restored = false
         defer {
             if !restored {
-                do { try setReduced(initial, in: prefs) }
-                catch { XCTFail("Could not restore Reduce Transparency: \(error)") }
+                do { try set(setting, to: initial, in: prefs) }
+                catch { XCTFail("Could not restore \(setting.rawValue): \(error)") }
                 app.activate()
             }
         }
-        continueAfterFailure = true
         for enabled in [!initial, initial] {
-            try setReduced(enabled, in: prefs)
+            try set(setting, to: enabled, in: prefs)
             restored = enabled == initial
             XCTAssertNotEqual(app.state, .notRunning)
             app.activate()
-            XCTAssertTrue(composer.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-            sleep(1)
-            capture(enabled ? "reduced" : "regular")
-            XCTAssertEqual(composer.value as? String, draft)
-            let suffix = enabled ? "1" : "2"
-            composer.typeText(suffix)
-            draft += suffix
-            XCTAssertEqual(composer.value as? String, draft)
+            checkDraft(&draft, screenshot: enabled ? on : off, suffix: enabled ? "1" : "2")
         }
+    }
+
+    func testToggle() throws {
+        var draft = startDraft("transparency-before")
+        try exercise(.transparency, draft: &draft, on: "reduced", off: "regular")
+    }
+
+    func testAppearance() throws {
+        var draft = startDraft("appearance-before")
+        let device = XCUIDevice.shared
+        let initial = device.appearance
+        defer { device.appearance = initial }
+        let other: XCUIDevice.Appearance = initial == .dark ? .light : .dark
+        for mode in [other, initial] {
+            device.appearance = mode
+            XCTAssertEqual(device.appearance, mode)
+            checkDraft(&draft, screenshot: mode == .dark ? "theme-dark" : "theme-light",
+                       suffix: mode == .dark ? "3" : "4", dark: mode == .dark)
+        }
+        try exercise(.contrast, draft: &draft, on: "contrast-on", off: "contrast-off")
+        try exercise(.motion, draft: &draft, on: "motion-reduced", off: "motion-regular")
     }
 }

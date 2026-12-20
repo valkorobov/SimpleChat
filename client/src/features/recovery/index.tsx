@@ -88,7 +88,8 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
   const [purpose, setPurpose] = useState<Purpose>('full')
   const [login, setLogin] = useState('')
   const [success, setSuccess] = useState<Purpose>()
-  const task = useTask()
+  // Loading pending requests must not switch an already focused field to read-only mid-keystroke.
+  const task = useTask(true)
   useEffect(() => {
     let active = true
     void task.run(async () => {

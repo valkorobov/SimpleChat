@@ -58,7 +58,11 @@ function SessionGate() {
     if (Platform.OS !== 'web') return
     document.title = ru.title
     const style = document.createElement('style')
-    style.textContent = '*:not(input[id^="access-"]):not(textarea):focus-visible {outline: 2px solid ' + colors.focus + ' !important; outline-offset: 2px}'
+    style.textContent = `
+      :not(input):not(textarea):focus-visible { outline: 2px solid ${colors.focus} !important; outline-offset: 2px }
+      html[data-high-contrast="true"] :not(input):not(textarea):focus-visible { outline-width: 3px !important }
+      html[data-reduce-motion="true"] * { scroll-behavior: auto !important }
+    `
     document.head.appendChild(style)
     return () => style.remove()
   }, [colors])

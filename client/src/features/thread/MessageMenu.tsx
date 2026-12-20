@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { Check, Pencil, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
-import { Pressable, Text, TextInput, View } from 'react-native'
+import { Pressable, View, type TextInput } from 'react-native'
 import type { Chat, Message, MessageAction } from '../../api/chat'
 import { chatCommands } from '../../api/groups'
 import { ApiError } from '../../api/transport'
 import type { Draft } from '../../sync/mentions'
-import { Action } from '../../ui/controls'
+import { Action, AppText, Field, Notice } from '../../ui/controls'
+import { layout, space } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
-import { ErrorText, Label, Note, Option } from '../groups/controls'
+import { Label, Note, Option } from '../groups/controls'
 import { groupError } from '../groups/strings'
 import { media } from '../media/strings'
 import { useMentions } from './Mentions'
@@ -76,41 +78,42 @@ function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => 
     const length = [...draft.text].length
     const limit = caption ? 1024 : 4096
     const label = caption ? media.caption : strings.editor
-    return <View style={{ gap: 12 }}>
+    return <View style={{ gap: space.md }}>
       {conflict && <>
-        <ErrorText text={strings.conflict} />
+        <Notice text={strings.conflict} />
         <Label>{strings.current}</Label>
-        <Text selectable style={{ color: colors.text, fontSize: 16, lineHeight: 22 }}>{row.text}</Text>
+        <AppText selectable>{row.text}</AppText>
       </>}
       <Label>{conflict ? strings.draft : label}</Label>
-      <TextInput autoFocus ref={input} accessibilityLabel={label} multiline editable={!busy}
+      <Field autoFocus ref={input} accessibilityLabel={label} multiline editable={!busy} invalid={length > limit}
         value={draft.text} onChangeText={suggestions.onChangeText} onSelectionChange={suggestions.onSelectionChange}
-        style={{ fontSize: 16, lineHeight: 22, textAlignVertical: 'top', color: colors.text, padding: 12,
-          minHeight: 96, maxHeight: 200, borderRadius: 12, borderWidth: 1, borderColor: colors.outline }} />
+        style={{ maxHeight: 200 }} />
       {!caption && suggestions.suggestions}
-      {length > limit && <ErrorText text={strings.overLimit(length - limit)} />}
-      {!!error && <ErrorText text={error} />}
+      {length > limit && <Notice text={strings.overLimit(length - limit)} />}
+      {!!error && <Notice text={error} />}
       <Action label={conflict ? strings.replace : strings.save} busy={busy}
         disabled={!canEdit || length > limit || (!caption && !draft.text.trim())}
         onPress={() => submit(caption ? { kind: 'caption', text: draft.text, version } : { kind: 'edit', draft, version })} />
     </View>
   }
-  return <View style={{ gap: 12 }}>
-    <Text numberOfLines={3} style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>
+  return <View style={{ gap: space.md }}>
+    <AppText numberOfLines={3} tone="secondary">
       {row.text || row.attachment?.name || media.sticker}
-    </Text>
-    {!!error && <ErrorText text={error} />}
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+    </AppText>
+    {!!error && <Notice text={error} />}
+    <View style={[layout.row, { flexWrap: 'wrap', gap: space.sm }]}>
       {Object.entries(emoji).map(([id, symbol]) => {
         const selected = row.reactions?.some(value => value.emoji_id === id && value.mine) ?? false
         if (chat.blocked && !selected) return null
         return <Pressable key={id} accessibilityRole="button" disabled={busy}
-          accessibilityState={{ selected }} accessibilityLabel={strings.reaction(symbol, selected)}
+          accessibilityState={{ selected, disabled: busy }} accessibilityLabel={strings.reaction(symbol, selected)}
           onPress={() => submit({ kind: 'reaction', emoji: id, add: !selected })}
           style={({ pressed }) => ({ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center',
-            borderRadius: 16, backgroundColor: selected || pressed ? colors.sent : colors.reaction })}>
-          <Text style={{ fontSize: 24 }}>{symbol}</Text>
-          {selected && <Check size={12} color={colors.accent} style={{ position: 'absolute', right: 2, bottom: 2 }} />}
+            borderRadius: 16, backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.reaction })}>
+          <AppText style={{ fontSize: 24, lineHeight: 30 }}>{symbol}</AppText>
+          {selected && <View style={{ position: 'absolute', right: 2, bottom: 2 }}>
+            <SymbolIcon icon={Check} symbol="checkmark" size={12} color={colors.accent} bold />
+          </View>}
         </Pressable>
       })}
     </View>
