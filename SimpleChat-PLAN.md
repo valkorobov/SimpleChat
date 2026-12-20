@@ -110,6 +110,7 @@ Identity, Chat, Realtime, Media и Notifications запускаются разд
 | Закрытое S3-совместимое хранилище | Оригиналы файлов, превью и ресурсы стикеров |
 | Kafka | События чатов и аккаунтов, команды обработки вложений и доставки push, результаты обработки |
 | Redis | Рассылка сигналов между экземплярами Realtime и TTL активных соединений |
+| Grafana + Tempo | На [этапе 9](docs/backend-migration.md#этап-9-наблюдаемость) Tempo будет хранить трейсы OpenTelemetry, а Grafana — показывать их в Traces Drilldown и Explore |
 
 ### Границы модулей
 
