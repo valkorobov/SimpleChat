@@ -1,18 +1,25 @@
-import { useQuery } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Bell, BellOff, Crown, EyeOff, LogOut, Pencil, Pin, PinOff,
   ShieldCheck, ShieldMinus, Trash2, UserMinus, UserPlus, X } from 'lucide-react-native'
-import { useEffect } from 'react'
-import { View } from 'react-native'
+import { Fragment, useEffect } from 'react'
+import { Pressable, View, useWindowDimensions } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { chatCommands, type Member } from '../../api/groups'
+import { isIPhone } from '../../platform/iphone'
 import { Avatar } from '../../ui/Avatar'
-import { useChats } from '../chatContext'
+import { AppText, Separator } from '../../ui/controls'
+import { nativeActions } from '../../ui/interactions'
+import { radius, space } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
+import type { ContextAction } from '../../ui/platformTypes'
+import { useTheme } from '../../ui/theme'
+import { useChats, type MemberMode } from '../chatContext'
 import { chatShortcuts } from '../conversationList'
 import { AvatarEditor } from '../media/Picker'
-import { Label, LoadState, Note, Option, Person, useGroupTask } from './controls'
+import { Confirmation, Label, LoadState, Note, Option, Person, Section, useGroupTask } from './controls'
 import { BlockOption } from './Manage'
 import { permissions } from './permissions'
 import { groups } from './strings'
+import { useMembers } from './useMembers'
 
 const shortcutIcons = {
   pin: Pin, 'pin.slash': PinOff, bell: Bell, 'bell.slash': BellOff, archivebox: Archive, 'tray.and.arrow.up': ArchiveRestore,
@@ -20,58 +27,73 @@ const shortcutIcons = {
 
 export function ChatInfo({ chat }: { chat: Chat }) {
   const { session, show } = useChats()
+  const { colors } = useTheme()
+  const { width, fontScale } = useWindowDimensions()
   const { busy, run, feedback } = useGroupTask()
   const commands = chatCommands(session.session_id, chat)
   const update = (fields: Parameters<typeof commands.preferences>[0]) =>
     run(() => commands.preferences(fields), () => show(null))
-  return <View style={{ gap: 12 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+  const compact = isIPhone && fontScale <= 1.15 && width >= 360
+  const subtitle = chat.peer ? '@' + chat.peer.username : groups[chat.role]
+  return <View style={{ gap: isIPhone ? space.lg : space.md }}>
+    {isIPhone ? <View style={{ alignItems: 'center', gap: space.xs }}>
+      <Avatar name={chat.title} size={80} chat={chat} />
+      <AppText variant="title" accessibilityRole="header" style={{ textAlign: 'center', marginTop: space.sm }}>
+        {chat.title}
+      </AppText>
+      <Note>{subtitle}</Note>
+    </View> : <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
       <Avatar name={chat.title} size={52} chat={chat} />
-      <View style={{ flex: 1, gap: 4 }}>
+      <View style={{ flex: 1, gap: space.xs }}>
         <Label>{chat.title}</Label>
-        <Note>{chat.peer ? '@' + chat.peer.username : groups[chat.role]}</Note>
+        <Note>{subtitle}</Note>
       </View>
-    </View>
+    </View>}
     {!!chat.description && <Note>{chat.description}</Note>}
     {feedback}
-    <View>
-      {chat.kind === 'group' && chat.role !== 'member' && <>
-        <Option label={groups.invite} icon={UserPlus} onPress={() => show('invite')} />
-        <Option label={groups.editGroup} icon={Pencil} onPress={() => show('editGroup')} />
-        <AvatarEditor chat={chat} />
-      </>}
-      {chatShortcuts(chat).map(({ name, label, fields, symbol }) => <Option key={name}
-        label={label} symbol={symbol} icon={shortcutIcons[symbol]} disabled={busy} onPress={() => update(fields)} />)}
-      {chat.kind === 'direct' && <>
-        <Option label={groups.hide} icon={EyeOff} disabled={busy} confirmation={groups.hideHint}
-          onPress={() => update({ hidden: true })} />
-        <BlockOption chat={chat} />
-      </>}
+    <View style={compact && { flexDirection: 'row', gap: space.sm }}>
+      {chatShortcuts(chat).map(({ name, label, fields, symbol }) => {
+        if (!compact) return <Option key={name} label={label} symbol={symbol} icon={shortcutIcons[symbol]}
+          disabled={busy} onPress={() => update(fields)} />
+        const title = name === 'mute' ? chat.muted ? groups.soundOn : groups.soundOff
+          : name === 'archive' && chat.archived ? groups.unarchive : label
+        return <Pressable key={name} accessibilityLabel={label} accessibilityRole="button"
+          disabled={busy} onPress={() => update(fields)} style={({ pressed }) => ({
+            flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.xs, paddingVertical: space.md,
+            backgroundColor: pressed ? colors.pressed : colors.surface, borderRadius: radius.button,
+          })}>
+          <SymbolIcon icon={shortcutIcons[symbol]} symbol={symbol} size={22} color={colors.accent} />
+          <AppText tone="accent" variant="caption" style={{ fontWeight: '600' }}>{title}</AppText>
+        </Pressable>
+      })}
     </View>
+    {chat.kind === 'direct' && <Section>
+      <Option label={groups.hide} icon={EyeOff} symbol="eye.slash" disabled={busy} confirmation={groups.hideHint}
+        onPress={() => update({ hidden: true })} />
+      <BlockOption chat={chat} />
+    </Section>}
     {chat.kind === 'group' && <Roster chat={chat} />}
   </View>
 }
 
-export function Roster({ chat, selected }: { chat: Chat; selected?: string }) {
+export function Roster({ chat, selected, mode }: { chat: Chat; selected?: string; mode?: MemberMode }) {
   const { session, show, leaving } = useChats()
   const { busy, run, feedback } = useGroupTask()
   const commands = chatCommands(session.session_id, chat)
-  const { data, isPending, isError, refetch } = useQuery({
-    queryKey: ['groups', session.session_id, chat.membership_id],
-    queryFn: ({ signal }) => commands.members(signal), networkMode: 'always', retry: false, gcTime: 0,
-  })
-  const person = selected ? data?.items.find(entry => entry.account_id === selected) : undefined
-  useEffect(() => {
-    // The membership change can arrive before the removal request completes.
-    if (selected && data && !person) show('chatInfo')
-  }, [selected, data, person, show])
-
-  if (!data || isError) return <LoadState pending={isPending} retry={refetch} />
+  const { data, role, pending, retry } = useMembers(chat)
   const me = session.profile.account_id
-  const role = data.items.find(member => member.account_id === me)?.role
-  if (!role) return <Note>{groups.accessLost}</Note>
+  const person = selected ? data?.items.find(entry => entry.account_id === selected) : undefined
+  const allowed = role && person && permissions(role, me, person)
+  const permitted = allowed && (mode === 'transfer' ? allowed.manage : allowed.remove)
+  useEffect(() => {
+    // A membership event can arrive before a removal or transfer request completes.
+    if (selected && data && !permitted) show('chatInfo')
+  }, [selected, data, permitted, show])
+
+  if (!data) return <LoadState pending={pending} retry={retry} />
+  if (!role) return <Note>{groups.noRights}</Note>
   if (selected) {
-    return person ? <MemberActions chat={chat} role={role} person={person} /> : <Note>{groups.notMember}</Note>
+    return person && permitted ? <MemberActions chat={chat} role={role} person={person} mode={mode} /> : null
   }
 
   function exit() {
@@ -86,32 +108,60 @@ export function Roster({ chat, selected }: { chat: Chat; selected?: string }) {
     }, () => show(null))
   }
 
+  function actions(member: Member, manage: boolean) {
+    const id = member.account_id
+    const admin = member.role === 'admin'
+    const items: ContextAction[] = []
+    if (manage) items.push({
+      id: admin ? 'demote' : 'assign', title: admin ? groups.demote : groups.assign,
+      symbol: admin ? 'shield.slash' : 'checkmark.shield',
+      run: () => run(() => commands.changeRole(id, admin ? 'member' : 'admin')),
+    }, {
+      id: 'transfer', title: groups.transfer, symbol: 'crown', run: () => show({ memberId: id, mode: 'transfer' }),
+    })
+    items.push({ id: 'remove', title: groups.remove, symbol: 'person.badge.minus', destructive: true,
+      run: () => show({ memberId: id, mode: 'remove' }) })
+    return items
+  }
+
   return <>
     {feedback}
+    {role !== 'member' && <Section>
+      <Option label={groups.invite} icon={UserPlus} symbol="person.badge.plus" onPress={() => show('invite')} />
+      <Option label={groups.editGroup} icon={Pencil} symbol="pencil" onPress={() => show('editGroup')} />
+      <AvatarEditor chat={chat} />
+    </Section>}
     {role !== 'member' && data.invites.length > 0 && <>
       <Label>{groups.pending}</Label>
-      {data.invites.map(invite => <View key={invite.invite_id}>
+      <Section>{data.invites.map(invite => <View key={invite.invite_id}>
         <Person person={invite.recipient} subtitle={groups.expires(invite.expires_at)} />
-        <Option label={groups.revoke} icon={X} disabled={busy} danger
+        <Option label={groups.revoke} icon={X} symbol="xmark.circle" disabled={busy} danger
           onPress={() => run(() => commands.revoke(invite.invite_id))} />
-      </View>)}
+      </View>)}</Section>
     </>}
     <Label>{groups.people(data.items.length)}</Label>
-    {role === 'owner' && data.items.length > 1 && <Note>{groups.successor}</Note>}
-    {data.items.map(member => {
-      const { remove } = permissions(role, me, member)
-      return <Person key={member.account_id} person={member} subtitle={groups[member.role]}
-        onPress={remove ? () => show({ memberId: member.account_id }) : undefined} />
-    })}
-    {role !== 'owner'
-      ? <Option label={groups.leave} icon={LogOut} disabled={busy} danger
-          confirmation={groups.leaveHint} onPress={exit} />
-      : data.items.length === 1 && <Option label={groups.close} icon={Trash2} disabled={busy} danger
-          confirmation={groups.closeHint} onPress={exit} />}
+    <Section>{data.items.map((member, index) => {
+      const { manage, remove } = permissions(role, me, member)
+      return <Fragment key={member.account_id}>
+        {isIPhone && index > 0 && <View style={{ marginLeft: 64 }}><Separator /></View>}
+        <Person person={member} subtitle={groups[member.role]}
+          actions={nativeActions && remove && !busy ? actions(member, manage) : undefined}
+          onPress={remove && !busy ? () => show({ memberId: member.account_id }) : undefined} />
+      </Fragment>
+    })}</Section>
+    {role === 'owner' && data.items.length > 1 ? <Note>{groups.successor}</Note>
+      : <Section>{role === 'owner'
+        ? <Option label={groups.close} icon={Trash2} symbol="trash" disabled={busy} danger
+            confirmation={groups.closeHint} onPress={exit} />
+        : <Option label={groups.leave} icon={LogOut} symbol="rectangle.portrait.and.arrow.right" disabled={busy} danger
+            confirmation={groups.leaveHint} onPress={exit} />}
+      </Section>}
   </>
 }
 
-function MemberActions({ chat, role, person }: { chat: Chat; role: Chat['role']; person: Member }) {
+function MemberActions({ chat, role, person, mode }: {
+  chat: Chat; role: Chat['role']; person: Member; mode?: MemberMode
+}) {
   const { session, show } = useChats()
   const { busy, run, feedback } = useGroupTask()
   const { manage, remove } = permissions(role, session.profile.account_id, person)
@@ -119,17 +169,25 @@ function MemberActions({ chat, role, person }: { chat: Chat; role: Chat['role'];
   const id = person.account_id
   const admin = person.role === 'admin'
   const done = () => show('chatInfo')
-  return <View style={{ gap: 12 }}>
-    <Person person={person} subtitle={groups[person.role]} />
+  const transfer = () => run(() => commands.transfer(id), done)
+  const exclude = () => run(() => commands.remove(id), done)
+  return <View style={{ gap: space.md }}>
+    <Section><Person person={person} subtitle={groups[person.role]} /></Section>
     {feedback}
-    {manage && <>
-      <Option label={admin ? groups.demote : groups.assign} icon={admin ? ShieldMinus : ShieldCheck} disabled={busy}
-        onPress={() => run(() => commands.changeRole(id, admin ? 'member' : 'admin'), done)} />
-      <Option label={groups.transfer} icon={Crown} disabled={busy} confirmation={groups.transferHint(person.username)}
-        onPress={() => run(() => commands.transfer(id), done)} />
-    </>}
-    {remove ? <Option label={groups.remove} icon={UserMinus} disabled={busy} danger
-      confirmation={groups.removeHint(person.username)} confirmLabel={groups.removeAction}
-      onPress={() => run(() => commands.remove(id), done)} /> : <Note>{groups.noRights}</Note>}
+    {mode === 'transfer' && manage ? <Confirmation label={groups.transfer} disabled={busy}
+      detail={groups.transferHint(person.username)} cancel={done} onPress={transfer} />
+      : mode === 'remove' && remove ? <Confirmation label={groups.removeAction} disabled={busy} danger
+        detail={groups.removeHint(person.username)} cancel={done} onPress={exclude} />
+      : <Section>
+        {manage && <>
+          <Option label={admin ? groups.demote : groups.assign} icon={admin ? ShieldMinus : ShieldCheck}
+            symbol={admin ? 'shield.slash' : 'checkmark.shield'} disabled={busy}
+            onPress={() => run(() => commands.changeRole(id, admin ? 'member' : 'admin'), done)} />
+          <Option label={groups.transfer} icon={Crown} symbol="crown" disabled={busy}
+            confirmation={groups.transferHint(person.username)} onPress={transfer} />
+        </>}
+        {remove && <Option label={groups.remove} icon={UserMinus} symbol="person.badge.minus" disabled={busy} danger
+          confirmation={groups.removeHint(person.username)} confirmLabel={groups.removeAction} onPress={exclude} />}
+      </Section>}
   </View>
 }

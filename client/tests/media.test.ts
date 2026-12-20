@@ -1,9 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fileInfo, MiB } from '../src/sync/media.ts';
+import { downloadName, fileInfo, fitPhoto, MiB, transferred } from '../src/sync/media.ts';
 import { Outbox } from '../src/sync/outbox.ts';
 
 const file = { name: 'Фото.JpG', size: MiB, mime: 'image/jpeg', uri: 'local' };
+
+test('Files preserves photos and movies as binary documents even when they could be previewed', () => {
+  for (const asset of [file, { ...file, mime: 'video/quicktime', name: 'clip.mov' }]) {
+    const original = { ...asset, original: true, size: 100 * MiB };
+    assert.deepEqual(fileInfo(original), { kind: 'file', name: asset.name, size: original.size, mime: 'application/octet-stream' });
+    assert.equal(fileInfo({ ...original, size: original.size + 1 }).error, 'file');
+  }
+});
+
+test('download suggestions are single names without control, direction or path characters', () => {
+  for (const name of ['', ' ', ' .', '..']) assert.equal(downloadName(name), 'file');
+  assert.equal(downloadName(' ../a\\b:c\n\u202e.md '), '.._a_b_c__.md');
+  assert.equal(downloadName('Заметка 2 ✨.md'), 'Заметка 2 ✨.md');
+});
+
+test('transfer progress stays within the file size and only reaches 100 when all bytes are sent', () => {
+  for (const sent of [-1, NaN, Infinity, 0]) assert.deepEqual(transferred(sent, 100), { sent: 0, percent: 0 });
+  assert.deepEqual(transferred(2.8, 3), { sent: 2, percent: 66 });
+  assert.deepEqual(transferred(29, 100), { sent: 29, percent: 29 });
+  assert.deepEqual(transferred(999, 1000), { sent: 999, percent: 99 });
+  assert.deepEqual(transferred(1001, 1000), { sent: 1000, percent: 100 });
+  assert.deepEqual(transferred(500, 0), { sent: 0, percent: 0 });
+});
+
+test('photo viewer fits the entire photo after rotation, caption expansion or missing dimensions', () => {
+  assert.deepEqual(fitPhoto(390, 600, 1.5), { width: 390, height: 260 });
+  assert.deepEqual(fitPhoto(600, 390, 0.5), { width: 195, height: 390 });
+  assert.deepEqual(fitPhoto(390, 220, 1.5), { width: 330, height: 220 });
+  for (const ratio of [0, -1, NaN, Infinity]) assert.deepEqual(fitPhoto(390, 250, ratio), { width: 390, height: 250 });
+});
 
 test('media formats use inclusive byte limits and preserve originals only in file mode', () => {
   for (const [kind, name, limit] of [

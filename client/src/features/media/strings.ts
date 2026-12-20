@@ -2,6 +2,11 @@ import { maxSize, MiB } from '../../sync/media.ts'
 
 export const media = {
   attach: 'Прикрепить файл', photos: 'Фото и видео', files: 'Файлы', cancel: 'Отмена',
+  libraryHint: 'Выбрать из медиатеки', documentsHint: 'В исходном виде до 100 МиБ',
+  uploading: 'Загрузка', attached: 'Убрать вложение', retryOpen: 'Открыть снова',
+  expand: 'Показать подпись', collapse: 'Свернуть подпись', zoom: 'Увеличить', zoomOut: 'Уменьшить',
+  downloadFailed: 'Не удалось скачать файл. Нажмите, чтобы повторить.',
+  dismissError: 'Скрыть ошибку', percent: (amount: number) => amount + ' %',
   caption: 'Подпись', stickers: 'Стикеры', sticker: 'Стикер', video: 'Видео', photo: 'Фото', file: 'Файл',
   stickerName: (label: string) => 'Стикер ' + label, open: (name: string) => 'Открыть ' + name,
   download: (name: string) => 'Скачать ' + name, failed: 'Не удалось загрузить файл.',

@@ -109,6 +109,8 @@ final class DesignUI: XCTestCase {
         capture("photo")
         close.tap()
         sleep(1)
+        print("rss-after", Date().timeIntervalSince1970)
+        sleep(2)
 
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.24))
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.69))
@@ -330,6 +332,47 @@ extension DesignUI {
     func testToggle() throws {
         var draft = startDraft("transparency-before")
         try exercise(.transparency, draft: &draft, on: "reduced", off: "regular")
+    }
+
+    @MainActor
+    func testMediaPreferences() throws {
+        openThread()
+        let open = app.buttons["Открыть example.png"]
+        XCTAssertTrue(open.waitForExistence(timeout: 6))
+        open.tap()
+        let image = app.descendants(matching: .any).matching(identifier: "viewer-image").firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 6))
+        let prefs = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        var saved: [(AccessibilitySetting, Bool)] = []
+        continueAfterFailure = true
+        defer {
+            for (setting, value) in saved.reversed() {
+                do { try set(setting, to: value, in: prefs) }
+                catch { XCTFail("Could not restore \(setting.rawValue): \(error)") }
+            }
+            app.activate()
+        }
+        for setting in [AccessibilitySetting.transparency, .contrast, .motion] {
+            let control = try accessibilitySwitch(setting, in: prefs)
+            let value = try XCTUnwrap(control.value as? String)
+            guard value == "0" || value == "1" else { return XCTFail("Unknown switch value") }
+            saved.append((setting, value == "1"))
+            try set(setting, to: true, in: prefs)
+        }
+        app.activate()
+        XCTAssertTrue(image.waitForExistence(timeout: 8))
+        try app.performAccessibilityAudit()
+        let width = image.frame.width
+        app.buttons["Увеличить"].tap()
+        XCTAssertTrue(app.buttons["Уменьшить"].waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(image.frame.width, width * 1.5)
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        app.buttons["Прикрепить файл"].tap()
+        XCTAssertTrue(app.buttons["Файлы"].waitForExistence(timeout: 5))
+        try app.performAccessibilityAudit()
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
     }
 
     func testAppearance() throws {

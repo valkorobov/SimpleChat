@@ -130,6 +130,51 @@ bash "$qa/run.sh" "$device" receipts testReadGuards
 
 На Web [проверка доставки](../../e2e/direct.spec.ts) сравнивает прочтение двух соседних сообщений, пока нижнее перекрыто панелью. [Проверка переписки](../../e2e/thread.spec.ts) меняет ширину окна, проверяет положение сообщения, рост поля и один ручной повтор отправки после возвращения сети. Оба сценария работают с локальным backend.
 
+## Этап 6
+
+Для [меню, медиа и групп](../../../docs/redesign/media/README.md) нужна пересборка Debug с [локальным модулем UIKit](../../modules/chat-interactions/ios/ChatInteractionsModule.swift). Выполните `pod install` в `client/ios` и соберите приложение по инструкции в начале файла. Старые бинарные сборки сохраняют запасное меню без нативного предпросмотра. Переустанавливать зависимости JavaScript не требуется.
+
+Подготовьте копию клиента без измерительных вставок, как на этапе 4. Скрипт `setup.rb` включает [MediaUI.swift](MediaUI.swift) в отдельный проект XCTest. Используйте один симулятор на экземпляр сервера. Для теста с медиатекой нужны английский интерфейс iOS, экранная клавиатура и тестовое фото.
+
+```bash
+# Вместо обычного запуска fixtures.mjs
+node "$qa/fixtures.mjs" key.pem cert.pem --media > fixture.log 2>&1 &
+api=$!
+
+# После запуска Metro и testLogin на новом устройстве
+xcrun simctl addmedia "$device" "$root/../docs/redesign/photo-1.jpg"
+bash "$qa/run.sh" "$device" menus testGroupSheet testInviteRoleChange testMemberMenuRoleChange testNewGroupBack testMessageCommands testSheetDismissal
+bash "$qa/run.sh" "$device" photos testPhotoAndReturn testPortraitViewer testUploadAndCancelBack testViewerAccessLoss testMessageMenuAccessLoss
+bash "$qa/run.sh" "$device" audit testGroupAccessibility testMediaAccessibility testMediaPreferences
+bash "$qa/run.sh" "$device" changes testRejoinWhileEditing testRowActions testReadGuards
+```
+
+Флаг `--media` включает сценарии `--thread`. Тесты меняют роль, удаляют пользователя из второй группы и заменяют членство. Данные живут в памяти. Перед повтором перезапустите сервер. Для крупных шрифтов установите `xcrun simctl ui "$device" content_size accessibility-large` и повторите оба аудита, `testMessageCommands` и `testPhotoAndReturn`.
+
+`testMediaPreferences` уходит в системные настройки с открытым фото, включает Reduce Transparency, Increase Contrast и Reduce Motion, затем возвращается к фото. Проверяет увеличение, закрытие, выбор источника и выполняет два аудита XCTest. В конце восстанавливает исходные значения переключателей.
+
+Для замеров перезапустите сервер без флагов. При обычном прогоне `testMeasure` утилита `report.mjs` выводит также RSS после закрытия фотографии. Для серии из 36 просмотров за один запуск приложения используйте отдельный сценарий. Он снимает показания после первого и каждого четвёртого закрытия.
+
+```bash
+bash "$qa/run.sh" "$device" repeated testRepeatViewer
+node "$qa/report.mjs" repeated
+```
+
+Для сравнения в Release оставьте сервер без флагов на том же порту. Сборка получает адрес при компиляции и работает без Metro. Установите её поверх Debug на том же одноразовом симуляторе после тестового входа. Приложение использует установленный на нём тестовый сертификат.
+
+```bash
+xcodebuild -workspace "$root/ios/SimpleChat.xcworkspace" -scheme SimpleChat -configuration Release \
+  -destination "id=$device" -derivedDataPath "$tmp/Derived" EXPO_PUBLIC_API_URL=https://localhost:18443 \
+  EXPO_OFFLINE=1 EXPO_NO_DOTENV=1 -quiet build
+xcrun simctl install "$device" "$tmp/Derived/Build/Products/Release-iphonesimulator/SimpleChat.app"
+bash "$qa/run.sh" "$device" release testMessageCommands testPhotoAndReturn testRepeatViewer
+node "$qa/report.mjs" release
+```
+
+На отдельном локальном backend выполните [проверку вложений](../../e2e/attachments.spec.ts) и [проверки ролей](../../e2e/groups.spec.ts) в Chromium и WebKit. При использовании `SIMPLECHAT_E2E_CLI` новые одноразовые коды выдаются автоматически. Без CLI добавьте коды `SIMPLECHAT_INVITE_AE` и `SIMPLECHAT_INVITE_AF` для вложений, `SIMPLECHAT_INVITE_AG` и `SIMPLECHAT_INVITE_AH` для передачи владения.
+
+Для ручной проверки на iPhone с настоящим сервером создайте тестовую группу. Отправьте фото с подписью, увеличьте и закройте его. Затем выберите то же фото, нажмите «Отправить файлом» и дождитесь повторной проверки. Скачайте документ, выберите «Сохранить в Файлы» и снова прикрепите его через «Файлы». В переписке он должен появиться как скачиваемый документ.
+
 ## Завершение
 
 По завершении остановите тестовые процессы, удалите **только созданный для этого прогона** симулятор и временную папку с ключами.

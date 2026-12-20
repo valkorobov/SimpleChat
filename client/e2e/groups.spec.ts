@@ -13,6 +13,64 @@ async function send(page: Page, text: string) {
   await expectOneBubble(page, 'Вы', text)
 }
 
+test('Передача владения, выход и закрытие группы требуют отдельных подтверждений', async ({
+  page: owner, browser, baseURL,
+}) => {
+  const [a, b] = invitePair('AG', 'AH')
+  const suffix = randomBytes(6).toString('hex')
+  const first = 'owner_' + suffix
+  const second = 'next_' + suffix
+  const next = await browser.newPage({ baseURL, serviceWorkers: 'block', ignoreHTTPSErrors: true,
+    viewport: { width: 390, height: 844 } })
+  try {
+    await Promise.all([register(owner, a, first, 'Катя'), register(next, b, second, 'Лена')])
+    const url = await createGroup(owner, group)
+    await invite(owner, second)
+    await join(next, url, group)
+    await info(next).click()
+    await expect(button(next, 'Покинуть группу')).toBeVisible()
+    await expect(button(next, 'Пригласить участника')).toHaveCount(0)
+    await expect(button(next, 'Участник @' + first)).toHaveCount(0)
+    await owner.bringToFront()
+    const person = button(owner, 'Участник @' + second)
+    await expect(person).toBeVisible()
+    await expect(button(owner, 'Закрыть группу')).toHaveCount(0)
+    await expect(button(owner, 'Покинуть группу')).toHaveCount(0)
+    await person.click()
+    const transfer = button(owner, 'Передать владение')
+    await transfer.click()
+    await expect(owner.getByText('Передать группу @' + second + '? Вы останетесь администратором.')).toBeVisible()
+    await button(owner, 'Отмена').click()
+    await expect(button(owner, 'Назначить администратором')).toBeVisible()
+    await transfer.click()
+    await transfer.click()
+    const leave = button(owner, 'Покинуть группу')
+    await expect(leave).toBeVisible()
+    await expect(person).toHaveCount(0)
+    await expect(button(owner, 'Пригласить участника')).toBeVisible()
+    await expect(button(next, 'Участник @' + first)).toContainText('Администратор')
+    await leave.click()
+    await expect(owner.getByText(/Вы потеряете доступ к переписке и файлам/)).toBeVisible()
+    await button(owner, 'Отмена').click()
+    await expect(owner).toHaveURL(url)
+    await leave.click()
+    await leave.click()
+    await expect(owner).toHaveURL(/\/chats\/?$/)
+    await expect(owner.getByText('У вас больше нет доступа к группе')).toHaveCount(0)
+    await next.bringToFront()
+    const close = button(next, 'Закрыть группу')
+    await close.click()
+    await expect(next.getByText(/История группы станет недоступна/)).toBeVisible()
+    await button(next, 'Отмена').click()
+    await expect(next).toHaveURL(url)
+    await close.click()
+    await close.click()
+    await expect(next).toHaveURL(/\/chats\/?$/)
+    await expect(next.getByText(group, { exact: true })).toHaveCount(0)
+    await expect(next.getByText('У вас больше нет доступа к группе')).toHaveCount(0)
+  } finally { await next.close() }
+})
+
 test('Группа, согласие на вступление, отзыв доступа и повторное вступление', async ({
   browser, baseURL,
 }) => {

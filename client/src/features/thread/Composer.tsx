@@ -1,4 +1,4 @@
-import { ArrowUp, Paperclip, Sticker } from 'lucide-react-native'
+import { ArrowUp, Sticker } from 'lucide-react-native'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ViewInstance } from 'react-native'
 import { AppText, IconButton } from '../../ui/controls'
@@ -9,6 +9,7 @@ import { isIPhone } from '../../platform/iphone'
 import type { Media } from '../../sync/media'
 import type { Draft } from '../../sync/mentions'
 import { useChats } from '../chatContext'
+import { AttachButton } from '../media/AttachButton'
 import { StickerPicker, UploadCard } from '../media/Picker'
 import { media } from '../media/strings'
 import { useUpload } from '../media/useUpload'
@@ -47,7 +48,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
   const label = attempt ? media.caption : strings.composer
   const length = Array.from(draft.text).length
   const over = length > limit
-  const disabled = over || !!upload.replacement || (attempt ? !attempt.ready : !draft.text.trim())
+  const disabled = over || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
   const counter = length >= limit * .9
   const spaceForInput = (available || screenHeight) - sizes.outside
   const { minHeight, maxTray, maxHeight } = inputLimits(spaceForInput, LINE_HEIGHT * fontScale, sizes.tray)
@@ -82,7 +83,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
   function submit() {
     if (disabled) return
     if (attempt) {
-      if (!attempt.ready || !attempt.ticket || attempt.kind === 'avatar') return
+      if (attempt.phase !== 'ready' || !attempt.ticket || attempt.kind === 'avatar') return
       if (onSend({ kind: attempt.kind, asset_id: attempt.ticket.asset_id, name: attempt.file.name })) upload.clear(true)
     } else onSend()
     input.current?.focus()
@@ -109,11 +110,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, available,
           </AppText>
         )}
         <Panel floating={isIPhone} style={[styles.row, isIPhone && styles.phoneRow]}>
-          <IconButton icon={Paperclip} symbol="plus" label={media.attach} onPress={() => {
-            setStickers(false)
-            setPicking(true)
-            void upload.pick().finally(() => setPicking(false))
-          }} />
+          <AttachButton pick={upload.pick} onChoosing={setPicking} onOpen={() => setStickers(false)} />
           <View
             style={[
               styles.field,

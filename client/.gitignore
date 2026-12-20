@@ -2,7 +2,7 @@ node_modules/
 .expo/
 dist/
 dist-ios/
-ios/
+/ios/
 android/
 .env*
 playwright-report/

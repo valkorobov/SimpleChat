@@ -1,7 +1,7 @@
 import { api } from '../api/transport'
-import type { LocalFile } from '../sync/media'
+import { downloadName, type FileSource, type LocalFile } from '../sync/media'
 
-export function chooseFile(avatar = false): Promise<LocalFile | undefined> {
+export function chooseFile(avatar = false, _source?: FileSource): Promise<LocalFile | undefined> {
   return new Promise(resolve => {
     const input = document.createElement('input')
     input.type = 'file'
@@ -44,8 +44,9 @@ export function transfer(file: LocalFile, url: string, headers: Record<string, s
 export async function download(sessionId: string, messageId: string, name: string, signal: AbortSignal) {
   const data = await api.request<Blob>('/messages/' + messageId + '/attachment?variant=content',
     { binary: true, sessionId, signal, activity: true })
+  if (signal.aborted || api.current()?.session_id !== sessionId) return
   const link = document.createElement('a')
-  link.download = name
+  link.download = downloadName(name)
   link.href = URL.createObjectURL(data)
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)

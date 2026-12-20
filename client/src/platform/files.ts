@@ -6,12 +6,13 @@ import { shareAsync } from 'expo-sharing'
 import { ActionSheetIOS } from 'react-native'
 import { api } from '../api/transport'
 import { media } from '../features/media/strings'
-import type { LocalFile } from '../sync/media'
+import { downloadName, type FileSource, type LocalFile } from '../sync/media'
 
-export async function chooseFile(avatar = false): Promise<LocalFile | undefined> {
-  const choice = avatar ? 0 : await new Promise<number>(resolve => ActionSheetIOS.showActionSheetWithOptions({
-    options: [media.photos, media.files, media.cancel], cancelButtonIndex: 2,
-  }, resolve))
+export async function chooseFile(avatar = false, source?: FileSource): Promise<LocalFile | undefined> {
+  const choice = avatar || source === 'library' ? 0 : source === 'documents' ? 1 :
+    await new Promise<number>(resolve => ActionSheetIOS.showActionSheetWithOptions({
+      options: [media.photos, media.files, media.cancel], cancelButtonIndex: 2,
+    }, resolve))
   if (choice === 0) {
     const picked = await launchImageLibraryAsync({
       mediaTypes: avatar ? ['images'] : ['images', 'videos'], allowsEditing: avatar, aspect: [1, 1],
@@ -26,22 +27,25 @@ export async function chooseFile(avatar = false): Promise<LocalFile | undefined>
       size: file.size, mime: file.type || asset.mimeType || '' }
   }
   if (choice === 1) {
-    const picked = await getDocumentAsync({ copyToCacheDirectory: true })
+    const picked = await getDocumentAsync({ copyToCacheDirectory: true, type: '*/*' })
     if (picked.canceled) return
     const file = picked.assets[0]
-    return { uri: file.uri, name: file.name, size: file.size ?? new File(file.uri).size, mime: file.mimeType ?? '' }
+    return { uri: file.uri, name: file.name, size: file.size ?? new File(file.uri).size,
+      mime: file.mimeType ?? '', original: true }
   }
 }
 
 export function fileAvailable(file: LocalFile) {
-  return new File(file.uri).exists
+  try { return new File(file.uri).exists } catch { return false }
 }
 
 export function releaseFile(file: LocalFile) {
   // Only release the picker's temporary copies owned by the application.
   if (!file.uri.startsWith(Paths.cache.uri.replace(/\/$/, '') + '/')) return
-  const copy = new File(file.uri)
-  if (copy.exists) copy.delete()
+  try {
+    const copy = new File(file.uri)
+    if (copy.exists) copy.delete()
+  } catch { /* iOS may have already reclaimed the cache. */ }
 }
 
 export async function transfer(file: LocalFile, url: string, headers: Record<string, string>,
@@ -57,7 +61,7 @@ export async function download(sessionId: string, messageId: string, name: strin
   const dir = new Directory(Paths.cache, randomUUID())
   dir.create()
   try {
-    const file = new File(dir, name.replace(/[/\\:]/g, '_'))
+    const file = new File(dir, downloadName(name))
     await File.downloadFileAsync(uri, file, { headers, signal })
     if (!signal.aborted && api.current()?.session_id === sessionId) await shareAsync(file.uri)
   } finally {

@@ -5,7 +5,7 @@ extension DesignUI {
     private var keyboard: XCUIElement { app.keyboards.firstMatch }
     private var send: XCUIElement { app.buttons["Отправить"] }
 
-    private func fixture(_ action: String) {
+    func fixture(_ action: String) {
         var request = URLRequest(url: URL(string: "https://localhost:18443/fixture/" + action)!)
         request.httpMethod = "POST"
         let done = expectation(description: action)
@@ -23,7 +23,7 @@ extension DesignUI {
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
     }
 
-    private func message(_ text: String) -> XCUIElement {
+    func message(_ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
@@ -173,12 +173,13 @@ extension DesignUI {
         let last = message("Ещё одно сообщение")
         XCTAssertTrue(last.isHittable)
         last.press(forDuration: 0.8)
-        let close = app.buttons["Закрыть"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let copy = option("Скопировать")
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
         fixture("arrive")
         sleep(2)
         fixture("unread")
-        close.tap()
+        app.coordinate(withNormalizedOffset: .init(dx: 0.06, dy: 0.14)).tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
         sleep(2)
         fixture("read")
         composer.tap()
@@ -238,6 +239,8 @@ extension DesignUI {
         app.buttons["Прикрепить файл"].tap()
         let photos = app.buttons["Фото и видео"]
         XCTAssertTrue(photos.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Файлы"].isHittable)
+        capture("sources")
         photos.tap()
         let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
@@ -258,7 +261,7 @@ extension DesignUI {
         XCTAssertTrue(send.isEnabled)
         XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
         capture("upload-ready")
-        app.buttons["Отменить загрузку"].tap()
+        app.buttons["Убрать вложение"].tap()
         XCTAssertEqual(composer.value as? String, "Cover 42")
     }
 }

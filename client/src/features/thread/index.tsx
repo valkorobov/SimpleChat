@@ -1,6 +1,6 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ArrowDown, ArrowLeft, Ellipsis, MessagesSquare } from 'lucide-react-native'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
@@ -11,10 +11,13 @@ import { isIPhone } from '../../platform/iphone'
 import { PhoneToolbar } from './PhoneHeader'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, IconButton } from '../../ui/controls'
+import { nativeActions } from '../../ui/interactions'
 import { layout, space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
-import { useChats } from '../chatContext'
+import { useChats, type MessageMode } from '../chatContext'
+import { canModerate } from '../groups/permissions'
+import { useMembers } from '../groups/useMembers'
 import { groups } from '../groups/strings'
 import { Bubble, type Actions } from './Bubble'
 import type { Anchor } from './geometry'
@@ -106,10 +109,15 @@ function History({
   onLoadMore, onRetry, onDiscard, positions, active, onRead, footer,
 }: ThreadProps & { footer: RefObject<ViewInstance | null> }) {
   const { show, thread: { onChangeMessage }, session } = useChats()
+  const [contextMenu, setContextMenu] = useState<string>()
+  const onMenuVisible = useCallback((key: string, open: boolean) => {
+    setContextMenu(current => open ? key : current === key ? undefined : current)
+  }, [])
+  const roster = useMembers(chat, nativeActions && chat.role === 'admin')
   const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
   useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
   const actions = useMemo(() => ({
-    onMenu: (messageId: string) => show({ messageId }),
+    onMenu: (messageId: string, mode?: MessageMode) => show({ messageId, mode }),
     onView: (attachmentId: string) => show({ attachmentId }),
     onRetry: (id: string) => handlers.current.onRetry(id),
     onDiscard: (id: string) => handlers.current.onDiscard(id),
@@ -126,7 +134,7 @@ function History({
     [boundary, loadedBoundary, messages, accountId])
   const [seeking, setSeeking] = useState(false)
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
-  const read = useReadPosition(active && caughtUp && !seeking && !loading, onRead, footer)
+  const read = useReadPosition(active && !contextMenu && caughtUp && !seeking && !loading, onRead, footer)
   const { list, divider, pinned, away, attach, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
     membershipId: chat.membership_id, positions, rows, read,
     loadEarlier: hasMore && !fetchingMore && !error ? onLoadMore : undefined,
@@ -234,6 +242,9 @@ function History({
                 joinedBelow={joins(item, rows[index + 1], accountId, index + 1 === unreadIndex)}
                 attach={attach}
                 mine={mine}
+                moderate={!mine && nativeActions && 'sender_id' in item && canModerate(chat, item.sender_id,
+                  roster.role === 'admin' ? roster.data?.items : undefined)}
+                onMenuVisible={onMenuVisible}
                 blocked={chat.blocked}
                 author={mine ? strings.me : ('author' in item && item.author?.display_name) || chat.peer?.display_name || groups.member}
                 showAuthor={chat.kind === 'group' && !mine}

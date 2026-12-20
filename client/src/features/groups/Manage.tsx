@@ -7,6 +7,7 @@ import { blockedPeople, chatCommands, declineInvite, setBlocked } from '../../ap
 import { Avatar } from '../../ui/Avatar'
 import { Action, Field, Separator } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
+import { useSheetForm } from '../../ui/Sheet'
 import { useChats } from '../chatContext'
 import { Label, LoadState, Note, Option, Person, useGroupTask } from './controls'
 import { groups } from './strings'
@@ -15,22 +16,28 @@ type Select = { select: (chat: Chat) => void }
 
 export function GroupEditor({ chat, select }: Select & { chat?: Chat }) {
   const { session, show, createGroup } = useChats()
-  const [title, setTitle] = useState(chat?.title ?? '')
-  const [description, setDescription] = useState(chat?.description ?? '')
+  const [original] = useState({ title: chat?.title ?? '', description: chat?.description ?? '' })
+  const [title, setTitle] = useState(original.title)
+  const [description, setDescription] = useState(original.description)
   const { busy, run, feedback } = useGroupTask()
   function submit() {
     const fields = { title: title.trim(), description: description.trim() || null }
     if (chat) void run(() => chatCommands(session.session_id, chat).edit(fields), () => show('chatInfo'))
     else void run(() => createGroup(fields.title, fields.description), select)
   }
+  const label = chat ? groups.save : groups.create
+  const sheet = useSheetForm({ label, submit, disabled: busy || !title.trim(),
+    dirty: original.title !== title || original.description !== description })
   return <View style={{ gap: space.md }}>
     {!chat && <Note>{groups.about}</Note>}
+    {sheet && <Label>{groups.title}</Label>}
     <Field autoFocus accessibilityLabel={groups.title} placeholder={groups.title} value={title}
       maxLength={100} onChangeText={setTitle} editable={!busy} />
-    <Field accessibilityLabel={groups.description} placeholder={groups.description}
+    {sheet && <Label>{groups.description}</Label>}
+    <Field accessibilityLabel={groups.description} placeholder={groups.description} style={{ maxHeight: 200 }}
       maxLength={1000} value={description} onChangeText={setDescription} multiline editable={!busy} />
     {feedback}
-    <Action label={chat ? groups.save : groups.create} disabled={!title.trim()} busy={busy} onPress={submit} />
+    {!sheet && <Action label={label} disabled={!title.trim()} busy={busy} onPress={submit} />}
   </View>
 }
 
@@ -54,7 +61,7 @@ export function Incoming({ select }: Select) {
         <View style={{ gap: space.xs }}>
           <Action label={groups.accept} icon={Check} symbol="checkmark" disabled={busy}
             onPress={() => run(() => acceptInvite(item.invite_id), select)} />
-          <Option icon={X} label={groups.decline} disabled={busy}
+          <Option icon={X} symbol="xmark" label={groups.decline} disabled={busy}
             onPress={() => run(() => declineInvite(session.session_id, item.invite_id))} />
         </View>
         <Separator />
@@ -88,7 +95,8 @@ export function BlockOption({ chat }: { chat: Chat }) {
   if (!peer) return null
   return <>
     {feedback}
-    <Option icon={chat.blocked_by_me ? UserRoundCheck : Ban} disabled={busy} danger={!chat.blocked_by_me}
+    <Option icon={chat.blocked_by_me ? UserRoundCheck : Ban} symbol={chat.blocked_by_me ? 'person.badge.plus' : 'nosign'}
+      disabled={busy} danger={!chat.blocked_by_me}
       label={chat.blocked_by_me ? groups.unblock : groups.block}
       confirmation={chat.blocked_by_me ? undefined : groups.blockHint}
       onPress={() => run(() => setBlocked(session.session_id, peer.account_id, !chat.blocked_by_me), () => show(null))} />

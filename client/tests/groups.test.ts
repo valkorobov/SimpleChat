@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chat } from '../src/api/chat'
 import { withSecurity } from '../src/features/conversationList.ts'
-import { permissions } from '../src/features/groups/permissions.ts'
+import { canModerate, currentRole, messageRights, permissions } from '../src/features/groups/permissions.ts'
 import { groups } from '../src/features/groups/strings.ts'
 
 function row(id: string, day: number): Chat {
@@ -39,6 +39,42 @@ test('only the owner can change roles or remove an administrator, nobody can rem
   assert.deepEqual(permissions('admin', 'b', admin), { remove: false, manage: false })
   assert.deepEqual(permissions('admin', 'b', member), { remove: true, manage: false })
   assert.deepEqual(permissions('member', 'b', member), { remove: false, manage: false })
+})
+
+test('mismatched or missing membership data never grants a group command', () => {
+  const self = { role: 'owner' as const, account_id: 'a', username: 'name', display_name: 'Аня' }
+  assert.equal(currentRole('owner', 'a', [self]), 'owner')
+  assert.equal(currentRole('owner', 'b', [self]), undefined)
+  assert.equal(currentRole('owner', 'a'), undefined)
+  assert.equal(currentRole('admin', 'a', [self]), undefined)
+  assert.equal(currentRole('owner', 'a', [{ ...self, role: 'member' }]), undefined)
+})
+
+test('administrators may moderate members and past members but not other administrators or the owner', () => {
+  const admin = { ...row('a', 1), role: 'admin' as const }
+  const user = { account_id: 'b', username: 'name', display_name: 'Борис' }
+  for (const role of ['owner', 'admin', 'member'] as const) {
+    const roster = [{ ...user, role }]
+    assert.equal(canModerate(admin, 'b', roster), role === 'member')
+    assert.equal(canModerate({ ...admin, role: 'owner' }, 'b', roster), true)
+    assert.equal(canModerate({ ...admin, role: 'member' }, 'b', roster), false)
+  }
+  assert.equal(canModerate(admin, 'b'), false)
+  assert.equal(canModerate(admin, 'absent', []), true)
+  assert.equal(canModerate({ ...admin, kind: 'direct' }, 'b', []), false)
+})
+
+test('message actions reflect authorship, blocks, deletion and sticker restrictions', () => {
+  const row = { kind: 'photo' as const }
+  assert.deepEqual(messageRights(row, true, false, false), { edit: true, remove: true, react: true })
+  assert.deepEqual(messageRights(row, false, false, true), { edit: false, remove: true, react: true })
+  assert.deepEqual(messageRights(row, false, true, false), { edit: false, remove: false, react: false })
+  assert.deepEqual(messageRights(row, true, true, false), { edit: false, remove: true, react: false })
+  assert.equal(messageRights({ kind: 'sticker' }, true, false, false).edit, false)
+  assert.equal(messageRights({ ...row, reactions: [{ emoji_id: 'heart', mine: true, count: 1 }] },
+    false, true, false).react, true)
+  assert.deepEqual(messageRights({ ...row, deleted_at: '2026-01-01' }, true, false, true),
+    { edit: false, remove: false, react: false })
 })
 
 test('participant counts use Russian plural forms including teens and hundreds', () => {

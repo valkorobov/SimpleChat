@@ -2,11 +2,13 @@ import { ChevronRight, type LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, View } from 'react-native'
 import type { Profile } from '../../api/chat'
+import { isIPhone } from '../../platform/iphone'
 import { Avatar } from '../../ui/Avatar'
 import { Action, AppText, ListRow, Notice } from '../../ui/controls'
+import { ContextActions } from '../../ui/interactions'
 import { layout, radius, space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
-import type { SymbolProps } from '../../ui/platformTypes'
+import type { ContextAction, SymbolProps } from '../../ui/platformTypes'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
@@ -58,8 +60,15 @@ export function LoadState({ pending, retry }: { pending: boolean; retry: () => v
   </>
 }
 
-export function Person({ person, subtitle, onPress }: {
+export function Section({ children }: { children: ReactNode }) {
+  const { colors } = useTheme()
+  return <View style={isIPhone && { backgroundColor: colors.surface, borderRadius: radius.panel,
+    padding: space.xs, overflow: 'hidden' }}>{children}</View>
+}
+
+export function Person({ person, subtitle, onPress, actions }: {
   person: Profile & { avatar_id?: string | null }; subtitle?: string; onPress?: () => void
+  actions?: ContextAction[]
 }) {
   const { colors } = useTheme()
   const row = <>
@@ -70,32 +79,40 @@ export function Person({ person, subtitle, onPress }: {
       <Note>@{person.username}{subtitle ? ' · ' + subtitle : ''}</Note>
     </View>
   </>
-  return onPress ? <Pressable onPress={onPress} accessibilityRole="button"
-    accessibilityLabel={groups.memberLabel(person.username)} accessibilityHint={subtitle}
-    style={({ pressed }) => [layout.row, { borderRadius: radius.field, backgroundColor: pressed ? colors.pressed : colors.surface }]}>
+  const padding = isIPhone && { paddingHorizontal: space.md, paddingVertical: space.sm }
+  return onPress ? <Pressable onPress={onPress} accessibilityRole="button" collapsable={false}
+    accessibilityLabel={groups.memberLabel(person.username)} accessibilityValue={{ text: person.display_name }}
+    accessibilityHint={subtitle}
+    style={({ pressed }) => [layout.row, padding, { borderRadius: radius.field, backgroundColor: pressed ? colors.pressed : colors.surface }]}>
+    {!!actions?.length && <ContextActions items={actions} />}
     {row}<SymbolIcon icon={ChevronRight} symbol="chevron.forward" color={colors.secondary} size={18} />
-  </Pressable> : <View style={layout.row}>{row}</View>
+  </Pressable> : <View style={[layout.row, padding]}>{row}</View>
+}
+
+export function Confirmation({ label, detail, onPress, cancel, danger, disabled }: {
+  label: string; detail: string; onPress: () => void; cancel: () => void; danger?: boolean; disabled?: boolean
+}) {
+  const { colors } = useTheme()
+  return <View style={{
+    gap: space.sm, padding: space.md, borderRadius: radius.field, backgroundColor: colors.canvas,
+  }}>
+    <Note>{detail}</Note>
+    <Action label={label} disabled={disabled} danger={danger} onPress={onPress} />
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={cancel}
+      style={{ minHeight: target, justifyContent: 'center', alignItems: 'center' }}>
+      <AppText tone="accent">{groups.cancel}</AppText>
+    </Pressable>
+  </View>
 }
 
 export function Option({ icon, symbol, label, onPress, danger, disabled, confirmation, confirmLabel }: {
   label: string; icon: LucideIcon; symbol?: SymbolProps['symbol']; onPress: () => void; danger?: boolean; disabled?: boolean
   confirmation?: string; confirmLabel?: string
 }) {
-  const { colors } = useTheme()
   const [confirm, setConfirm] = useState(false)
-  if (confirm && confirmation) return <View style={{
-    gap: space.sm, padding: space.md, borderRadius: radius.field, backgroundColor: colors.canvas,
-  }}>
-    <Note>{confirmation}</Note>
-    <Action label={confirmLabel ?? label} disabled={disabled} danger={danger} onPress={() => {
-      setConfirm(false)
-      onPress()
-    }} />
-    <Pressable accessibilityRole="button" onPress={() => setConfirm(false)}
-      style={{ minHeight: target, justifyContent: 'center', alignItems: 'center' }}>
-      <AppText tone="accent">{groups.cancel}</AppText>
-    </Pressable>
-  </View>
+  if (confirm && confirmation) return <Confirmation label={confirmLabel ?? label} detail={confirmation}
+    disabled={disabled} danger={danger} cancel={() => setConfirm(false)}
+    onPress={() => { setConfirm(false); onPress() }} />
   return <ListRow action icon={icon} symbol={symbol} label={label} disabled={disabled} danger={danger}
     onPress={confirmation ? () => setConfirm(true) : onPress} />
 }

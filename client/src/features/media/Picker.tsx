@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { Camera, FileText, RotateCw, X } from 'lucide-react-native'
+import { Camera, CheckCircle, FileText, RotateCw, X } from 'lucide-react-native'
 import { useState } from 'react'
-import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native'
+import { ActivityIndicator, Image, Pressable, View } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { stickerPacks, uploads } from '../../api/media'
 import { credentials } from '../../platform/credentials'
-import type { Media } from '../../sync/media'
-import { Action, IconButton } from '../../ui/controls'
+import { transferred, type Media } from '../../sync/media'
+import { Action, AppText, IconButton } from '../../ui/controls'
+import { layout, radius, space } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { ErrorText, LoadState, Note, Option } from '../groups/controls'
@@ -63,33 +65,57 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
       <Action label={media.cancel} onPress={() => upload.replace(false)} />
     </View>
   </View>
-  if (!attempt) return error ? <ErrorText text={error} /> : null
-  const { file, kind, status, failed, ready } = attempt
-  return <View style={{ gap: 6 }}>
-    {!!error && <ErrorText text={error} />}
-    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-      {kind === 'photo' || kind === 'avatar'
-        ? <Image source={{ uri: file.uri }} style={{ height: 56, width: 56, borderRadius: kind === 'avatar' ? 28 : 10 }} />
-        : kind === 'video' ? <View style={{ height: 80, width: 96 }}><Player source={{ uri: file.uri }} /></View>
-        : <FileText size={28} color={colors.accent} />}
-      <View style={{ flex: 1 }}>
-        <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{file.name}</Text>
-        <Text accessibilityLiveRegion="polite" style={{ color: failed ? colors.danger : colors.secondary, fontSize: 14 }}>
-          {status}{ready ? ' · ' + bytes(file.size) : ''}
-        </Text>
-      </View>
-      {failed ? <IconButton icon={RotateCw} label={media.retry} onPress={upload.retry} />
-        : !ready && !attempt.originalOnly && <ActivityIndicator color={colors.accent} />}
-      <IconButton icon={X} label={kind === 'avatar' ? media.cancelAvatar : media.remove} onPress={() => upload.clear()} />
-    </View>
-    {(kind === 'photo' || kind === 'video') && <>
-      <Pressable accessibilityRole="button" onPress={upload.original} style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: colors.accent, fontSize: 15 }}>{media.original}</Text>
-      </Pressable>
-      <Note>{media.metadata}</Note>
-    </>}
-    {kind === 'file' && /^(image|video)\//.test(file.mime) && <Note>{media.metadata}</Note>}
+  const problem = error && <View style={layout.row}>
+    <View style={{ flex: 1 }}><ErrorText text={error} /></View>
+    <IconButton label={media.dismissError} icon={X} symbol="xmark" onPress={upload.dismissError} />
   </View>
+  if (!attempt) return problem || null
+  const { file, kind, phase, issue } = attempt
+  const ready = phase === 'ready'
+  const { sent, percent } = transferred(attempt.sent, file.size)
+  const status = issue ?? (phase === 'checking' ? media.checking : ready ? media.ready :
+    phase === 'transfer' ? bytes(sent) + ' / ' + bytes(file.size) : media.preparing)
+  const canSendOriginal = (kind === 'photo' || kind === 'video') && phase !== 'rejected'
+  return <View style={{ gap: space.sm }}>
+    {problem}
+    <View style={[layout.row, { gap: space.sm }]}>
+      {kind === 'photo' || kind === 'avatar'
+        ? <Image aria-hidden source={{ uri: file.uri }}
+            style={{ height: 52, width: 52, borderRadius: kind === 'avatar' ? 26 : radius.field }} />
+        : kind === 'video' ? <View style={{ height: 64, width: 76 }}><Player source={{ uri: file.uri }} preview /></View>
+        : <SymbolIcon icon={FileText} symbol="doc" size={30} color={colors.accent} />}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline">{file.name}</AppText>
+        <AppText variant="caption" tone="secondary" style={{ fontVariant: ['tabular-nums'] }}>
+          {phase === 'transfer' ? status : bytes(file.size)}
+        </AppText>
+      </View>
+      <IconButton icon={X} symbol="xmark.circle.fill" label={kind === 'avatar' ? media.cancelAvatar :
+        ready ? media.attached : media.remove} onPress={() => upload.clear()} />
+    </View>
+    {phase === 'transfer' ? <View accessibilityRole="progressbar" accessibilityLabel={media.uploading}
+      accessibilityValue={{ min: 0, max: 100, now: percent, text: media.percent(percent) }}
+      style={{ height: 5, borderRadius: 3, backgroundColor: colors.divider, overflow: 'hidden' }}>
+      <View style={{ height: '100%', width: `${percent}%`, backgroundColor: colors.accent }} />
+    </View> : <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}>
+      {ready && <SymbolIcon icon={CheckCircle} symbol="checkmark.circle.fill" size={18} color={colors.accent} />}
+      {(phase === 'checking' || phase === 'preparing') && <ActivityIndicator color={colors.accent} />}
+      <AppText accessibilityLiveRegion="polite" variant="callout" style={{ flexGrow: 1, flexShrink: 1 }}
+        tone={issue ? 'danger' : 'secondary'}>{status}</AppText>
+      {ready && canSendOriginal && <Original onPress={upload.original} />}
+    </View>}
+    {phase === 'failed' && <Action label={media.retry} icon={RotateCw} symbol="arrow.clockwise" onPress={upload.retry} />}
+    {!ready && canSendOriginal && <Original onPress={upload.original} />}
+    {kind === 'file' && (/^(image|video)\//i.test(file.mime) || /\.(jpe?g|heic|heif|png|webp|mov|mp4)$/i.test(file.name)) &&
+      <AppText variant="caption" tone="secondary">{media.metadata}</AppText>}
+  </View>
+}
+
+function Original({ onPress }: { onPress: () => void }) {
+  return <Pressable accessibilityRole="button" onPress={onPress}
+    style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: pressed ? .7 : 1 })}>
+    <AppText tone="accent" variant="callout" style={{ fontWeight: '600' }}>{media.original}</AppText>
+  </Pressable>
 }
 
 export function AvatarEditor({ chat }: { chat?: Chat }) {
@@ -97,7 +123,7 @@ export function AvatarEditor({ chat }: { chat?: Chat }) {
   const upload = useUpload(chat, true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const ready = upload.attempt?.ready && upload.attempt.ticket?.asset_id
+  const ready = upload.attempt?.phase === 'ready' && upload.attempt.ticket?.asset_id
   async function save() {
     if (!ready || busy) return
     setBusy(true)
@@ -109,7 +135,10 @@ export function AvatarEditor({ chat }: { chat?: Chat }) {
     } catch { setError(true) } finally { setBusy(false) }
   }
   return <View style={{ gap: 8 }} pointerEvents={busy ? 'none' : 'auto'}>
-    {!upload.attempt && <Option label={media.avatar} icon={Camera} onPress={upload.pick} />}
+    {!upload.attempt && <Option label={media.avatar} icon={Camera} symbol="camera" onPress={() => {
+      setError(false)
+      void upload.pick()
+    }} />}
     <UploadCard upload={upload} />
     {error && <ErrorText text={media.failed} />}
     {ready && <Action label={media.saveAvatar} onPress={save} busy={busy} />}

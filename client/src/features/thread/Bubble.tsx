@@ -5,9 +5,13 @@ import type { Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import { useTheme } from '../../ui/theme'
 import { AppText, IconButton } from '../../ui/controls'
+import { ContextActions, nativeActions } from '../../ui/interactions'
+import type { ContextAction } from '../../ui/platformTypes'
 import { space, target, typography } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { isIPhone } from '../../platform/iphone'
+import type { MessageMode } from '../chatContext'
+import { messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
 import { StickerBubble } from '../media/Picker'
 import { media } from '../media/strings'
@@ -22,7 +26,7 @@ export type Actions = {
 
 export const Bubble = memo(function Bubble({
   row, day, joinedAbove, joinedBelow, mine, author, showAuthor, blocked, divider,
-  onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId,
+  onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
 }: Actions & {
   row: Row
   day: boolean
@@ -30,12 +34,14 @@ export const Bubble = memo(function Bubble({
   joinedBelow: boolean
   attach: (id: string, node: ViewInstance | null) => void
   mine: boolean
+  moderate: boolean
   author: string
   showAuthor: boolean
   blocked: boolean
   divider?: RefObject<ViewInstance | null>
   track: (seq: string, node: TextInstance | ViewInstance | null) => void
-  onMenu: (id: string) => void
+  onMenu: (id: string, mode?: MessageMode) => void
+  onMenuVisible: (id: string, open: boolean) => void
   onView: (id: string) => void
   sessionId: string
   onReaction: (id: string, emoji: string, add: boolean) => Promise<void>
@@ -53,7 +59,8 @@ export const Bubble = memo(function Bubble({
     (pending?.media && pending.media.kind !== 'sticker' ? pending.media.name : ''))
   const edited = !deleted && !!message?.edited_at
   const [failed, setFailed] = useState(false)
-  const canAct = !!message && !deleted && (!blocked || mine || message.reactions?.some(value => value.mine))
+  const rights = message && messageRights(message, mine, blocked, moderate)
+  const canAct = !!rights && (rights.react || rights.edit || rights.remove)
   const bubble = useRef<ViewInstance>(null)
   const open = useCallback(() => {
     if (canAct && message) onMenu(message.message_id)
@@ -66,7 +73,7 @@ export const Bubble = memo(function Bubble({
       open()
     }
     function key(event: KeyboardEvent) {
-      if (event.key === 'F10' && event.shiftKey) menu(event)
+      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) menu(event)
     }
     node.addEventListener('contextmenu', menu)
     node.addEventListener('keydown', key)
@@ -91,6 +98,23 @@ export const Bubble = memo(function Bubble({
     ? { borderTopRightRadius: joinedAbove ? 6 : 18, borderBottomRightRadius: joinedBelow ? 6 : 10 }
     : { borderTopLeftRadius: joinedAbove ? 6 : 18, borderBottomLeftRadius: joinedBelow ? 6 : 10 }
   const action = canAct && Platform.OS !== 'web' ? open : undefined
+  function react(id: string, add: boolean) {
+    setFailed(false)
+    void onReaction(key, id, add).catch(() => setFailed(true))
+  }
+  const commands: ContextAction[] = []
+  if (nativeActions && message && rights && !deleted) {
+    for (const [id, symbol] of Object.entries(emoji)) {
+      const selected = !!message.reactions?.some(value => value.emoji_id === id && value.mine)
+      if (blocked && !selected) continue
+      commands.push({ id: (selected ? 'remove-' : 'add-') + id, title: strings.reaction(symbol, selected),
+        reaction: symbol, selected, run: () => react(id, !selected) })
+    }
+    if (row.text) commands.push({ id: 'copy', title: strings.copy, symbol: 'doc.on.doc' })
+    if (rights.edit) commands.push({ id: 'edit', title: strings.edit, symbol: 'pencil', run: () => onMenu(key, 'edit') })
+    if (rights.remove) commands.push({ id: 'delete', title: strings.deleteForAll, symbol: 'trash',
+      destructive: true, run: () => onMenu(key, 'delete') })
+  }
   return (
     <View style={[styles.item, { paddingTop: joinedAbove ? 3 : 10 }]}>
       {day && <AppText accessibilityRole="header" variant="caption" tone="secondary" style={styles.day}>
@@ -110,9 +134,10 @@ export const Bubble = memo(function Bubble({
         <View style={{ flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'center' }}>
           <Pressable
             ref={bubble}
+            collapsable={false}
             accessible={!message?.attachment}
             accessibilityLabel={fileButton ? undefined : description}
-            onLongPress={action}
+            onLongPress={nativeActions ? undefined : action}
             accessibilityActions={canAct ? [{ name: 'menu', label: strings.menu }] : undefined}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') open() }}
             tabIndex={canAct ? 0 : -1}
@@ -120,6 +145,8 @@ export const Bubble = memo(function Bubble({
               backgroundColor: pressed && action ? colors.pressed : mine ? colors.sent : colors.surface,
             }]}
           >
+            {!!commands.length && <ContextActions items={commands} copy={row.text}
+              onVisible={visible => onMenuVisible(key, visible)} />}
             {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton} numberOfLines={1} variant="callout" tone="accent"
               style={styles.author}>{author}</AppText>}
             {!deleted && !!(sticker || message?.attachment) && (
@@ -131,7 +158,7 @@ export const Bubble = memo(function Bubble({
             )}
             <View style={styles.line} aria-hidden={fileButton}>
               {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
-                <Text ref={contentRef} selectable dynamicTypeRamp="body"
+                <Text ref={contentRef} selectable={!nativeActions} dynamicTypeRamp="body"
                   style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
                   {deleted ? strings.deleted : <LinkedText text={label} mentions={row.mentions} />}
                 </Text>}
@@ -160,10 +187,7 @@ export const Bubble = memo(function Bubble({
               const label = emoji[value.emoji_id] + ' ' + value.count
               return <Pressable key={value.emoji_id} accessibilityLabel={label} accessibilityRole="button"
                 accessibilityState={{ selected: value.mine }} disabled={blocked && !value.mine}
-                onPress={() => {
-                  setFailed(false)
-                  void onReaction(message.message_id, value.emoji_id, !value.mine).catch(() => setFailed(true))
-                }}
+                onPress={() => react(value.emoji_id, !value.mine)}
                 style={styles.action}>
                 {({ pressed }) => <View style={[styles.reaction, {
                   backgroundColor: pressed ? colors.pressed : value.mine ? colors.selected : colors.surface,

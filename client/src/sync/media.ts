@@ -3,8 +3,10 @@ export type Media =
   | { kind: Format; asset_id: string; name: string }
   | { kind: 'sticker'; sticker_id: string; label: string }
 
-export type LocalFile = { name: string; size: number; mime: string; uri: string; file?: File }
+export type FileSource = 'library' | 'documents'
+export type LocalFile = { name: string; size: number; mime: string; uri: string; file?: File; original?: boolean }
 export type UploadKind = Format | 'avatar'
+export type UploadPhase = 'preparing' | 'transfer' | 'checking' | 'ready' | 'failed' | 'rejected' | 'original'
 export const MiB = 1024 * 1024
 export const maxSize = { file: 100, video: 100, photo: 20, avatar: 5 }
 
@@ -15,6 +17,24 @@ const previewTypes: Record<string, string> = {
   webp: 'image/webp', mp4: 'video/mp4', mov: 'video/quicktime',
 }
 const binary = 'application/octet-stream'
+
+export function transferred(sent: number, size: number) {
+  const count = Number.isFinite(sent) ? Math.min(Math.max(0, Math.floor(sent)), size) : 0
+  return { sent: count, percent: size > 0 ? Math.floor(count * 100 / size) : 0 }
+}
+
+// Neither the system share sheet nor the browser should interpret a suggested
+// name as a path. Only the name changes. The document remains opaque bytes.
+export function downloadName(value: string) {
+  const name = value.replace(/[/\\:\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, '_').trim()
+  return !name || name === '.' || name === '..' ? 'file' : name
+}
+
+export function fitPhoto(width: number, height: number, ratio: number) {
+  if (!Number.isFinite(ratio) || ratio <= 0) return { width, height }
+  const fitted = Math.min(width, height * ratio)
+  return { width: fitted, height: fitted / ratio }
+}
 
 export function fileInfo(file: LocalFile, mode?: UploadKind) {
   const name = file.name.trim()
@@ -30,7 +50,7 @@ export function fileInfo(file: LocalFile, mode?: UploadKind) {
     (expected === 'image/jpeg' && declared === 'image/jpg')
   const preview = !matches ? undefined : expected.startsWith('image/') ? 'photo'
     : expected.startsWith('video/') ? 'video' : undefined
-  const kind = mode ?? preview ?? 'file'
+  const kind = mode ?? (file.original ? 'file' : preview ?? 'file')
   if (kind !== 'file' && (kind === 'avatar' ? 'photo' : kind) !== preview) {
     return { error: 'format' } as const
   }

@@ -21,7 +21,18 @@ function ChatNavigator({ session }: { session: Session }) {
   const wide = Platform.OS === 'web' && width >= 840
   const id = usePathname().split('/')[2]
   const state = useChat(session, id)
-  const [dialog, show] = useState<ChatDialog>(null)
+  // A chat can disappear and reappear with the same id but a new membership.
+  // Do not render a previous member's commands even for the first new frame.
+  const membership = state.chat?.membership_id
+  const [presentation, present] = useState<{ panel: ChatDialog; membership?: string }>({ panel: null })
+  const show = useCallback((panel: ChatDialog) => {
+    const scoped = panel === 'chatInfo' || panel === 'editGroup' || panel === 'invite' ||
+      (panel && typeof panel === 'object' && !('eventId' in panel) && !('rowMembershipId' in panel))
+    present(scoped ? { panel: membership ? panel : null, membership } : { panel })
+  }, [membership])
+  const expired = !!presentation.membership && presentation.membership !== membership
+  const dialog = expired ? null : presentation.panel
+  useEffect(() => { if (expired) show(null) }, [expired, show])
   const positions = useRef(new Map<string, Anchor>()).current
   const leaving = useRef(new Set<string>()).current
   const [accessLost, setAccessLost] = useState(false)
@@ -33,13 +44,11 @@ function ChatNavigator({ session }: { session: Session }) {
     previous.current = state.chat
     if (!old || old.membership_id === state.chat?.membership_id) return
     const voluntary = leaving.delete(old.membership_id)
-    if (dialog === 'chatInfo' || dialog === 'editGroup' || dialog === 'invite' ||
-      (dialog && typeof dialog === 'object' && !('eventId' in dialog) && !('rowMembershipId' in dialog))) show(null)
     if (old.chat_id !== id) return
     if (state.chat) return
     setAccessLost(old.kind === 'group' && !voluntary)
     router.dismissTo('/chats')
-  }, [state.chat, id, router, leaving, dialog])
+  }, [state.chat, id, router, leaving])
   useEffect(() => {
     const active = new Set(state.chats.map(item => item.membership_id))
     for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)

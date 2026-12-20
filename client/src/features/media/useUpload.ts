@@ -4,20 +4,19 @@ import type { Chat } from '../../api/chat'
 import { uploads, type Ticket } from '../../api/media'
 import { ApiError } from '../../api/transport'
 import { chooseFile, fileAvailable, releaseFile, transfer } from '../../platform/files'
-import { fileInfo, type LocalFile, type UploadKind } from '../../sync/media'
+import { fileInfo, transferred, type FileSource, type LocalFile, type UploadKind, type UploadPhase } from '../../sync/media'
 import { useChats } from '../chatContext'
-import { bytes, media, validation } from './strings'
+import { media, validation } from './strings'
 
 type Attempt = {
   controller: AbortController
   file: LocalFile
   kind: UploadKind
   ticket?: Ticket
-  ready?: boolean
-  failed?: boolean
-  originalOnly?: boolean
-  terminal?: boolean
-  status: string
+  phase: UploadPhase
+  sent: number
+  issue?: string
+  restart?: boolean
 }
 
 export function useUpload(chat?: Chat, avatar = false) {
@@ -52,7 +51,7 @@ export function useUpload(chat?: Chat, avatar = false) {
       if (info.error === 'photo' && !avatar && !fileInfo(file, 'file').error) {
         discard()
         const active: Attempt = { controller: new AbortController(), file, kind: 'photo',
-          status: validation.photo, originalOnly: true }
+          phase: 'original', sent: 0, issue: validation.photo }
         current.current = active
         setAttempt(active)
         setError('')
@@ -62,55 +61,64 @@ export function useUpload(chat?: Chat, avatar = false) {
       setError(validation[info.error])
       return
     }
-    discard(!!resume, current.current?.file === file)
     if (!resume && !fileAvailable(file)) {
+      if (current.current?.file === file) discard()
+      else releaseFile(file)
       setError(media.choose)
       return
     }
+    discard(!!resume, current.current?.file === file)
     const active: Attempt = { controller: new AbortController(), file, kind: info.kind,
-      ticket: resume, status: resume ? media.checking : media.preparing }
+      ticket: resume, phase: resume ? 'checking' : 'preparing', sent: 0 }
     current.current = active
     setError('')
     setAttempt({ ...active })
     const signal = active.controller.signal
     function update(fields: Partial<Attempt>) {
-      if (signal.aborted) return
+      if (signal.aborted || current.current !== active) return
       Object.assign(active, fields)
       setAttempt({ ...active })
     }
     try {
       const ticket = resume ?? await service.start(info, signal)
-      if (signal.aborted) return
-      active.ticket = ticket
+      if (signal.aborted) {
+        if (!resume) void service.cancel(ticket.upload_id).catch(() => {})
+        return
+      }
       if (!resume) {
+        update({ ticket, phase: 'transfer' })
         try {
-          await transfer(file, ticket.put_url, ticket.headers, signal, sent =>
-            update({ status: bytes(sent) + ' / ' + bytes(file.size) }))
+          await transfer(file, ticket.put_url, ticket.headers, signal, sent => {
+            if (active.phase === 'transfer' && sent > active.sent) update({ sent: transferred(sent, file.size).sent })
+          })
         } catch {
           // A lost PUT response does not imply a missing object. Ask the API first.
           if (signal.aborted) return
         }
       }
-      update({ status: media.checking })
+      if (signal.aborted) return
+      update({ phase: 'checking' })
       let state = resume ? await service.get(ticket.upload_id, signal) : undefined
+      if (signal.aborted) return
       if (!state || state.status === 'pending') state = await service.complete(ticket.upload_id, signal)
       while (state.status === 'processing' || state.status === 'pending') {
         await new Promise(resolve => setTimeout(resolve, 1200))
         if (signal.aborted) return
         state = await service.get(ticket.upload_id, signal)
       }
-      if (state.status === 'ready') update({ ready: true, status: media.ready })
+      if (state.status === 'ready') update({ phase: 'ready' })
       else if (state.status === 'rejected' && (active.kind === 'video' || active.kind === 'photo') &&
         ['invalid_media', 'invalid_size', 'unsupported_type'].includes(state.reason ?? '')) {
         // Keep the original local file. Switching modes starts a separate scanned upload.
-        update({ terminal: true, originalOnly: true, status: media.undecodable })
-      } else update({ failed: true, terminal: true, status: state.status === 'rejected' ? media.rejected : media.failed })
+        update({ phase: 'original', issue: media.undecodable })
+      } else if (state.status === 'rejected') update({ phase: 'rejected', issue: media.rejected })
+      else update({ phase: 'failed', restart: true, issue: media.failed })
     } catch (reason) {
       if (signal.aborted) return
       if (retry && reason instanceof ApiError && reason.code === 'upload_missing') {
         void begin(file, info.kind, false)
-      } else update({ failed: true, terminal: reason instanceof ApiError && reason.status > 0 && reason.status < 500,
-        status: media.failed })
+      } else update({ phase: 'failed', issue: media.failed,
+        restart: reason instanceof ApiError && [404, 409, 410, 422].includes(reason.status) })
     }
   }
 
@@ -128,7 +136,9 @@ export function useUpload(chat?: Chat, avatar = false) {
       if (!background || state !== 'active') return
       background = false
       const active = current.current
-      if (active?.ticket && !active.terminal) void begin(active.file, active.kind, true, active.ticket)
+      if (active?.ticket && (active.phase === 'checking' || active.phase === 'transfer' || active.phase === 'ready')) {
+        void begin(active.file, active.kind, true, active.ticket)
+      }
     })
     return () => {
       mounted.current = false
@@ -161,15 +171,24 @@ export function useUpload(chat?: Chat, avatar = false) {
 
   return {
     attempt, error, replacement,
-    async pick() {
+    async pick(source?: FileSource) {
       setError('')
       try {
-        const file = await chooseFile(avatar)
+        const file = await chooseFile(avatar, source)
         if (file) select(file)
       } catch { setError(media.choose) }
     },
-    retry() { if (attempt) void begin(attempt.file, attempt.kind, true, attempt.terminal ? undefined : attempt.ticket) },
-    original() { if (attempt) void begin(attempt.file, 'file') },
+    retry() {
+      const active = current.current
+      if (active?.phase === 'failed') void begin(active.file, active.kind, true, active.restart ? undefined : active.ticket)
+    },
+    original() {
+      const active = current.current
+      if (active && (active.kind === 'photo' || active.kind === 'video') && active.phase !== 'rejected') {
+        void begin(active.file, 'file')
+      }
+    },
+    dismissError() { setError('') },
     replace(accept: boolean) {
       if (accept && replacement) {
         replacementRef.current = undefined

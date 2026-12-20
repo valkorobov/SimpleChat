@@ -52,7 +52,7 @@ export function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inv
     }
   }
   return <View style={{ gap: 16 }}>
-    {!inviteTo && <Option label={groups.createGroup} icon={Users} onPress={() => show('createGroup')} />}
+    {!inviteTo && <Option label={groups.createGroup} icon={Users} symbol="person.2" onPress={() => show('createGroup')} />}
     <AppText tone="secondary">{ru.searchInfo}</AppText>
     <Field icon={Search} symbol="magnifyingglass" invalid={!!error} autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
       placeholder={ru.username} accessibilityLabel={ru.search}
@@ -75,6 +75,7 @@ export function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inv
     {!!error && <Notice text={error} />}
     <Action label={!peer ? ru.find : inviteTo ? groups.inviteAction : ru.open}
       icon={!peer ? Search : inviteTo ? UserPlus : MessageCircle} onPress={submit}
+      symbol={!peer ? 'magnifyingglass' : inviteTo ? 'person.badge.plus' : 'bubble.left'}
       busy={busy} disabled={!name.trim()} />
   </View>
 }

@@ -5,10 +5,13 @@ import { conversationPath, type Conversation } from './conversationList'
 import type { Anchor } from './thread/geometry'
 import type { useChat } from '../sync/useChat'
 
+export type MessageMode = 'edit' | 'delete'
+export type MemberMode = 'transfer' | 'remove'
 export type ChatPanel = 'write' | 'settings' | 'devices' | 'journal' | { eventId: number }
   | 'factors' | 'recovery' | 'emergency' | 'notifications'
-  | { messageId: string } | { attachmentId: string }
-  | 'createGroup' | 'chatInfo' | 'invite' | 'editGroup' | 'incoming' | 'blocked' | { memberId: string } | null
+  | { messageId: string; mode?: MessageMode } | { attachmentId: string }
+  | 'createGroup' | 'chatInfo' | 'invite' | 'editGroup' | 'incoming' | 'blocked'
+  | { memberId: string; mode?: MemberMode } | null
 export type ChatDialog = ChatPanel | { rowMembershipId: string }
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void

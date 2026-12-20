@@ -1,4 +1,4 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread]
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
@@ -69,7 +69,7 @@ const profile = { account_id: id(1), display_name: 'Алексей Мироно�
 const session = { session_id: id(2), profile, access_token: 'fixture-access', refresh_token: 'fixture-refresh' }
 const iso = ms => new Date(ms).toISOString()
 
-export function createFixture(tls, list = false, threadTests = false) {
+export function createFixture(tls, list = false, threadTests = false, mediaTests = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -145,11 +145,28 @@ export function createFixture(tls, list = false, threadTests = false) {
   }
 
   const transfer = { active: false, ready: false, puts: 0 }
+  const group = threads[2]
+  const studio = threads[5]
+  const roster = [profile, group.chat.last_message.author, threads[0].chat.peer, threads[1].chat.peer]
+    .map((person, i) => ({ ...person, role: ['owner', 'admin', 'member', 'member'][i], avatar_id: id(450 + i) }))
+  const cover = studio.messages[6]
+  const poster = threads[3].messages[6]
+  const portrait = mediaTests ? artwork(450, 1250) : undefined
+  let removed = false
+  if (mediaTests) {
+    Object.assign(group.chat, { role: 'owner', members_count: roster.length,
+      description: 'Обсуждаем маршрут, снаряжение и ночёвку у озера.' })
+    avatars.set('/profiles/' + roster[1].account_id + '/avatar', avatars.get('/chats/' + group.chat.chat_id + '/avatar'))
+    Object.assign(cover, { kind: 'photo', attachment: { ...photo, name: 'Эскиз.png' },
+      text: 'Новый вариант обложки для выставки. ' + 'Сравним цвета на большом экране и решим, какой оставить. '.repeat(5) })
+    Object.assign(poster, { kind: 'photo', text: '', attachment: {
+      ...photo, asset_id: id(4), name: 'Афиша.png', width: 450, height: 1250, size: portrait.length,
+    } })
+  }
   const uploadPath = '/uploads/' + id(701)
   let earlyRead = false
   let movingUntil = 0
   if (threadTests) {
-    const group = threads[2]
     group.messages[3].edited_at = iso(start)
     group.messages[3].reactions = [{ emoji_id: 'fire', count: 2, mine: true }]
     group.messages[6].reactions = [{ emoji_id: 'heart', count: 3, mine: false }]
@@ -184,6 +201,32 @@ export function createFixture(tls, list = false, threadTests = false) {
     }
     const body = raw ? JSON.parse(raw) : {}
     const method = req.method
+    if (mediaTests) {
+      if (method === 'POST' && path.startsWith('/fixture/')) {
+        switch (path.slice(9)) {
+          case 'demote':
+          case 'restore':
+            removed = false
+            group.chat.role = roster[0].role = path.endsWith('demote') ? 'member' : 'owner'
+            roster[1].role = group.chat.role === 'member' ? 'owner' : 'admin'
+            break
+          case 'kick': removed = true; break
+          default: break
+        }
+        if (['/fixture/demote', '/fixture/restore', '/fixture/kick'].includes(path)) {
+          notify({ type: 'user.changed' })
+          return send(null, 204)
+        }
+      }
+      if (path === '/profiles/by-username/friend4') return send(threads[3].chat.peer)
+      const vertical = path === '/messages/' + poster.message_id + '/attachment'
+      if (vertical || path === '/messages/' + cover.message_id + '/attachment') {
+        if ((!vertical && removed) || !req.headers.authorization) return send({ code: 'not_found' }, 404)
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' })
+        if (vertical) return res.end(portrait)
+        return res.end(url.searchParams.get('variant') === 'preview' ? preview : image)
+      }
+    }
     if (threadTests) {
       const check = condition => send(null, condition ? 204 : 409)
       if (method === 'POST' && path.startsWith('/fixture/')) {
@@ -260,7 +303,7 @@ export function createFixture(tls, list = false, threadTests = false) {
     if (path === '/group-invites') return send({ items: invitations })
     if (['/blocks', '/sticker-packs'].includes(path)) return send({ items: [] })
     if (path === '/chats') {
-      const items = threads.map(t => t.chat)
+      const items = threads.filter(t => !removed || t !== studio).map(t => t.chat)
       if (list) items.sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''))
       return send({ items, own_avatar_id: list ? id(499) : null, system })
     }
@@ -278,6 +321,7 @@ export function createFixture(tls, list = false, threadTests = false) {
     const { chat, messages, append } = thread
     const { membership_id, last_event_seq } = chat
     if (action === 'members' && chat.kind === 'group') {
+      if (mediaTests && thread === group) return send({ items: roster, invites: [] })
       return send({ items: [{ ...profile, role: 'member' }, { ...chat.last_message.author, role: 'owner' }], invites: [] })
     }
     if (list && ['read', 'messages', 'preferences'].includes(action)) {
@@ -339,7 +383,9 @@ export function createFixture(tls, list = false, threadTests = false) {
 if (import.meta.main) {
   const [, , key, cert] = process.argv
   if (!key || !cert) throw new Error('Usage: node fixtures.mjs <key.pem> <cert.pem>')
-  const threadTests = process.argv.includes('--thread')
-  createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'), threadTests)
+  const mediaTests = process.argv.includes('--media')
+  const threadTests = mediaTests || process.argv.includes('--thread')
+  createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'),
+    threadTests, mediaTests)
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

@@ -92,3 +92,11 @@ export function useTheme() {
   if (!context) throw new Error('Missing ThemeProvider')
   return context
 }
+
+// Keep controls legible on a black media backdrop without changing the app's
+// appearance, the system keyboard or the user's preference.
+export function DarkSurface({ children }: PropsWithChildren) {
+  const theme = useTheme()
+  const value = useMemo(() => ({ ...theme, scheme: 'dark' as const, colors: paletteFor('dark', theme.highContrast) }), [theme])
+  return <Theme.Provider value={value}>{children}</Theme.Provider>
+}

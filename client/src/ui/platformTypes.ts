@@ -19,3 +19,19 @@ export type MenuProps = PropsWithChildren<{
   onBack: () => void
   onClose: () => void
 }>
+
+export type SheetSize = 'compact' | 'medium' | 'large'
+export type ContextAction = {
+  id: string
+  title: string
+  symbol?: SFSymbol
+  reaction?: string
+  destructive?: boolean
+  selected?: boolean
+  run?: () => void
+}
+export type ContextActionsProps = {
+  items: ContextAction[]
+  onVisible?: (visible: boolean) => void
+  copy?: string
+}

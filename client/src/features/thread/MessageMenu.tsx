@@ -1,23 +1,24 @@
-import { useQuery } from '@tanstack/react-query'
 import { Check, Pencil, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Pressable, View, type TextInput } from 'react-native'
 import type { Chat, Message, MessageAction } from '../../api/chat'
-import { chatCommands } from '../../api/groups'
 import { ApiError } from '../../api/transport'
 import type { Draft } from '../../sync/mentions'
 import { Action, AppText, Field, Notice } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
+import { useSheetForm } from '../../ui/Sheet'
 import { useTheme } from '../../ui/theme'
-import { useChats } from '../chatContext'
-import { Label, Note, Option } from '../groups/controls'
-import { groupError } from '../groups/strings'
+import { useChats, type MessageMode } from '../chatContext'
+import { Confirmation, Label, LoadState, Note, Option } from '../groups/controls'
+import { canModerate, messageRights } from '../groups/permissions'
+import { groupError, groups } from '../groups/strings'
+import { useMembers } from '../groups/useMembers'
 import { media } from '../media/strings'
 import { useMentions } from './Mentions'
 import { emoji, strings } from './strings'
 
-export function MessageMenu({ chat, messageId }: { chat: Chat; messageId: string }) {
+export function MessageMenu({ chat, messageId, mode }: { chat: Chat; messageId: string; mode?: MessageMode }) {
   const { thread, show } = useChats()
   const mounted = useRef(true)
   useEffect(() => {
@@ -25,32 +26,27 @@ export function MessageMenu({ chat, messageId }: { chat: Chat; messageId: string
     return () => { mounted.current = false }
   }, [])
   const row = thread.messages.find(message => message.message_id === messageId)
-  if (!row || row.deleted_at) return <Note>{row ? strings.deleted : strings.unavailable}</Note>
-  return <Actions chat={chat} row={row} close={() => { if (mounted.current) show(null) }} />
+  useEffect(() => { if (!row || row.deleted_at) show(null) }, [row, show])
+  if (!row || row.deleted_at) return null
+  return <Actions chat={chat} row={row} mode={mode} close={() => { if (mounted.current) show(null) }} />
 }
 
-function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => void }) {
+function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: () => void; mode?: MessageMode }) {
   const { colors } = useTheme()
   const { session, thread } = useChats()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [version, setVersion] = useState<number>()
+  const [version, setVersion] = useState(mode === 'edit' ? row.content_version : undefined)
+  const [deleting, setDeleting] = useState(mode === 'delete')
   const [conflict, setConflict] = useState(false)
-  const [draft, setDraft] = useState<Draft>({ text: '' })
+  const [draft, setDraft] = useState<Draft>({ text: row.text, mentions: row.mentions })
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const suggestions = useMentions(draft, setDraft, input)
   const mine = session.profile.account_id === row.sender_id
-  // The role may have changed without updating this message's own version.
-  const { data } = useQuery({
-    queryKey: ['groups', session.session_id, chat.membership_id],
-    queryFn: ({ signal }) => chatCommands(session.session_id, chat).members(signal),
-    enabled: !mine && chat.kind === 'group' && chat.role !== 'member', retry: false, gcTime: 0,
-  })
-  const author = data?.items.find(member => member.account_id === row.sender_id)
-  const moderate = chat.role === 'owner' || (chat.role === 'admin' &&
-    (data ? !author || author.role === 'member' : row.can_delete))
-  const canDelete = mine || (chat.kind === 'group' && moderate)
-  const canEdit = mine && !chat.blocked && row.kind !== 'sticker'
+  const checkAuthor = !mine && chat.kind === 'group' && chat.role === 'admin'
+  const roster = useMembers(chat, checkAuthor)
+  const moderate = canModerate(chat, row.sender_id, roster.role === 'admin' ? roster.data?.items : undefined)
+  const { edit: canEdit, remove: canDelete } = messageRights(row, mine, chat.blocked, moderate)
   const caption = row.kind !== 'text'
 
   async function submit(action: MessageAction) {
@@ -74,9 +70,31 @@ function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => 
     }
   }
 
+  const length = [...draft.text].length
+  const limit = caption ? 1024 : 4096
+  const save = conflict ? strings.replace : strings.save
+  const disabled = !canEdit || length > limit || (!caption && !draft.text.trim())
+  function saveEdit() {
+    if (version === undefined || disabled) return
+    void submit(caption ? { kind: 'caption', text: draft.text, version } : { kind: 'edit', draft, version })
+  }
+  const sheet = useSheetForm(version !== undefined && canEdit ? {
+    // On a conflict require the explicitly labelled replacement action in the form.
+    label: conflict ? undefined : save, dirty: draft.text !== row.text, submit: saveEdit, disabled: disabled || busy,
+  } : undefined)
+  if (deleting) {
+    if (checkAuthor && !roster.data) return <LoadState pending={roster.pending} retry={roster.retry} />
+    if (!canDelete) return <Note>{groups.noRights}</Note>
+    return <View style={{ gap: space.md }}>
+      <Label>{strings.confirm}</Label>
+      <AppText numberOfLines={3}>{row.text || row.attachment?.name || media.sticker}</AppText>
+      {!!error && <Notice text={error} />}
+      <Confirmation label={strings.remove} detail={strings.deleteHint} danger disabled={busy}
+        cancel={mode ? close : () => setDeleting(false)} onPress={() => submit({ kind: 'delete' })} />
+    </View>
+  }
   if (version !== undefined) {
-    const length = [...draft.text].length
-    const limit = caption ? 1024 : 4096
+    if (!canEdit) return <Note>{groups.noRights}</Note>
     const label = caption ? media.caption : strings.editor
     return <View style={{ gap: space.md }}>
       {conflict && <>
@@ -91,9 +109,7 @@ function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => 
       {!caption && suggestions.suggestions}
       {length > limit && <Notice text={strings.overLimit(length - limit)} />}
       {!!error && <Notice text={error} />}
-      <Action label={conflict ? strings.replace : strings.save} busy={busy}
-        disabled={!canEdit || length > limit || (!caption && !draft.text.trim())}
-        onPress={() => submit(caption ? { kind: 'caption', text: draft.text, version } : { kind: 'edit', draft, version })} />
+      {(!sheet || conflict) && <Action label={save} busy={busy} disabled={disabled} onPress={saveEdit} />}
     </View>
   }
   return <View style={{ gap: space.md }}>
@@ -117,12 +133,12 @@ function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => 
         </Pressable>
       })}
     </View>
-    {canEdit && <Option label={strings.edit} icon={Pencil} disabled={busy} onPress={() => {
+    {canEdit && <Option label={strings.edit} icon={Pencil} symbol="pencil" disabled={busy} onPress={() => {
       setVersion(row.content_version)
       setDraft({ text: row.text, mentions: row.mentions })
       setError('')
     }} />}
-    {canDelete && <Option label={strings.deleteForAll} icon={Trash2} danger disabled={busy}
-      confirmation={strings.confirm} confirmLabel={strings.remove} onPress={() => submit({ kind: 'delete' })} />}
+    {canDelete && <Option label={strings.deleteForAll} icon={Trash2} symbol="trash" danger disabled={busy}
+      onPress={() => { setError(''); setDeleting(true) }} />}
   </View>
 }
