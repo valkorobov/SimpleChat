@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
-from simplechat.conversations.domain import Role
+from simplechat.conversations.domain import ReadSpan, Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,6 +13,7 @@ class Access:
     role: Role = "member"
     group: bool = False
     blocked: bool = False
+    last_read_seq: int = 0
 
 
 class ChatAccess(Protocol):
@@ -71,6 +72,7 @@ class ChatItem:
     blocked_by_me: bool
     blocked: bool
     avatar_id: UUID | None = None
+    read_receipts: tuple[ReadSpan, ...] = ()
 
     @property
     def sort_key(self) -> tuple[bool, datetime, UUID]:

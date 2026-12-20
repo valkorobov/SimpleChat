@@ -48,6 +48,13 @@ class LastMessageResponse(BaseModel):
     deleted_at: datetime | None = None
 
 
+class ReadReceiptResponse(BaseModel):
+    """Only for the caller's outgoing messages with after_seq < created_seq <= through_seq."""
+
+    after_seq: str
+    through_seq: str
+
+
 class ChatResponse(BaseModel):
     kind: Literal["direct", "group"]
     chat_id: UUID
@@ -67,6 +74,7 @@ class ChatResponse(BaseModel):
     created_at: datetime
     last_event_seq: str
     last_read_seq: str
+    read_receipts: list[ReadReceiptResponse] = Field(default_factory=list)
     last_message: LastMessageResponse | None
     unread_count: int
 
@@ -111,6 +119,12 @@ class ChatResponse(BaseModel):
             created_at=item.created_at,
             last_event_seq=str(item.last_event_seq),
             last_read_seq=str(item.last_read_seq),
+            read_receipts=[
+                ReadReceiptResponse(
+                    after_seq=str(span.after_seq), through_seq=str(span.through_seq)
+                )
+                for span in item.read_receipts
+            ],
             last_message=preview,
             unread_count=item.unread_count,
         )

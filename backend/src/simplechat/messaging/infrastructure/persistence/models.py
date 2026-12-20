@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     LargeBinary,
     String,
     Text,
@@ -23,6 +24,7 @@ class MessageRow(Base):
     __table_args__ = (
         UniqueConstraint("sender_id", "client_message_id"),
         UniqueConstraint("chat_id", "created_seq"),
+        Index("ix_messages_chat_sender_seq", "chat_id", "sender_id", "created_seq"),
         CheckConstraint("created_seq > 0 AND updated_seq >= created_seq", name="sequence"),
         CheckConstraint("content_version >= 1", name="version"),
         CheckConstraint("octet_length(submission_digest) = 32", name="digest_length"),

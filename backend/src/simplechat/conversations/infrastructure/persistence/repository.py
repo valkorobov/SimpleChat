@@ -1,18 +1,21 @@
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import batched
 from uuid import UUID
 
-from sqlalchemy import Select, case, exists, func, insert, or_, select, text, update
+from sqlalchemy import Select, and_, case, exists, func, insert, or_, select, text, update
+from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.conversations.application.ports.inbound import Access
-from simplechat.conversations.domain import DirectEntry, DirectPair
+from simplechat.conversations.domain import DirectEntry, DirectPair, ReadSpan
 from simplechat.conversations.infrastructure.persistence.models import (
     BlockRow,
     ChatRow,
     DirectChatRow,
     MembershipRow,
+    ReadReceiptRow,
 )
 from simplechat.shared.errors import AppError
 
@@ -34,7 +37,9 @@ async def blocked(session: AsyncSession, pair: DirectPair) -> bool:
     )
 
 
-def _entries(account_id: UUID) -> Select[tuple[ChatRow, MembershipRow, UUID, int, bool, bool]]:
+def _entries(
+    account_id: UUID,
+) -> Select[tuple[ChatRow, MembershipRow, UUID, int, bool, bool, ReadReceiptRow]]:
     peer_id = case(
         (DirectChatRow.first_account_id == account_id, DirectChatRow.second_account_id),
         else_=DirectChatRow.first_account_id,
@@ -54,16 +59,27 @@ def _entries(account_id: UUID) -> Select[tuple[ChatRow, MembershipRow, UUID, int
             count,
             exists().where(BlockRow.blocker_id == account_id, BlockRow.blocked_id == peer_id),
             exists().where(BlockRow.blocker_id == peer_id, BlockRow.blocked_id == account_id),
+            ReadReceiptRow,
         )
         .select_from(ChatRow)
         .outerjoin(DirectChatRow, DirectChatRow.chat_id == ChatRow.id)
         .join(MembershipRow, MembershipRow.chat_id == ChatRow.id)
+        .outerjoin(
+            ReadReceiptRow,
+            and_(ReadReceiptRow.chat_id == ChatRow.id, ReadReceiptRow.sender_id == account_id),
+        )
         .where(MembershipRow.account_id == account_id, ChatRow.closed_at.is_(None))
     )
 
 
 def _entry(
-    chat: ChatRow, member: MembershipRow, peer_id: UUID | None, count: int, mine: bool, theirs: bool
+    chat: ChatRow,
+    member: MembershipRow,
+    peer_id: UUID | None,
+    count: int,
+    mine: bool,
+    theirs: bool,
+    receipts: ReadReceiptRow | None,
 ) -> DirectEntry:
     return DirectEntry(
         chat.id,
@@ -82,6 +98,13 @@ def _entry(
         member.muted,
         mine,
         theirs,
+        tuple(
+            ReadSpan(span.lower, span.upper)
+            for span in receipts.spans
+            if span.lower is not None and span.upper is not None
+        )
+        if receipts
+        else (),
     )
 
 
@@ -172,7 +195,13 @@ class SqlConversationRepository:
                 select(ChatRow.id).where(ChatRow.id == chat_id).with_for_update()
             )
         query = (
-            select(MembershipRow.id, ChatRow.last_event_seq, MembershipRow.role, ChatRow.kind)
+            select(
+                MembershipRow.id,
+                ChatRow.last_event_seq,
+                MembershipRow.role,
+                ChatRow.kind,
+                MembershipRow.last_read_seq,
+            )
             .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
             .where(
                 MembershipRow.account_id == account_id,
@@ -189,6 +218,7 @@ class SqlConversationRepository:
             row.role,
             row.kind == "group",
             bool(pair and await blocked(self.session, pair)),
+            row.last_read_seq,
         )
 
     async def readers(self, chat_id: UUID) -> set[UUID]:
@@ -242,6 +272,41 @@ class SqlConversationRepository:
             return updated, True
         query = select(MembershipRow.last_read_seq).where(MembershipRow.id == membership_id)
         return (await self.session.execute(query)).scalar_one(), False
+
+    async def record_receipts(self, chat_id: UUID, spans: dict[UUID, list[ReadSpan]]) -> set[UUID]:
+        # Store cursor steps [after, through), i.e. created_seq - 1. This also
+        # handles BIGINT_MAX without needing an exclusive upper bound of MAX + 1.
+        # A long backlog can include authors who have since left the group.
+        changed: set[UUID] = set()
+        for batch in batched(spans.items(), 500, strict=False):
+            insert_spans = pg_insert(ReadReceiptRow).values(
+                [
+                    {
+                        "chat_id": chat_id,
+                        "sender_id": sender,
+                        "spans": [Range(span.after_seq, span.through_seq) for span in ranges],
+                    }
+                    for sender, ranges in batch
+                ]
+            )
+            existing, incoming = ReadReceiptRow.spans, insert_spans.excluded.spans
+            written = (
+                insert_spans.on_conflict_do_update(
+                    index_elements=[ReadReceiptRow.chat_id, ReadReceiptRow.sender_id],
+                    set_={"spans": existing + incoming},
+                    where=~existing.contains(incoming),
+                )
+                .returning(ReadReceiptRow.sender_id)
+                .cte()
+            )
+            # Only current members may receive a hint, and only on a first read.
+            eligible = (
+                select(written.c.sender_id)
+                .join(MembershipRow, MembershipRow.account_id == written.c.sender_id)
+                .where(MembershipRow.chat_id == chat_id)
+            )
+            changed.update(await self.session.scalars(eligible))
+        return changed
 
     async def advance(self, chat_id: UUID) -> int:
         query = (

@@ -26,6 +26,10 @@ class PreviewLookup(Protocol):
 
     async def has_message(self, chat_id: UUID, created_seq: int) -> bool: ...
 
+    async def receipt_spans(
+        self, chat_id: UUID, reader: UUID, after: int, through: int
+    ) -> dict[UUID, list[tuple[int, int]]]: ...
+
     async def previews(
         self, account_id: UUID, positions: dict[UUID, int]
     ) -> dict[UUID, Preview]: ...

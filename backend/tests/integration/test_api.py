@@ -538,6 +538,8 @@ async def test_read_is_monotone_across_devices_and_does_not_consume_chat_events(
 
     expected = {"membership_id": chat["membership_id"], "last_event_seq": last}
     assert await read(alice, own) == {**expected, "last_read_seq": own, "unread_count": 2}
+    [partial] = (await api.get("chats", headers=auth(boris))).raise_for_status().json()["items"]
+    assert partial["read_receipts"] == [{"after_seq": "0", "through_seq": first}]
     ahead, behind = await asyncio.gather(read(alice, last), read(alice_other_device, third))
     assert ahead == {**expected, "last_read_seq": last, "unread_count": 0}
     assert behind in (ahead, {**expected, "last_read_seq": third, "unread_count": 1})
@@ -547,14 +549,16 @@ async def test_read_is_monotone_across_devices_and_does_not_consume_chat_events(
             (await api.get("chats", headers=auth(device))).raise_for_status().json()["items"]
         )
         assert {key: current[key] for key in ahead} == ahead
+        assert current["read_receipts"] == []
     [other] = (await api.get("chats", headers=auth(boris))).raise_for_status().json()["items"]
     assert other["last_read_seq"] == "0" and other["unread_count"] == 1
+    assert other["read_receipts"] == [{"after_seq": "0", "through_seq": last}]
     async with engine.connect() as conn:
         assert await conn.scalar(text("SELECT count(*) FROM chat_events")) == 4
         assert await conn.scalar(text("SELECT last_event_seq FROM chats")) == 4
 
 
-async def test_user_changed_for_read_only_reaches_the_readers_devices_once(
+async def test_user_changed_for_first_read_reaches_reader_and_sender_once(
     app: FastAPI, api: AsyncClient, users: tuple[Session, Session], alice_other_device: Session
 ) -> None:
     alice, boris = users
@@ -581,12 +585,12 @@ async def test_user_changed_for_read_only_reaches_the_readers_devices_once(
         path = f"chats/{chat['chat_id']}/read"
         body = {"membership_id": chat["membership_id"], "last_read_seq": first}
         assert (await api.put(path, headers=auth(alice), json=body)).status_code == 200
-        for events in (primary, secondary):
+        for events in connections:
             assert json.loads((await events.get())["text"]) == {"v": 1, "type": "user.changed"}
         assert (await api.put(path, headers=auth(alice_other_device), json=body)).status_code == 200
 
-        # A later commit is an ordered NOTIFY barrier. No private hint may precede it on
-        # the sender's socket, and no repeated hint may precede it on either reader socket.
+        # A later commit is an ordered NOTIFY barrier. A second device acknowledging
+        # the same position must not generate another hint for either account.
         second = await send_for_read(api, boris, peer)
         assert second == "2"
         for events in connections:

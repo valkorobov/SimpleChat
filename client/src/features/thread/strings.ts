@@ -33,6 +33,8 @@ export const strings = {
   reaction: (emoji: string, mine: boolean) => (mine ? 'Снять реакцию ' : 'Поставить реакцию ') + emoji,
   reactionFailed: 'Не удалось изменить реакцию. Повторите попытку.',
   sent: 'Отправлено',
+  read: 'Прочитано',
+  readInGroup: 'Прочитано хотя бы одним участником',
   sending: 'Отправляется',
   offline: 'Не отправлено',
   failed: 'Не удалось отправить',

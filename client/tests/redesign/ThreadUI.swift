@@ -114,6 +114,44 @@ extension DesignUI {
         try app.performAccessibilityAudit()
     }
 
+    func testReadReceipts() throws {
+        let chat = row(201)
+        XCTAssertTrue(chat.waitForExistence(timeout: 30))
+        func checkRow(_ status: String) {
+            expectation(for: NSPredicate(format: "label ENDSWITH %@", "Буду в семь, " + status), evaluatedWith: chat)
+            waitForExpectations(timeout: 6)
+        }
+        func outgoing(_ text: String, _ status: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Вы, " + text + ",", ", " + status
+            )).firstMatch
+        }
+        fixture("receipt-pair")
+        checkRow("Отправлено")
+        chat.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        let first = "Встретимся у моста?"
+        let second = "Буду в семь"
+        XCTAssertTrue(outgoing(first, "Отправлено").waitForExistence(timeout: 6))
+        XCTAssertTrue(outgoing(second, "Отправлено").wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let before = outgoing(first, "Отправлено").frame.size
+        fixture("receipt-first")
+        let read = outgoing(first, "Прочитано")
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        XCTAssertEqual(read.frame.size, before)
+        XCTAssertTrue(outgoing(second, "Отправлено").isHittable)
+        capture("receipts")
+        try app.performAccessibilityAudit()
+        let split = app.buttons["Скрыть список чатов"].exists
+        if !split { app.navigationBars.buttons.firstMatch.tap() }
+        checkRow("Отправлено")
+        fixture("receipt-both")
+        checkRow("Прочитано")
+        capture("receipt-list")
+        if !split { chat.tap() }
+        XCTAssertTrue(outgoing(second, "Прочитано").waitForExistence(timeout: 6))
+    }
+
     private func startReading() throws -> XCUIElement {
         let start = app.coordinate(withNormalizedOffset: .init(dx: 0.39, dy: 0.25))
         let end = app.coordinate(withNormalizedOffset: .init(dx: 0.39, dy: 0.74))

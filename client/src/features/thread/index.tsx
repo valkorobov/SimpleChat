@@ -6,6 +6,7 @@ import {
 } from 'react-native'
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
+import { outgoingStatus } from '../../sync/read'
 import { isIOS } from '../../platform/apple'
 import { useKeyboardInset } from '../../ui/tablet'
 import { PhoneToolbar } from './PhoneHeader'
@@ -234,6 +235,7 @@ function History({
                 joinedBelow={joins(item, rows[index + 1], accountId, index + 1 === unreadIndex)}
                 attach={attach}
                 mine={mine}
+                receipt={'message_id' in item ? outgoingStatus(chat, item, accountId) : undefined}
                 moderate={!mine && nativeActions && 'sender_id' in item && canModerate(chat, item.sender_id,
                   roster.role === 'admin' ? roster.data?.items : undefined)}
                 onMenuVisible={onMenuVisible}

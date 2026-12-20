@@ -33,7 +33,8 @@ export async function expectOneBubble(page: Page, author: string, text: string) 
   const bubble = page.getByTestId('message-history').getByLabel(new RegExp(`^${author}, ${text}, `))
   await expect(bubble).toHaveCount(1)
   await expect(bubble).toBeVisible()
-  if (author === 'Вы') await expect(bubble).toHaveAttribute('aria-label', /, Отправлено$/)
+  if (author === 'Вы') await expect(bubble).toHaveAttribute('aria-label',
+    /, (Отправлено|Прочитано( хотя бы одним участником)?)$/)
 }
 
 export async function find(page: Page, name: string) {

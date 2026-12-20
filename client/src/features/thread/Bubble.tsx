@@ -2,6 +2,7 @@ import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react
 import { memo, useCallback, useRef, useState, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type TextInstance, type ViewInstance } from 'react-native'
 import type { Pending } from '../../sync/outbox'
+import type { OutgoingStatus } from '../../sync/read'
 import { useTheme } from '../../ui/theme'
 import { AppText, IconButton } from '../../ui/controls'
 import { ContextActions, nativeActions } from '../../ui/interactions'
@@ -11,6 +12,7 @@ import { space, target, typography } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { isIOS } from '../../platform/apple'
 import type { MessageMode } from '../chatContext'
+import { ReadMark } from '../ReadMark'
 import { messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
 import { StickerBubble } from '../media/Picker'
@@ -25,7 +27,7 @@ export type Actions = {
 }
 
 export const Bubble = memo(function Bubble({
-  row, day, joinedAbove, joinedBelow, mine, author, showAuthor, blocked, divider,
+  row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
   onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
 }: Actions & {
   row: Row
@@ -34,6 +36,7 @@ export const Bubble = memo(function Bubble({
   joinedBelow: boolean
   attach: (id: string, node: ViewInstance | null) => void
   mine: boolean
+  receipt?: OutgoingStatus
   moderate: boolean
   author: string
   showAuthor: boolean
@@ -68,7 +71,7 @@ export const Bubble = memo(function Bubble({
   }, [message, onMenu, canAct])
   const openActions = useBrowserMenu(bubble, canAct, anchor => onMenu(key, undefined, anchor))
   const retryable = pending?.status === 'failed' || pending?.status === 'offline'
-  const status = pending ? strings[pending.status] : mine && !deleted ? strings.sent : undefined
+  const status = pending ? strings[pending.status] : receipt && strings[receipt]
   // VoiceOver should land on the action for the whole attachment, including its
   // caption and time, instead of treating the timestamp as a tiny separate target.
   const fileButton = Platform.OS === 'ios' && !!message?.attachment && !deleted
@@ -159,8 +162,7 @@ export const Bubble = memo(function Bubble({
                 {edited && <AppText variant="caption" tone="secondary">{strings.edited}</AppText>}
                 <View style={styles.status}>
                   <AppText variant="caption" tone="secondary" style={styles.time}>{time}</AppText>
-                  {mine && !pending && !deleted &&
-                    <SymbolIcon icon={Check} symbol="checkmark" size={14} bold color={colors.accent} />}
+                  {receipt && <ReadMark status={receipt} />}
                 </View>
               </View>
             </View>

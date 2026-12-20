@@ -169,6 +169,55 @@ class SqlMessageStore:
         )
         return await self.session.scalar(query) is not None
 
+    async def receipt_spans(
+        self, chat_id: UUID, reader: UUID, after: int, through: int
+    ) -> dict[UUID, list[tuple[int, int]]]:
+        # A tombstone splits an author's run. Reading a screen in one go must
+        # produce the same receipts as advancing one message at a time.
+        seq = MessageRow.created_seq
+        sender = MessageRow.sender_id
+        deleted = MessageRow.deleted_at
+        covered = (
+            select(
+                sender,
+                seq,
+                deleted,
+                func.max(seq)
+                .filter(deleted.is_not(None))
+                .over(partition_by=sender, order_by=seq)
+                .label("last_deleted"),
+            )
+            .where(
+                MessageRow.chat_id == chat_id,
+                seq > after,
+                seq <= through,
+                sender != reader,
+            )
+            .subquery()
+        )
+        # Anchor the first run to that author's preceding message, never to
+        # another account's cursor. Consecutive reads then merge across authors.
+        previous = (
+            select(seq)
+            .where(MessageRow.chat_id == chat_id, sender == covered.c.sender_id, seq <= after)
+            .order_by(seq.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        query = (
+            select(
+                covered.c.sender_id,
+                func.coalesce(covered.c.last_deleted, previous, 0),
+                func.max(covered.c.created_seq),
+            )
+            .where(covered.c.deleted_at.is_(None))
+            .group_by(covered.c.sender_id, covered.c.last_deleted)
+        )
+        result: dict[UUID, list[tuple[int, int]]] = {}
+        for author, start, end in await self.session.execute(query):
+            result.setdefault(author, []).append((start, end))
+        return result
+
     async def previews(self, account_id: UUID, positions: dict[UUID, int]) -> dict[UUID, Preview]:
         # Bound the number of bind parameters. Read only the supplied memberships,
         # using (chat_id, created_seq) for both the last row and the unread range.

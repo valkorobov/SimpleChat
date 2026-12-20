@@ -65,7 +65,7 @@ async def test_restore_with_live_revocations(
     source, target = stores
     room = await group(api, alice)
     owner = membership(alice, room)
-    await join(api, alice, room, bob)
+    member = await join(api, alice, room, bob)
     chat = "chats/" + room["chat_id"]
 
     async def photo(caption: str):
@@ -83,6 +83,10 @@ async def test_restore_with_live_revocations(
 
     retained, _ = await photo("retained")
     erased, removed_id = await photo("removed after snapshot")
+    [retained_message, _] = (await api.get(chat + "/messages", headers=auth(bob))).json()["items"]
+    seq = retained_message["created_seq"]
+    read = {"membership_id": member["membership_id"], "last_read_seq": seq}
+    assert (await api.put(chat + "/read", headers=auth(bob), json=read)).is_success
     image = (
         (await api.get(retained + "/attachment", headers=auth(alice))).raise_for_status().content
     )
@@ -151,6 +155,9 @@ async def test_restore_with_live_revocations(
 
             owner_auth = await login("alice")
             guest_auth = await login("boris")
+            [restored_chat] = (await restored.get("chats", headers=owner_auth)).json()["items"]
+            assert restored_chat["read_receipts"] == [{"after_seq": "0", "through_seq": seq}]
+            assert (await restored.get("chats", headers=guest_auth)).json()["items"] == []
             assert (
                 await restored.get(retained + "/attachment", headers=owner_auth)
             ).content == image

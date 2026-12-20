@@ -123,7 +123,13 @@ class ConversationService:
             position, changed = await self.repository.read_through(membership_id, last_read_seq)
             previews = await self.previews.previews(account_id, {chat_id: position})
             if changed:
-                await self.changes.user_changed(account_id)
+                affected = {account_id}
+                if not access.blocked:
+                    spans = await self.previews.receipt_spans(
+                        chat_id, account_id, access.last_read_seq, position
+                    )
+                    affected.update(await self.repository.record_receipts(chat_id, spans))
+                await self.changes.users_changed(affected)
             return ReadState(
                 membership_id, position, previews[chat_id].unread_count, access.last_event_seq
             )
@@ -175,6 +181,7 @@ def _item(entry: DirectEntry, peer: Peer | None, preview: ChatPreview | None) ->
         created_at=entry.created_at,
         last_event_seq=entry.last_event_seq,
         last_read_seq=entry.last_read_seq,
+        read_receipts=entry.read_receipts,
         last_message=preview.message if preview else None,
         unread_count=preview.unread_count if preview else 0,
     )

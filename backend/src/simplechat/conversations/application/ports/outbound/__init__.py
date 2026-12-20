@@ -9,7 +9,7 @@ from simplechat.conversations.application.ports.inbound import (
     Peer,
     SystemPreview,
 )
-from simplechat.conversations.domain import DirectEntry, DirectPair
+from simplechat.conversations.domain import DirectEntry, DirectPair, ReadSpan
 
 
 class ConversationRepository(Protocol):
@@ -37,9 +37,14 @@ class ConversationRepository(Protocol):
 
     async def read_through(self, membership_id: UUID, seq: int) -> tuple[int, bool]: ...
 
+    async def record_receipts(
+        self, chat_id: UUID, spans: dict[UUID, list[ReadSpan]]
+    ) -> set[UUID]: ...
+
 
 class PersonalChanges(Protocol):
     async def user_changed(self, account_id: UUID) -> None: ...
+    async def users_changed(self, account_ids: set[UUID]) -> None: ...
 
 
 class SystemPreviewReader(Protocol):
@@ -62,6 +67,10 @@ class ProfileReader(Protocol):
 
 class PreviewReader(Protocol):
     async def has_message(self, chat_id: UUID, created_seq: int) -> bool: ...
+
+    async def receipt_spans(
+        self, chat_id: UUID, reader: UUID, after: int, through: int
+    ) -> dict[UUID, list[ReadSpan]]: ...
 
     async def previews(
         self, account_id: UUID, positions: dict[UUID, int]

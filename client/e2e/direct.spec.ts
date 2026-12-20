@@ -112,6 +112,8 @@ test('Доставка без дублей и синхронизация про�
     expect(committedStatus).toBe(201)
     await borisEvent(id + ':1')
     await expectOneBubble(alice, 'Вы', message)
+    const sent = alice.getByTestId('message-history').getByLabel(/^Вы, Привет из мобильного браузера,/)
+    await expect(sent).toHaveAttribute('aria-label', /, Отправлено$/)
     await expect(unread(boris, 1)).toBeVisible()
 
     // Same cookies, separate sockets. The list-only tab must never advance the cursor.
@@ -129,6 +131,7 @@ test('Доставка без дублей и синхронизация про�
     await expect(boris).toHaveURL(alice.url())
     await expect(button(boris, 'Новый чат')).toBeVisible()
     await expectOneBubble(boris, 'Алиса', message)
+    await expect(sent).toHaveAttribute('aria-label', /, Прочитано$/)
     await listEvent('user.changed')
     for (const tab of [boris, list]) await expect(badges(tab)).toHaveCount(0)
 
@@ -156,6 +159,7 @@ test('Доставка без дублей и синхронизация про�
     })
     await Promise.all([alice.reload(), boris.reload()])
     await expectOneBubble(alice, 'Вы', message)
+    await expect(sent).toHaveAttribute('aria-label', /, Прочитано$/)
     await expectOneBubble(alice, 'Борис', reply)
     await expectOneBubble(boris, 'Алиса', message)
     await expectOneBubble(boris, 'Вы', reply)
@@ -209,6 +213,8 @@ test('Доставка без дублей и синхронизация про�
       await expect(unread(list, count)).toBeVisible()
     }
     expect(hiddenReads).toEqual([])
+    const background = alice.getByTestId('message-history').getByLabel(/^Вы, Сообщение в фоне 2,/)
+    await expect(background).toHaveAttribute('aria-label', /, Отправлено$/)
     await Promise.all([
       expectDelta(boris, eventsPath, '3', '4', 'Сообщение в фоне 1', '5'),
       expectDelta(boris, eventsPath, '4', '5', 'Сообщение в фоне 2'),
@@ -223,6 +229,7 @@ test('Доставка без дублей и синхронизация про�
     await boris.unroute(eventsUrl)
     await expectOneBubble(boris, 'Алиса', 'Сообщение в фоне 1')
     await expectOneBubble(boris, 'Алиса', 'Сообщение в фоне 2')
+    await expect(background).toHaveAttribute('aria-label', /, Прочитано$/)
     await expect(badges(list)).toHaveCount(0)
     // Even an active tab should not read through a settings sheet.
     await button(boris, 'Настройки').click()
@@ -316,12 +323,17 @@ test('Доставка без дублей и синхронизация про�
     })
     await expect(unread(list, 1)).toBeVisible()
     expect(panelReads).toEqual(['10'])
+    const historyOfSender = alice.getByTestId('message-history')
+    await expect(historyOfSender.getByLabel(/^Вы, Видимая строка,/)).toHaveAttribute('aria-label', /, Прочитано$/)
+    const covered = historyOfSender.getByLabel(/^Вы, За панелью,/)
+    await expect(covered).toHaveAttribute('aria-label', /, Отправлено$/)
     await Promise.all([
       expectRead(boris, readPath, '11'),
       footer.evaluate(node => { node.style.removeProperty('transform') })
         .then(() => boris.setViewportSize({ width: 1440, height: 920 })),
     ])
     await expect(badges(list)).toHaveCount(0)
+    await expect(covered).toHaveAttribute('aria-label', /, Прочитано$/)
     expect(panelReads).toEqual(['10', '11'])
     expect(listReads).toEqual([])
   } finally {

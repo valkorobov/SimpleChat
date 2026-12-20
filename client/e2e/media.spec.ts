@@ -54,14 +54,19 @@ test('Загрузка документа, правка подписи, скач
     const message = await posted.json()
     expect(message.kind).toBe('file')
     expect(message.attachment).toMatchObject({ name, mime: 'application/octet-stream', has_preview: false })
+    const file = sender.getByTestId('message-' + message.message_id)
+    await expect(file.getByTitle('Отправлено')).toBeVisible()
+    await reader.bringToFront()
     await reader.getByRole('button', { name: /^Ева/ }).click()
     await expectOneBubble(reader, 'Ева', caption)
+    await expect(file.getByTitle('Прочитано')).toBeVisible()
     const corrected = 'Купить до субботы'
     await button(sender, 'Меню сообщения').click()
     await button(sender, 'Изменить').click()
     await field(sender, 'Подпись').fill(corrected)
     await button(sender, 'Сохранить').click()
     await expectOneBubble(reader, 'Ева', corrected)
+    await expect(file.getByTitle('Прочитано')).toBeVisible()
     const [download] = await Promise.all([
       reader.waitForEvent('download', { timeout: 10_000 }),
       button(reader, 'Скачать ' + name).click(),
@@ -70,6 +75,7 @@ test('Загрузка документа, правка подписи, скач
     expect(await readFile(await download.path())).toEqual(body)
     await remove(sender)
     await expect(reader.getByLabel(/^Ева, Сообщение удалено, /)).toBeVisible()
+    await expect(file.getByTitle(/Отправлено|Прочитано/)).toHaveCount(0)
     await expect(button(reader, 'Скачать ' + name)).toHaveCount(0)
     await expect(reader.getByText(corrected)).toHaveCount(0)
     const path = '/v1/messages/' + message.message_id + '/attachment?variant=content'
@@ -83,6 +89,9 @@ test('Загрузка документа, правка подписи, скач
     await reader.getByRole('button', { name: /^Стикер / }).first().click()
     await expectOneBubble(sender, 'Ян', 'Стикер')
     await expect(field(reader, 'Сообщение')).toHaveValue(draft)
+    await sender.bringToFront()
+    await expect(reader.getByTestId('message-history').getByLabel(/^Вы, Стикер,/))
+      .toHaveAttribute('aria-label', /, Прочитано$/)
     await button(sender, 'Меню сообщения').click()
     await button(sender, 'Поставить реакцию 👍').click()
     await expect(reader.getByLabel('👍 1', { exact: true })).toBeVisible()

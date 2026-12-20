@@ -3,6 +3,7 @@ from uuid import UUID
 
 from simplechat.conversations.application.ports.inbound import LastMessage, Peer, SystemPreview
 from simplechat.conversations.application.ports.outbound import ChatPreview
+from simplechat.conversations.domain import ReadSpan
 from simplechat.identity.application.ports.inbound import ProfileLookup
 from simplechat.identity.application.ports.inbound.security import SecurityPreviewLookup
 from simplechat.messaging.application.ports.inbound import PreviewLookup
@@ -15,6 +16,9 @@ class PersonalChangesAdapter:
 
     async def user_changed(self, account_id: UUID) -> None:
         await self.journal.user_changed(account_id)
+
+    async def users_changed(self, account_ids: set[UUID]) -> None:
+        await self.journal.users_changed(account_ids)
 
 
 @dataclass(slots=True)
@@ -48,6 +52,12 @@ class PreviewAdapter:
 
     async def has_message(self, chat_id: UUID, created_seq: int) -> bool:
         return await self.source.has_message(chat_id, created_seq)
+
+    async def receipt_spans(
+        self, chat_id: UUID, reader: UUID, after: int, through: int
+    ) -> dict[UUID, list[ReadSpan]]:
+        spans = await self.source.receipt_spans(chat_id, reader, after, through)
+        return {sender: [ReadSpan(*pair) for pair in ranges] for sender, ranges in spans.items()}
 
     async def previews(
         self, account_id: UUID, positions: dict[UUID, int]

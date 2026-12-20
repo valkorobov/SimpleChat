@@ -109,6 +109,13 @@ test('Группа, согласие на вступление, отзыв до�
     await expect(button(owner, 'Участник @' + adminName)).toContainText('Администратор')
     await button(owner, 'Закрыть').click()
     await expectOneBubble(owner, 'Саша', second)
+    // Joining starts with no unread badge. It must not publish the older history as read.
+    const old = owner.getByTestId('message-history').getByLabel(/^Вы, Встречаемся в субботу,/)
+    await expect(old).toHaveAttribute('aria-label', /, Отправлено$/)
+    const response = admin.getByTestId('message-history').getByLabel(/^Вы, Беру с собой книгу,/)
+    await expect(response).toHaveAttribute('aria-label', /, Прочитано хотя бы одним участником$/)
+    await expect(admin.getByTestId('chat-row-' + chat.split('/').pop()))
+      .toHaveAccessibleName(/Беру с собой книгу, Прочитано хотя бы одним участником$/)
 
     // A personal invitation can be withdrawn while the recipient is looking at it.
     await invite(owner, guestName)
@@ -184,6 +191,12 @@ test('Группа, согласие на вступление, отзыв до�
     await send(member, 'До встречи в клубе')
     await admin.bringToFront()
     await expectOneBubble(admin, 'Антон', 'До встречи в клубе')
+    // Only the admin has read the message. The owner is still in the direct chat.
+    const sent = member.getByTestId('message-history').getByLabel(/^Вы, До встречи в клубе,/)
+    await expect(sent).toHaveAttribute('aria-label', /, Прочитано хотя бы одним участником$/)
+    await expect(sent.getByTitle('Прочитано хотя бы одним участником')).toBeVisible()
+    await expect(owner.getByTestId('chat-row-' + chat.split('/').pop()))
+      .toHaveAccessibleName(/Непрочитанных: 1, .*До встречи в клубе$/)
   } finally {
     await Promise.all(contexts.map(context => context.close()))
   }

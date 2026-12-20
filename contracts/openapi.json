@@ -449,6 +449,13 @@
             ],
             "title": "Pinned At"
           },
+          "read_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/ReadReceiptResponse"
+            },
+            "title": "Read Receipts",
+            "type": "array"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -1954,6 +1961,25 @@
           "mine"
         ],
         "title": "Reaction",
+        "type": "object"
+      },
+      "ReadReceiptResponse": {
+        "description": "Only for the caller's outgoing messages with after_seq < created_seq <= through_seq.",
+        "properties": {
+          "after_seq": {
+            "title": "After Seq",
+            "type": "string"
+          },
+          "through_seq": {
+            "title": "Through Seq",
+            "type": "string"
+          }
+        },
+        "required": [
+          "after_seq",
+          "through_seq"
+        ],
+        "title": "ReadReceiptResponse",
         "type": "object"
       },
       "ReadResponse": {

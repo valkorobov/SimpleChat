@@ -11,6 +11,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import INT8MULTIRANGE, Range
 from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.conversations.domain import Role
@@ -68,6 +69,18 @@ class MembershipRow(Base):
     archived: Mapped[bool] = mapped_column(server_default="false")
     hidden: Mapped[bool] = mapped_column(server_default="false")
     muted: Mapped[bool] = mapped_column(server_default="false")
+
+
+class ReadReceiptRow(Base):
+    """Only the author and covered sequence boundaries survive the first read."""
+
+    __tablename__ = "read_receipts"
+
+    chat_id: Mapped[UUID] = mapped_column(
+        ForeignKey("chats.id", ondelete="CASCADE"), primary_key=True
+    )
+    sender_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    spans: Mapped[list[Range[int]]] = mapped_column(INT8MULTIRANGE)
 
 
 class MembershipHistoryRow(Base):

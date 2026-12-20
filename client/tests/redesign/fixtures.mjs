@@ -256,6 +256,21 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       if (method === 'POST' && path.startsWith('/fixture/')) {
         switch (path.slice(9)) {
           case 'arrive': arrive(); return send(null, 204)
+          case 'receipt-pair': {
+            const { chat, append } = threads[1]
+            append('Встретимся у моста?', true, iso(Date.now()))
+            append('Буду в семь', true, iso(Date.now()))
+            notify({ type: 'chat.changed', chat_id: chat.chat_id, last_event_seq: chat.last_event_seq })
+            return send(null, 204)
+          }
+          case 'receipt-first':
+          case 'receipt-both': {
+            const { chat, messages } = threads[1]
+            const last = messages.at(path.endsWith('first') ? -2 : -1)
+            chat.read_receipts = [{ after_seq: '0', through_seq: last.created_seq }]
+            notify({ type: 'user.changed' })
+            return send(null, 204)
+          }
           case 'during-pop':
             earlyRead = false
             movingUntil = Date.now() + 1500

@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'reac
 import type { Chat } from '../../api/chat'
 import type { SecurityEvent } from '../../api/security'
 import { isIOS, isIPad } from '../../platform/apple'
+import { outgoingStatus, type OutgoingStatus } from '../../sync/read'
 import { Avatar } from '../../ui/Avatar'
 import { AppText } from '../../ui/controls'
 import { space } from '../../ui/metrics'
@@ -11,15 +12,17 @@ import { SymbolIcon } from '../../ui/platform'
 import { localTime, ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { ChatRowButton } from '../ChatRowButton'
+import { ReadMark } from '../ReadMark'
 import { useChats } from '../chatContext'
 import { previewFor, type Conversation } from '../conversationList'
 import { groups } from '../groups/strings'
 import { Shield } from '../security/Shield'
 import { security, titleFor } from '../security/strings'
+import { strings } from '../thread/strings'
 
 type Selection = { selected: boolean; select: (chat: Conversation) => void }
 type Row = {
-  title: string; author?: string; text: string; time?: string
+  title: string; author?: string; text: string; time?: string; receipt?: OutgoingStatus
   pinned?: boolean; muted?: boolean; unread: number
 }
 const web = Platform.OS === 'web'
@@ -29,12 +32,13 @@ export const ConversationRow = memo(function ConversationRow({ item, accountId, 
   item: Chat; accountId: string
 }) {
   const { author, text } = previewFor(item, accountId)
+  const receipt = outgoingStatus(item, item.last_message, accountId)
   const time = item.last_message ? localTime(item.last_message.created_at) : undefined
   const label = [item.title, item.kind === 'group' && groups.people(item.members_count),
     item.pinned_at && groups.pinned, item.muted && groups.muted, item.unread_count > 0 && ru.unread(item.unread_count),
-    time, author, text].filter(Boolean).join(', ')
+    time, author, text, receipt && strings[receipt]].filter(Boolean).join(', ')
   return <ChatRowButton item={item} selected={selected} select={select} label={label}>
-    <RowContent title={item.title} author={author} text={text} time={time}
+    <RowContent title={item.title} author={author} text={text} time={time} receipt={receipt}
       pinned={!!item.pinned_at} muted={item.muted} unread={item.unread_count}>
       <Avatar name={item.title} size={avatarSize} chat={item} />
     </RowContent>
@@ -61,7 +65,7 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
   </Pressable>
 }
 
-function RowContent({ title, author, text, time, pinned, muted, unread, children }: Row & { children: ReactNode }) {
+function RowContent({ title, author, text, time, receipt, pinned, muted, unread, children }: Row & { children: ReactNode }) {
   const { colors, highContrast } = useTheme()
   const { fontScale } = useWindowDimensions()
   const { listWidth, wide } = useChats()
@@ -69,8 +73,11 @@ function RowContent({ title, author, text, time, pinned, muted, unread, children
   const expanded = isIOS && (fontScale > 1.25 || listWidth / fontScale < (sidebar ? 300 : 325))
   const statusSize = expanded ? Math.min(24, Math.round(14 * fontScale)) : 14
   // Match the badge height so clearing unread counts above a chat doesn't shift it on return.
-  const date = time && <AppText variant="caption" tone={unread && !muted ? 'accent' : 'secondary'}
-    style={[styles.tabular, expanded && styles.statusHeight]}>{time}</AppText>
+  const date = time && <View style={styles.date}>
+    {receipt && <ReadMark status={receipt} />}
+    <AppText variant="caption" tone={unread && !muted ? 'accent' : 'secondary'}
+      style={[styles.tabular, expanded && styles.statusHeight]}>{time}</AppText>
+  </View>
   const quiet = muted && <SymbolIcon icon={BellOff} symbol="bell.slash.fill" size={statusSize} color={colors.secondary} />
   const pin = pinned && <SymbolIcon icon={Pin} symbol="pin.fill" size={statusSize} color={colors.secondary} />
   const count = unread > 0 && <View style={[styles.badge, styles.statusHeight,
@@ -113,6 +120,7 @@ const styles = StyleSheet.create({
   content: { flex: 1, minWidth: 0, gap: space.xs },
   rule: { position: 'absolute', bottom: 0, right: 0, left: space.lg + avatarSize + space.md },
   line: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  date: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   tabular: { fontVariant: ['tabular-nums'] },
   grow: { flex: 1, minWidth: 0 },
   preview: { flexDirection: 'row', columnGap: space.xs },

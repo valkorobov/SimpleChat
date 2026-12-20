@@ -1,4 +1,30 @@
-import type { Chat, ReadState } from '../api/chat';
+import type { Chat, Message, ReadState } from '../api/chat';
+
+export type OutgoingStatus = 'sent' | 'read' | 'readInGroup';
+
+// Spans cover our own messages only. The local cursor also advances on other
+// devices and when joining a group, so it can never confirm an outgoing read.
+export function outgoingStatus(
+  chat: Pick<Chat, 'kind' | 'read_receipts'>,
+  message: Pick<Message, 'sender_id' | 'created_seq' | 'deleted_at'> | null,
+  accountId: string,
+): OutgoingStatus | undefined {
+  if (!message || message.deleted_at || message.sender_id !== accountId) return;
+  const spans = chat.read_receipts;
+  if (!spans?.length) return 'sent';
+  const seq = BigInt(message.created_seq);
+  // The server returns sorted, disjoint spans. Long histories can have many
+  // gaps, so avoid scanning every span for every visible bubble.
+  let low = 0, high = spans.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const span = spans[mid];
+    if (seq <= BigInt(span.after_seq)) high = mid;
+    else if (seq > BigInt(span.through_seq)) low = mid + 1;
+    else return chat.kind === 'group' ? 'readInGroup' : 'read';
+  }
+  return 'sent';
+}
 
 // Only a response for this exact event snapshot can replace its unread count.
 export function applyRead(chat: Chat, state: ReadState): Chat {

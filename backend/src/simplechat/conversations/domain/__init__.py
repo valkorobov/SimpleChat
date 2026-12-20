@@ -7,6 +7,14 @@ type Role = Literal["owner", "admin", "member"]
 
 
 @dataclass(frozen=True, slots=True)
+class ReadSpan:
+    """The sender's messages with after_seq < created_seq <= through_seq."""
+
+    after_seq: int
+    through_seq: int
+
+
+@dataclass(frozen=True, slots=True)
 class DirectPair:
     first: UUID
     second: UUID
@@ -38,3 +46,4 @@ class DirectEntry:
     muted: bool = False
     blocked_by_me: bool = False
     blocked_by_peer: bool = False
+    read_receipts: tuple[ReadSpan, ...] = ()

@@ -1412,6 +1412,8 @@ export interface components {
             peer: components["schemas"]["PeerResponse"] | null;
             /** Pinned At */
             pinned_at: string | null;
+            /** Read Receipts */
+            read_receipts?: components["schemas"]["ReadReceiptResponse"][];
             role: components["schemas"]["Role"];
             /** Title */
             title: string;
@@ -1998,6 +2000,16 @@ export interface components {
             emoji_id: string;
             /** Mine */
             mine: boolean;
+        };
+        /**
+         * ReadReceiptResponse
+         * @description Only for the caller's outgoing messages with after_seq < created_seq <= through_seq.
+         */
+        ReadReceiptResponse: {
+            /** After Seq */
+            after_seq: string;
+            /** Through Seq */
+            through_seq: string;
         };
         /** ReadResponse */
         ReadResponse: {
