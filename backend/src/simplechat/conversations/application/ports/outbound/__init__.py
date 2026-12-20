@@ -1,0 +1,58 @@
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+from simplechat.conversations.application.ports.inbound import (
+    Access,
+    LastMessage,
+    Peer,
+    SystemPreview,
+)
+from simplechat.conversations.domain import DirectEntry, DirectPair
+
+
+class ConversationRepository(Protocol):
+    async def open_direct(
+        self,
+        pair: DirectPair,
+        actor_id: UUID,
+        chat_id: UUID,
+        first_membership_id: UUID,
+        second_membership_id: UUID,
+        now: datetime,
+    ) -> DirectEntry: ...
+
+    async def entries(self, account_id: UUID) -> list[DirectEntry]: ...
+
+    async def access(self, account_id: UUID, chat_id: UUID, *, lock: bool) -> Access | None: ...
+
+    async def advance(self, chat_id: UUID) -> int: ...
+
+    async def read_through(self, membership_id: UUID, seq: int) -> tuple[int, bool]: ...
+
+
+class PersonalChanges(Protocol):
+    async def user_changed(self, account_id: UUID) -> None: ...
+
+
+class SystemPreviewReader(Protocol):
+    async def preview(self, account_id: UUID) -> SystemPreview | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ChatPreview:
+    message: LastMessage
+    unread_count: int
+
+
+class ProfileReader(Protocol):
+    async def profiles(self, account_ids: set[UUID]) -> dict[UUID, Peer]: ...
+
+
+class PreviewReader(Protocol):
+    async def has_message(self, chat_id: UUID, created_seq: int) -> bool: ...
+
+    async def previews(
+        self, account_id: UUID, positions: dict[UUID, int]
+    ) -> dict[UUID, ChatPreview]: ...

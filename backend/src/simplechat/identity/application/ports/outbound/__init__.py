@@ -1,0 +1,55 @@
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+from simplechat.identity.application.ports.inbound import Profile
+from simplechat.identity.domain import Invitation
+
+
+@dataclass(frozen=True, slots=True)
+class Credentials:
+    profile: Profile
+    password_hash: str = field(repr=False)
+
+
+class Passwords(Protocol):
+    async def hash(self, password: str) -> str: ...
+
+    async def verify(self, password: str, password_hash: str | None) -> bool: ...
+
+
+class InvitationSecrets(Protocol):
+    def generate(self) -> str: ...
+
+    def digest(self, code: str) -> bytes: ...
+
+
+class AccountStore(Protocol):
+    async def lock_empty_registry(self) -> bool: ...
+
+    async def lock_first_admin(self) -> UUID | None: ...
+
+    async def lock_admin(self, account_id: UUID) -> bool: ...
+
+    async def add_account(
+        self,
+        profile: Profile,
+        login: str,
+        password_hash: str,
+        created_at: datetime,
+        *,
+        is_admin: bool,
+    ) -> None: ...
+
+    async def credentials(self, login: str) -> Credentials | None: ...
+
+    async def profiles(self, account_ids: set[UUID]) -> dict[UUID, Profile]: ...
+
+    async def find_profile(self, username: str) -> Profile | None: ...
+
+    async def add_invite(self, invite: Invitation, digest: bytes) -> None: ...
+
+    async def lock_invite(self, digest: bytes) -> Invitation | None: ...
+
+    async def redeem(self, invite_id: UUID, account_id: UUID, redeemed_at: datetime) -> None: ...

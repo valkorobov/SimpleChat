@@ -1,0 +1,173 @@
+type Session = Readonly<{ accountId: string; sessionId: string }>;
+type Membership = Readonly<{ chat_id: string; membership_id: string }>;
+type Command = Readonly<{ chatId: string; membershipId: string; id: string; text: string }>;
+type Receipt = Readonly<{
+  chat_id: string;
+  sender_id: string;
+  client_message_id?: string | null;
+}>;
+
+export type Pending = Command & Readonly<{
+  createdAt: number;
+  status: 'sending' | 'offline' | 'uncertain' | 'failed';
+}>;
+
+type Entry = {
+  item: Pending;
+  canRetry: boolean;
+  retried: boolean;
+};
+
+const CAPACITY = 20;
+const MAX_AGE_MS = 15 * 60_000;
+
+/** One in-memory queue per session. Only the caller performs network I/O. */
+export class Outbox {
+  private readonly owner: Session;
+  private readonly now: () => number;
+  private readonly entries = new Map<string, Entry>();
+  private expired = 0;
+
+  constructor(owner: Session, now: () => number = Date.now) {
+    this.owner = { ...owner };
+    this.now = now;
+  }
+
+  enqueue(command: Command, online: boolean): Pending | null {
+    this.prune();
+    if (this.entries.size >= CAPACITY || this.entries.has(command.id)) return null;
+    const text = command.text.replace(/\r\n?/g, '\n');
+    if (!text.trim() || text.includes('\0') || Array.from(text).length > 4096) return null;
+    const { id, chatId, membershipId } = command;
+    const item: Pending = {
+      id, chatId, membershipId, text, createdAt: this.now(), status: online ? 'sending' : 'offline',
+    };
+    this.entries.set(item.id, { item, canRetry: false, retried: false });
+    return item;
+  }
+
+  list(chatId?: string): Pending[] {
+    this.prune();
+    return Array.from(this.entries.values(), entry => entry.item)
+      .filter(item => chatId === undefined || item.chatId === chatId);
+  }
+
+  failed(id: string, uncertain: boolean): void {
+    this.prune();
+    const entry = this.entries.get(id);
+    if (!entry || entry.item.status !== 'sending') return;
+    entry.canRetry = false;
+    entry.item = { ...entry.item, status: uncertain && !entry.retried ? 'uncertain' : 'failed' };
+  }
+
+  /** Manual retry is enabled only after a successful history and access check. */
+  retry(id: string): Pending | null {
+    this.prune();
+    const entry = this.entries.get(id);
+    if (!entry?.canRetry) return null;
+    return this.resend(entry);
+  }
+
+  /** Call after a complete, successful chat list fetch, never with partial results. */
+  retain(session: Session, memberships: readonly Membership[]): void {
+    if (!this.matches(session)) return;
+    const current = new Map(memberships.map(m => [m.chat_id, m.membership_id]));
+    for (const { item } of this.entries.values()) {
+      if (current.get(item.chatId) !== item.membershipId) this.remove(item.id);
+    }
+  }
+
+  /** The returned commands have already transitioned to 'sending'. */
+  reconcile(
+    access: Session & { chatId: string; membershipId: string; canSend: boolean },
+    messages: readonly Receipt[],
+  ): Pending[] {
+    if (!this.matches(access)) return [];
+    const confirmed = new Set<string>();
+    for (const msg of messages) {
+      if (msg.chat_id === access.chatId && msg.sender_id === access.accountId && msg.client_message_id) {
+        confirmed.add(msg.client_message_id);
+      }
+    }
+    const resend: Pending[] = [];
+    for (const entry of this.entries.values()) {
+      const { item } = entry;
+      if (item.chatId !== access.chatId) continue;
+      if (item.membershipId !== access.membershipId || confirmed.has(item.id)) {
+        this.remove(item.id);
+      } else if (item.status !== 'sending') {
+        entry.canRetry = access.canSend;
+        if (item.status === 'uncertain') {
+          if (access.canSend) resend.push(this.resend(entry));
+          else entry.item = { ...item, status: 'failed' };
+        }
+      }
+    }
+    return resend;
+  }
+
+  remove(id: string): void {
+    this.entries.delete(id);
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.expired = 0;
+  }
+
+  /** Drain expiry notices, including items already dropped during another operation. */
+  expire(): number {
+    this.prune();
+    const count = this.expired;
+    this.expired = 0;
+    return count;
+  }
+
+  private prune(): void {
+    const cutoff = this.now() - MAX_AGE_MS;
+    for (const { item } of this.entries.values()) {
+      if (item.createdAt <= cutoff) {
+        this.remove(item.id);
+        this.expired++;
+      }
+    }
+  }
+
+  private matches(session: Session): boolean {
+    if (session.accountId !== this.owner.accountId || session.sessionId !== this.owner.sessionId) {
+      this.clear();
+      return false;
+    }
+    this.prune();
+    return true;
+  }
+
+  private resend(entry: Entry): Pending {
+    entry.canRetry = false;
+    // Sending an offline draft manually is its first network attempt.
+    entry.retried = entry.item.status !== 'offline';
+    entry.item = { ...entry.item, status: 'sending' };
+    return entry.item;
+  }
+}
+
+type Versioned = { message_id: string; created_seq: string; updated_seq: string };
+
+// Counters are unsigned decimal strings without leading zeros (ADR-005).
+function compareSeq(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** Merge pages, receipts and updates belonging to one chat and membership. */
+export function mergeHistory<T extends Versioned>(previous: readonly T[], incoming: readonly T[]): T[] {
+  const latest = new Map<string, T>();
+  for (const page of [previous, incoming]) {
+    for (const msg of page) {
+      const known = latest.get(msg.message_id);
+      if (!known || compareSeq(known.updated_seq, msg.updated_seq) < 0) {
+        latest.set(msg.message_id, msg);
+      }
+    }
+  }
+  return Array.from(latest.values()).sort((a, b) => compareSeq(a.created_seq, b.created_seq));
+}

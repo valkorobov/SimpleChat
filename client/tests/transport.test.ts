@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { Transport, type Credentials, type StoredSession } from '../src/api/transport/http.ts';
+import { connect, decodeEvent, type Change } from '../src/api/transport/events.ts';
+
+const session = {
+  session_id: 'device-A',
+  profile: { account_id: 'alice', username: 'alica', display_name: 'Алиса' },
+};
+const grant = { ...session, access_token: 'access-1', refresh_token: 'refresh-1' };
+const login = { login: 'alice', password: 'a-test-passphrase' };
+const denied = () => Response.json({ code: 'invalid_session' }, { status: 401 });
+
+function environment(
+  t: TestContext,
+  client: Credentials['client'],
+  handler: (path: string, request: Request) => Response | Promise<Response>,
+) {
+  let stored: StoredSession = {};
+  let lock = Promise.resolve();
+  const storage: Credentials = {
+    client, origin: () => 'https://chat.test',
+    deviceHeaders: client === 'ios' ? {
+      'X-Device-Name': 'iPhone', 'X-Device-OS': 'iOS 27', 'X-App-Version': '0.1.0',
+    } : undefined,
+    read: async () => stored,
+    write: async value => { stored = value ?? {}; },
+    exclusive(action) {
+      const result = lock.then(action);
+      lock = result.then(() => undefined, () => undefined);
+      return result;
+    },
+  };
+  const requests: Request[] = [];
+  t.mock.method(globalThis, 'fetch', (input: string, options: RequestInit) => {
+    const req = new Request(input, options);
+    requests.push(req);
+    return handler(new URL(req.url).pathname, req);
+  });
+  const create = () => new Transport(storage, () => crypto.randomUUID());
+  return { api: create(), create, storage, requests };
+}
+
+test('native login sends display hints only on creation, and revoked credentials do not survive restore', async t => {
+  let live = true;
+  const { api, storage, requests } = environment(t, 'ios', path => {
+    if (path === '/v1/sessions' && live) return Response.json(grant);
+    if (path === '/v1/sessions/others') return Response.json({ code: 'session_restricted' }, { status: 403 });
+    return denied();
+  });
+  await api.login(login);
+  assert.equal(requests[0].headers.get('X-Device-Name'), 'iPhone');
+  assert.equal(requests[0].headers.get('X-Device-OS'), 'iOS 27');
+  assert.equal(requests[0].headers.get('X-App-Version'), '0.1.0');
+  await assert.rejects(api.request('/sessions/others', { method: 'DELETE' }), { code: 'session_restricted' });
+  assert.deepEqual(api.current(), session);
+  live = false;
+  await assert.rejects(api.request('/security/events'), { status: 401 });
+  assert.equal(api.current(), null);
+  assert.deepEqual(await storage.read(), {});
+  assert.equal(new URL(requests.at(-1)!.url).pathname, '/v1/sessions/refresh');
+  for (const request of requests.slice(1)) {
+    for (const header of ['X-Device-Name', 'X-Device-OS', 'X-App-Version']) {
+      assert.equal(request.headers.has(header), false);
+    }
+  }
+});
+
+test('iOS rotates once for concurrent requests, reusing the operation after a lost response', async t => {
+  const bodies: unknown[] = [];
+  const { api, storage, requests } = environment(t, 'ios', async (path, req) => {
+    if (path === '/v1/sessions') return Response.json(grant);
+    if (path === '/v1/sessions/refresh') {
+      bodies.push(await req.json());
+      if (bodies.length === 1) throw new TypeError('connection lost');
+      return Response.json({ ...grant, access_token: 'access-2', refresh_token: 'refresh-2' });
+    }
+    return req.headers.get('Authorization') === 'Bearer access-2' ? Response.json([]) : denied();
+  });
+  assert.deepEqual(await api.login(login), session);
+  assert.deepEqual(await storage.read(), { session_id: 'device-A', refresh_token: 'refresh-1' });
+  assert.deepEqual(await Promise.all([api.request('/chats'), api.request('/chats')]), [[], []]);
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[0], bodies[1]);
+  assert.deepEqual(await storage.read(), { session_id: 'device-A', refresh_token: 'refresh-2' });
+  assert.ok(requests.every(req => req.credentials === 'omit'));
+  assert.ok(requests.every(req => req.headers.get('X-SimpleChat-Client') === 'ios'));
+});
+
+test('web tabs recheck after acquiring the lock, so only one consumes a refresh cookie', async t => {
+  let rotations = 0;
+  let expired = false;
+  const { api, create, storage, requests } = environment(t, 'web', path => {
+    if (path === '/v1/sessions') return Response.json(session);
+    if (path === '/v1/sessions/refresh') {
+      rotations++;
+      expired = false;
+      return Response.json(session);
+    }
+    if (expired) return denied();
+    return Response.json(path === '/v1/sessions/current' ? session : []);
+  });
+  const tab = create();
+  await api.login(login);
+  await tab.restore();
+  expired = true;
+  await Promise.all([api.request('/chats'), tab.request('/chats')]);
+  assert.equal(rotations, 1);
+  assert.deepEqual(await storage.read(), { session_id: session.session_id });
+  for (const req of requests) {
+    assert.equal(req.credentials, 'same-origin');
+    assert.equal(req.headers.has('Authorization'), false);
+    if (req.method === 'POST') assert.equal(req.headers.get('X-CSRF-Protection'), '1');
+  }
+});
+
+test('a different account after HTTP 401 cannot receive an old pending command', async t => {
+  let attempts = 0;
+  const { api } = environment(t, 'web', path => {
+    if (path === '/v1/sessions') return Response.json(session);
+    if (path === '/v1/sessions/current') return Response.json({
+      session_id: 'device-B', profile: { ...session.profile, account_id: 'bob' },
+    });
+    attempts++;
+    return denied();
+  });
+  await api.login(login);
+  const post = () => api.request('/chats', { method: 'POST', sessionId: 'device-A' });
+  await assert.rejects(post(), { code: 'session_changed' });
+  assert.equal(api.current()?.session_id, 'device-B');
+  await assert.rejects(post(), { code: 'session_changed' });
+  assert.equal(attempts, 1);
+});
+
+test('forbidden chat and offline errors preserve session, logout clears secrets', async t => {
+  const { api, storage, requests } = environment(t, 'ios', path => {
+    if (path === '/v1/registrations') return Response.json(grant);
+    if (path === '/v1/sessions/device-A') return new Response(null, { status: 204 });
+    if (path === '/v1/chats') throw new TypeError('offline');
+    return Response.json({ code: 'forbidden' }, { status: 403 });
+  });
+  await api.register({ ...login, username: 'alica', display_name: 'Алиса', code: 'once' });
+  await assert.rejects(api.request('/chats/1'), { status: 403, code: 'forbidden' });
+  await assert.rejects(api.request('/chats'), { status: 0 });
+  assert.equal(requests.length, 3);
+  assert.deepEqual(api.current(), session);
+  await api.logout();
+  assert.equal(api.current(), null);
+  assert.deepEqual(await storage.read(), {});
+});
+
+test('a slow response from an earlier session is discarded after logout', async t => {
+  const slow = Promise.withResolvers<Response>();
+  const { api } = environment(t, 'web', path => {
+    if (path === '/v1/sessions') return Response.json(session);
+    if (path === '/v1/sessions/device-A') return new Response(null, { status: 204 });
+    return slow.promise;
+  });
+  await api.login(login);
+  const pending = api.request('/chats');
+  await api.logout();
+  slow.resolve(Response.json([{ private: true }]));
+  await assert.rejects(pending, { code: 'session_changed' });
+});
+
+test('only versioned, bounded WSS signals can target a single chat', () => {
+  const chatId = '94862582-aa73-4be9-8aaf-8277ffde911e';
+  const event = { v: 1, type: 'chat.changed', chat_id: chatId, last_event_seq: '9007199254740993' };
+  assert.deepEqual(decodeEvent(JSON.stringify(event)), { chatId, lastEventSeq: event.last_event_seq });
+  assert.equal(decodeEvent('{"v":1,"type":"ready"}'), 'ready');
+  assert.equal(decodeEvent(JSON.stringify({ ...event, v: 2 })), 'resync');
+  assert.equal(decodeEvent(JSON.stringify({ ...event, last_event_seq: '9223372036854775808' })), 'resync');
+  assert.equal(decodeEvent(JSON.stringify({ ...event, chat_id: '../messages' })), 'resync');
+  assert.equal(decodeEvent(JSON.stringify({ ...event, unknown: 'ы'.repeat(2048) })), 'resync');
+  assert.equal(decodeEvent('invalid'), 'resync');
+});
+
+test('a socket authenticates with a fresh ticket after disconnection and stops on logout', async t => {
+  const { api, requests } = environment(t, 'web', path => {
+    if (path === '/v1/sessions') return Response.json(session);
+    if (path === '/v1/sessions/device-A') return new Response(null, { status: 204 });
+    return Response.json({ ticket: 'ticket-' + requests.length });
+  });
+  await api.login(login);
+  const sockets: WebSocket[] = [];
+  const sent: string[] = [];
+  const updates: Array<Change | undefined> = [];
+  t.mock.method(api, 'openSocket', () => {
+    const ws = {
+      send(data: string) { sent.push(data); },
+      close() { ws.onclose?.(new CloseEvent('close')); },
+    } as WebSocket;
+    sockets.push(ws);
+    return ws;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = connect(api, id => updates.push(id));
+  t.after(stop);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const first = sockets[0];
+  first.onopen?.(new Event('open'));
+  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ready"}' }));
+  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"user.changed"}' }));
+  assert.deepEqual(updates, [undefined, 'user.changed']);
+  first.close();
+  t.mock.timers.tick(1300);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  sockets[1].onopen?.(new Event('open'));
+  assert.deepEqual(sent, ['{"ticket":"ticket-2"}', '{"ticket":"ticket-3"}']);
+  await api.logout();
+  t.mock.timers.tick(60000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+});

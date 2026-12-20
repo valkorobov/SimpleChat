@@ -1,0 +1,122 @@
+from dataclasses import dataclass
+from uuid import UUID
+
+from simplechat.conversations.application.ports.inbound import (
+    Access,
+    ChatItem,
+    ChatList,
+    Peer,
+    ReadState,
+)
+from simplechat.conversations.application.ports.outbound import (
+    ChatPreview,
+    ConversationRepository,
+    PersonalChanges,
+    PreviewReader,
+    ProfileReader,
+    SystemPreviewReader,
+)
+from simplechat.conversations.domain import DirectEntry, DirectPair
+from simplechat.shared.errors import AppError
+from simplechat.shared.ports import Clock, Ids, UnitOfWork
+
+
+@dataclass(slots=True)
+class ConversationService:
+    uow: UnitOfWork
+    repository: ConversationRepository
+    profiles: ProfileReader
+    previews: PreviewReader
+    changes: PersonalChanges
+    clock: Clock
+    ids: Ids
+    system: SystemPreviewReader | None = None
+
+    async def open_direct(self, account_id: UUID, peer_id: UUID) -> ChatItem:
+        if account_id == peer_id:
+            raise AppError("self_chat", 422)
+        pair = DirectPair.between(account_id, peer_id)
+        async with self.uow.transaction(snapshot=False):
+            peer = (await self.profiles.profiles({peer_id})).get(peer_id)
+            if peer is None:
+                raise AppError("peer_not_found", 404)
+            entry = await self.repository.open_direct(
+                pair,
+                account_id,
+                self.ids.new(),
+                self.ids.new(),
+                self.ids.new(),
+                self.clock.now(),
+            )
+            previews = await self.previews.previews(
+                account_id, {entry.chat_id: entry.last_read_seq}
+            )
+            return _item(entry, peer, previews.get(entry.chat_id))
+
+    async def list_chats(self, account_id: UUID) -> list[ChatItem]:
+        return (await self.chat_list(account_id)).items
+
+    async def chat_list(self, account_id: UUID) -> ChatList:
+        async with self.uow.transaction(snapshot=True):
+            entries = await self.repository.entries(account_id)
+            system = await self.system.preview(account_id) if self.system else None
+            if not entries:
+                return ChatList([], system)
+            peers = await self.profiles.profiles({entry.peer_id for entry in entries})
+            positions = {entry.chat_id: entry.last_read_seq for entry in entries}
+            previews = await self.previews.previews(account_id, positions)
+            items = []
+            for entry in entries:
+                peer = peers.get(entry.peer_id)
+                if peer is None:
+                    # A partial response would look like revoked access to the client.
+                    raise AppError("profile_unavailable", 503)
+                items.append(_item(entry, peer, previews.get(entry.chat_id)))
+        return ChatList(sorted(items, key=lambda item: item.sort_key, reverse=True), system)
+
+    async def mark_read(
+        self, account_id: UUID, chat_id: UUID, membership_id: UUID, last_read_seq: int
+    ) -> ReadState:
+        async with self.uow.transaction(snapshot=False):
+            # Serialize with sends so the count and event watermark describe the same snapshot.
+            access = await self.authorize(account_id, chat_id, membership_id, write=True)
+            if (
+                not 0 < last_read_seq <= access.last_event_seq
+                or not await self.previews.has_message(chat_id, last_read_seq)
+            ):
+                raise AppError("invalid_read_position", 422)
+            position, changed = await self.repository.read_through(membership_id, last_read_seq)
+            previews = await self.previews.previews(account_id, {chat_id: position})
+            if changed:
+                await self.changes.user_changed(account_id)
+            return ReadState(
+                membership_id, position, previews[chat_id].unread_count, access.last_event_seq
+            )
+
+    async def authorize(
+        self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
+    ) -> Access:
+        if write and membership_id is None:
+            raise AppError("membership_required", 422)
+        access = await self.repository.access(account_id, chat_id, lock=write)
+        if access is None:
+            raise AppError("chat_not_found", 404)
+        if membership_id is not None and membership_id != access.membership_id:
+            raise AppError("stale_membership", 409)
+        return access
+
+    async def advance(self, chat_id: UUID) -> int:
+        return await self.repository.advance(chat_id)
+
+
+def _item(entry: DirectEntry, peer: Peer, preview: ChatPreview | None) -> ChatItem:
+    return ChatItem(
+        chat_id=entry.chat_id,
+        membership_id=entry.membership_id,
+        peer=peer,
+        created_at=entry.created_at,
+        last_event_seq=entry.last_event_seq,
+        last_read_seq=entry.last_read_seq,
+        last_message=preview.message if preview else None,
+        unread_count=preview.unread_count if preview else 0,
+    )

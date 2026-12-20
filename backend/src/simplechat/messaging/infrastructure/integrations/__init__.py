@@ -1,0 +1,39 @@
+from dataclasses import dataclass
+from uuid import UUID
+
+from simplechat.conversations.application.ports.inbound import ChatAccess
+from simplechat.messaging.application.ports.inbound import ChatEvent
+from simplechat.messaging.application.ports.outbound import ChatState, JournalWindow
+from simplechat.messaging.domain import TextMessage
+from simplechat.sync.application.ports.inbound import ChangeJournal
+
+
+@dataclass(slots=True)
+class ConversationAdapter:
+    access: ChatAccess
+
+    async def authorize(
+        self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
+    ) -> ChatState:
+        access = await self.access.authorize(account_id, chat_id, membership_id, write=write)
+        return ChatState(access.membership_id, access.last_event_seq)
+
+    async def advance(self, chat_id: UUID) -> int:
+        return await self.access.advance(chat_id)
+
+
+@dataclass(slots=True)
+class JournalAdapter:
+    journal: ChangeJournal
+
+    async def message_created(self, message: TextMessage) -> None:
+        await self.journal.append(
+            message.chat_id, message.created_seq, "message.created", message.message_id
+        )
+
+    async def page(self, chat_id: UUID, after: int, limit: int) -> JournalWindow:
+        page = await self.journal.page(chat_id, after, limit)
+        return JournalWindow(
+            floor=page.floor,
+            events=tuple(ChatEvent(e.seq, e.kind, e.entity_id) for e in page.events),
+        )

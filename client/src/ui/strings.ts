@@ -1,0 +1,34 @@
+export const ru = {
+  unread: (count: number) => `Непрочитанных: ${count}`,
+  title: 'SimpleChat', chats: 'Чаты', write: 'Новый чат', settings: 'Настройки',
+  devices: 'Устройства', journal: 'Журнал безопасности', event: 'Запись журнала',
+  backSettings: 'К настройкам',
+  theme: 'Оформление', system: 'Системная', dark: 'Тёмная', light: 'Светлая',
+  logout: 'Выйти из аккаунта', logoutFailed: 'Не удалось выйти. Проверьте соединение и повторите попытку.',
+  tryAgain: 'Попробовать снова', close: 'Закрыть', back: 'К чатам', you: 'Вы',
+  offline: 'Подключитесь к сети, чтобы открыть чаты',
+  urlMissing: 'Проверьте EXPO_PUBLIC_API_URL. Нужен HTTPS-адрес сервера без пути /v1.',
+  secureStorage: 'Не удалось получить доступ к связке ключей iOS. Разблокируйте устройство и повторите попытку.',
+  iosConnection: 'Не удалось подключиться к серверу. Проверьте адрес API и доверие к его сертификату в iOS.',
+  search: 'Поиск по имени', find: 'Найти', username: '@username', open: 'Открыть чат',
+  searchInfo: 'Введите точное публичное имя собеседника.',
+  missing: 'Проверьте имя целиком, включая цифры и подчёркивания.',
+  self: 'Это ваш профиль. Введите имя собеседника.',
+  network: 'Нет связи с сервером. Попробуйте ещё раз.',
+  slowDown: 'Слишком много попыток. Попробуйте чуть позже.',
+  choose: 'Выберите чат', noChats: 'Здесь появятся ваши чаты',
+  start: 'Чтобы начать разговор, введите публичное имя собеседника.',
+  findPerson: 'Найти собеседника',
+  noAccess: 'Чат недоступен', noMessages: 'Пока нет сообщений', yesterday: 'Вчера',
+  dialog: 'Личные сообщения', loading: 'Загрузка',
+}
+export function localTime(iso: string) {
+  const d = new Date(iso)
+  const today = new Date()
+  if (today.toDateString() === d.toDateString()) {
+    return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+  }
+  today.setDate(today.getDate() - 1)
+  if (today.toDateString() === d.toDateString()) return ru.yesterday
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+}

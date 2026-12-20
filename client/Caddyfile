@@ -1,0 +1,17 @@
+{
+    auto_https disable_redirects
+    admin off
+}
+
+https://localhost:8443 {
+    tls internal
+    encode gzip
+    handle /v1/* {
+        reverse_proxy api:8000
+    }
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}

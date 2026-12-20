@@ -1,0 +1,71 @@
+"""One object graph per request, with one shared database transaction boundary."""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from simplechat.bootstrap.settings import Settings
+from simplechat.conversations.application.use_cases import ConversationService
+from simplechat.conversations.infrastructure.integrations import (
+    PersonalChangesAdapter,
+    PreviewAdapter,
+    ProfileAdapter,
+    SecurityPreviewAdapter,
+)
+from simplechat.conversations.infrastructure.persistence.repository import SqlConversationRepository
+from simplechat.identity.application.use_cases import AccountService
+from simplechat.identity.application.use_cases.security import SecurityService
+from simplechat.identity.application.use_cases.sessions import SessionService
+from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
+from simplechat.identity.infrastructure.integrations.sessions import TokenSecrets
+from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
+from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
+from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
+from simplechat.messaging.application.use_cases import MessagingService
+from simplechat.messaging.infrastructure.integrations import ConversationAdapter, JournalAdapter
+from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
+from simplechat.shared.database import SqlUnitOfWork
+from simplechat.shared.runtime import RandomIds, SystemClock
+from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
+
+
+class Services:
+    def __init__(self, session: AsyncSession, settings: Settings) -> None:
+        self.uow = uow = SqlUnitOfWork(session)
+        ids, clock = RandomIds(), SystemClock()
+        journal = PostgresChangeJournal(session)
+        self.security = SecurityService(uow, SqlSecurityStore(session), journal, clock)
+        self.accounts = AccountService(
+            uow,
+            SqlAccountStore(session),
+            Argon2Passwords(),
+            InviteSecrets(),
+            clock,
+            ids,
+            security=self.security,
+        )
+        self.sessions = SessionService(
+            uow,
+            SqlSessionStore(session),
+            TokenSecrets(settings.refresh_key),
+            clock,
+            ids,
+            security=self.security,
+        )
+        messages = SqlMessageStore(session)
+        self.conversations = ConversationService(
+            uow,
+            SqlConversationRepository(session),
+            ProfileAdapter(self.accounts),
+            PreviewAdapter(messages),
+            PersonalChangesAdapter(journal),
+            clock,
+            ids,
+            system=SecurityPreviewAdapter(self.security),
+        )
+        self.messaging = MessagingService(
+            uow,
+            ConversationAdapter(self.conversations),
+            messages,
+            JournalAdapter(journal),
+            clock,
+            ids,
+        )

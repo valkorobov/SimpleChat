@@ -1,0 +1,15 @@
+import { randomUUID } from 'expo-crypto';
+import { credentials } from '../../platform/credentials';
+import { connect, type Change } from './events';
+import { Transport } from './http';
+
+export { ApiError, type Session, type Login, type Registration, type RequestOptions } from './http';
+
+export const api = new Transport(credentials, randomUUID);
+
+export function watchEvents(
+  onChange: (change?: Change) => void,
+  onStatus?: (connected: boolean) => void,
+) {
+  return connect(api, onChange, onStatus);
+}

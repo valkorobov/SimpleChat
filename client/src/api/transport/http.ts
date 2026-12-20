@@ -1,0 +1,279 @@
+import type { components } from '../generated/schema';
+type Schema = components['schemas'];
+export type Login = Schema['Credentials'];
+export type Registration = Schema['Registration'];
+export type Session = Schema['CurrentSession'];
+
+type Grant = Session & { access_token?: string; refresh_token?: string };
+
+export type StoredSession = {
+  session_id?: string;
+  refresh_token?: string;
+  operation?: { id: string; started: number };
+};
+
+export interface Credentials {
+  client: 'ios' | 'web';
+  deviceHeaders?: { 'X-Device-Name': string; 'X-Device-OS': string; 'X-App-Version': string };
+  origin(): string;
+  read(): Promise<StoredSession>;
+  write(record: StoredSession | null): Promise<void>;
+  exclusive<T>(job: () => Promise<T>): Promise<T>;
+  observe?(callback: (id?: string) => void): () => void;
+}
+
+export type RequestOptions = {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  sessionId?: string;
+  activity?: boolean;
+};
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string) {
+    super(code);
+    this.status = status;
+    this.code = code;
+    this.name = 'ApiError';
+  }
+}
+
+const unauthorized = (error: unknown) => error instanceof ApiError && error.status === 401;
+const cancelled = () => new ApiError(0, 'cancelled');
+
+export class Transport {
+  private readonly storage: Credentials;
+  private readonly randomId: () => string;
+  private session: Session | null = null;
+  private access?: string;
+  private revision = 0;
+  private listeners = new Set<(session: Session | null) => void>();
+  private pending = new Set<AbortController>();
+  private checking?: Promise<Session | null>;
+  private unobserve?: () => void;
+
+  constructor(storage: Credentials, randomId: () => string) {
+    this.storage = storage;
+    this.randomId = randomId;
+  }
+
+  current = (): Session | null => this.session;
+
+  subscribe = (listener: (session: Session | null) => void) => {
+    this.listeners.add(listener);
+    if (!this.unobserve) {
+      this.unobserve = this.storage.observe?.(id => {
+        if (id === this.session?.session_id) return;
+        this.setSession(null);
+        if (id) void this.restore().catch(() => { /* Recheck on foreground. */ });
+      });
+    }
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size) {
+        this.unobserve?.();
+        this.unobserve = undefined;
+      }
+    };
+  };
+
+  private setSession(value: Session | null, access?: string) {
+    if (this.session?.session_id !== value?.session_id) {
+      this.revision++;
+      for (const controller of this.pending) controller.abort();
+      this.access = undefined;
+    }
+    if (access) this.access = access;
+    if (this.session?.session_id === value?.session_id
+      && this.session?.profile.username === value?.profile.username
+      && this.session?.profile.display_name === value?.profile.display_name) return;
+    this.session = value;
+    for (const listener of this.listeners) listener(value);
+  }
+
+  openSocket() {
+    const url = this.storage.origin().replace(/^http/, 'ws') + '/v1/events';
+    if (this.storage.client === 'web') return new WebSocket(url);
+    // React Native supports a third argument for native handshake headers.
+    const NativeSocket: new (url: string, protocols: undefined,
+      options: { headers: Record<string, string> }) => WebSocket = WebSocket;
+    return new NativeSocket(url, undefined, { headers: { 'X-SimpleChat-Client': 'ios' } });
+  }
+
+  private async send<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    const { method = 'GET', signal, sessionId, body, activity } = options;
+    if (signal?.aborted) throw cancelled();
+    const web = this.storage.client === 'web';
+    const headers: Record<string, string> = {
+      ...options.headers,
+      'X-SimpleChat-Client': this.storage.client,
+    };
+    if (sessionId) headers['X-Session-Id'] = sessionId;
+    if (activity) headers['X-User-Activity'] = '1';
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (web && method !== 'GET') headers['X-CSRF-Protection'] = '1';
+    if (!web && this.access && sessionId) headers.Authorization = 'Bearer ' + this.access;
+
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    this.pending.add(controller);
+    signal?.addEventListener('abort', abort);
+    const timeout = setTimeout(abort, 10000);
+    try {
+      const response = await fetch(this.storage.origin() + '/v1' + path, {
+        method, headers, signal: controller.signal, credentials: web ? 'same-origin' : 'omit',
+        cache: 'no-store', redirect: 'error', body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new ApiError(response.status, data?.code ?? data?.error?.code ?? 'http_error');
+      }
+      return response.status === 204 ? undefined as T : await response.json();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (signal?.aborted) throw cancelled();
+      throw new ApiError(0, 'network_error');
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', abort);
+      this.pending.delete(controller);
+    }
+  }
+
+  private async accept(grant: Grant): Promise<Session> {
+    const { session_id, profile, access_token, refresh_token } = grant;
+    const native = this.storage.client === 'ios';
+    if (!session_id || !profile?.account_id || (native && (!access_token || !refresh_token))) {
+      throw new ApiError(0, 'invalid_session_response');
+    }
+    await this.storage.write(native ? { session_id, refresh_token } : { session_id });
+    const session = { session_id, profile };
+    this.setSession(session, native ? access_token : undefined);
+    return session;
+  }
+
+  private create(path: string, body: Login | Registration) {
+    return this.storage.exclusive(async () =>
+      this.accept(await this.send<Grant>(path, {
+        method: 'POST', body, headers: this.storage.deviceHeaders,
+      })));
+  }
+
+  login(body: Login) {
+    return this.create('/sessions', body);
+  }
+
+  register(body: Registration) {
+    return this.create('/registrations', body);
+  }
+
+  private async rotate(stored: StoredSession): Promise<Session> {
+    const now = Date.now();
+    const operation = stored.operation && now - stored.operation.started < 30000
+      ? stored.operation : { id: this.randomId(), started: now };
+    await this.storage.write({ ...stored, operation });
+    const request = () => this.send<Grant>('/sessions/refresh', {
+      method: 'POST',
+      body: { refresh_request_id: operation.id, refresh_token: stored.refresh_token },
+    });
+    let grant: Grant;
+    try {
+      grant = await request();
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'network_error')
+        || Date.now() - operation.started >= 30000) throw error;
+      grant = await request();
+    }
+    return this.accept(grant);
+  }
+
+  // With the lock held, recheck access: another tab may already have rotated.
+  private async check(): Promise<Session | null> {
+    const stored = await this.storage.read();
+    const web = this.storage.client === 'web';
+    try {
+      if (web || (this.access && stored.session_id)) {
+        try {
+          const session = await this.send<Session>('/sessions/current', {
+            sessionId: web ? undefined : stored.session_id,
+          });
+          if (web) await this.storage.write({ session_id: session.session_id });
+          this.setSession(session);
+          return session;
+        } catch (error) {
+          if (!unauthorized(error)) throw error;
+        }
+      }
+      if (!web && !stored.refresh_token) {
+        this.setSession(null);
+        return null;
+      }
+      return await this.rotate(stored);
+    } catch (error) {
+      if (!unauthorized(error)) throw error;
+      await this.storage.write(null);
+      this.setSession(null);
+      return null;
+    }
+  }
+
+  restore = (): Promise<Session | null> => {
+    if (!this.checking) {
+      this.checking = this.storage.exclusive(() => this.check()).finally(() => {
+        this.checking = undefined;
+      });
+    }
+    return this.checking;
+  };
+
+  async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    const revision = this.revision;
+    const sessionId = options.sessionId ?? this.session?.session_id;
+    const ensureCurrent = () => {
+      if (!sessionId || revision !== this.revision || this.session?.session_id !== sessionId) {
+        throw new ApiError(401, 'session_changed');
+      }
+      if (options.signal?.aborted) throw cancelled();
+    };
+    const attempt = async () => {
+      ensureCurrent();
+      const value = await this.send<T>(path, { ...options, sessionId });
+      ensureCurrent();
+      return value;
+    };
+    try {
+      return await attempt();
+    } catch (error) {
+      ensureCurrent();
+      if (!unauthorized(error)) throw error;
+      if (!await this.restore()) throw error;
+      return attempt();
+    }
+  }
+
+  async logout(): Promise<void> {
+    const sessionId = this.session?.session_id;
+    if (!sessionId) return;
+    await this.storage.exclusive(async () => {
+      if ((await this.storage.read()).session_id !== sessionId) {
+        this.setSession(null);
+        return;
+      }
+      const revoke = () => this.send<void>('/sessions/' + sessionId, { method: 'DELETE', sessionId });
+      try {
+        await revoke();
+      } catch (error) {
+        if (!unauthorized(error)) throw error;
+        if ((await this.check())?.session_id !== sessionId) return;
+        await revoke();
+      }
+      await this.storage.write(null);
+      this.setSession(null);
+    });
+  }
+}

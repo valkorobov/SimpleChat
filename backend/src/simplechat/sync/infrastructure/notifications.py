@@ -1,0 +1,20 @@
+from uuid import UUID
+
+from simplechat.sync.domain import Change, ChatChange, UserChange
+
+CHANNEL = "simplechat_chat_changes"
+
+
+def encode(change: Change) -> str:
+    if isinstance(change, UserChange):
+        return f"user:{change.account_id}"
+    return f"{change.chat_id}:{change.seq}"
+
+
+def decode(payload: str) -> Change:
+    key, _, value = payload.partition(":")
+    if key == "user":
+        return UserChange(UUID(value))
+    if not value.isascii() or not value.isdecimal() or value.startswith("0"):
+        raise ValueError("Invalid change sequence")
+    return ChatChange(UUID(key), int(value))

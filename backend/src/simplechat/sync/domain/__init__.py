@@ -1,0 +1,20 @@
+from dataclasses import dataclass
+from uuid import UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ChatChange:
+    chat_id: UUID
+    seq: int
+
+    def __post_init__(self) -> None:
+        if not 0 < self.seq < 2**63:
+            raise ValueError("Invalid change sequence")
+
+
+@dataclass(frozen=True, slots=True)
+class UserChange:
+    account_id: UUID
+
+
+type Change = ChatChange | UserChange

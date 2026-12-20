@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+dist/
+dist-ios/
+ios/
+android/
+.env*
+playwright-report/
+test-results/
+*.tsbuildinfo
+.DS_Store
+.pnpm-store/

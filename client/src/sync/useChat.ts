@@ -1,0 +1,498 @@
+import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { randomUUID } from 'expo-crypto';
+import * as Network from 'expo-network';
+import { useEffect, useMemo, useReducer } from 'react';
+import { AppState, Platform } from 'react-native';
+import {
+  getChats, getEvents, getHistory, markRead, openDirect, sendText, type Chat, type ChatList, type History, type Message,
+} from '../api/chat';
+import { api, ApiError, watchEvents, type Session } from '../api/transport';
+import { catchUp, prependHistory } from './catchUp';
+import { mergeHistory, Outbox, type Pending } from './outbox';
+import { applyRead, mergeChatList, ReadPositions } from './read';
+import { strings } from './strings';
+
+function describe(error: unknown, fallback: string) {
+  if (!error) return undefined;
+  if (error instanceof ApiError) {
+    if (error.status === 0) return strings.offline;
+    if (error.code === 'stale_history') return strings.history;
+    if ([403, 404, 409].includes(error.status)) return strings.access;
+  }
+  return fallback;
+}
+
+/** One instance lives for the authenticated session, including changes of route. */
+function createSync(client: QueryClient, accountId: string, sessionId: string, render: () => void) {
+  const owner = { accountId, sessionId };
+  const prefix = ['chat', accountId, sessionId] as const;
+  const personalKeys = [['security', sessionId], ['devices', sessionId]];
+  const listKey = [...prefix, 'list'];
+  const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
+  const queue = new Outbox(owner);
+  const reads = new ReadPositions();
+  const hints = new Map<string, string>();
+  const drafts = new Map<string, string>();
+  const fetchingMore = new Set<string>();
+  const errors = new Map<string, string>();
+  const manual = new Set<string>();
+  const options = { retry: false, staleTime: 0, networkMode: 'always' } as const;
+  let selected: string | undefined;
+  let opened: string | undefined;
+  let controller = new AbortController();
+  let foreground = false;
+  let justOpened = false;
+  let syncing = false;
+  let again = false;
+  let needsHistory = false;
+  let reachable = true;
+  let notice: string | undefined;
+  const current = (signal: AbortSignal) => {
+    const active = api.current();
+    return !signal.aborted && active?.session_id === sessionId && active.profile.account_id === accountId;
+  };
+  const online = () => Platform.OS === 'web' ? navigator.onLine !== false : reachable;
+  const chats = () => client.getQueryData<ChatList>(listKey)?.items ?? [];
+  const member = (chat: Chat) => chats().some(item =>
+    item.chat_id === chat.chat_id && item.membership_id === chat.membership_id);
+
+  async function flushRead(chat: Chat) {
+    const { signal } = controller;
+    if (!foreground || !online() || !current(signal)) return;
+    const id = chat.membership_id;
+    const seq = reads.take(chat);
+    if (!seq) return;
+    try {
+      const result = await markRead(sessionId, chat, seq, signal);
+      if (!current(signal) || !member(chat)) return;
+      if (result.membership_id !== id) {
+        reads.forget(id);
+        reload();
+        return;
+      }
+      reads.finish(id, result.last_read_seq);
+      client.setQueryData<ChatList>(listKey, page => page && ({
+        ...page, items: page.items.map(row => applyRead(row, result)),
+      }));
+      const latest = chats().find(row => row.membership_id === id);
+      if (!latest) return;
+      if (latest.last_event_seq !== result.last_event_seq) reload();
+      void flushRead(latest);
+    } catch (error) {
+      if (!current(signal) || !member(chat)) return;
+      // Retry transient failures after the next successful reconciliation.
+      reads.finish(id);
+      if (error instanceof ApiError && [403, 404, 409, 422].includes(error.status)) {
+        reads.forget(id);
+        reload();
+      }
+    }
+  }
+
+  async function transmit(chat: Chat, item: Pending) {
+    const { signal } = controller;
+    try {
+      const message = await sendText(sessionId, item);
+      if (!current(signal) || !member(chat)) return;
+      client.setQueryData<History>(historyKey(chat), data => data && {
+        ...data, items: mergeHistory(data.items, [message]),
+      });
+      queue.remove(item.id);
+      changed(chat.chat_id, message.updated_seq);
+    } catch (error) {
+      if (!current(signal) || !member(chat)) return;
+      const uncertain = error instanceof ApiError && (error.status === 0 || error.status >= 500);
+      queue.failed(item.id, uncertain);
+      if (uncertain || (error instanceof ApiError && [403, 404, 409].includes(error.status))) reload();
+    }
+    render();
+  }
+
+  async function refreshHistory(
+    chat: Chat, requested: Set<string>, uncertain: Set<string>, signal: AbortSignal,
+    accessChecks: Set<string>,
+  ) {
+    const queryKey = historyKey(chat);
+    const activity = opened === chat.chat_id;
+    if (activity) opened = undefined;
+    try {
+      let request: AbortSignal | undefined;
+      const page = await client.fetchQuery({
+        ...options, queryKey,
+        queryFn: ({ signal }) => {
+          request = signal;
+          return catchUp(chat, {
+            cached: () => client.getQueryData<History>(queryKey),
+            events: after => getEvents(sessionId, chat.chat_id, after, signal, activity),
+            publish: data => {
+              if (current(signal) && member(chat)) client.setQueryData<History>(queryKey, data);
+            },
+            snapshot: () => getHistory(sessionId, chat.chat_id, undefined, signal, activity),
+          });
+        },
+      });
+      // TanStack may resolve a cancelled fetch with the pre-request cache.
+      // It cannot authorize a retry or confirm an uncertain outgoing command.
+      if (!request || request.aborted || !current(signal) || !member(chat) || !foreground || !online()) return;
+      // An event committed after the list snapshot may also change the preview and badge.
+      if (page.snapshot_seq !== chat.last_event_seq) again = true;
+      const waiting = queue.list(chat.chat_id);
+      if (!waiting.length) return;
+      // If a POST timed out during this pass, its reconciliation needs a newer snapshot.
+      if (waiting.some(item => item.status === 'uncertain' && !uncertain.has(item.id))) {
+        for (const item of waiting) if (requested.has(item.id)) manual.add(item.id);
+        again = true;
+        return;
+      }
+      // Direct membership grants write access in stage 1. The server checks it again on POST.
+      const resend = queue.reconcile({
+        ...owner, chatId: chat.chat_id, membershipId: page.membership_id, canSend: true,
+      }, page.items);
+      for (const item of waiting) {
+        if (!requested.has(item.id)) continue;
+        const retry = queue.retry(item.id);
+        if (retry) resend.push(retry);
+      }
+      for (const item of resend) void transmit(chat, item);
+      render();
+    } catch (error) {
+      // Recheck the list once on an access change. Never apply the new membership's
+      // messages to an old cache key or retry its outbox.
+      if (current(signal) && error instanceof ApiError && [403, 404, 409].includes(error.status)
+        && !accessChecks.has(chat.membership_id)) {
+        accessChecks.add(chat.membership_id);
+        again = true;
+      }
+    }
+  }
+
+  async function refresh(signal: AbortSignal, includeHistory: boolean, accessChecks: Set<string>) {
+    const requested = new Set(manual);
+    const uncertain = new Set(queue.list().filter(item => item.status === 'uncertain').map(item => item.id));
+    manual.clear();
+    const before = chats();
+    let rows: Chat[];
+    let request: AbortSignal | undefined;
+    try {
+      const page = await client.fetchQuery({
+        ...options, queryKey: listKey, queryFn: async ({ signal }) => {
+          request = signal;
+          // Only the first foreground request counts. Polls and WSS reconnects
+          // must never keep an unattended session alive.
+          const activity = justOpened && foreground;
+          justOpened = false;
+          const incoming = await getChats(sessionId, signal, activity);
+          return { ...incoming, items: mergeChatList(chats(), incoming.items, before) };
+        },
+      });
+      rows = page.items;
+    } catch {
+      return;
+    }
+    if (!current(signal)) return;
+    if (!request || request.aborted) {
+      for (const id of requested) manual.add(id);
+      return;
+    }
+    queue.retain(owner, rows);
+    const listed = new Map(rows.map(chat => [chat.chat_id, chat.last_event_seq]));
+    for (const [chatId, seq] of hints) {
+      const confirmed = listed.get(chatId);
+      if (!confirmed || BigInt(confirmed) >= BigInt(seq)) hints.delete(chatId);
+    }
+    for (const old of before) {
+      if (member(old)) {
+        const last = listed.get(old.chat_id);
+        if (last && BigInt(last) < BigInt(old.last_event_seq)) {
+          hints.delete(old.chat_id);
+          reads.forget(old.membership_id);
+        }
+        continue;
+      }
+      client.removeQueries({ queryKey: historyKey(old) });
+      reads.forget(old.membership_id);
+      drafts.delete(old.membership_id);
+      errors.delete(old.membership_id);
+    }
+    for (const chat of rows) void flushRead(chat);
+    const active = rows.find(row => row.chat_id === selected);
+    const targets = new Set<string>();
+    if (active) {
+      // A personal signal can also uncover a missed chat.changed.
+      const history = client.getQueryData<History>(historyKey(active));
+      if (includeHistory || history?.snapshot_seq !== active.last_event_seq || hints.has(active.chat_id)) {
+        targets.add(active.chat_id);
+      }
+    }
+    for (const item of queue.list()) {
+      if (item.status === 'uncertain' || requested.has(item.id)) targets.add(item.chatId);
+    }
+    await Promise.all(rows.filter(chat => targets.has(chat.chat_id))
+      .map(chat => refreshHistory(chat, requested, uncertain, signal, accessChecks)));
+  }
+
+  // Coalesce signals arriving during a fetch without losing the one after its snapshot.
+  async function drain(signal: AbortSignal) {
+    syncing = true;
+    const accessChecks = new Set<string>();
+    do {
+      again = false;
+      const includeHistory = needsHistory;
+      needsHistory = false;
+      await refresh(signal, includeHistory, accessChecks);
+    } while (again && foreground && current(signal));
+    if (!signal.aborted) syncing = false;
+  }
+
+  function changed(chatId: string, seq: string) {
+    const chat = chats().find(row => row.chat_id === chatId);
+    if (chat && BigInt(chat.last_event_seq) >= BigInt(seq)) {
+      if (selected !== chatId) return;
+      const history = client.getQueryData<History>(historyKey(chat));
+      if (history && BigInt(history.snapshot_seq) >= BigInt(seq)) return;
+    }
+    const previous = hints.get(chatId);
+    if (!previous || BigInt(seq) > BigInt(previous)) hints.set(chatId, seq);
+    requestRefresh(false);
+  }
+
+  function refreshPersonal(afterSignal = false) {
+    if (!foreground || !current(controller.signal)) return;
+    for (const queryKey of personalKeys) {
+      // Initial requests without cached data are otherwise reused even if they
+      // started before the notification's transaction committed.
+      if (afterSignal) void client.cancelQueries({ queryKey, type: 'active' });
+      void client.invalidateQueries({ queryKey });
+    }
+  }
+
+  function reload() {
+    refreshPersonal();
+    requestRefresh(true);
+  }
+
+  function requestRefresh(includeHistory: boolean) {
+    if (!foreground || !current(controller.signal)) return;
+    needsHistory ||= includeHistory;
+    if (syncing) again = true;
+    else void drain(controller.signal);
+  }
+
+  async function loadMore(chat: Chat) {
+    const key = historyKey(chat);
+    const history = client.getQueryData<History>(key);
+    const id = chat.membership_id;
+    const { signal } = controller;
+    if (!history?.has_more || !history.items.length || fetchingMore.has(id)) return;
+    fetchingMore.add(id);
+    errors.delete(id);
+    render();
+    try {
+      const page = await prependHistory(chat, () => client.getQueryData<History>(key),
+        before => getHistory(sessionId, chat.chat_id, before, signal, true));
+      if (!page || !current(signal) || !member(chat)) return;
+      client.setQueryData<History>(key, stored => {
+        if (!stored || stored.items[0]?.created_seq !== history.items[0].created_seq ||
+          stored.snapshot_seq !== page.snapshot_seq) return stored;
+        return stored === history ? page : { ...page, items: mergeHistory(stored.items, page.items) };
+      });
+    } catch (error) {
+      if (current(signal) && member(chat)) {
+        if (error instanceof ApiError && error.code === 'stale_membership') reload();
+        else errors.set(id, describe(error, strings.history)!);
+      }
+    } finally {
+      fetchingMore.delete(id);
+      if (current(signal)) render();
+    }
+  }
+
+  async function open(account: string) {
+    const { signal } = controller;
+    const chat = await openDirect(sessionId, account);
+    if (!current(signal)) throw new ApiError(401, 'session_changed');
+    // A GET that started before the POST cannot revoke the new membership.
+    await client.cancelQueries({ queryKey: listKey });
+    if (!current(signal)) throw new ApiError(401, 'session_changed');
+    client.setQueryData<ChatList>(listKey, page => {
+      const rows = page?.items ?? [];
+      const known = rows.find(row => row.chat_id === chat.chat_id);
+      if (known && known.membership_id === chat.membership_id &&
+        BigInt(known.last_event_seq) >= BigInt(chat.last_event_seq)) return page;
+      return { system: page?.system ?? null, items: [chat, ...rows.filter(row => row.chat_id !== chat.chat_id)] };
+    });
+    reload();
+    return chat;
+  }
+
+  function start() {
+    controller = new AbortController();
+    syncing = false;
+    let stop: (() => void) | undefined;
+    let connected = false;
+    function activate(active: boolean) {
+      if (foreground === active) return;
+      foreground = active;
+      if (active) {
+        justOpened = true;
+        stop = watchEvents(change => {
+          if (!change) reload();
+          else if (change === 'user.changed') {
+            refreshPersonal(true);
+            requestRefresh(false);
+          } else changed(change.chatId, change.lastEventSeq);
+        }, ready => {
+          if (connected && !ready) reload();
+          connected = ready;
+        });
+        reload();
+      } else {
+        stop?.();
+        connected = false;
+      }
+    }
+    activate(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+    const subscription = AppState.addEventListener('change', state => activate(state === 'active'));
+    const { signal } = controller;
+    function networkChanged(network: Network.NetworkState) {
+      if (signal.aborted) return;
+      const previous = reachable;
+      reachable = network.isConnected !== false && network.isInternetReachable !== false;
+      if (!previous && reachable) reload();
+    }
+    let networkSubscription: ReturnType<typeof Network.addNetworkStateListener> | undefined;
+    if (Platform.OS === 'web') window.addEventListener('online', reload);
+    else {
+      networkSubscription = Network.addNetworkStateListener(networkChanged);
+      void Network.getNetworkStateAsync().then(networkChanged).catch(() => {});
+    }
+    const poll = setInterval(() => { if (connected) reload(); }, 60_000);
+    const fallback = setInterval(() => { if (!connected) reload(); }, 5000);
+    const expiration = setInterval(() => {
+      if (queue.expire()) {
+        notice = strings.expired;
+        render();
+      }
+    }, 1000);
+    return () => {
+      controller.abort();
+      activate(false);
+      subscription.remove();
+      networkSubscription?.remove();
+      if (Platform.OS === 'web') window.removeEventListener('online', reload);
+      clearInterval(poll);
+      clearInterval(fallback);
+      clearInterval(expiration);
+      client.removeQueries({ queryKey: prefix });
+      for (const queryKey of personalKeys) client.removeQueries({ queryKey });
+      queue.clear();
+      reads.clear();
+      hints.clear();
+      drafts.clear();
+      manual.clear();
+      errors.clear();
+    };
+  }
+
+  function actions(chat?: Chat) {
+    const id = chat?.membership_id;
+    return {
+      pending: chat ? queue.list(chat.chat_id) : [],
+      draft: id ? drafts.get(id) ?? '' : '',
+      fetchingMore: !!id && fetchingMore.has(id),
+      error: notice ?? (id ? errors.get(id) : undefined),
+      onRead(seq: string) {
+        if (!chat || chat.chat_id !== selected || !foreground || !current(controller.signal)) return;
+        const latest = chats().find(row => row.membership_id === id);
+        if (latest && reads.observe(latest, seq)) void flushRead(latest);
+      },
+      onDraft(text: string) {
+        if (!id) return;
+        drafts.set(id, text);
+        render();
+      },
+      onSend() {
+        if (!chat || !id || !member(chat) || !current(controller.signal)) return;
+        const text = drafts.get(id);
+        if (!text) return;
+        const item = queue.enqueue({
+          chatId: chat.chat_id, membershipId: id, text, id: randomUUID(),
+        }, online());
+        if (!item) errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
+        else {
+          drafts.delete(id);
+          errors.delete(id);
+          if (item.status === 'sending') void transmit(chat, item);
+        }
+        render();
+      },
+      onRetry(key: string) {
+        if (!chat || !queue.list(chat.chat_id).some(item => item.id === key)) return;
+        if (!online()) {
+          errors.set(chat.membership_id, strings.offline);
+          render();
+          return;
+        }
+        errors.delete(chat.membership_id);
+        manual.add(key);
+        reload();
+      },
+      onDiscard(key: string) {
+        queue.remove(key);
+        manual.delete(key);
+        if (id) errors.delete(id);
+        render();
+      },
+      onLoadMore() { if (chat) void loadMore(chat); },
+      onReload() {
+        if (id) errors.delete(id);
+        notice = undefined;
+        render();
+        reload();
+      },
+    };
+  }
+
+  return {
+    start, listKey, historyKey, reload, open, actions,
+    select(id?: string) {
+      if (selected === id) return;
+      selected = id;
+      opened = id;
+      if (id) reload();
+    },
+  };
+}
+
+export function useChat(session: Session, selectedId?: string) {
+  const client = useQueryClient();
+  const [, render] = useReducer(value => value + 1, 0);
+  const accountId = session.profile.account_id;
+  const sessionId = session.session_id;
+  const sync = useMemo(() => createSync(client, accountId, sessionId, render),
+    [client, accountId, sessionId]);
+  // The coordinator owns fetch timing. Query observers own cached snapshots and request state.
+  const list = useQuery<ChatList>({ queryKey: sync.listKey, queryFn: skipToken });
+  const chats = list.data?.items ?? [];
+  const chat = chats.find(row => row.chat_id === selectedId);
+  const feed = useQuery<History>({ queryKey: sync.historyKey(chat), queryFn: skipToken });
+  // System alerts are an identity projection. They have no chat membership or message cursor.
+  const securitySelected = selectedId === 'security';
+  useEffect(() => sync.select(securitySelected ? undefined : selectedId), [sync, securitySelected, selectedId]);
+  useEffect(sync.start, [sync]);
+  const actions = sync.actions(chat);
+  const chatsError = describe(list.error, strings.chats);
+  const messages: Message[] = feed.data?.items ?? [];
+  return {
+    chats, chat, securitySelected, system: list.data?.system, loadingChats: list.isPending, chatsError,
+    reloadChats: sync.reload, openDirect: sync.open,
+    thread: {
+      ...actions, messages, loading: !!chat && feed.isPending && !chatsError,
+      // A POST receipt can precede a missed incoming message. Wait for continuous history
+      // before advancing the cursor through that receipt.
+      snapshotSeq: feed.data?.snapshot_seq ?? '0',
+      error: actions.error ?? describe(feed.error, strings.history) ?? chatsError,
+      hasMore: feed.data?.has_more ?? false,
+    },
+  };
+}

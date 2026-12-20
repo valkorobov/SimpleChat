@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SimpleChat WSS v1 server frames",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": { "const": "user.changed" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "ready"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "chat_id",
+        "last_event_seq"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "chat.changed"
+        },
+        "chat_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "last_event_seq": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$",
+          "description": "An integer between 1 and 9223372036854775807."
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+compose() {
+  docker compose --project-directory backend -f backend/compose.yaml "$@"
+}
+
+prepare_env() {
+  if [ ! -e backend/.env ] && [ -z "${SIMPLECHAT_REFRESH_KEY:-}" ]; then
+    (umask 077; set -C; node -e 'console.log("SIMPLECHAT_REFRESH_KEY=" + require("node:crypto").randomBytes(32).toString("hex"))' > backend/.env)
+  fi
+}
+
+frontend() {
+  (cd client && pnpm "$@")
+}
+
+case "${1:-up}" in
+  up)
+    prepare_env
+    frontend install --frozen-lockfile
+    frontend run build:web
+    compose up -d --wait --build web
+    printf '%s\n' 'SimpleChat — https://localhost:8443' 'Для двух тестовых приглашений выполните ./simplechat invites'
+    ;;
+  ios-trust)
+    # Explicit, one-time opt-in for one Simulator. Never change the macOS keychain.
+    device=${2:-booted}
+    cert_dir=$(mktemp -d "${TMPDIR:-/tmp}/simplechat-ca.XXXXXXXX")
+    trap 'rm -f "$cert_dir/root.crt" "$cert_dir/root.cer"; rmdir "$cert_dir"' EXIT
+    compose exec -T web cat /data/caddy/pki/authorities/local/root.crt > "$cert_dir/root.crt"
+    openssl x509 -in "$cert_dir/root.crt" -outform DER -out "$cert_dir/root.cer"
+    openssl x509 -in "$cert_dir/root.crt" -noout -subject -sha256 -fingerprint
+    # Verify the local HTTPS endpoint with the exported CA before installing it.
+    status=$(curl --noproxy '*' --cacert "$cert_dir/root.crt" --silent --show-error \
+      --max-time 8 --output /dev/null --write-out '%{http_code}' \
+      -H 'X-SimpleChat-Client: ios' https://localhost:8443/v1/sessions/current)
+    if [ "$status" != 401 ]; then
+      printf '%s\n' "Не удалось проверить локальный API (HTTP $status). Сертификат не установлен." >&2
+      exit 1
+    fi
+    xcrun simctl keychain "$device" add-root-cert "$cert_dir/root.cer"
+    printf '%s\n' "Симулятор $device теперь доверяет локальному центру сертификации SimpleChat."
+    ;;
+  invites)
+    compose exec -T api python -m simplechat.cli demo-invites
+    ;;
+  admin)
+    compose exec api python -m simplechat.cli bootstrap-admin
+    ;;
+  check)
+    frontend install --frozen-lockfile
+    frontend run typecheck
+    frontend run test
+    frontend run check:api
+    compose run --rm -T dev sh -ec 'uv sync --frozen; export PATH="/opt/venv/bin:$PATH"; ruff check; ruff format --check; mypy; pytest -q'
+    compose run --rm -T dev uv run --frozen python -m simplechat.openapi | cmp - contracts/openapi.json
+    ;;
+  e2e)
+    for browser in chromium webkit; do
+      codes=$(compose exec -T api python -m simplechat.cli demo-invites)
+      SIMPLECHAT_INVITE_A=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[0]')
+      SIMPLECHAT_INVITE_B=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[1]')
+      codes=$(compose exec -T api python -m simplechat.cli demo-invites)
+      SIMPLECHAT_INVITE_C=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[0]')
+      SIMPLECHAT_INVITE_D=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[1]')
+      export SIMPLECHAT_INVITE_A SIMPLECHAT_INVITE_B SIMPLECHAT_INVITE_C SIMPLECHAT_INVITE_D
+      frontend run test:e2e --browser="$browser"
+      unset SIMPLECHAT_INVITE_A SIMPLECHAT_INVITE_B SIMPLECHAT_INVITE_C SIMPLECHAT_INVITE_D codes
+    done
+    ;;
+  down)
+    compose down
+    ;;
+  *)
+    printf '%s\n' 'Использование: ./simplechat [up|ios-trust [UDID]|invites|admin|check|e2e|down]' >&2
+    exit 2
+    ;;
+esac

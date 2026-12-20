@@ -1,0 +1,156 @@
+from collections.abc import Callable
+from datetime import datetime
+from typing import Literal, Self
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+
+from simplechat.conversations.application.ports.inbound import (
+    ChatItem,
+    ConversationActions,
+    SystemEventKind,
+)
+
+
+class OpenDirectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: UUID
+
+
+class MarkReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    membership_id: UUID
+    last_read_seq: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+
+
+class ReadResponse(BaseModel):
+    membership_id: UUID
+    last_read_seq: str
+    unread_count: int
+    last_event_seq: str
+
+
+class PeerResponse(BaseModel):
+    account_id: UUID
+    username: str
+    display_name: str
+
+
+class LastMessageResponse(BaseModel):
+    message_id: UUID
+    sender_id: UUID
+    text: str
+    created_at: datetime
+    created_seq: str
+
+
+class ChatResponse(BaseModel):
+    kind: Literal["direct"]
+    chat_id: UUID
+    membership_id: UUID
+    peer: PeerResponse
+    created_at: datetime
+    last_event_seq: str
+    last_read_seq: str
+    last_message: LastMessageResponse | None
+    unread_count: int
+
+    @classmethod
+    def from_item(cls, item: ChatItem) -> Self:
+        message = item.last_message
+        preview = None
+        if message is not None:
+            preview = LastMessageResponse(
+                message_id=message.message_id,
+                sender_id=message.sender_id,
+                text=message.text,
+                created_at=message.created_at,
+                created_seq=str(message.created_seq),
+            )
+        return cls(
+            kind="direct",
+            chat_id=item.chat_id,
+            membership_id=item.membership_id,
+            peer=PeerResponse(
+                account_id=item.peer.account_id,
+                username=item.peer.username,
+                display_name=item.peer.display_name,
+            ),
+            created_at=item.created_at,
+            last_event_seq=str(item.last_event_seq),
+            last_read_seq=str(item.last_read_seq),
+            last_message=preview,
+            unread_count=item.unread_count,
+        )
+
+
+class SecurityLastEventResponse(BaseModel):
+    id: int
+    kind: SystemEventKind
+    created_at: datetime
+    count: int
+
+
+class SecurityChatPreviewResponse(BaseModel):
+    kind: Literal["system"]
+    key: Literal["security"]
+    last_event: SecurityLastEventResponse
+    unread_count: int
+
+
+class ChatListResponse(BaseModel):
+    items: list[ChatResponse]
+    system: SecurityChatPreviewResponse | None = None
+
+
+def make_router(get_service: Callable[..., object], get_actor: Callable[..., object]) -> APIRouter:
+    router = APIRouter(prefix="/chats", tags=["chats"])
+
+    @router.post("/direct")
+    async def open_direct(
+        body: OpenDirectRequest,
+        service: ConversationActions = Depends(get_service),
+        actor: UUID = Depends(get_actor),
+    ) -> ChatResponse:
+        return ChatResponse.from_item(await service.open_direct(actor, body.account_id))
+
+    @router.put("/{chat_id}/read")
+    async def mark_read(
+        chat_id: UUID,
+        body: MarkReadRequest,
+        service: ConversationActions = Depends(get_service),
+        actor: UUID = Depends(get_actor),
+    ) -> ReadResponse:
+        state = await service.mark_read(actor, chat_id, body.membership_id, int(body.last_read_seq))
+        return ReadResponse(
+            membership_id=state.membership_id,
+            last_read_seq=str(state.last_read_seq),
+            unread_count=state.unread_count,
+            last_event_seq=str(state.last_event_seq),
+        )
+
+    @router.get("")
+    async def list_chats(
+        service: ConversationActions = Depends(get_service),
+        actor: UUID = Depends(get_actor),
+    ) -> ChatListResponse:
+        page = await service.chat_list(actor)
+        system = None
+        if event := page.system:
+            system = SecurityChatPreviewResponse(
+                kind="system",
+                key="security",
+                last_event=SecurityLastEventResponse(
+                    id=event.event_id,
+                    kind=event.event_kind,
+                    created_at=event.created_at,
+                    count=event.count,
+                ),
+                unread_count=event.unread_count,
+            )
+        return ChatListResponse(
+            items=[ChatResponse.from_item(item) for item in page.items], system=system
+        )
+
+    return router
