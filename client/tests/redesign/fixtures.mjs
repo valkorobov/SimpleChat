@@ -1,9 +1,10 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media]
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--settings]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { crc32, deflateSync } from 'node:zlib'
 import WebSocket from 'ws'
+import { settingsFixture } from './settings.mjs'
 
 function chunk(name, data) {
   const part = Buffer.alloc(12 + data.length)
@@ -69,7 +70,7 @@ const profile = { account_id: id(1), display_name: 'Алексей Мироно�
 const session = { session_id: id(2), profile, access_token: 'fixture-access', refresh_token: 'fixture-refresh' }
 const iso = ms => new Date(ms).toISOString()
 
-export function createFixture(tls, list = false, threadTests = false, mediaTests = false) {
+export function createFixture(tls, list = false, threadTests = false, mediaTests = false, settingsTests = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -123,6 +124,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   const invitations = []
   let rejoin = 0
   const event = { id: 1, kind: 'login', count: 1, created_at: iso(start - 40 * 60000) }
+  const settings = settingsTests && settingsFixture({ session, event, id, iso })
   const system = list ? { kind: 'system', key: 'security', last_event: event, unread_count: 1 } : null
   if (list) {
     const photo = n => readFileSync(new URL('../../../docs/redesign/photo-' + n + '.jpg', import.meta.url))
@@ -201,6 +203,10 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     }
     const body = raw ? JSON.parse(raw) : {}
     const method = req.method
+    if (settings) {
+      const reply = await settings(method, path, body)
+      if (reply) return send(...reply)
+    }
     if (mediaTests) {
       if (method === 'POST' && path.startsWith('/fixture/')) {
         switch (path.slice(9)) {
@@ -383,9 +389,10 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
 if (import.meta.main) {
   const [, , key, cert] = process.argv
   if (!key || !cert) throw new Error('Usage: node fixtures.mjs <key.pem> <cert.pem>')
-  const mediaTests = process.argv.includes('--media')
+  const settingsTests = process.argv.includes('--settings')
+  const mediaTests = settingsTests || process.argv.includes('--media')
   const threadTests = mediaTests || process.argv.includes('--thread')
   createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'),
-    threadTests, mediaTests)
+    threadTests, mediaTests, settingsTests)
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

@@ -9,7 +9,8 @@ import { getSecurityEvent } from '../../api/security'
 import { api, ApiError } from '../../api/transport'
 import { decodePush } from '../../sync/push'
 import { useChats } from '../chatContext'
-import { Label, Note, Option } from '../groups/controls'
+import { Label, Note, Option, Section } from '../groups/controls'
+import { space } from '../../ui/metrics'
 
 const descriptions = {
   checking: 'Проверяем разрешение iOS…', unavailable: 'Для уведомлений нужен физический iPhone или iPad.',
@@ -109,17 +110,21 @@ export function NotificationSettings() {
   const { status, sync } = useContext(Context)
   const [settingsError, setSettingsError] = useState(false)
   return <View style={{ gap: 12 }}>
-    <Label>Уведомления iOS</Label>
-    <Note>{descriptions[status]}</Note>
-    <Note>Текст переписки не появится на экране блокировки. Оповещения отдельного чата можно выключить в его настройках. События безопасности останутся доступны.</Note>
-    {status === 'ask' && <Option icon={Bell} label="Разрешить уведомления" onPress={() => sync(true)} />}
+    <Section>
+    <View style={{ gap: space.sm, padding: space.md }}>
+      <Label>Уведомления iOS</Label>
+      <Note>{descriptions[status]}</Note>
+    </View>
+    {status === 'ask' && <Option icon={Bell} symbol="bell" label="Разрешить уведомления" onPress={() => sync(true)} />}
     {(status === 'failed' || status === 'unconfigured') &&
-      <Option icon={RefreshCw} label="Повторить" onPress={() => sync()} />}
+      <Option icon={RefreshCw} symbol="arrow.clockwise" label="Повторить" onPress={() => sync()} />}
     {(status === 'enabled' || status === 'blocked') &&
-      <Option icon={Settings} label="Открыть настройки iOS" onPress={() => {
+      <Option icon={Settings} symbol="gearshape" label="Открыть настройки iOS" onPress={() => {
         setSettingsError(false)
         void Linking.openSettings().catch(() => setSettingsError(true))
       }} />}
+    </Section>
     {settingsError && <Note>Не удалось открыть настройки. Откройте настройки iOS и выберите SimpleChat в разделе «Уведомления».</Note>}
+    <Note>Текст переписки не появится на экране блокировки. Оповещения отдельного чата можно выключить в его настройках. События безопасности останутся доступны.</Note>
   </View>
 }

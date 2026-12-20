@@ -70,7 +70,7 @@ function SessionGate() {
   // The iPhone stack manages its own top inset, including during an interactive pop.
   const nativeStack = session && isIPhone && !checking && !error
   return <SafeAreaView edges={nativeStack ? ['left', 'right'] : undefined}
-    style={{ flex: 1, backgroundColor: colors.surface }}>
+    style={{ flex: 1, backgroundColor: isIPhone && !session ? colors.canvas : colors.surface }}>
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       {checking ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
         : error ? <Center icon={WifiOff} text={error} action={{ label: ru.tryAgain, onPress: check }} />

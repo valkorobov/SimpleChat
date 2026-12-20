@@ -3,11 +3,12 @@ import { Fingerprint } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { listFactors, verifyKey, type Proof } from '../../api/factors'
+import { passkeyNotice } from '../../platform/passkeys'
 import { Action, AppText, Field as FormField, Notice } from '../../ui/controls'
 import { space } from '../../ui/metrics'
 import { useChats } from '../chatContext'
-import { Label, LoadState } from '../groups/controls'
-import { factors as s, factorError } from './strings'
+import { Label, LoadState, Note } from '../groups/controls'
+import { errors, factors as s, factorError } from './strings'
 import { factorRecheck } from './recheck'
 
 export function Field({ label, value, set, type = 'name', disabled, onSubmit }: {
@@ -17,7 +18,7 @@ export function Field({ label, value, set, type = 'name', disabled, onSubmit }: 
   const code = type === 'code'
   return <View style={{ gap: space.sm }}>
     <AppText variant="callout" style={{ fontWeight: '500' }}>{label}</AppText>
-    <FormField value={value} onChangeText={value => set(code ? value.replace(/\D/g, '').slice(0, 6) : value)}
+    <FormField value={value} confirmation={!!onSubmit} onChangeText={value => set(code ? value.replace(/\D/g, '').slice(0, 6) : value)}
       editable={!disabled} accessibilityLabel={label} autoCorrect={false} autoCapitalize="none" spellCheck={false}
       secureTextEntry={type === 'password' || type === 'new-password'} onSubmitEditing={onSubmit}
       autoComplete={code ? 'one-time-code' : type === 'name' ? 'off' : type === 'password' ? 'current-password' : type}
@@ -72,14 +73,15 @@ export function Verify({ action, target, onConfirm, disabled }: {
   }
   return <View style={{ gap: space.md }}>
     <Label>{s.confirm}</Label>
-    {withKey && <Action label={s.keyConfirm} icon={Fingerprint} symbol="person.badge.key" disabled={disabled || !!busy}
+    {withKey && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
+    {withKey && <Action label={s.keyConfirm} icon={Fingerprint} symbol="person.badge.key" disabled={disabled || !!busy || !!passkeyNotice}
       busy={busy === 'key'} onPress={() => submit('key')} />}
     {withPassword && <>
       <Field label={s.password} type="password" value={password} set={setPassword} disabled={!!busy}
-        onSubmit={() => submit('password')} />
+        onSubmit={needCode ? undefined : () => submit('password')} />
       {needCode && <Field label={s.code} type="code" value={totp} set={setTotp} disabled={!!busy}
         onSubmit={() => submit('password')} />}
-      <Action label={s.passwordConfirm} disabled={!canSubmit || !!busy} busy={busy === 'password'}
+      <Action confirmation label={s.passwordConfirm} disabled={!canSubmit || !!busy} busy={busy === 'password'}
         onPress={() => submit('password')} />
     </>}
     {!withPassword && !withKey && <Notice text={s.lastKey} />}

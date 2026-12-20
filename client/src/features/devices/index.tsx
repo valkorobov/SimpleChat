@@ -1,11 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Monitor, Smartphone } from 'lucide-react-native'
+import { Monitor, Smartphone, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import type { Proof } from '../../api/factors'
 import { listDevices, revokeDevice, type Device } from '../../api/security'
 import { ApiError } from '../../api/transport'
-import { Action } from '../../ui/controls'
+import { isIPhone } from '../../platform/iphone'
+import { Action, AppText, ListRow } from '../../ui/controls'
+import { space } from '../../ui/metrics'
+import { SymbolIcon } from '../../ui/platform'
+import { SheetDetail } from '../../ui/Sheet'
+import { Label, Note, Section } from '../groups/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
@@ -18,26 +23,27 @@ function Details({ device, hideNetwork = false }: { device: Device; hideNetwork?
   const ios = device.client === 'ios'
   const Icon = ios ? Smartphone : Monitor
   const client = ios ? text.ios : text.browser
-  const subtitle = [[client, device.version].filter(Boolean).join(' '), device.os].filter(Boolean).join(' · ')
+  const system = ios && device.os === 'iOS' ? undefined : device.os
+  const subtitle = [[client, device.version].filter(Boolean).join(' '), system].filter(Boolean).join(' · ')
   const rows = [
     [text.login, localDate(device.created_at)],
     [text.lastActive, localDate(device.last_user_activity_at)],
   ]
   if (!hideNetwork) rows.push([text.ip, device.ip ?? text.unknown], [text.region, device.region ?? text.unknown])
-  return <View style={{ gap: 6 }}>
+  return <View style={{ gap: space.sm, padding: isIPhone ? space.md : 0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }}>
       <View style={{ padding: 10, borderRadius: 22, backgroundColor: colors.sent }}>
-        <Icon size={22} color={colors.accent} />
+        <SymbolIcon icon={Icon} symbol={ios ? 'iphone' : 'desktopcomputer'} size={22} color={colors.accent} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}>{device.device_name}</Text>
-        <Text style={{ color: colors.secondary, fontSize: 14 }}>{subtitle}</Text>
+        <AppText variant="headline">{device.device_name}</AppText>
+        <Note>{subtitle}</Note>
       </View>
     </View>
     {rows.map(([key, value]) => <View key={key} style={{ flexDirection: 'row', flexWrap: 'wrap',
       columnGap: 10, justifyContent: 'space-between' }}>
-      <Text style={{ color: colors.secondary, fontSize: 14 }}>{key}</Text>
-      <Text selectable style={{ color: colors.text, fontSize: 14 }}>{value}</Text>
+      <AppText variant="callout" tone="secondary">{key}</AppText>
+      <AppText selectable variant="callout" style={{ flexShrink: 1 }}>{value}</AppText>
     </View>)}
   </View>
 }
@@ -46,6 +52,8 @@ function EndButton({ label, hint, onPress, disabled, busy }: {
   label: string; hint?: string; onPress: () => void; disabled?: boolean; busy?: boolean
 }) {
   const { colors } = useTheme()
+  if (isIPhone) return <ListRow label={label} hint={hint} danger disabled={disabled} busy={busy} onPress={onPress}
+    icon={Trash2} symbol="rectangle.portrait.and.arrow.right" />
   return <Pressable accessibilityLabel={label} accessibilityHint={hint} accessibilityRole="button"
     accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => ({ minHeight: 46, justifyContent: 'center', alignItems: 'center', borderRadius: 12,
@@ -55,7 +63,7 @@ function EndButton({ label, hint, onPress, disabled, busy }: {
   </Pressable>
 }
 
-export function Devices({ sessionId }: { sessionId: string }) {
+export function Devices({ sessionId, confirmDevice }: { sessionId: string; confirmDevice?: () => void }) {
   const { colors } = useTheme()
   const { show } = useChats()
   const client = useQueryClient()
@@ -89,14 +97,15 @@ export function Devices({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(timer)
   }, [data, refetch])
 
+  const restricted = !!data && !!current && restrictionDelay(current.restricted_until, data.server_time) > 0
+  const blocked = restricted || isError
+  useEffect(() => { if (blocked) setRequest(undefined) }, [blocked])
   if (isPending) return <ActivityIndicator color={colors.accent} />
   const retry = <View style={{ gap: 12 }}>
     <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{text.refreshFailed}</Text>
     <Action label={ru.tryAgain} onPress={() => void refetch()} />
   </View>
   if (!data || !current) return retry
-  const restricted = restrictionDelay(current.restricted_until, data.server_time) > 0
-  const blocked = restricted || isError
 
   async function confirm(proof?: Proof) {
     if (!target || !active || blocked || submitting.current) return
@@ -129,37 +138,36 @@ export function Devices({ sessionId }: { sessionId: string }) {
     }
   }
 
-  const title = { color: colors.text, fontSize: 16, fontWeight: '600' } as const
-  const note = { color: colors.secondary, fontSize: 15, lineHeight: 21 }
-  if (target && !blocked && (active || busy)) return <View style={{ gap: 16 }}>
-    <Text accessibilityRole="header" style={title}>{target === 'others' ? text.endAllTitle : text.endOneTitle}</Text>
-    {selected && <Details device={selected} />}
-    {!busy && <Text style={note}>{target === 'others' ? text.endAll : selected?.client === 'web' ? text.endWeb : text.endIos}</Text>}
+  const cancel = () => setRequest(undefined)
+  const confirmation = target && !blocked && (active || busy) && <View style={{ gap: space.lg }}>
+    <Label>{target === 'others' ? text.endAllTitle : text.endOneTitle}</Label>
+    {selected && <Section><Details device={selected} /></Section>}
+    {!busy && <Note>{target === 'others' ? text.endAll : selected?.client === 'web' ? text.endWeb : text.endIos}</Note>}
     {request.verify ? <>
-      <Text style={note}>{text.verify}</Text>
+      <Note>{text.verify}</Note>
       <Verify action="revoke" target={target === 'others' ? undefined : target} disabled={busy} onConfirm={confirm} />
-    </> : <EndButton label={text.confirm} busy={busy} onPress={() => confirm()} />}
-    <Action label={text.cancel} disabled={busy} onPress={() => setRequest(undefined)} />
+    </> : <Action label={text.confirm} danger busy={busy} onPress={() => confirm()} />}
+    <ListRow action label={text.cancel} disabled={busy} onPress={cancel} />
   </View>
-  return <View style={{ gap: 14 }}>
+  if (confirmation && !isIPhone) return confirmation
+  return <View style={{ gap: space.lg }}>
+    {confirmation && <SheetDetail title="Завершение сессии" back={cancel}>{confirmation}</SheetDetail>}
     {isError && retry}
     {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{error}</Text>}
-    <Text accessibilityRole="header" style={title}>{text.current}</Text>
-    <Details device={current} />
-    {restricted && current.restricted_until && <Text style={{ ...note, backgroundColor: colors.canvas,
-      padding: 12, borderRadius: 12 }}>{text.wait(unlockTime(current.restricted_until))}</Text>}
-    {restricted && <Action label="Подтверждение устройства" onPress={() => show('factors')} />}
+    <Label>{text.current}</Label>
+    <Section><Details device={current} /></Section>
+    {restricted && current.restricted_until && <Note>{text.wait(unlockTime(current.restricted_until))}</Note>}
+    {restricted && <Action label="Подтверждение устройства" onPress={confirmDevice ?? (() => show('factors'))} />}
     {others.length ? <>
-      <Text accessibilityRole="header" style={{ ...title, marginTop: 6 }}>{text.other}</Text>
-      <EndButton label={text.endOthers} disabled={blocked} onPress={() => setRequest({ target: 'others' })} />
-      {others.map(device => <View key={device.session_id} style={{ gap: 8, paddingTop: 14,
-        borderTopColor: colors.divider, borderTopWidth: 1 }}>
+      <Label>{text.other}</Label>
+      <Section><EndButton label={text.endOthers} disabled={blocked} onPress={() => setRequest({ target: 'others' })} /></Section>
+      {others.map(device => <Section key={device.session_id}>
         <Details device={device} hideNetwork={restricted} />
         {device.restricted_until && restrictionDelay(device.restricted_until, data.server_time) > 0 &&
-          <Text style={note}>{text.limited(unlockTime(device.restricted_until))}</Text>}
+          <AppText variant="callout" tone="secondary" style={{ padding: space.md }}>{text.limited(unlockTime(device.restricted_until))}</AppText>}
         <EndButton label={text.end} disabled={blocked} onPress={() => setRequest({ target: device.session_id })}
           hint={[device.device_name, device.os, localDate(device.created_at)].filter(Boolean).join(', ')} />
-      </View>)}
-    </> : <Text style={note}>{text.only}</Text>}
+      </Section>)}
+    </> : <Note>{text.only}</Note>}
   </View>
 }

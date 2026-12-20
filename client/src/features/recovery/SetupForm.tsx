@@ -1,12 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { Text, View } from 'react-native'
-import QRCode from 'react-native-qrcode-svg'
 import type { Setup } from '../../api/recovery'
-import { createKey, getKey } from '../../platform/passkeys'
+import { createKey, getKey, passkeyNotice } from '../../platform/passkeys'
 import { Action } from '../../ui/controls'
-import { useTheme } from '../../ui/theme'
+import { Enrollment } from '../factors/Enrollment'
 import { Field } from '../factors/Verify'
-import { factors } from '../factors/strings'
+import { errors, factors } from '../factors/strings'
 import { ErrorText, Label, Note } from '../groups/controls'
 import { CodesList, when } from './common'
 import type { Purpose } from './protocol'
@@ -15,13 +13,15 @@ export function SetupForm({ setup, purpose, busy, feedback, onFinish }: {
   setup: Setup; purpose: Purpose; busy: boolean; feedback: ReactNode
   onFinish: (prepare: () => Promise<object>) => void
 }) {
-  const { colors } = useTheme()
   const [saved, setSaved] = useState(false)
   const [password, setPassword] = useState('')
   const [repeat, setRepeat] = useState('')
   const [totp, setTotp] = useState('')
   const length = [...password].length
   const valid = !setup.password_required || (length >= 12 && length <= 128 && password === repeat)
+  const unavailable = setup.passkey_required && !!passkeyNotice
+  const canFinish = saved && valid && !unavailable && (!setup.totp_secret || totp.length === 6)
+  function finish() { if (canFinish && !busy) onFinish(prepare) }
 
   async function prepare() {
     let credential
@@ -51,15 +51,12 @@ export function SetupForm({ setup, purpose, busy, feedback, onFinish }: {
     {setup.totp_secret && <>
       <Label>Новая запись SimpleChat</Label>
       <Note>{factors.enroll}</Note>
-      <View style={{ alignSelf: 'center' }}>
-        <QRCode value={'otpauth://totp/SimpleChat?issuer=SimpleChat&secret=' + encodeURIComponent(setup.totp_secret)}
-          size={180} quietZone={8} />
-      </View>
-      <Text selectable style={{ color: colors.text }}>{setup.totp_secret}</Text>
-      <Field type="code" label={factors.code} value={totp} set={setTotp} disabled={busy} />
+      <Enrollment secret={setup.totp_secret}
+        uri={'otpauth://totp/SimpleChat?issuer=SimpleChat&secret=' + encodeURIComponent(setup.totp_secret)} />
+      <Field type="code" label={factors.code} value={totp} set={setTotp} disabled={busy} onSubmit={finish} />
     </>}
     {feedback}
-    <Action label="Завершить восстановление" busy={busy} onPress={() => onFinish(prepare)}
-      disabled={!saved || !valid || (!!setup.totp_secret && totp.length !== 6)} />
+    {unavailable && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
+    <Action confirmation label="Завершить восстановление" busy={busy} onPress={finish} disabled={!canFinish} />
   </>
 }

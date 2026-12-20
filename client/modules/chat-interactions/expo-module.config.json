@@ -1,4 +1,7 @@
 {
   "platforms": ["apple"],
-  "apple": { "modules": ["ChatInteractionsModule"] }
+  "apple": {
+    "modules": ["ChatInteractionsModule"],
+    "appDelegateSubscribers": ["ChatPrivacySubscriber"]
+  }
 }

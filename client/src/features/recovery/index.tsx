@@ -1,8 +1,15 @@
 import { ArrowLeft, Ban, Clock, KeyRound, RefreshCw, ShieldCheck, Smartphone, Users } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { Keyboard, View } from 'react-native'
 import { startRecovery, submitStep, type Progress, type Setup } from '../../api/recovery'
-import { Action } from '../../ui/controls'
+import { isIPhone } from '../../platform/iphone'
+import { passkeyNotice } from '../../platform/passkeys'
+import { Action, ListRow } from '../../ui/controls'
+import { useFormScroll } from '../../ui/FormScroll'
+import { space } from '../../ui/metrics'
+import { SheetDetail, useSheetForm } from '../../ui/Sheet'
+import { errors } from '../factors/strings'
+import { SettingsGroup } from '../settings/Group'
 import { Label, Note, Option } from '../groups/controls'
 import { approveDevice, Input, methods, Phrase, purposes, useTask, when } from './common'
 import { forget, generate, pending, sign } from './keys'
@@ -22,6 +29,9 @@ function Request({ request, done, back }: { request: Pending; done: (success: bo
   const [progress, setProgress] = useState<Progress>()
   const [setup, setSetup] = useState<Setup>()
   const task = useTask()
+  const view = useFormScroll()?.view
+  useSheetForm(setup && isIPhone ? { dirty: true, disabled: task.busy } : undefined)
+  useEffect(() => { if (setup) view?.current?.scrollTo({ y: 0, animated: false }) }, [setup, view])
   useEffect(() => {
     if (method === 'code' || setup || task.busy) return
     let active = true
@@ -49,13 +59,14 @@ function Request({ request, done, back }: { request: Pending; done: (success: bo
       })} /> : <>
       <Phrase request={request} />
       {method === 'code' ? <>
-        <Input label="Резервный код" secureTextEntry value={code} onChangeText={setCode} editable={!task.busy} />
         <Note>После проверки код будет использован, даже если вы отмените восстановление.</Note>
       </> : <>
         {method === 'device' ? <>
-          <Note>Подтвердите заявку здесь или на доверенном устройстве в разделе «Безопасность».
+          <Note>Подтвердите заявку здесь или на доверенном устройстве в разделе «Восстановление доступа».
             Сверьте контрольную фразу на обоих устройствах.</Note>
-          {!progress?.approved && <Option label="Подтвердить на этом устройстве" icon={ShieldCheck} disabled={task.busy}
+          {!progress?.approved && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
+          {!progress?.approved && <Option label="Подтвердить на этом устройстве" icon={ShieldCheck} symbol="checkmark.shield"
+            disabled={task.busy || !!passkeyNotice}
             onPress={() => task.run(async () => { await approveDevice(id); setProgress(await submit(id, 'status')) })} />}
         </> : <Note>Свяжитесь с доверенными контактами лично или по телефону. Сверьте фразу.
           После двух голосов из трёх нужно подождать 24 часа. Никому не сообщайте пароли и коды.</Note>}
@@ -65,15 +76,18 @@ function Request({ request, done, back }: { request: Pending; done: (success: bo
           onPress={() => task.run(async () => setProgress(await submit(id, 'status')))} />
       </>}
       <Note>После подтверждения у вас будет до 15 минут на настройку входа. Оставьте это окно открытым.</Note>
+      {method === 'code' && <Input confirmation label="Резервный код" secureTextEntry value={code}
+        onChangeText={setCode} editable={!task.busy} />}
       {task.feedback}
-      <Action label="Настроить вход" disabled={method === 'code' ? !code.trim() : !progress?.approved} busy={task.busy}
+      <Action confirmation label="Настроить вход" disabled={method === 'code' ? !code.trim() : !progress?.approved} busy={task.busy}
         onPress={() => task.run(async () => {
           setSetup(await submit(id, 'claim', method === 'code' ? { code: code.trim() } : {}))
           setCode('')
+          if (isIPhone) Keyboard.dismiss()
         })} />
-      <Option icon={Clock} label="Продолжить позже на этом устройстве" disabled={task.busy} onPress={back} />
+      <Option icon={Clock} symbol="clock" label="Продолжить позже на этом устройстве" disabled={task.busy} onPress={back} />
     </>}
-    <Option icon={Ban} danger label="Отменить заявку" disabled={task.busy}
+    <Option icon={Ban} symbol="nosign" danger label="Отменить заявку" disabled={task.busy}
       confirmation="Текущие способы входа сохранятся. Продолжить эту заявку будет нельзя."
       onPress={() => task.run(async () => {
         await submit(id, 'cancel')
@@ -100,6 +114,7 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
   }, [])
 
   function start(method: Method) {
+    if (isIPhone) Keyboard.dismiss()
     void task.run(async () => {
       const key = await generate()
       const started = await startRecovery(login.trim(), method, purpose, key.public_key)
@@ -111,11 +126,12 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
     })
   }
 
-  if (request) return <Request request={request} back={onBack} done={completed => {
+  const detail = request && <Request request={request} back={onBack} done={completed => {
     if (completed) setSuccess(request.purpose)
     setRequests(items => items.filter(item => item.request_id !== request.request_id))
     setRequest(undefined)
   }} />
+  if (detail && !isIPhone) return detail
   if (success) return <View style={{ gap: 12 }}>
     <Label>Восстановление завершено</Label>
     {success === 'full'
@@ -125,29 +141,40 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
     <Action label="Перейти ко входу" onPress={onBack} />
   </View>
 
-  const disabled = task.busy || !login.trim()
-  return <View style={{ gap: 12 }}>
-    <Option icon={ArrowLeft} label="Вернуться ко входу" onPress={onBack} disabled={task.busy} />
+  const unavailable = purpose === 'totp' && !!passkeyNotice
+  const disabled = unavailable || task.busy || !login.trim()
+  return <View style={{ gap: space.lg }}>
+    {detail && <SheetDetail title="Заявка" back={() => setRequest(undefined)}>{detail}</SheetDetail>}
+    {!isIPhone && <Option icon={ArrowLeft} label="Вернуться ко входу" onPress={onBack} disabled={task.busy} />}
     {requests.map(item => <View key={item.request_id}>
       <Note>{purposes[item.purpose]} · {methods[item.method]} · до {when(item.expires_at)}</Note>
-      <Option icon={Clock} label={'Продолжить · ' + item.phrase} disabled={task.busy} onPress={() => setRequest(item)} />
+      <Option icon={Clock} symbol="clock" label={'Продолжить · ' + item.phrase} disabled={task.busy} onPress={() => setRequest(item)} />
     </View>)}
     <Note>Если вы можете войти обычным способом, войдите и обновите настройки безопасности.</Note>
-    <Label>{purposes[purpose]}</Label>
+    {isIPhone ? <SettingsGroup title="Что нужно восстановить?">
+      <ListRow label="Доступ к аккаунту" icon={KeyRound} symbol="key" checked={purpose === 'full'}
+        disabled={task.busy} onPress={() => setPurpose('full')} />
+      <ListRow label={purposes.totp} icon={Smartphone} symbol="number.square" checked={purpose === 'totp'}
+        disabled={task.busy} onPress={() => setPurpose('totp')} />
+    </SettingsGroup> : <Label>{purposes[purpose]}</Label>}
     {purpose === 'full'
       ? <Note>Прежние способы входа и ключи доверенных устройств перестанут действовать.
         Обязательное подтверждение входа отключится. После нового входа настройки безопасности будут ограничены на 24 часа.</Note>
       : <Note>Для замены TOTP понадобится действующий ключ доступа. Пароль, ключи, доверенные устройства и правила подтверждения входа сохранятся.
         Если для входа нужно подтверждение, а доступ к доверенным устройствам потерян, выберите полное восстановление.</Note>}
     <Note>Все сессии завершатся, а резервные коды будут заменены.</Note>
-    <Option icon={RefreshCw} label={purpose === 'full' ? purposes.totp : 'Полное восстановление'} disabled={task.busy}
-      onPress={() => setPurpose(purpose === 'full' ? 'totp' : 'full')} />
-    <Input label="Приватный логин" value={login} onChangeText={setLogin} maxLength={128} editable={!task.busy} />
+    {!isIPhone && <Option icon={RefreshCw} label={purpose === 'full' ? purposes.totp : 'Полное восстановление'} disabled={task.busy}
+      onPress={() => setPurpose(purpose === 'full' ? 'totp' : 'full')} />}
     <Label>Как подтвердить заявку?</Label>
     <Note>Выберите способ, который настроили заранее. Продолжить можно только на этом устройстве.</Note>
+    {unavailable && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
+    <Input confirmation label="Приватный логин" value={login} onChangeText={setLogin} maxLength={128} editable={!task.busy} />
     {task.feedback}
-    <Option icon={KeyRound} label={methods.code} onPress={() => start('code')} disabled={disabled} />
-    <Option icon={Smartphone} label={methods.device} onPress={() => start('device')} disabled={disabled} />
-    <Option icon={Users} label={methods.contacts} onPress={() => start('contacts')} disabled={disabled} />
+    {isIPhone ? <Action confirmation icon={KeyRound} symbol="key" label={methods.code} onPress={() => start('code')}
+      disabled={disabled} /> : <Option icon={KeyRound} label={methods.code} onPress={() => start('code')} disabled={disabled} />}
+    <SettingsGroup>
+      <Option icon={Smartphone} symbol="iphone" label={methods.device} onPress={() => start('device')} disabled={disabled} />
+      <Option icon={Users} symbol="person.2" label={methods.contacts} onPress={() => start('contacts')} disabled={disabled} />
+    </SettingsGroup>
   </View>
 }

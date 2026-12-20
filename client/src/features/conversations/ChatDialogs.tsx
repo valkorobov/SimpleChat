@@ -19,6 +19,8 @@ import { Viewer } from '../media/Viewer'
 import { NotificationSettings } from '../notifications'
 import { RecoverySettings } from '../recovery'
 import { SecurityDetail, SecurityJournal } from '../security'
+import { isSettingsPanel, pageKey } from '../settings/pages'
+import { PhoneSettings } from '../settings/PhoneSettings'
 import { MessageMenu } from '../thread/MessageMenu'
 import { strings as messages } from '../thread/strings'
 import { Lookup } from './Lookup'
@@ -68,6 +70,9 @@ function DialogContent({ dialog }: { dialog: ChatPanel }) {
   const restricted = editingGroup && (chat?.kind !== 'group' || chat.role === 'member')
   useEffect(() => { if (restricted) show(chat ? 'chatInfo' : null) }, [restricted, chat, show])
   if (!dialog) return null
+  if (isIPhone && isSettingsPanel(dialog)) {
+    return <PhoneSettings key={pageKey(dialog)} start={dialog} hidden={hidden} />
+  }
   if (typeof dialog === 'object' && 'attachmentId' in dialog) return <Viewer id={dialog.attachmentId} hidden={hidden} />
   const close = () => show(null)
   const message = typeof dialog === 'object' && 'messageId' in dialog

@@ -1,19 +1,26 @@
 import { AtSign, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, MessagesSquare, UserRound } from 'lucide-react-native'
-import { useRef, useState, type ComponentRef } from 'react'
+import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import {
-  Platform, Pressable, ScrollView, StyleSheet, type TextInput,
+  AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, type TextInput,
   useWindowDimensions, View, type TextInputProps,
 } from 'react-native'
 import { api, ApiError, type Registration, type LoginApproval } from '../api/transport'
 import { passkeyLogin } from '../api/factors'
-import { Action, AppText, Field as FormField, IconButton, Notice } from '../ui/controls'
+import { isIPhone } from '../platform/iphone'
+import { passkeyNotice } from '../platform/passkeys'
+import { Action, AppText, Field as FormField, IconButton, ListRow, Notice, Separator } from '../ui/controls'
+import { FormScroll } from '../ui/FormScroll'
 import { layout, space, target } from '../ui/metrics'
+import { Panel, SymbolIcon } from '../ui/platform'
+import { PhoneSheet, useSheetForm } from '../ui/Sheet'
 import { ru } from '../ui/strings'
 import { useTheme } from '../ui/theme'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
 import { access as s } from './accessStrings'
-import { factors, factorError } from './factors/strings'
+import { errors as keyErrors, factors, factorError } from './factors/strings'
 import { Field as CodeField } from './factors/Verify'
+import { Section } from './groups/controls'
+import { SettingsGroup } from './settings/Group'
 import { RecoveryAccess } from './recovery'
 import { WaitForApproval } from './approvals/WaitForApproval'
 
@@ -77,6 +84,38 @@ export function Access() {
   const [register, setRegister] = useState(false)
   const [recover, setRecover] = useState(false)
   const [approval, setApproval] = useState<LoginApproval>()
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    if (!isIPhone) return
+    const sub = AppState.addEventListener('change', state => setHidden(state !== 'active'))
+    return () => sub.remove()
+  }, [])
+  if (isIPhone) {
+    const close = () => { setRegister(false); setRecover(false) }
+    return <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+      <FormScroll key={approval ? 'pending' : 'sign-in'} keyboardDismissMode="interactive" style={{ flex: 1 }}
+        accessibilityElementsHidden={register || recover || hidden}
+        contentContainerStyle={[styles.page, { paddingTop: 76, paddingBottom: space.xxl }]}>
+        <View style={[styles.panel, { gap: space.xxl }]}>
+          <View style={{ alignItems: 'center', gap: space.sm }}>
+            <View style={[styles.phoneLogo, { backgroundColor: colors.accent }]}>
+              <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right.fill" size={35} color={colors.onAccent} />
+            </View>
+            <AppText accessibilityRole="header" dynamicTypeRamp="largeTitle" style={styles.phoneTitle}>{s.brand}</AppText>
+          </View>
+          {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
+            <AccessForm register={false} pending={setApproval}
+              toggle={() => { Keyboard.dismiss(); setRegister(true) }}
+              recover={() => { Keyboard.dismiss(); setRecover(true) }} />}
+        </View>
+      </FormScroll>
+      <View style={styles.theme}><Panel floating><ThemeSwitch /></Panel></View>
+      {(register || recover) && <PhoneSheet size="large" hidden={hidden} back={close} close={close}
+        pages={[register ? { key: 'join', title: 'Регистрация',
+          content: <AccessForm register toggle={close} recover={close} pending={setApproval} /> } :
+          { key: 'recover', title: 'Восстановление', content: <RecoveryAccess onBack={close} /> }]} />}
+    </View>
+  }
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: wide ? colors.canvas : colors.surface }}
@@ -121,6 +160,14 @@ function AccessForm({ register, toggle, recover, pending }: {
   const submitting = useRef(false)
   const inputs = useRef<Partial<Record<Field, ComponentRef<typeof TextInput> | null>>>({})
   const visible = register ? registration : credentials
+  useSheetForm(register && isIPhone ? {
+    dirty: Object.values(values).some(Boolean), disabled: busy,
+  } : undefined)
+  useEffect(() => {
+    if (!reveal || Platform.OS !== 'ios') return
+    const sub = AppState.addEventListener('change', state => { if (state !== 'active') setReveal(false) })
+    return () => sub.remove()
+  }, [reveal])
 
   function report(error: Problem) {
     setIssue(error)
@@ -151,7 +198,10 @@ function AccessForm({ register, toggle, recover, pending }: {
     } catch (error) {
       submitting.current = false
       setBusy(false)
-      if (!register && error instanceof ApiError && error.code === 'totp_required') return setTotp('')
+      if (!register && error instanceof ApiError && error.code === 'totp_required') {
+        setReveal(false)
+        return setTotp('')
+      }
       if (totp !== undefined) setTotp('')
       report(problem(error))
     }
@@ -171,52 +221,96 @@ function AccessForm({ register, toggle, recover, pending }: {
     finally { submitting.current = false; setBusy(false); setUsingKey(false) }
   }
 
+  const fields = visible.map((field, index) => {
+    const next = visible[index + 1]
+    const password = field === 'password'
+    const invalid = issue?.field === field
+    const hint = register && (field === 'login' ? s.privateLogin : field === 'username' ? s.publicName : undefined)
+    const placeholder = register && password ? s.createPassword :
+      register && field === 'login' ? s.createLogin : s.placeholders[field]
+    return (
+      <View key={field} style={styles.group}>
+        {(!isIPhone || register) && <AppText variant="callout" style={styles.label} onPress={() => inputs.current[field]?.focus()}>
+          {s.labels[field]}
+        </AppText>}
+        <FormField
+          ref={node => { inputs.current[field] = node }}
+          nativeID={(isIPhone && register ? 'join-' : 'access-') + field}
+          inset={isIPhone && !register}
+          confirmation={!next}
+          icon={icons[field]}
+          symbol={symbols[field]}
+          invalid={invalid}
+          accessibilityLabel={s.labels[field]}
+          accessibilityHint={invalid ? issue.message : hint || undefined}
+          autoComplete={autofill(field, register)}
+          autoCapitalize={field === 'display_name' ? 'words' : 'none'}
+          autoCorrect={false}
+          spellCheck={false}
+          secureTextEntry={password && !reveal}
+          editable={!busy}
+          returnKeyType={next ? 'next' : 'done'}
+          submitBehavior={next ? 'submit' : 'blurAndSubmit'}
+          onSubmitEditing={() => next ? inputs.current[next]?.focus() : void submit()}
+          placeholder={isIPhone && !register ? s.labels[field] : placeholder}
+          value={values[field]}
+          onChangeText={value => {
+            setValues(old => ({ ...old, [field]: value }))
+            setTotp(undefined)
+            if (issue && (!issue.field || invalid)) setIssue(undefined)
+          }}
+          trailing={password && <IconButton label={reveal ? s.hide : s.reveal}
+            icon={reveal ? EyeOff : Eye} symbol={reveal ? 'eye.slash' : 'eye'} onPress={() => setReveal(!reveal)} />}
+        />
+        {invalid ? <Notice text={issue.message} />
+          : hint ? <AppText variant="caption" tone="secondary">{hint}</AppText> : null}
+      </View>
+    )
+  })
+  if (isIPhone) {
+    const submitButton = <Action confirmation label={register ? s.register : s.login} onPress={submit} busy={busy && !usingKey}
+      disabled={usingKey || (totp !== undefined && totp.length !== 6)} />
+    const feedback = issue && !issue.field && <Notice text={issue.message} />
+    if (totp !== undefined) return <View style={{ gap: space.lg }}>
+      <AppText accessibilityRole="header" variant="title">Подтвердите вход</AppText>
+      <AppText variant="callout" tone="secondary">{s.totp}</AppText>
+      <CodeField label={factors.code} type="code" value={totp} set={setTotp} disabled={busy} onSubmit={submit} />
+      {feedback}
+      {submitButton}
+      <ListRow action label={s.back} disabled={busy} onPress={() => { setTotp(undefined); setIssue(undefined) }} />
+    </View>
+    if (register) return <View style={{ gap: space.lg }}>
+      <AppText variant="headline" accessibilityRole="header">Данные для входа</AppText>
+      {fields.slice(0, 3)}
+      <AppText variant="headline" accessibilityRole="header" style={{ marginTop: space.sm }}>Профиль для общения</AppText>
+      {fields.slice(3)}
+      {feedback}
+      {submitButton}
+    </View>
+    return <View style={{ gap: space.lg }}>
+      <SettingsGroup title={s.signIn}>
+        {fields[0]}
+        {fields[1]}
+      </SettingsGroup>
+      {feedback}
+      {submitButton}
+      <View style={{ alignItems: 'center' }}>
+        <ListRow label={s.passkeyLogin} onPress={loginKey} busy={usingKey} action disabled={busy || !!passkeyNotice}
+          icon={Fingerprint} symbol="person.badge.key" />
+        {passkeyNotice && <AppText variant="caption" tone="secondary" style={styles.center}>
+          {passkeyNotice === 'passkey_local' ? 'Для входа по ключу нужен связанный домен. На localhost войдите по паролю.' : keyErrors[passkeyNotice]}
+        </AppText>}
+      </View>
+      <Section>
+        <ListRow label={s.recover} icon={LockKeyhole} symbol="lock.open" disabled={busy} disclosure onPress={recover} />
+        <View style={{ paddingLeft: 44 }}><Separator /></View>
+        <ListRow label={s.invite} icon={KeyRound} symbol="envelope" disabled={busy} disclosure onPress={toggle} />
+      </Section>
+    </View>
+  }
   const body = (
     <View style={[styles.form, { gap: register ? space.md : space.lg }]}>
-      {visible.map((field, index) => {
-        const next = visible[index + 1]
-        const password = field === 'password'
-        const invalid = issue?.field === field
-        const hint = register && (field === 'login' ? s.privateLogin : field === 'username' ? s.publicName : undefined)
-        const placeholder = register && password ? s.createPassword :
-          register && field === 'login' ? s.createLogin : s.placeholders[field]
-        return (
-          <View key={field} style={styles.group}>
-            <AppText variant="callout" style={styles.label} onPress={() => inputs.current[field]?.focus()}>
-              {s.labels[field]}
-            </AppText>
-            <FormField
-              ref={node => { inputs.current[field] = node }}
-              nativeID={'access-' + field}
-              icon={icons[field]}
-              symbol={symbols[field]}
-              invalid={invalid}
-              accessibilityLabel={s.labels[field]}
-              accessibilityHint={invalid ? issue.message : hint || undefined}
-              autoComplete={autofill(field, register)}
-              autoCapitalize={field === 'display_name' ? 'words' : 'none'}
-              autoCorrect={false}
-              spellCheck={false}
-              secureTextEntry={password && !reveal}
-              editable={!busy}
-              returnKeyType={next ? 'next' : 'done'}
-              submitBehavior={next ? 'submit' : 'blurAndSubmit'}
-              onSubmitEditing={() => next ? inputs.current[next]?.focus() : void submit()}
-              placeholder={placeholder}
-              value={values[field]}
-              onChangeText={value => {
-                setValues(old => ({ ...old, [field]: value }))
-                setTotp(undefined)
-                if (issue && (!issue.field || invalid)) setIssue(undefined)
-              }}
-              trailing={password && <IconButton label={reveal ? s.hide : s.reveal}
-                icon={reveal ? EyeOff : Eye} symbol={reveal ? 'eye.slash' : 'eye'} onPress={() => setReveal(!reveal)} />}
-            />
-            {invalid ? <Notice text={issue.message} />
-              : hint ? <AppText variant="caption" tone="secondary">{hint}</AppText> : null}
-          </View>
-        )
-      })}
+      {fields}
       {totp !== undefined && <>
         <AppText variant="callout" tone="secondary">{s.totp}</AppText>
         <CodeField label={factors.code} type="code" value={totp} set={setTotp} disabled={busy} onSubmit={submit} />
@@ -241,6 +335,9 @@ function AccessForm({ register, toggle, recover, pending }: {
 }
 
 const styles = StyleSheet.create({
+  phoneLogo: { width: 70, height: 70, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  phoneTitle: { fontWeight: '700', fontSize: 34, lineHeight: 41, letterSpacing: -0.8, textAlign: 'center' },
+  center: { textAlign: 'center', paddingHorizontal: space.md },
   page: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.xl, paddingVertical: 72 },
   panel: { width: '100%', maxWidth: 440, borderRadius: 24 },
   brand: { ...layout.row, justifyContent: 'center' },

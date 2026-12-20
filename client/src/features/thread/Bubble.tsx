@@ -1,7 +1,6 @@
 import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react-native'
 import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type TextInstance, type ViewInstance } from 'react-native'
-import type { Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import { useTheme } from '../../ui/theme'
 import { AppText, IconButton } from '../../ui/controls'

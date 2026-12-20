@@ -56,7 +56,7 @@ export function useTask(initiallyBusy = false) {
   return { busy, run, clear: () => setError(''), feedback: error ? <Notice text={error} /> : null }
 }
 
-export function Input({ label, ...props }: TextInputProps & { label: string }) {
+export function Input({ label, ...props }: TextInputProps & { label: string; confirmation?: boolean }) {
   return <View style={{ gap: space.sm }}>
     <AppText variant="callout" style={{ fontWeight: '500' }}>{label}</AppText>
     <Field autoCorrect={false} autoCapitalize="none" autoComplete="off" accessibilityLabel={label} {...props} />
@@ -79,7 +79,7 @@ export function CodesList({ codes, saved, onChange }: { codes: string[]; saved: 
     <Note>Сохраните их в надёжном месте. Каждый код действует один раз. После закрытия окна список исчезнет.</Note>
     <AppText selectable accessibilityLabel="Резервные коды" style={{
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 23,
-      backgroundColor: colors.canvas, padding: space.md, borderRadius: radius.field,
+      backgroundColor: colors.surface, padding: space.md, borderRadius: radius.field,
     }}>{codes.join('\n')}</AppText>
     <Pressable accessibilityRole="checkbox" accessibilityLabel="Я сохранил коды" aria-checked={saved}
       onPress={() => onChange(!saved)} style={({ pressed }) => [layout.row,

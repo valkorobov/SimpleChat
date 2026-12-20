@@ -3,16 +3,18 @@ import { useEffect, useRef, useState } from 'react'
 import { AppState, Text, View } from 'react-native'
 import { approve, cancelApproval, claimApproval } from '../../api/approvals'
 import { ApiError, type LoginApproval } from '../../api/transport'
+import { isIPhone } from '../../platform/iphone'
+import { passkeyNotice } from '../../platform/passkeys'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { access } from '../accessStrings'
 import { unlockTime } from '../devices/strings'
-import { factorError } from '../factors/strings'
+import { errors, factorError } from '../factors/strings'
 import { ErrorText, Label, Note, Option } from '../groups/controls'
 
 export function Phrase({ phrase }: { phrase: string }) {
   const { colors } = useTheme()
-  return <View style={{ padding: 14, gap: 6, backgroundColor: colors.canvas, borderRadius: 12 }}>
+  return <View style={{ padding: 14, gap: 6, backgroundColor: isIPhone ? colors.surface : colors.canvas, borderRadius: 12 }}>
     <Note>Контрольная фраза</Note>
     <Text selectable style={{ color: colors.text, fontSize: 18, fontWeight: '600' }}>{phrase}</Text>
   </View>
@@ -75,11 +77,14 @@ export function WaitForApproval({ pending, back }: { pending: LoginApproval; bac
   </View>
   return <View style={{ gap: 14 }}>
     <Label>{approved ? 'Вход подтверждён' : 'Ждём подтверждения входа'}</Label>
-    <Note>Откройте раздел «Безопасность» на доверенном устройстве. Сверьте фразу и подтвердите вход до {unlockTime(pending.expires_at)}.</Note>
+    <Note>Откройте «Безопасность» на доверенном устройстве. На iPhone выберите «Доверенные устройства».
+      Сверьте фразу и подтвердите вход до {unlockTime(pending.expires_at)}.</Note>
     <Phrase phrase={pending.phrase} />
     {offline && <Note>{ru.network}</Note>}
     {!!error && <ErrorText text={error} />}
-    {!approved && <Option label="Подтвердить на этом устройстве" icon={KeyRound} disabled={busy}
+    {!approved && passkeyNotice && <Note>{passkeyNotice === 'passkey_local'
+      ? 'На localhost подтвердите запрос в веб-версии с доверенным ключом.' : errors[passkeyNotice]}</Note>}
+    {!approved && <Option label="Подтвердить на этом устройстве" icon={KeyRound} symbol="key" disabled={busy || !!passkeyNotice}
       confirmation="После подтверждения это устройство получит полный доступ к аккаунту без ожидания."
       onPress={() => act(false)} />}
     <Option label="Отменить вход" icon={X} disabled={busy} onPress={() => act(true)} />

@@ -4,7 +4,10 @@ import { useCallback, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View, type TextInstance } from 'react-native'
 import { getSecurityEvent, type SecurityEvent } from '../../api/security'
 import { ApiError } from '../../api/transport'
-import { Action } from '../../ui/controls'
+import { isIPhone } from '../../platform/iphone'
+import { Action, AppText } from '../../ui/controls'
+import { SymbolIcon } from '../../ui/platform'
+import { Section } from '../groups/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
@@ -32,9 +35,11 @@ export function EventButton({ event, onPress, expanded, track }: ItemProps) {
     style={({ pressed }) => ({
       flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16,
       backgroundColor: pressed ? colors.reaction : colors.surface,
-      paddingVertical: 12, paddingHorizontal: track ? 16 : 4,
+      paddingVertical: 12, paddingHorizontal: track ? 16 : isIPhone ? 12 : 4,
     })}>
-    <Icon color={warning ? colors.danger : colors.accent} size={22} />
+    <SymbolIcon icon={Icon} symbol={warning ? 'exclamationmark.shield' : event.kind === 'login' ? 'arrow.right.to.line'
+      : event.kind === 'registration' ? 'person.badge.plus' : Icon === LogOut ? 'rectangle.portrait.and.arrow.right' : 'checkmark.shield'}
+      color={warning ? colors.danger : colors.accent} size={22} />
     <View style={{ flex: 1, gap: 4 }}>
       <Text ref={ref} style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '600' }}>
         {text}
@@ -42,7 +47,8 @@ export function EventButton({ event, onPress, expanded, track }: ItemProps) {
       <Text style={{ color: colors.secondary, fontSize: 15 }}>{event.device_name}</Text>
       <Text style={{ color: colors.secondary, fontSize: 13, lineHeight: 18 }}>{date}</Text>
     </View>
-    <ChevronRight color={colors.secondary} size={18} style={{ transform: [{ rotate: expanded ? '90deg' : '0deg' }] }} />
+    {isIPhone ? <SymbolIcon icon={ChevronRight} symbol="chevron.forward" color={colors.secondary} size={17} /> :
+      <ChevronRight color={colors.secondary} size={18} style={{ transform: [{ rotate: expanded ? '90deg' : '0deg' }] }} />}
   </Pressable>
 }
 
@@ -69,7 +75,9 @@ export function MoreEvents({ feed }: { feed: ReturnType<typeof useEvents> }) {
 }
 
 // Fetch network metadata only after a deliberate action. Discard it when the detail closes.
-export function SecurityDetail({ eventId, inline = false }: { eventId: number; inline?: boolean }) {
+export function SecurityDetail({ eventId, inline = false, inJournal = false }: {
+  eventId: number; inline?: boolean; inJournal?: boolean
+}) {
   const { colors } = useTheme()
   const { session: { session_id: sessionId }, show } = useChats()
   const { data: event, error, isPending, refetch } = useQuery({
@@ -97,7 +105,7 @@ export function SecurityDetail({ eventId, inline = false }: { eventId: number; i
       <Text style={{ fontSize: 16, color: colors.text }}>{event.device_name}</Text>
       <Text style={{ fontSize: 14, color: colors.secondary }}>{when(event)}</Text>
     </View>}
-    <View style={{ gap: 12, padding: 16, borderRadius: 12, backgroundColor: colors.canvas }}>
+    <View style={{ gap: 12, padding: 16, borderRadius: 16, backgroundColor: isIPhone ? colors.surface : colors.canvas }}>
       {details.map(([label, value]) => value && <View key={label} style={{ gap: 4 }}>
         <Text style={{ color: colors.secondary, fontSize: 13 }}>{label}</Text>
         <Text selectable style={{ color: colors.text, fontSize: 16 }}>{value}</Text>
@@ -110,7 +118,7 @@ export function SecurityDetail({ eventId, inline = false }: { eventId: number; i
     {(event.kind === 'emergency' || event.kind === 'suspicious') &&
       <Action label={ru.emergency} onPress={() => show('emergency')} />}
     <Action label={security.devices} onPress={() => show('devices')} />
-    {!inline && <Pressable onPress={() => show('journal')} accessibilityRole="button"
+    {!inline && !inJournal && <Pressable onPress={() => show('journal')} accessibilityRole="button"
       style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ fontSize: 16, color: colors.accent, fontWeight: '600' }}>{security.journal}</Text>
     </Pressable>}
@@ -119,8 +127,20 @@ export function SecurityDetail({ eventId, inline = false }: { eventId: number; i
 
 export function SecurityJournal() {
   const { colors } = useTheme()
+  const { show } = useChats()
   const [selected, select] = useState<number>()
   const feed = useEvents(false)
+  if (isIPhone) return <View style={{ gap: 12 }}>
+    <AppText tone="secondary" variant="callout">{security.history}</AppText>
+    <Status loading={feed.isPending} error={feed.error} retry={feed.refetch} />
+    {feed.isSuccess && !feed.rows.length && <AppText tone="secondary">{security.empty}</AppText>}
+    {feed.rows.length > 0 && <Section>
+      {feed.rows.map((event, index) => <View key={event.id} style={{ borderTopWidth: index ? 1 : 0, borderColor: colors.divider }}>
+        <EventButton event={event} onPress={() => show({ eventId: event.id })} />
+      </View>)}
+      <MoreEvents feed={feed} />
+    </Section>}
+  </View>
   return <View style={{ gap: 4 }}>
     <Text style={{ color: colors.secondary, fontSize: 15, marginBottom: 8 }}>{security.history}</Text>
     <Status loading={feed.isPending} error={feed.error} retry={feed.refetch} />

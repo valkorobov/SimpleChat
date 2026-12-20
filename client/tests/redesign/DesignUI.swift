@@ -81,15 +81,19 @@ final class DesignUI: XCTestCase {
         settings.tap()
         let close = app.buttons["Закрыть"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let appearance = app.buttons["Оформление"]
+        let separatePage = appearance.exists
+        if separatePage { appearance.tap() }
         for (label, name) in [("Светлая", "light"), ("Тёмная", "dark"), ("Системная", "system")] {
             let option = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             if !option.isHittable { app.swipeUp() }
             option.tap()
-            XCTAssertTrue(close.isHittable)
+            XCTAssertTrue(option.isHittable)
             sleep(1)
             capture("choice-" + name, dark: name == "system" ? XCUIDevice.shared.appearance == .dark : name == "dark")
         }
+        if separatePage { app.navigationBars["Оформление"].buttons.firstMatch.tap() }
         close.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
     }

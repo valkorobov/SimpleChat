@@ -2,13 +2,28 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import { Keyboard, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { ScreenStack, ScreenStackItem } from 'react-native-screens'
 import { Action, AppText } from './controls'
+import { FormScroll } from './FormScroll'
 import { space } from './metrics'
 import type { SheetSize } from './platformTypes'
 import { ru } from './strings'
 import { useTheme } from './theme'
 
 type Page = { key: string; title: string; content: ReactNode }
-type Form = { dirty: boolean; label?: string; submit: () => void; disabled: boolean }
+type Detail = Page & { back: () => void }
+const DetailContext = createContext<((detail?: Detail) => void) | null>(null)
+
+// Keep the editor's state with its owner (including pending challenges), out
+// of navigation params. Present it in the same native stack as the list.
+export function SheetDetail({ title, back, children }: { title: string; back: () => void; children: ReactNode }) {
+  const present = useContext(DetailContext)
+  useLayoutEffect(() => {
+    present?.({ key: 'detail', title, back, content: children })
+  }, [present, title, back, children])
+  useLayoutEffect(() => () => present?.(), [present])
+  return present ? null : children
+}
+
+type Form = { dirty: boolean; label?: string; submit?: () => void; disabled: boolean }
 const FormContext = createContext<((form?: Form) => void) | null>(null)
 
 // Keep the native button up to date without passing a closure through navigation
@@ -27,7 +42,7 @@ export function useSheetForm(form?: Form) {
   return !!update
 }
 
-export function PhoneSheet({ pages, size, hidden, back, close, visible = true, onDismiss }: {
+export function PhoneSheet({ pages: source, size, hidden, back: pop, close, visible = true, onDismiss }: {
   pages: Page[]
   size: SheetSize
   hidden: boolean
@@ -38,6 +53,10 @@ export function PhoneSheet({ pages, size, hidden, back, close, visible = true, o
 }) {
   const { colors, scheme, reduceMotion } = useTheme()
   const { fontScale, height } = useWindowDimensions()
+  const [detail, setDetail] = useState<Detail>()
+  const [sheetHeight, setSheetHeight] = useState<number>()
+  const pages = detail ? [...source, detail] : source
+  const back = detail?.back ?? pop
   const [form, setForm] = useState<Form>()
   const [pending, setPending] = useState<'back' | 'close'>()
   const currentPage = pages.at(-1)?.key
@@ -64,7 +83,7 @@ export function PhoneSheet({ pages, size, hidden, back, close, visible = true, o
       preventNativeDismiss={!!form?.dirty} onNativeDismissCancelled={() => exit('close')}
       onDismissed={() => { close(); onDismiss?.() }}
       contentStyle={{ flex: 1, backgroundColor: colors.canvas }}>
-      <View style={{ flex: 1 }} accessibilityViewIsModal
+      <View style={{ flex: 1 }} accessibilityViewIsModal onLayout={event => setSheetHeight(event.nativeEvent.layout.height)}
         accessibilityElementsHidden={hidden} onAccessibilityEscape={() => exit('back')}>
         <ScreenStack style={{ flex: 1 }}>
           {pages.map(({ key, title, content }, index) => {
@@ -81,18 +100,20 @@ export function PhoneSheet({ pages, size, hidden, back, close, visible = true, o
                   type: 'button', icon: { type: 'sfSymbol', name: 'xmark' }, accessibilityLabel: ru.close,
                   onPress: () => exit('close'),
                 }],
-                headerRightBarButtonItems: top && form?.label ? [{
+                headerRightBarButtonItems: top && form?.label && form.submit ? [{
                   type: 'button', icon: { type: 'sfSymbol', name: 'checkmark' }, accessibilityLabel: form.label,
                   variant: 'prominent', tintColor: colors.accent, disabled: form.disabled || !!pending,
                   onPress: form.submit,
                 }] : undefined,
               }}>
               <FormContext.Provider value={top ? setForm : null}>
-                <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-                  keyboardDismissMode={compact ? 'none' : 'interactive'} style={{ flex: 1 }}
-                  contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl * 2 }}>
-                  {content}
-                </ScrollView>
+                <DetailContext.Provider value={index === source.length - 1 ? setDetail : null}>
+                  <FormScroll key={key === 'detail' ? title : key} sheetHeight={sheetHeight}
+                    keyboardDismissMode={compact ? 'none' : 'interactive'} style={{ flex: 1 }}
+                    contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl * 2 }}>
+                    {content}
+                  </FormScroll>
+                </DetailContext.Provider>
               </FormContext.Provider>
               {top && pending && <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, {
                 backgroundColor: colors.canvas, padding: space.xl,
