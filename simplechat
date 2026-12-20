@@ -16,6 +16,13 @@ frontend() {
   (cd client && pnpm "$@")
 }
 
+e2e_pair() {
+  codes=$(compose exec -T api python -m simplechat.cli demo-invites)
+  first=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[0]')
+  second=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[1]')
+  export "SIMPLECHAT_INVITE_$1=$first" "SIMPLECHAT_INVITE_$2=$second"
+}
+
 case "${1:-up}" in
   up)
     prepare_env
@@ -59,15 +66,13 @@ case "${1:-up}" in
     ;;
   e2e)
     for browser in chromium webkit; do
-      codes=$(compose exec -T api python -m simplechat.cli demo-invites)
-      SIMPLECHAT_INVITE_A=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[0]')
-      SIMPLECHAT_INVITE_B=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[1]')
-      codes=$(compose exec -T api python -m simplechat.cli demo-invites)
-      SIMPLECHAT_INVITE_C=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[0]')
-      SIMPLECHAT_INVITE_D=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[1]')
-      export SIMPLECHAT_INVITE_A SIMPLECHAT_INVITE_B SIMPLECHAT_INVITE_C SIMPLECHAT_INVITE_D
-      frontend run test:e2e --browser="$browser"
-      unset SIMPLECHAT_INVITE_A SIMPLECHAT_INVITE_B SIMPLECHAT_INVITE_C SIMPLECHAT_INVITE_D codes
+      (
+        e2e_pair A B
+        e2e_pair C D
+        e2e_pair E F
+        e2e_pair G H
+        frontend run test:e2e --browser="$browser"
+      )
     done
     ;;
   down)

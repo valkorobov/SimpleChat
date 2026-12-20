@@ -1,9 +1,19 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
+from simplechat.conversations.domain import Role
 from simplechat.shared.database import Base
 
 
@@ -15,6 +25,9 @@ class ChatRow(Base):
     kind: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_event_seq: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    title: Mapped[str | None] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(String(1000))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class DirectChatRow(Base):
@@ -37,6 +50,12 @@ class MembershipRow(Base):
     __table_args__ = (
         UniqueConstraint("account_id", "chat_id"),
         CheckConstraint("last_read_seq >= 0", name="nonnegative_read_seq"),
+        CheckConstraint("role IN ('owner','admin','member')", name="role"),
+        CheckConstraint(
+            "NOT (archived AND hidden) AND (pinned_at IS NULL OR NOT (archived OR hidden))",
+            name="preferences",
+        ),
+        Index("uq_group_owner", "chat_id", unique=True, postgresql_where=text("role = 'owner'")),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -44,3 +63,54 @@ class MembershipRow(Base):
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
     last_read_seq: Mapped[int] = mapped_column(BigInteger, server_default="0")
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    role: Mapped[Role] = mapped_column(String(8), server_default="member")
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived: Mapped[bool] = mapped_column(server_default="false")
+    hidden: Mapped[bool] = mapped_column(server_default="false")
+    muted: Mapped[bool] = mapped_column(server_default="false")
+
+
+class MembershipHistoryRow(Base):
+    """Exited group memberships cannot satisfy any active membership query."""
+
+    __tablename__ = "membership_history"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    role: Mapped[Role] = mapped_column(String(8))
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    left_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BlockRow(Base):
+    __tablename__ = "user_blocks"
+    __table_args__ = (CheckConstraint("blocker_id <> blocked_id", name="distinct_users"),)
+
+    blocker_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    blocked_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class GroupInviteRow(Base):
+    __tablename__ = "group_invites"
+    __table_args__ = (
+        CheckConstraint("inviter_id <> recipient_id", name="distinct_users"),
+        Index(
+            "uq_pending_group_invite",
+            "chat_id",
+            "recipient_id",
+            unique=True,
+            postgresql_where=text("resolved_at IS NULL"),
+        ),
+        Index(None, "recipient_id", "expires_at"),
+        Index(None, "inviter_id", "recipient_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
+    inviter_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    recipient_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_membership_id: Mapped[UUID | None]

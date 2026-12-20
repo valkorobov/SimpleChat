@@ -4,6 +4,7 @@ from uuid import UUID
 from simplechat.messaging.application.ports.inbound import (
     MAX_EVENT_PAGE_SIZE,
     MAX_PAGE_SIZE,
+    Author,
     EventPage,
     HistoryPage,
     MessageView,
@@ -29,9 +30,10 @@ from simplechat.shared.ports import Clock, Ids, UnitOfWork
 MAX_SEQUENCE = 2**63 - 1
 
 
-def _view(message: TextMessage, account_id: UUID) -> MessageView:
+def _view(message: TextMessage, account_id: UUID, author: Author | None = None) -> MessageView:
     return MessageView(
         message_id=message.message_id,
+        author=author,
         chat_id=message.chat_id,
         sender_id=message.sender_id,
         client_message_id=(message.client_message_id if message.sender_id == account_id else None),
@@ -60,7 +62,7 @@ class MessagingService:
         digest = submission_digest(command.chat_id, text)
         try:
             async with self.uow.transaction(snapshot=False):
-                result = await self._find_authorized(command, digest)
+                result, group = await self._find_authorized(command, digest)
                 if result is not None:
                     return result
                 seq = await self.chats.advance(command.chat_id)
@@ -77,26 +79,42 @@ class MessagingService:
                 )
                 await self.messages.add(Submission(message, digest))
                 await self.journal.message_created(message)
-                return SendResult(_view(message, command.account_id), created=True)
+                author = (
+                    (await self.chats.authors({command.account_id})).get(command.account_id)
+                    if group
+                    else None
+                )
+                return SendResult(_view(message, command.account_id, author), created=True)
         except SubmissionCollision:
             # A different chat can use the same client UUID while we hold our chat lock.
             # Roll back the sequence increment before checking the winning submission.
             async with self.uow.transaction(snapshot=False):
-                result = await self._find_authorized(command, digest)
+                result, group = await self._find_authorized(command, digest)
                 if result is None:
                     raise AppError("idempotency_conflict", 409) from None
                 return result
 
-    async def _find_authorized(self, command: SendMessage, digest: bytes) -> SendResult | None:
-        await self.chats.authorize(
+    async def _find_authorized(
+        self, command: SendMessage, digest: bytes
+    ) -> tuple[SendResult | None, bool]:
+        access = await self.chats.authorize(
             command.account_id, command.chat_id, command.membership_id, write=True
         )
+        if access.blocked:
+            raise AppError("blocked", 403)
         previous = await self.messages.find(command.account_id, command.client_message_id)
         if previous is None:
-            return None
+            return None, access.group
         if previous.message.chat_id != command.chat_id or previous.digest != digest:
             raise AppError("idempotency_conflict", 409)
-        return SendResult(_view(previous.message, command.account_id), created=False)
+        author = (
+            (await self.chats.authors({command.account_id})).get(command.account_id)
+            if access.group
+            else None
+        )
+        return SendResult(
+            _view(previous.message, command.account_id, author), created=False
+        ), access.group
 
     async def history(
         self, account_id: UUID, chat_id: UUID, *, before: int | None = None, limit: int = 50
@@ -108,10 +126,14 @@ class MessagingService:
         async with self.uow.transaction(snapshot=True):
             access = await self.chats.authorize(account_id, chat_id, None, write=False)
             rows = await self.messages.latest(chat_id, before, limit + 1)
+            authors = await self.chats.authors({r.sender_id for r in rows}) if access.group else {}
             return HistoryPage(
                 membership_id=access.membership_id,
                 snapshot_seq=access.last_event_seq,
-                items=tuple(_view(row, account_id) for row in reversed(rows[:limit])),
+                items=tuple(
+                    _view(row, account_id, authors.get(row.sender_id))
+                    for row in reversed(rows[:limit])
+                ),
                 has_more=len(rows) > limit,
             )
 
@@ -142,12 +164,17 @@ class MessagingService:
             # interpret their entity IDs as message references.
             ids = dict.fromkeys(e.entity_id for e in page.events if e.kind == "message.created")
             rows = await self.messages.by_ids(chat_id, set(ids)) if ids else {}
+            authors = (
+                await self.chats.authors({r.sender_id for r in rows.values()})
+                if access.group
+                else {}
+            )
             messages = []
             for message_id in ids:
                 row = rows.get(message_id)
                 if row is None or row.chat_id != chat_id or row.message_id != message_id:
                     raise AppError("cursor_expired", 410)
-                messages.append(_view(row, account_id))
+                messages.append(_view(row, account_id, authors.get(row.sender_id)))
 
             next_after = after + len(page.events)
             return EventPage(

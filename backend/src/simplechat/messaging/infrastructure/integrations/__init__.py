@@ -2,7 +2,8 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from simplechat.conversations.application.ports.inbound import ChatAccess
-from simplechat.messaging.application.ports.inbound import ChatEvent
+from simplechat.identity.application.ports.inbound import ProfileLookup
+from simplechat.messaging.application.ports.inbound import Author, ChatEvent
 from simplechat.messaging.application.ports.outbound import ChatState, JournalWindow
 from simplechat.messaging.domain import TextMessage
 from simplechat.sync.application.ports.inbound import ChangeJournal
@@ -11,12 +12,19 @@ from simplechat.sync.application.ports.inbound import ChangeJournal
 @dataclass(slots=True)
 class ConversationAdapter:
     access: ChatAccess
+    profiles: ProfileLookup
+
+    async def authors(self, ids: set[UUID]) -> dict[UUID, Author]:
+        return {
+            key: Author(key, p.username, p.display_name)
+            for key, p in (await self.profiles.profiles(ids)).items()
+        }
 
     async def authorize(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
     ) -> ChatState:
         access = await self.access.authorize(account_id, chat_id, membership_id, write=write)
-        return ChatState(access.membership_id, access.last_event_seq)
+        return ChatState(access.membership_id, access.last_event_seq, access.group, access.blocked)
 
     async def advance(self, chat_id: UUID) -> int:
         return await self.access.advance(chat_id)

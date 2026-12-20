@@ -18,8 +18,7 @@ function sequence(value: unknown): bigint | null {
 export function applyEvents(history: History, chatId: string, page: EventPage): History | null {
   if (!uuid(chatId) || !uuid(history?.membership_id) || !Array.isArray(history.items) ||
     page?.membership_id !== history.membership_id ||
-    !Array.isArray(page.events) || !Array.isArray(page.messages) || page.events.length > 200 ||
-    page.events.length !== page.messages.length) return null;
+    !Array.isArray(page.events) || !Array.isArray(page.messages) || page.events.length > 200) return null;
 
   const after = sequence(history.snapshot_seq);
   const next = sequence(page.next_after);
@@ -27,14 +26,16 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
   if (after === null || next === null || last === null || next !== after + BigInt(page.events.length) ||
     next > last || page.has_more !== (next < last) || (next === after && page.has_more)) return null;
 
-  // Only creation is supported. A given message can be created exactly once.
+  // Metadata events advance the cursor too, but never refer to a message.
   const references = new Map<string, string>();
   let cursor = after;
   for (const event of page.events) {
-    if (event?.kind !== 'message.created' || event.seq !== String(++cursor) ||
-      !uuid(event.entity_id) || references.has(event.entity_id)) return null;
+    if (event?.seq !== String(++cursor) || !uuid(event.entity_id)) return null;
+    if (event.kind === 'membership.changed' || event.kind === 'chat.updated') continue;
+    if (event.kind !== 'message.created' || references.has(event.entity_id)) return null;
     references.set(event.entity_id, event.seq);
   }
+  if (references.size !== page.messages.length) return null;
 
   // The message array is keyed by ID and need not be in event order.
   const incoming = new Map<string, History['items'][number]>();

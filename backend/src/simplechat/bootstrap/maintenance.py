@@ -5,15 +5,36 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from simplechat.conversations.infrastructure.persistence.models import ChatRow
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
+from simplechat.messaging.infrastructure.persistence.models import MessageRow
 from simplechat.shared.runtime import SystemClock
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
+from simplechat.sync.infrastructure.persistence.models import ChatEventRow
 
 logger = logging.getLogger(__name__)
+
+
+async def purge_closed_group(session: AsyncSession) -> bool:
+    """Remove at most one closed group and its contents in one transaction."""
+    chat = await session.scalar(
+        select(ChatRow.id)
+        .where(ChatRow.kind == "group", ChatRow.closed_at.is_not(None))
+        .order_by(ChatRow.closed_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    if chat is None:
+        return False
+    await session.execute(delete(MessageRow).where(MessageRow.chat_id == chat))
+    await session.execute(delete(ChatEventRow).where(ChatEventRow.chat_id == chat))
+    await session.execute(delete(ChatRow).where(ChatRow.id == chat))
+    return True
 
 
 async def _purge(database: async_sessionmaker[AsyncSession]) -> None:
@@ -21,8 +42,11 @@ async def _purge(database: async_sessionmaker[AsyncSession]) -> None:
         try:
             async with database.begin() as session:
                 await SqlSessionStore(session).cleanup(SystemClock().now())
+            async with database.begin() as session:
+                if await purge_closed_group(session):
+                    continue
         except (OSError, SQLAlchemyError, TimeoutError):
-            logger.warning("Session cleanup unavailable, retrying on next interval")
+            logger.warning("Session or group cleanup unavailable, retrying on next interval")
         await asyncio.sleep(30)
 
 

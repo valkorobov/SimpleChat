@@ -63,6 +63,19 @@ test('an empty page is valid only at the end of the journal', () => {
   assert.equal(applyEvents(history, chat, { ...page([]), next_after: '0' }), null);
 });
 
+test('group changes advance the cursor without adding messages or masking a missing message', () => {
+  const memberEvent = { kind: 'membership.changed', entity_id: membership, seq: second.created_seq };
+  const metadata = { ...page([second]), events: [memberEvent], messages: [] };
+  assert.deepEqual(applyEvents(history, chat, metadata), { ...history, snapshot_seq: second.created_seq });
+  const mixed = page([second, third]);
+  mixed.events[0] = { ...memberEvent, kind: 'chat.updated', entity_id: chat };
+  assert.equal(applyEvents(history, chat, mixed), null);
+  assert.equal(applyEvents(history, chat, { ...mixed, messages: [] }), null);
+  assert.deepEqual(applyEvents(history, chat, { ...mixed, messages: [third] }), {
+    ...history, snapshot_seq: third.created_seq, items: [first, third],
+  });
+});
+
 test('pagination, access and sequence failures invalidate the whole page without mutating either input', () => {
   const valid = page([second, third]);
   const [a, b] = valid.events;

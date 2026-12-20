@@ -5,6 +5,8 @@ import { applyRead, mergeChatList, ReadPositions } from '../src/sync/read.ts';
 
 const chat: Chat = {
   kind: 'direct', chat_id: 'chat', membership_id: 'member',
+  title: 'Борис', description: null, role: 'member', members_count: 2,
+  blocked: false, blocked_by_me: false, archived: false, hidden: false, pinned_at: null, muted: false,
   peer: { account_id: 'peer', username: 'boris', display_name: 'Борис' },
   created_at: '2026-12-13T10:00:00Z', last_message: null,
   last_event_seq: '9007199254740994', last_read_seq: '9007199254740992', unread_count: 2,

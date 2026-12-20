@@ -3,11 +3,16 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from simplechat.conversations.domain import Role
+
 
 @dataclass(frozen=True, slots=True)
 class Access:
     membership_id: UUID
     last_event_seq: int
+    role: Role = "member"
+    group: bool = False
+    blocked: bool = False
 
 
 class ChatAccess(Protocol):
@@ -34,23 +39,35 @@ class LastMessage:
     text: str
     created_at: datetime
     created_seq: int
+    author: Peer | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ChatItem:
     chat_id: UUID
     membership_id: UUID
-    peer: Peer
+    peer: Peer | None
     created_at: datetime
     last_event_seq: int
     last_read_seq: int
     last_message: LastMessage | None
     unread_count: int
 
+    title: str
+    description: str | None
+    members_count: int
+    role: Role
+    pinned_at: datetime | None
+    archived: bool
+    hidden: bool
+    muted: bool
+    blocked_by_me: bool
+    blocked: bool
+
     @property
-    def sort_key(self) -> tuple[datetime, UUID]:
+    def sort_key(self) -> tuple[bool, datetime, UUID]:
         stamp = self.last_message.created_at if self.last_message else self.created_at
-        return stamp, self.chat_id
+        return self.pinned_at is not None, self.pinned_at or stamp, self.chat_id
 
 
 SystemEventKind = Literal[

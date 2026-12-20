@@ -4,12 +4,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.bootstrap.settings import Settings
 from simplechat.conversations.application.use_cases import ConversationService
+from simplechat.conversations.application.use_cases.groups import GroupService
 from simplechat.conversations.infrastructure.integrations import (
     PersonalChangesAdapter,
     PreviewAdapter,
     ProfileAdapter,
     SecurityPreviewAdapter,
 )
+from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
 from simplechat.conversations.infrastructure.persistence.repository import SqlConversationRepository
 from simplechat.identity.application.use_cases import AccountService
 from simplechat.identity.application.use_cases.security import SecurityService
@@ -61,9 +63,19 @@ class Services:
             ids,
             system=SecurityPreviewAdapter(self.security),
         )
+        self.groups = GroupService(
+            uow,
+            SqlGroups(session),
+            self.conversations,
+            self.conversations.profiles,
+            self.conversations.previews,
+            journal,
+            clock,
+            ids,
+        )
         self.messaging = MessagingService(
             uow,
-            ConversationAdapter(self.conversations),
+            ConversationAdapter(self.conversations, self.accounts),
             messages,
             JournalAdapter(journal),
             clock,

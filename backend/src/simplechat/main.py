@@ -13,7 +13,9 @@ from simplechat.bootstrap.maintenance import maintenance
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import Settings
 from simplechat.conversations.api import http as conversations
+from simplechat.conversations.api.http import groups
 from simplechat.conversations.application.use_cases import ConversationService
+from simplechat.conversations.application.use_cases.groups import GroupService
 from simplechat.identity.api import http as identity
 from simplechat.identity.api.http import security, sessions
 from simplechat.identity.application.use_cases import AccountService
@@ -97,6 +99,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_conversations(services: Services = Depends(graph)) -> ConversationService:
         return services.conversations
 
+    async def get_groups(services: Services = Depends(graph)) -> GroupService:
+        return services.groups
+
     async def get_messaging(services: Services = Depends(graph)) -> MessagingService:
         return services.messaging
 
@@ -111,6 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         security.make_router(get_security, current),
         identity.make_router(get_accounts, actor),
         conversations.make_router(get_conversations, actor),
+        groups.make_router(get_groups, actor),
         messaging.make_router(get_messaging, actor),
         sync.make_router(runtime, SocketAccessAdapter(access_scope), config.web_origin),
     ):

@@ -15,12 +15,14 @@ export type Actions = {
 const sentAt = (row: Row) => 'created_at' in row ? Date.parse(row.created_at) : row.createdAt
 
 export const Bubble = memo(function Bubble({
-  row, previous, mine, author, firstUnread, onRetry, onDiscard, track,
+  row, previous, mine, author, showAuthor, blocked, firstUnread, onRetry, onDiscard, track,
 }: Actions & {
   row: Row
   previous?: Row
   mine: boolean
   author: string
+  showAuthor: boolean
+  blocked: boolean
   firstUnread: boolean
   track: (seq: string, node: TextInstance | null) => void
 }) {
@@ -60,6 +62,8 @@ export const Bubble = memo(function Bubble({
               : { backgroundColor: colors.surface, borderBottomLeftRadius: 4 },
           ]}
         >
+          {showAuthor && <Text numberOfLines={1} style={{ width: '100%', color: colors.accent,
+            fontSize: 14, fontWeight: '600', marginBottom: 4 }}>{author}</Text>}
           <Text ref={textRef} selectable style={[styles.body, { color: colors.text }]}>{row.text}</Text>
           <View style={styles.meta}>
             {pending && (
@@ -76,7 +80,7 @@ export const Bubble = memo(function Bubble({
         </View>
         {pending && pending.status !== 'sending' && (
           <View style={styles.actions}>
-            {retryable && (
+            {retryable && !blocked && (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => onRetry(pending.id)}

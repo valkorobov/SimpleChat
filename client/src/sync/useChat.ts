@@ -7,6 +7,7 @@ import {
   getChats, getEvents, getHistory, markRead, openDirect, sendText, type Chat, type ChatList, type History, type Message,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
+import { acceptInvite, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory } from './catchUp';
 import { mergeHistory, Outbox, type Pending } from './outbox';
 import { applyRead, mergeChatList, ReadPositions } from './read';
@@ -26,7 +27,7 @@ function describe(error: unknown, fallback: string) {
 function createSync(client: QueryClient, accountId: string, sessionId: string, render: () => void) {
   const owner = { accountId, sessionId };
   const prefix = ['chat', accountId, sessionId] as const;
-  const personalKeys = [['security', sessionId], ['devices', sessionId]];
+  const personalKeys = [['security', sessionId], ['devices', sessionId], ['groups', sessionId]];
   const listKey = [...prefix, 'list'];
   const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
   const queue = new Outbox(owner);
@@ -36,6 +37,15 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const fetchingMore = new Set<string>();
   const errors = new Map<string, string>();
   const manual = new Set<string>();
+  const memberships = new Map<string, AbortController>();
+  function memberSignal(id: string) {
+    let active = memberships.get(id);
+    if (!active) {
+      active = new AbortController();
+      memberships.set(id, active);
+    }
+    return active.signal;
+  }
   const options = { retry: false, staleTime: 0, networkMode: 'always' } as const;
   let selected: string | undefined;
   let opened: string | undefined;
@@ -57,11 +67,11 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     item.chat_id === chat.chat_id && item.membership_id === chat.membership_id);
 
   async function flushRead(chat: Chat) {
-    const { signal } = controller;
-    if (!foreground || !online() || !current(signal)) return;
     const id = chat.membership_id;
+    if (!foreground || !online() || !current(controller.signal)) return;
     const seq = reads.take(chat);
     if (!seq) return;
+    const signal = memberSignal(id);
     try {
       const result = await markRead(sessionId, chat, seq, signal);
       if (!current(signal) || !member(chat)) return;
@@ -90,9 +100,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   async function transmit(chat: Chat, item: Pending) {
-    const { signal } = controller;
+    const signal = memberSignal(chat.membership_id);
     try {
-      const message = await sendText(sessionId, item);
+      const message = await sendText(sessionId, item, signal);
       if (!current(signal) || !member(chat)) return;
       client.setQueryData<History>(historyKey(chat), data => data && {
         ...data, items: mergeHistory(data.items, [message]),
@@ -123,7 +133,14 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
           request = signal;
           return catchUp(chat, {
             cached: () => client.getQueryData<History>(queryKey),
-            events: after => getEvents(sessionId, chat.chat_id, after, signal, activity),
+            events: async after => {
+              const delta = await getEvents(sessionId, chat.chat_id, after, signal, activity);
+              if (Array.isArray(delta?.events) && delta.events.some(event =>
+                event?.kind === 'membership.changed' || event?.kind === 'chat.updated')) {
+                void client.invalidateQueries({ queryKey: ['groups', sessionId, chat.membership_id] });
+              }
+              return delta;
+            },
             publish: data => {
               if (current(signal) && member(chat)) client.setQueryData<History>(queryKey, data);
             },
@@ -144,9 +161,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         again = true;
         return;
       }
-      // Direct membership grants write access in stage 1. The server checks it again on POST.
       const resend = queue.reconcile({
-        ...owner, chatId: chat.chat_id, membershipId: page.membership_id, canSend: true,
+        ...owner, chatId: chat.chat_id, membershipId: page.membership_id, canSend: !chat.blocked,
       }, page.items);
       for (const item of waiting) {
         if (!requested.has(item.id)) continue;
@@ -209,10 +225,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         }
         continue;
       }
-      client.removeQueries({ queryKey: historyKey(old) });
-      reads.forget(old.membership_id);
-      drafts.delete(old.membership_id);
-      errors.delete(old.membership_id);
+      forget(old);
     }
     for (const chat of rows) void flushRead(chat);
     const active = rows.find(row => row.chat_id === selected);
@@ -229,6 +242,18 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
     await Promise.all(rows.filter(chat => targets.has(chat.chat_id))
       .map(chat => refreshHistory(chat, requested, uncertain, signal, accessChecks)));
+  }
+
+  function forget(chat: Chat) {
+    const id = chat.membership_id;
+    memberships.get(id)?.abort();
+    memberships.delete(id);
+    client.removeQueries({ queryKey: historyKey(chat) });
+    client.removeQueries({ queryKey: ['groups', sessionId, id] });
+    reads.forget(id);
+    drafts.delete(id);
+    errors.delete(id);
+    fetchingMore.delete(id);
   }
 
   // Coalesce signals arriving during a fetch without losing the one after its snapshot.
@@ -282,8 +307,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const key = historyKey(chat);
     const history = client.getQueryData<History>(key);
     const id = chat.membership_id;
-    const { signal } = controller;
     if (!history?.has_more || !history.items.length || fetchingMore.has(id)) return;
+    const signal = memberSignal(id);
     fetchingMore.add(id);
     errors.delete(id);
     render();
@@ -307,20 +332,21 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
   }
 
-  async function open(account: string) {
+  async function open(request: () => Promise<Chat>) {
     const { signal } = controller;
-    const chat = await openDirect(sessionId, account);
+    const chat = await request();
     if (!current(signal)) throw new ApiError(401, 'session_changed');
     // A GET that started before the POST cannot revoke the new membership.
     await client.cancelQueries({ queryKey: listKey });
     if (!current(signal)) throw new ApiError(401, 'session_changed');
-    client.setQueryData<ChatList>(listKey, page => {
-      const rows = page?.items ?? [];
-      const known = rows.find(row => row.chat_id === chat.chat_id);
-      if (known && known.membership_id === chat.membership_id &&
-        BigInt(known.last_event_seq) >= BigInt(chat.last_event_seq)) return page;
-      return { system: page?.system ?? null, items: [chat, ...rows.filter(row => row.chat_id !== chat.chat_id)] };
-    });
+    const known = chats().find(row => row.chat_id === chat.chat_id);
+    if (known && known.membership_id !== chat.membership_id) forget(known);
+    if (!known || known.membership_id !== chat.membership_id || known.hidden ||
+        BigInt(known.last_event_seq) < BigInt(chat.last_event_seq)) {
+      const rows = [chat, ...chats().filter(row => row.chat_id !== chat.chat_id)];
+      queue.retain(owner, rows);
+      client.setQueryData<ChatList>(listKey, page => ({ system: page?.system ?? null, items: rows }));
+    }
     reload();
     return chat;
   }
@@ -376,6 +402,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }, 1000);
     return () => {
       controller.abort();
+      for (const active of memberships.values()) active.abort();
+      memberships.clear();
       activate(false);
       subscription.remove();
       networkSubscription?.remove();
@@ -412,7 +440,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         render();
       },
       onSend() {
-        if (!chat || !id || !member(chat) || !current(controller.signal)) return;
+        if (!chat || !id || !chats().some(row => row.membership_id === id && !row.blocked)
+          || !current(controller.signal)) return;
         const text = drafts.get(id);
         if (!text) return;
         const item = queue.enqueue({
@@ -427,7 +456,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         render();
       },
       onRetry(key: string) {
-        if (!chat || !queue.list(chat.chat_id).some(item => item.id === key)) return;
+        if (!chat || chat.blocked || !queue.list(chat.chat_id).some(item => item.id === key)) return;
         if (!online()) {
           errors.set(chat.membership_id, strings.offline);
           render();
@@ -473,8 +502,12 @@ export function useChat(session: Session, selectedId?: string) {
     [client, accountId, sessionId]);
   // The coordinator owns fetch timing. Query observers own cached snapshots and request state.
   const list = useQuery<ChatList>({ queryKey: sync.listKey, queryFn: skipToken });
+  const incoming = useQuery({
+    queryKey: ['groups', sessionId, 'inbox'], queryFn: ({ signal }) => incomingInvites(sessionId, signal),
+    retry: false, networkMode: 'always',
+  });
   const chats = list.data?.items ?? [];
-  const chat = chats.find(row => row.chat_id === selectedId);
+  const chat = chats.find(row => row.chat_id === selectedId && !row.hidden);
   const feed = useQuery<History>({ queryKey: sync.historyKey(chat), queryFn: skipToken });
   // System alerts are an identity projection. They have no chat membership or message cursor.
   const securitySelected = selectedId === 'security';
@@ -485,7 +518,11 @@ export function useChat(session: Session, selectedId?: string) {
   const messages: Message[] = feed.data?.items ?? [];
   return {
     chats, chat, securitySelected, system: list.data?.system, loadingChats: list.isPending, chatsError,
-    reloadChats: sync.reload, openDirect: sync.open,
+    reloadChats: sync.reload, incoming,
+    openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),
+    createGroup: (title: string, description: string | null) =>
+      sync.open(() => createGroup(sessionId, { title, description })),
+    acceptInvite: (id: string) => sync.open(() => acceptInvite(sessionId, id)),
     thread: {
       ...actions, messages, loading: !!chat && feed.isPending && !chatsError,
       // A POST receipt can precede a missed incoming message. Wait for continuous history

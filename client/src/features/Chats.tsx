@@ -1,10 +1,11 @@
 import { useRouter } from 'expo-router'
-import { ChevronLeft, ChevronRight, LogOut, MessageCircle, MessageSquarePlus, MonitorSmartphone,
-  Search, Settings, ShieldCheck, X } from 'lucide-react-native'
+import { Archive, Ban, BellOff, ChevronLeft, ChevronRight, LogOut, Mail, MessageCircle, MessageSquarePlus,
+  MonitorSmartphone, Pin, Search, Settings, ShieldCheck, UserPlus, Users, X } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, Text, TextInput, View } from 'react-native'
 import { findProfile, type Chat, type Profile } from '../api/chat'
+import { chatCommands } from '../api/groups'
 import { api, ApiError } from '../api/transport'
 import { Avatar } from '../ui/Avatar'
 import { Action, Center, IconButton } from '../ui/controls'
@@ -14,9 +15,14 @@ import { useTheme } from '../ui/theme'
 import { useChats } from './chatContext'
 import { withSecurity, type Conversation } from './conversationList'
 import { Devices } from './devices'
+import { ChatInfo, Roster } from './groups/ChatInfo'
+import { Note, Option } from './groups/controls'
+import { Blocked, GroupEditor, Incoming } from './groups/Manage'
+import { groupError, groups } from './groups/strings'
 import { SecurityDetail, SecurityJournal, SecurityRow, useSecurityPreview } from './security'
 
 export { ChatContext, useChats, type ChatDialog } from './chatContext'
+const titles = { ...ru, ...groups }
 
 function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
   const { colors } = useTheme()
@@ -29,17 +35,20 @@ function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
       flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 8,
       borderRadius: 16, padding: 12, backgroundColor: active ? colors.sent : pressed ? colors.reaction : colors.surface,
     })}>
-    <Avatar name={item.peer.display_name} size={48} />
+    <Avatar name={item.title} size={48} />
     <View style={{ flex: 1, gap: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, fontWeight: '600', flex: 1 }}>
-          {item.peer.display_name}
+          {item.title}
         </Text>
+        {item.pinned_at && <Pin accessibilityLabel={groups.pinned} size={14} color={colors.accent} />}
+        {item.muted && <BellOff accessibilityLabel={groups.muted} size={14} color={colors.secondary} />}
         {!!last && <Text style={{ color: colors.secondary, fontSize: 13 }}>{localTime(last.created_at)}</Text>}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Text numberOfLines={1} style={{ color: colors.secondary, fontSize: 15, lineHeight: 22, flex: 1 }}>
-          {last?.sender_id === session.profile.account_id ? ru.you + ': ' : ''}
+          {last?.sender_id === session.profile.account_id ? ru.you + ': '
+            : item.kind === 'group' && last ? (last.author?.display_name || groups.member) + ': ' : ''}
           {last ? last.text.replace(/\s+/g, ' ') : ru.noMessages}
         </Text>
         {item.unread_count > 0 && <View style={{ minWidth: 22, paddingHorizontal: 6,
@@ -54,9 +63,9 @@ function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
   </Pressable>
 }
 
-function Lookup({ select }: { select: (chat: Chat) => void }) {
+function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?: Chat }) {
   const { colors } = useTheme()
-  const { session, openDirect } = useChats()
+  const { session, openDirect, show, reloadChats } = useChats()
   const [name, setName] = useState('')
   const [peer, setPeer] = useState<Profile>()
   const [busy, setBusy] = useState(false)
@@ -73,6 +82,12 @@ function Lookup({ select }: { select: (chat: Chat) => void }) {
     setError('')
     try {
       if (peer) {
+        if (inviteTo) {
+          await chatCommands(session.session_id, inviteTo).invite(peer.account_id)
+          reloadChats()
+          if (!controller.signal.aborted) show('chatInfo')
+          return
+        }
         const chat = await openDirect(peer.account_id)
         if (!controller.signal.aborted) select(chat)
         return
@@ -84,12 +99,13 @@ function Lookup({ select }: { select: (chat: Chat) => void }) {
     } catch (reason) {
       if (controller.signal.aborted) return
       const status = reason instanceof ApiError ? reason.status : 0
-      setError(status === 404 ? ru.missing : status === 429 ? ru.slowDown : ru.network)
+      setError(!peer && status === 404 ? ru.missing : groupError(reason))
     } finally {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
   return <View style={{ gap: 16 }}>
+    {!inviteTo && <Option label={groups.createGroup} icon={Users} onPress={() => show('createGroup')} />}
     <Text style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>{ru.searchInfo}</Text>
     <TextInput autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
       placeholder={ru.username} placeholderTextColor={colors.secondary} accessibilityLabel={ru.search}
@@ -109,8 +125,10 @@ function Lookup({ select }: { select: (chat: Chat) => void }) {
         <Text style={{ color: colors.secondary, fontSize: 15 }}>@{peer.username}</Text>
       </View>
     </View>}
+    {!!peer && !!inviteTo && <Note>{groups.history}</Note>}
     {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{error}</Text>}
-    <Action label={peer ? ru.open : ru.find} icon={peer ? MessageCircle : Search} onPress={submit}
+    <Action label={!peer ? ru.find : inviteTo ? groups.inviteAction : ru.open}
+      icon={!peer ? Search : inviteTo ? UserPlus : MessageCircle} onPress={submit}
       busy={busy} disabled={!name.trim()} />
   </View>
 }
@@ -118,6 +136,7 @@ function Lookup({ select }: { select: (chat: Chat) => void }) {
 const sections = [
   { key: 'devices', icon: MonitorSmartphone },
   { key: 'journal', icon: ShieldCheck },
+  { key: 'blocked', icon: Ban },
 ] as const
 
 function Preferences() {
@@ -142,11 +161,11 @@ function Preferences() {
     <ThemeSwitch expanded />
     <View style={{ borderTopColor: colors.divider, borderTopWidth: 1, paddingTop: 8 }}>
       {sections.map(({ key, icon: Icon }) => <Pressable key={key} accessibilityRole="button"
-        accessibilityLabel={ru[key]} disabled={busy} onPress={() => show(key)}
+        accessibilityLabel={titles[key]} disabled={busy} onPress={() => show(key)}
         style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
           paddingHorizontal: 12, borderRadius: 12, backgroundColor: pressed ? colors.sent : colors.surface })}>
         <Icon size={20} color={colors.accent} />
-        <Text style={{ color: colors.text, fontSize: 16, flex: 1 }}>{ru[key]}</Text>
+        <Text style={{ color: colors.text, fontSize: 16, flex: 1 }}>{titles[key]}</Text>
         <ChevronRight size={18} color={colors.secondary} />
       </Pressable>)}
     </View>
@@ -162,9 +181,10 @@ function Preferences() {
 
 function useSelectChat() {
   const router = useRouter()
-  const { chat, securitySelected, wide, show } = useChats()
+  const { chat, securitySelected, wide, show, dismissNotice } = useChats()
   return (item: Conversation) => {
     show(null)
+    dismissNotice()
     if (item.kind === 'system' ? securitySelected : item.chat_id === chat?.chat_id) return
     const path = '/chats/' + (item.kind === 'system' ? 'security' : item.chat_id)
     if (wide && (chat || securitySelected)) router.replace(path)
@@ -174,23 +194,36 @@ function useSelectChat() {
 
 export function Chats() {
   const { colors } = useTheme()
-  const { chats, session, loadingChats, chatsError, reloadChats, show } = useChats()
+  const { chats, session, loadingChats, chatsError, reloadChats, show, incoming, accessLost, dismissNotice } = useChats()
+  const [archive, setArchive] = useState(false)
   const { latest } = useSecurityPreview()
-  const rows = useMemo(() => withSecurity(chats, latest?.created_at), [chats, latest?.created_at])
+  const rows = useMemo(() => withSecurity(chats, latest?.created_at, archive), [chats, latest?.created_at, archive])
+  const invitations = incoming.data?.items.length ?? 0
+  const archived = chats.filter(row => row.archived && !row.hidden)
   const select = useSelectChat()
   const write = () => show('write')
   return <View style={{ flex: 1, backgroundColor: colors.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12,
       borderBottomColor: colors.divider, borderBottomWidth: 1 }}>
+      {archive && <IconButton icon={ChevronLeft} onPress={() => setArchive(false)} label={ru.back} />}
       <Text accessibilityRole="header" style={{ flex: 1, fontSize: 24, fontWeight: '700', color: colors.text }}>
-        {ru.chats}
+        {archive ? groups.archive : ru.chats}
       </Text>
       <IconButton icon={Settings} onPress={() => show('settings')} label={ru.settings} />
       <IconButton icon={MessageSquarePlus} onPress={write} label={ru.write} />
     </View>
+    {accessLost && <View style={{ paddingLeft: 16, alignItems: 'center', flexDirection: 'row', gap: 8 }}>
+      <Text accessibilityRole="alert" style={{ flex: 1, color: colors.danger, fontSize: 16 }}>{groups.accessLost}</Text>
+      <IconButton label={ru.close} icon={X} onPress={dismissNotice} />
+    </View>}
+    {!archive && (invitations > 0 || incoming.isError) &&
+      <ListLink icon={Mail} label={groups.incoming} count={invitations} onPress={() => show('incoming')} />}
+    {!archive && archived.length > 0 && <ListLink icon={Archive} label={groups.archive}
+      count={archived.reduce((sum, item) => sum + item.unread_count, 0)} onPress={() => setArchive(true)} />}
     {loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
       : chatsError && !rows.length
       ? <Center text={chatsError} action={{ label: ru.tryAgain, onPress: reloadChats }} />
+      : !rows.length && archive ? <Center icon={Archive} text={groups.archiveEmpty} />
       : !rows.length
       ? <Center icon={MessageCircle} text={ru.noChats} subtitle={ru.start}
           action={{ label: ru.findPerson, icon: Search, onPress: write }} />
@@ -215,9 +248,24 @@ export function Chats() {
   </View>
 }
 
+function ListLink({ icon: Icon, label, count, onPress }: {
+  icon: typeof Mail; label: string; count: number; onPress: () => void
+}) {
+  const { colors } = useTheme()
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20,
+      minHeight: 48, borderBottomWidth: 1, borderColor: colors.divider,
+      backgroundColor: pressed ? colors.sent : colors.surface })}>
+    <Icon color={colors.accent} size={20} />
+    <Text style={{ flex: 1, fontSize: 16, fontWeight: '500', color: colors.text }}>{label}</Text>
+    {count > 0 && <Text style={{ fontSize: 15, fontWeight: '600', color: colors.accent }}>{count}</Text>}
+    <ChevronRight color={colors.secondary} size={18} />
+  </Pressable>
+}
+
 export function ChatDialogHost() {
   const { colors } = useTheme()
-  const { dialog, show, session } = useChats()
+  const { dialog, show, session, chat } = useChats()
   const select = useSelectChat()
   // A native modal is presented above SessionGate's privacy cover.
   const [hidden, setHidden] = useState(false)
@@ -229,29 +277,44 @@ export function ChatDialogHost() {
   }, [])
   if (!dialog) return null
   const close = () => show(null)
-  const section = dialog === 'devices' || dialog === 'journal'
-  const back = () => show('settings')
-  return <Modal visible transparent onRequestClose={section ? back : close}>
+  const member = typeof dialog === 'object' && 'memberId' in dialog
+  const parent = dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' ? 'settings'
+    : dialog === 'createGroup' ? 'write'
+    : dialog === 'invite' || dialog === 'editGroup' || member ? 'chatInfo' : null
+  const title = typeof dialog === 'object' ? member ? groups.member : ru.event : titles[dialog]
+  const back = () => show(parent)
+  const restricted = parent === 'chatInfo' && chat?.role === 'member'
+  return <Modal visible transparent onRequestClose={back}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 }}>
       <Pressable onPress={close} accessible={false} style={{ position: 'absolute', inset: 0,
         backgroundColor: 'rgba(7,24,17,0.42)' }} />
-      <View accessibilityViewIsModal style={{ backgroundColor: colors.surface, maxWidth: section ? 460 : 400, maxHeight: '90%',
+      <View accessibilityViewIsModal style={{ backgroundColor: colors.surface, maxWidth: parent || dialog === 'chatInfo' ? 460 : 400, maxHeight: '90%',
         borderRadius: 20, width: '100%', padding: 20, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          {section && <IconButton onPress={back} icon={ChevronLeft} label={ru.backSettings} />}
+          {!!parent && <IconButton onPress={back} icon={ChevronLeft}
+            label={parent === 'chatInfo' ? groups.chatInfo : parent === 'settings' ? ru.backSettings : ru.write} />}
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: 20, color: colors.text, fontWeight: '600' }}>
-            {typeof dialog === 'object' ? ru.event : ru[dialog]}
+            {title}
           </Text>
           <IconButton onPress={close} icon={X} label={ru.close} />
         </View>
-        <ScrollView key={typeof dialog === 'object' ? dialog.eventId : dialog} keyboardShouldPersistTaps="handled"
+        <ScrollView key={typeof dialog === 'object' ? member ? dialog.memberId : dialog.eventId : dialog} keyboardShouldPersistTaps="handled"
           style={{ flexGrow: 0, marginHorizontal: -4 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
           {dialog === 'write' ? <Lookup select={select} />
             : dialog === 'devices' ? <Devices sessionId={session.session_id} />
             : dialog === 'journal' ? <SecurityJournal />
-            : typeof dialog === 'object' ? <SecurityDetail eventId={dialog.eventId} />
-            : <Preferences />}
+            : dialog === 'settings' ? <Preferences />
+            : dialog === 'createGroup' ? <GroupEditor select={select} />
+            : dialog === 'incoming' ? <Incoming select={select} />
+            : dialog === 'blocked' ? <Blocked />
+            : typeof dialog === 'object' && 'eventId' in dialog ? <SecurityDetail eventId={dialog.eventId} />
+            : !chat ? null
+            : restricted ? <Note>{groups.noRights}</Note>
+            : dialog === 'invite' ? <Lookup select={select} inviteTo={chat} />
+            : dialog === 'editGroup' ? <GroupEditor select={select} chat={chat} />
+            : member ? <Roster chat={chat} selected={dialog.memberId} />
+            : <ChatInfo chat={chat} />}
         </ScrollView>
       </View>
     </KeyboardAvoidingView>

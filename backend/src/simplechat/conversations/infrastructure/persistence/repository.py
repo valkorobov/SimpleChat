@@ -2,37 +2,86 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, case, insert, or_, select, update
+from sqlalchemy import Select, case, exists, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.conversations.application.ports.inbound import Access
 from simplechat.conversations.domain import DirectEntry, DirectPair
 from simplechat.conversations.infrastructure.persistence.models import (
+    BlockRow,
     ChatRow,
     DirectChatRow,
     MembershipRow,
 )
+from simplechat.shared.errors import AppError
 
 
-def _entries(account_id: UUID) -> Select[tuple[UUID, UUID, UUID, datetime, int, int]]:
+async def lock_pair(session: AsyncSession, pair: DirectPair) -> None:
+    # Pair operations lock before any chat or invite row. Collisions only serialize two pairs.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:pair, 0))"),
+        {"pair": f"{pair.first}:{pair.second}"},
+    )
+
+
+async def blocked(session: AsyncSession, pair: DirectPair) -> bool:
+    users = (pair.first, pair.second)
+    return bool(
+        await session.scalar(
+            select(exists().where(BlockRow.blocker_id.in_(users), BlockRow.blocked_id.in_(users)))
+        )
+    )
+
+
+def _entries(account_id: UUID) -> Select[tuple[ChatRow, MembershipRow, UUID, int, bool, bool]]:
     peer_id = case(
         (DirectChatRow.first_account_id == account_id, DirectChatRow.second_account_id),
         else_=DirectChatRow.first_account_id,
     )
+    count = (
+        select(func.count())
+        .select_from(MembershipRow)
+        .where(MembershipRow.chat_id == ChatRow.id)
+        .correlate(ChatRow)
+        .scalar_subquery()
+    )
     return (
         select(
-            ChatRow.id,
-            MembershipRow.id,
+            ChatRow,
+            MembershipRow,
             peer_id,
-            ChatRow.created_at,
-            ChatRow.last_event_seq,
-            MembershipRow.last_read_seq,
+            count,
+            exists().where(BlockRow.blocker_id == account_id, BlockRow.blocked_id == peer_id),
+            exists().where(BlockRow.blocker_id == peer_id, BlockRow.blocked_id == account_id),
         )
         .select_from(ChatRow)
-        .join(DirectChatRow, DirectChatRow.chat_id == ChatRow.id)
+        .outerjoin(DirectChatRow, DirectChatRow.chat_id == ChatRow.id)
         .join(MembershipRow, MembershipRow.chat_id == ChatRow.id)
-        .where(MembershipRow.account_id == account_id)
+        .where(MembershipRow.account_id == account_id, ChatRow.closed_at.is_(None))
+    )
+
+
+def _entry(
+    chat: ChatRow, member: MembershipRow, peer_id: UUID | None, count: int, mine: bool, theirs: bool
+) -> DirectEntry:
+    return DirectEntry(
+        chat.id,
+        member.id,
+        peer_id,
+        chat.created_at,
+        chat.last_event_seq,
+        member.last_read_seq,
+        chat.title,
+        chat.description,
+        count,
+        member.role,
+        member.pinned_at,
+        member.archived,
+        member.hidden,
+        member.muted,
+        mine,
+        theirs,
     )
 
 
@@ -49,6 +98,9 @@ class SqlConversationRepository:
         second_membership_id: UUID,
         now: datetime,
     ) -> DirectEntry:
+        await lock_pair(self.session, pair)
+        if await blocked(self.session, pair):
+            raise AppError("blocked", 403)
         # A concurrent loser waits on the pair constraint, then reads the winner
         # in a fresh READ COMMITTED statement. It never creates an orphan chat.
         claimed = await self.session.scalar(
@@ -90,13 +142,13 @@ class SqlConversationRepository:
                 .where(
                     MembershipRow.chat_id == chat_id,
                     MembershipRow.account_id == actor_id,
-                    MembershipRow.opened_at.is_(None),
+                    or_(MembershipRow.opened_at.is_(None), MembershipRow.hidden),
                 )
-                .values(opened_at=now)
+                .values(opened_at=now, hidden=False)
             )
         query = _entries(actor_id).where(ChatRow.id == chat_id).with_for_update(of=ChatRow)
         row = (await self.session.execute(query)).one()
-        return DirectEntry(*row._tuple())
+        return _entry(*row._tuple())
 
     async def entries(self, account_id: UUID) -> list[DirectEntry]:
         # In a direct chat the first event is the first message. Merely looking
@@ -104,18 +156,50 @@ class SqlConversationRepository:
         query = _entries(account_id).where(
             or_(MembershipRow.opened_at.is_not(None), ChatRow.last_event_seq > 0)
         )
-        return [DirectEntry(*row._tuple()) for row in await self.session.execute(query)]
+        return [_entry(*row._tuple()) for row in await self.session.execute(query)]
 
     async def access(self, account_id: UUID, chat_id: UUID, *, lock: bool) -> Access | None:
-        query = (
-            select(MembershipRow.id, ChatRow.last_event_seq)
-            .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
-            .where(MembershipRow.account_id == account_id, MembershipRow.chat_id == chat_id)
-        )
+        # Re-read membership *after* obtaining the chat lock: a joined FOR UPDATE
+        # can otherwise return the pre-expulsion membership from the old snapshot.
+        pair = None
         if lock:
-            query = query.with_for_update(of=ChatRow)
+            direct = await self.session.get(DirectChatRow, chat_id)
+            if direct:
+                pair = DirectPair(direct.first_account_id, direct.second_account_id)
+                await lock_pair(self.session, pair)
+            await self.session.scalar(
+                select(ChatRow.id).where(ChatRow.id == chat_id).with_for_update()
+            )
+        query = (
+            select(MembershipRow.id, ChatRow.last_event_seq, MembershipRow.role, ChatRow.kind)
+            .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
+            .where(
+                MembershipRow.account_id == account_id,
+                MembershipRow.chat_id == chat_id,
+                ChatRow.closed_at.is_(None),
+            )
+        )
         row = (await self.session.execute(query)).one_or_none()
-        return Access(*row._tuple()) if row else None
+        if row is None:
+            return None
+        return Access(
+            row.id,
+            row.last_event_seq,
+            row.role,
+            row.kind == "group",
+            bool(pair and await blocked(self.session, pair)),
+        )
+
+    async def reveal(self, chat_id: UUID) -> None:
+        await self.session.execute(
+            update(MembershipRow)
+            .where(MembershipRow.chat_id == chat_id, MembershipRow.hidden)
+            .values(hidden=False)
+        )
+
+    async def entry(self, actor: UUID, chat_id: UUID) -> DirectEntry:
+        row = (await self.session.execute(_entries(actor).where(ChatRow.id == chat_id))).one()
+        return _entry(*row._tuple())
 
     async def read_through(self, membership_id: UUID, seq: int) -> tuple[int, bool]:
         updated = await self.session.scalar(

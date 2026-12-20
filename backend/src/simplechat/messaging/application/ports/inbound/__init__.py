@@ -38,6 +38,13 @@ class SendMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class Author:
+    account_id: UUID
+    username: str
+    display_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class MessageView:
     message_id: UUID
     chat_id: UUID
@@ -48,6 +55,7 @@ class MessageView:
     updated_seq: int
     content_version: int
     created_at: datetime
+    author: Author | None = None
 
 
 @dataclass(frozen=True, slots=True)

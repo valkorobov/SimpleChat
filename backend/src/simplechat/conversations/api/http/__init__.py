@@ -11,6 +11,7 @@ from simplechat.conversations.application.ports.inbound import (
     ConversationActions,
     SystemEventKind,
 )
+from simplechat.conversations.domain import Role
 
 
 class OpenDirectRequest(BaseModel):
@@ -43,13 +44,24 @@ class LastMessageResponse(BaseModel):
     text: str
     created_at: datetime
     created_seq: str
+    author: PeerResponse | None = None
 
 
 class ChatResponse(BaseModel):
-    kind: Literal["direct"]
+    kind: Literal["direct", "group"]
     chat_id: UUID
     membership_id: UUID
-    peer: PeerResponse
+    peer: PeerResponse | None
+    title: str
+    description: str | None
+    members_count: int
+    role: Role
+    pinned_at: datetime | None
+    archived: bool
+    hidden: bool
+    muted: bool
+    blocked_by_me: bool
+    blocked: bool
     created_at: datetime
     last_event_seq: str
     last_read_seq: str
@@ -67,16 +79,31 @@ class ChatResponse(BaseModel):
                 text=message.text,
                 created_at=message.created_at,
                 created_seq=str(message.created_seq),
+                author=PeerResponse.model_validate(message.author, from_attributes=True)
+                if message.author
+                else None,
             )
         return cls(
-            kind="direct",
+            kind="direct" if item.peer else "group",
+            title=item.title,
+            description=item.description,
+            members_count=item.members_count,
+            role=item.role,
+            pinned_at=item.pinned_at,
+            archived=item.archived,
+            hidden=item.hidden,
+            muted=item.muted,
+            blocked_by_me=item.blocked_by_me,
+            blocked=item.blocked,
             chat_id=item.chat_id,
             membership_id=item.membership_id,
             peer=PeerResponse(
                 account_id=item.peer.account_id,
                 username=item.peer.username,
                 display_name=item.peer.display_name,
-            ),
+            )
+            if item.peer
+            else None,
             created_at=item.created_at,
             last_event_seq=str(item.last_event_seq),
             last_read_seq=str(item.last_read_seq),

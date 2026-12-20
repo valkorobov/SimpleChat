@@ -22,6 +22,8 @@ test('device list rechecks the first upcoming restriction, skipping elapsed rest
 
 const empty: Chat = {
   kind: 'direct', chat_id: 'a', membership_id: 'one',
+  title: 'SimpleChat Security', description: null, role: 'member', members_count: 2,
+  archived: false, blocked: false, blocked_by_me: false, hidden: false, muted: false, pinned_at: null,
   peer: { account_id: 'peer', username: 'ordinary', display_name: 'SimpleChat Security' },
   created_at: '2026-12-20T11:30:00Z', last_message: null,
   last_event_seq: '0', last_read_seq: '0', unread_count: 0,

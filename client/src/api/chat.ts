@@ -36,10 +36,10 @@ export function markRead(sessionId: string, chat: Chat, seq: string, signal: Abo
   return api.request<ReadState>(`/chats/${chat.chat_id}/read`, { method: 'PUT', sessionId, body, signal })
 }
 
-export function sendText(sessionId: string, item: Pending) {
+export function sendText(sessionId: string, item: Pending, signal: AbortSignal) {
   const body: Schema['SendTextBody'] = { client_message_id: item.id, kind: 'text', text: item.text }
   return api.request<Message>(`/chats/${item.chatId}/messages`, {
-    method: 'POST', sessionId, body, activity: true, headers: { 'X-Membership-Id': item.membershipId },
+    method: 'POST', sessionId, signal, body, activity: true, headers: { 'X-Membership-Id': item.membershipId },
   })
 }
 

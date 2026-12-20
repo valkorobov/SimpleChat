@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from simplechat.messaging.application.ports.inbound import (
     MAX_EVENT_PAGE_SIZE,
     MAX_PAGE_SIZE,
+    Author,
     MessageView,
     Messaging,
     SendMessage,
@@ -41,6 +42,7 @@ class MessageResponse(BaseModel):
     updated_seq: str
     content_version: int
     created_at: datetime
+    author: Author | None = None
 
     @classmethod
     def from_view(cls, view: MessageView) -> "MessageResponse":
@@ -55,6 +57,7 @@ class MessageResponse(BaseModel):
             updated_seq=str(view.updated_seq),
             content_version=view.content_version,
             created_at=view.created_at,
+            author=view.author,
         )
 
 

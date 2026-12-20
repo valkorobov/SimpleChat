@@ -121,6 +121,49 @@ class TestConversationService(IsolatedAsyncioTestCase):
             await self.service.list_chats(ACTOR)
         self.assertEqual(error.exception.status, 503)
 
+    async def test_group_previews_batch_authors_with_direct_peers_and_respect_pins(self) -> None:
+        group_id, empty_id = UUID(int=7), UUID(int=8)
+        self.store.entries.return_value = [
+            DirectEntry(CHAT, MEMBERSHIP, PEER.account_id, NOW, 0, 0),
+            DirectEntry(
+                group_id,
+                UUID(int=9),
+                None,
+                NOW,
+                10,
+                4,
+                title="Семья",
+                members_count=3,
+                role="admin",
+            ),
+            DirectEntry(
+                empty_id,
+                UUID(int=10),
+                None,
+                NOW,
+                0,
+                0,
+                title="Новости",
+                members_count=1,
+                role="owner",
+                pinned_at=NOW,
+            ),
+        ]
+        message = LastMessage(UUID(int=11), OTHER.account_id, "Фото", NOW + timedelta(hours=1), 9)
+        self.previews.previews.return_value = {group_id: ChatPreview(message, 1)}
+        self.profiles.profiles.return_value = {PEER.account_id: PEER, OTHER.account_id: OTHER}
+        pinned, group, direct = await self.service.list_chats(ACTOR)
+        self.previews.previews.assert_awaited_once_with(ACTOR, {CHAT: 0, group_id: 4, empty_id: 0})
+        self.profiles.profiles.assert_awaited_once_with({PEER.account_id, OTHER.account_id})
+        self.assertEqual(
+            (pinned.chat_id, group.chat_id, direct.chat_id), (empty_id, group_id, CHAT)
+        )
+        self.assertIsNone(pinned.last_message)
+        self.assertIsNone(group.peer)
+        self.assertEqual(group.last_message.author, OTHER)
+        self.assertEqual((group.title, group.members_count, group.role), ("Семья", 3, "admin"))
+        self.assertEqual(direct.title, PEER.display_name)
+
     async def test_empty_list_skips_both_lookups(self) -> None:
         self.store.entries.return_value = []
         self.assertEqual(await self.service.list_chats(ACTOR), [])

@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
-  // Each run consumes four single-use invitations. Run browsers separately with fresh codes.
+  // Each run consumes eight single-use invitations. Run browsers separately with fresh codes.
   workers: 1,
   retries: 0,
   timeout: 60_000,

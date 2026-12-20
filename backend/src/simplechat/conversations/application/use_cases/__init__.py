@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from simplechat.conversations.application.ports.inbound import (
@@ -51,6 +51,7 @@ class ConversationService:
             previews = await self.previews.previews(
                 account_id, {entry.chat_id: entry.last_read_seq}
             )
+            await self.changes.user_changed(account_id)
             return _item(entry, peer, previews.get(entry.chat_id))
 
     async def list_chats(self, account_id: UUID) -> list[ChatItem]:
@@ -62,16 +63,30 @@ class ConversationService:
             system = await self.system.preview(account_id) if self.system else None
             if not entries:
                 return ChatList([], system)
-            peers = await self.profiles.profiles({entry.peer_id for entry in entries})
+            ids = {e.peer_id for e in entries if e.peer_id is not None}
             positions = {entry.chat_id: entry.last_read_seq for entry in entries}
             previews = await self.previews.previews(account_id, positions)
+            ids.update(
+                previews[e.chat_id].message.sender_id
+                for e in entries
+                if e.peer_id is None and e.chat_id in previews
+            )
+            peers = await self.profiles.profiles(ids)
             items = []
             for entry in entries:
-                peer = peers.get(entry.peer_id)
-                if peer is None:
+                peer = peers.get(entry.peer_id) if entry.peer_id else None
+                if entry.peer_id and peer is None:
                     # A partial response would look like revoked access to the client.
                     raise AppError("profile_unavailable", 503)
-                items.append(_item(entry, peer, previews.get(entry.chat_id)))
+                preview = previews.get(entry.chat_id)
+                if preview and not peer:
+                    preview = replace(
+                        preview,
+                        message=replace(
+                            preview.message, author=peers.get(preview.message.sender_id)
+                        ),
+                    )
+                items.append(_item(entry, peer, preview))
         return ChatList(sorted(items, key=lambda item: item.sort_key, reverse=True), system)
 
     async def mark_read(
@@ -106,14 +121,25 @@ class ConversationService:
         return access
 
     async def advance(self, chat_id: UUID) -> int:
+        await self.repository.reveal(chat_id)
         return await self.repository.advance(chat_id)
 
 
-def _item(entry: DirectEntry, peer: Peer, preview: ChatPreview | None) -> ChatItem:
+def _item(entry: DirectEntry, peer: Peer | None, preview: ChatPreview | None) -> ChatItem:
     return ChatItem(
         chat_id=entry.chat_id,
         membership_id=entry.membership_id,
         peer=peer,
+        title=peer.display_name if peer else entry.title or "",
+        description=entry.description,
+        members_count=entry.members_count,
+        role=entry.role,
+        pinned_at=entry.pinned_at,
+        archived=entry.archived,
+        hidden=entry.hidden,
+        muted=entry.muted,
+        blocked_by_me=entry.blocked_by_me,
+        blocked=entry.blocked_by_me or entry.blocked_by_peer,
         created_at=entry.created_at,
         last_event_seq=entry.last_event_seq,
         last_read_seq=entry.last_read_seq,

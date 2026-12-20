@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.messaging.application.ports.inbound import ChatEvent
+from simplechat.messaging.application.ports.inbound import Author, ChatEvent
 from simplechat.messaging.domain import TextMessage
 
 
@@ -10,9 +10,13 @@ from simplechat.messaging.domain import TextMessage
 class ChatState:
     membership_id: UUID
     last_event_seq: int
+    group: bool = False
+    blocked: bool = False
 
 
 class Conversations(Protocol):
+    async def authors(self, ids: set[UUID]) -> dict[UUID, Author]: ...
+
     async def authorize(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
     ) -> ChatState: ...

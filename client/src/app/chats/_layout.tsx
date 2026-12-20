@@ -1,5 +1,5 @@
-import { Stack, usePathname } from 'expo-router'
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { Stack, usePathname, useRouter } from 'expo-router'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, useWindowDimensions, View } from 'react-native'
 import { api, type Session } from '../../api/transport'
 import { Chats, ChatContext, ChatDialogHost, type ChatDialog } from '../../features/Chats'
@@ -14,7 +14,28 @@ function ChatNavigator({ session }: { session: Session }) {
   const state = useChat(session, id)
   const [dialog, show] = useState<ChatDialog>(null)
   const positions = useRef(new Map<string, number>()).current
-  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show }}>
+  const leaving = useRef(new Set<string>()).current
+  const [accessLost, setAccessLost] = useState(false)
+  const previous = useRef(state.chat)
+  const router = useRouter()
+  useEffect(() => {
+    const old = previous.current
+    previous.current = state.chat
+    if (!old || old.membership_id === state.chat?.membership_id) return
+    const voluntary = leaving.delete(old.membership_id)
+    if (dialog === 'chatInfo' || dialog === 'editGroup' || dialog === 'invite' ||
+      (dialog && typeof dialog === 'object' && 'memberId' in dialog)) show(null)
+    if (old.chat_id !== id) return
+    if (state.chat) return
+    setAccessLost(old.kind === 'group' && !voluntary)
+    router.dismissTo('/chats')
+  }, [state.chat, id, router, leaving, dialog])
+  useEffect(() => {
+    const active = new Set(state.chats.map(item => item.membership_id))
+    for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)
+  }, [state.chats, positions])
+  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show,
+    leaving, accessLost, dismissNotice: () => setAccessLost(false) }}>
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas }}>
       {wide && <View style={{ width: Math.min(380, Math.max(300, width * .32)), borderRightWidth: 1,
         borderColor: colors.divider }}><Chats /></View>}

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, MessagesSquare } from 'lucide-react-native'
+import { ArrowDown, ArrowLeft, Ellipsis, MessagesSquare } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
@@ -7,7 +7,10 @@ import {
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import { Avatar } from '../../ui/Avatar'
+import { IconButton } from '../../ui/controls'
 import { useTheme } from '../../ui/theme'
+import { useChats } from '../chatContext'
+import { groups } from '../groups/strings'
 import { Bubble, type Actions, type Row } from './Bubble'
 import { Composer, type ComposerProps } from './Composer'
 import { strings } from './strings'
@@ -33,6 +36,7 @@ type ThreadProps = ComposerProps & Actions & {
 
 export function Thread(props: ThreadProps) {
   const { colors } = useTheme()
+  const { show } = useChats()
   const { chat, onBack, error, onReload } = props
   return (
     <KeyboardAvoidingView
@@ -50,15 +54,17 @@ export function Thread(props: ThreadProps) {
             <ArrowLeft size={24} color={colors.accent} />
           </Pressable>
         )}
-        <Avatar name={chat.peer.display_name} size={44} />
-        <View style={styles.peer}>
+        <Avatar name={chat.title} size={44} />
+        <Pressable style={styles.peer} accessibilityRole="button"
+          accessibilityLabel={chat.title} onPress={() => show('chatInfo')}>
           <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: colors.text }]}>
-            {chat.peer.display_name}
+            {chat.title}
           </Text>
           <Text numberOfLines={1} style={[styles.username, { color: colors.secondary }]}>
-            @{chat.peer.username.replace(/^@/, '')}
+            {chat.kind === 'group' ? groups.people(chat.members_count) : '@' + chat.peer?.username.replace(/^@/, '')}
           </Text>
-        </View>
+        </Pressable>
+        <IconButton label={groups.chatInfo} icon={Ellipsis} onPress={() => show('chatInfo')} />
       </View>
       {error && (
         <View style={[styles.error, { backgroundColor: colors.surface }]}>
@@ -69,7 +75,9 @@ export function Thread(props: ThreadProps) {
         </View>
       )}
       <History key={chat.membership_id} {...props} />
-      <Composer key={chat.chat_id} draft={props.draft} onDraft={props.onDraft} onSend={props.onSend} />
+      {chat.blocked ? <Text style={{ color: colors.secondary, backgroundColor: colors.surface,
+        padding: 16, fontSize: 16, textAlign: 'center' }}>{groups.noSending}</Text> :
+        <Composer key={chat.chat_id} draft={props.draft} onDraft={props.onDraft} onSend={props.onSend} />}
     </KeyboardAvoidingView>
   )
 }
@@ -250,7 +258,9 @@ function History({
                 row={item}
                 previous={rows[index - 1]}
                 mine={mine}
-                author={mine ? strings.me : chat.peer.display_name}
+                blocked={chat.blocked}
+                author={mine ? strings.me : ('author' in item && item.author?.display_name) || chat.peer?.display_name || groups.member}
+                showAuthor={chat.kind === 'group' && !mine}
                 firstUnread={index === unreadIndex}
                 track={read.track}
                 onRetry={onRetry}

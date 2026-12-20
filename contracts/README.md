@@ -48,6 +48,16 @@ POST /v1/registrations принимает code, login, password, username и dis
 ```json
 {
   "kind": "direct",
+  "title": "Борис",
+  "description": null,
+  "members_count": 2,
+  "role": "member",
+  "pinned_at": null,
+  "archived": false,
+  "hidden": false,
+  "muted": false,
+  "blocked": false,
+  "blocked_by_me": false,
   "chat_id": "5e527917-a287-409f-93a4-93b1ccbb1747",
   "membership_id": "89bd15b1-169d-473e-953e-bbfb2ca3ebd9",
   "peer": {
@@ -85,6 +95,10 @@ POST /v1/chats/5e527917-a287-409f-93a4-93b1ccbb1747/messages передаёт X-
   "created_at": "2026-12-13T10:00:05Z"
 }
 ```
+
+## Группы и настройки
+
+Для создания группы передайте `title` и необязательное `description` в `POST /v1/chats/group`. У группы `peer=null`, в сообщениях возвращается публичный `author`. Команды изменения существующего чата требуют `X-Membership-Id`, кроме прочтения. Приглашения из `GET /v1/group-invites` адресованы текущему аккаунту. Вызов `POST /v1/group-invites/{invite_id}/accept` возвращает чат с новым идентификатором участия. Изменения состава и сведений дают события `membership.changed` и `chat.updated`. Их учитывают при продвижении курсора, но им не соответствует сообщение. После потери доступа или замены участия клиент очищает историю, локальные черновики и исходящие команды старого участия.
 
 ## Прочтение
 
