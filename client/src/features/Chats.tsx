@@ -12,8 +12,9 @@ import { Action, Center, IconButton } from '../ui/controls'
 import { localTime, ru } from '../ui/strings'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
 import { useTheme } from '../ui/theme'
-import { useChats } from './chatContext'
-import { withSecurity, type Conversation } from './conversationList'
+import { ChatContext, useChats, type ChatDialog, type ChatPanel } from './chatContext'
+import { ChatRowButton } from './ChatRowButton'
+import { chatForActions, withSecurity, type Conversation } from './conversationList'
 import { Devices } from './devices'
 import { SecuritySettings } from './factors'
 import { Emergency } from './approvals/Emergency'
@@ -34,15 +35,9 @@ const titles = { ...ru, ...groups }
 
 function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
   const { colors } = useTheme()
-  const { chat, session } = useChats()
-  const active = chat?.chat_id === item.chat_id
+  const { session } = useChats()
   const last = item.last_message
-  return <Pressable onPress={() => select(item)}
-    accessibilityRole="button" accessibilityState={{ selected: active }}
-    style={({ pressed }) => ({
-      flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 8,
-      borderRadius: 16, padding: 12, backgroundColor: active ? colors.sent : pressed ? colors.reaction : colors.surface,
-    })}>
+  return <ChatRowButton key={item.membership_id} item={item} select={select}>
     <Avatar name={item.title} size={48} chat={item} />
     <View style={{ flex: 1, gap: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -68,7 +63,7 @@ function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
         </View>}
       </View>
     </View>
-  </Pressable>
+  </ChatRowButton>
 }
 
 function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?: Chat }) {
@@ -278,8 +273,33 @@ function ListLink({ icon: Icon, label, count, onPress }: {
 }
 
 export function ChatDialogHost() {
+  const { dialog } = useChats()
+  return dialog && typeof dialog === 'object' && 'rowMembershipId' in dialog
+    ? <RowDialog key={dialog.rowMembershipId} membershipId={dialog.rowMembershipId} />
+    : <DialogContent dialog={dialog} />
+}
+
+// Scope the existing info screen and its submenus to the pressed row. The open
+// thread and its unread cursor stay untouched even in the two-column layout.
+function RowDialog({ membershipId }: { membershipId: string }) {
+  const state = useChats()
+  const [dialog, setDialog] = useState<ChatPanel>('chatInfo')
+  const chat = chatForActions(state.chats, membershipId)
+  const { show } = state
+  useEffect(() => { if (!chat) show(null) }, [chat, show])
+  if (!chat) return null
+  const navigate = (next: ChatDialog) => {
+    if (!next || (typeof next === 'object' && 'rowMembershipId' in next)) show(next)
+    else setDialog(next)
+  }
+  return <ChatContext.Provider value={{ ...state, chat, dialog, show: navigate }}>
+    <DialogContent dialog={dialog} />
+  </ChatContext.Provider>
+}
+
+function DialogContent({ dialog }: { dialog: ChatPanel }) {
   const { colors } = useTheme()
-  const { dialog, show, session, chat } = useChats()
+  const { show, session, chat } = useChats()
   const select = useSelectChat()
   // A native modal is presented above SessionGate's privacy cover.
   const [hidden, setHidden] = useState(false)
