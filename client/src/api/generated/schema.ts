@@ -1362,6 +1362,8 @@ export interface components {
         ChatListResponse: {
             /** Items */
             items: components["schemas"]["ChatResponse"][];
+            /** Own Avatar Id */
+            own_avatar_id?: string | null;
             system?: components["schemas"]["SecurityChatPreviewResponse"] | null;
         };
         /** ChatResponse */
@@ -1733,6 +1735,8 @@ export interface components {
              * Format: uuid
              */
             account_id: string;
+            /** Avatar Id */
+            avatar_id?: string | null;
             /** Display Name */
             display_name: string;
             role: components["schemas"]["Role"];

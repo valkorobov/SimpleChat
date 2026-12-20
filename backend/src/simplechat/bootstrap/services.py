@@ -129,6 +129,7 @@ class Services:
             journal,
             clock,
             ids,
+            self.media,
         )
         self.messaging = MessagingService(
             uow,

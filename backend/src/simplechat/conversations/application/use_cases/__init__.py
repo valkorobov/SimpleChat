@@ -68,9 +68,16 @@ class ConversationService:
         async with self.uow.transaction(snapshot=True):
             entries = await self.repository.entries(account_id)
             system = await self.system.preview(account_id) if self.system else None
-            if not entries:
-                return ChatList([], system)
             ids = {e.peer_id for e in entries if e.peer_id is not None}
+            avatars = (
+                await self.media.avatars(
+                    ids | {account_id}, {e.chat_id for e in entries if not e.peer_id}
+                )
+                if self.media
+                else {}
+            )
+            if not entries:
+                return ChatList([], system, avatars.get(account_id))
             positions = {entry.chat_id: entry.last_read_seq for entry in entries}
             previews = await self.previews.previews(account_id, positions)
             ids.update(
@@ -79,11 +86,6 @@ class ConversationService:
                 if e.peer_id is None and e.chat_id in previews
             )
             peers = await self.profiles.profiles(ids)
-            avatars = (
-                await self.media.avatars(ids, {e.chat_id for e in entries if not e.peer_id})
-                if self.media
-                else {}
-            )
             items = []
             for entry in entries:
                 peer = peers.get(entry.peer_id) if entry.peer_id else None
@@ -104,7 +106,8 @@ class ConversationService:
                         avatar_id=avatars.get(entry.peer_id or entry.chat_id),
                     )
                 )
-        return ChatList(sorted(items, key=lambda item: item.sort_key, reverse=True), system)
+        items.sort(key=lambda item: item.sort_key, reverse=True)
+        return ChatList(items, system, avatars.get(account_id))
 
     async def mark_read(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID, last_read_seq: int
@@ -139,6 +142,9 @@ class ConversationService:
 
     async def readers(self, chat_id: UUID) -> set[UUID]:
         return await self.repository.readers(chat_id)
+
+    async def avatar_viewers(self, account_id: UUID) -> set[UUID]:
+        return await self.repository.avatar_viewers(account_id)
 
     async def roles(self, chat_id: UUID) -> dict[UUID, str]:
         return await self.repository.roles(chat_id)

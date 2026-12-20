@@ -81,13 +81,18 @@ async def test_private_events_and_restricted_network_details(
         "last_event": {key: login[key] for key in ("id", "kind", "created_at", "count")},
         "unread_count": 1,
     }
-    assert (await api.get("chats", headers=auth(alice))).json() == {"items": [], "system": preview}
+    assert (await api.get("chats", headers=auth(alice))).json() == {
+        "items": [],
+        "system": preview,
+        "own_avatar_id": None,
+    }
     assert (await api.get("chats", headers=auth(boris))).json()["system"] is None
     direct = await open_direct(api, alice, boris)
     assert (await read(api, alice_other_device, login["id"])).status_code == 204
     assert (await api.get("chats", headers=auth(alice))).json() == {
         "items": [direct],
         "system": {**preview, "unread_count": 0},
+        "own_avatar_id": None,
     }
 
 

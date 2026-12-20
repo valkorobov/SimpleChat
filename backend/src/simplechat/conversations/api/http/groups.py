@@ -32,6 +32,7 @@ class Preferences(BaseModel):
 
 class MemberResponse(PeerResponse):
     role: Role
+    avatar_id: UUID | None = None
 
 
 class MembersResponse(BaseModel):
@@ -83,8 +84,9 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
                     username=p.username,
                     display_name=p.display_name,
                     role=role,
+                    avatar_id=avatar_id,
                 )
-                for p, role in people
+                for p, role, avatar_id in people
             ],
             invites=pending,
         )

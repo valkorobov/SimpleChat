@@ -199,6 +199,21 @@ class SqlConversationRepository:
         )
         return set(await self.session.scalars(query))
 
+    async def avatar_viewers(self, account_id: UUID) -> set[UUID]:
+        # A profile change must not disclose an unopened, empty direct chat.
+        shared = select(MembershipRow.chat_id).where(MembershipRow.account_id == account_id)
+        query = (
+            select(MembershipRow.account_id)
+            .distinct()
+            .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
+            .where(
+                ChatRow.closed_at.is_(None),
+                ChatRow.id.in_(shared),
+                or_(MembershipRow.opened_at.is_not(None), ChatRow.last_event_seq > 0),
+            )
+        )
+        return set(await self.session.scalars(query))
+
     async def roles(self, chat_id: UUID) -> dict[UUID, str]:
         query = select(MembershipRow.account_id, MembershipRow.role).where(
             MembershipRow.chat_id == chat_id

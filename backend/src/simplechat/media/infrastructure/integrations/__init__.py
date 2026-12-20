@@ -24,4 +24,5 @@ class AccessAdapter:
         if chat:
             await self.journal.append(chat, await self.chats.change(chat), "chat.updated", chat)
         else:
-            await self.journal.user_changed(actor)
+            viewers = await self.chats.avatar_viewers(actor)
+            await self.journal.users_changed(viewers | {actor})

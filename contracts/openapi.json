@@ -308,6 +308,18 @@
             "title": "Items",
             "type": "array"
           },
+          "own_avatar_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Avatar Id"
+          },
           "system": {
             "anyOf": [
               {
@@ -1220,6 +1232,18 @@
             "format": "uuid",
             "title": "Account Id",
             "type": "string"
+          },
+          "avatar_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Id"
           },
           "display_name": {
             "title": "Display Name",

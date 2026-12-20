@@ -63,11 +63,12 @@ export function LoadState({ pending, retry }: { pending: boolean; retry: () => v
 }
 
 export function Person({ person, subtitle, onPress }: {
-  person: Profile; subtitle?: string; onPress?: () => void
+  person: Profile & { avatar_id?: string | null }; subtitle?: string; onPress?: () => void
 }) {
   const { colors } = useTheme()
   const row = <>
-    <Avatar name={person.display_name} size={40} />
+    <Avatar name={person.display_name} size={40}
+      accountId={person.avatar_id ? person.account_id : undefined} revision={person.avatar_id} />
     <View style={{ flex: 1 }}>
       <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{person.display_name}</Text>
       <Note>@{person.username}{subtitle ? ' · ' + subtitle : ''}</Note>

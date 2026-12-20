@@ -3,7 +3,11 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from simplechat.conversations.application.ports.inbound import ChatAccess, ChatItem, Peer
-from simplechat.conversations.application.ports.outbound import PreviewReader, ProfileReader
+from simplechat.conversations.application.ports.outbound import (
+    Avatars,
+    PreviewReader,
+    ProfileReader,
+)
 from simplechat.conversations.application.ports.outbound.groups import (
     GroupChanges,
     Groups,
@@ -36,6 +40,7 @@ class GroupService:
     changes: GroupChanges
     clock: Clock
     ids: Ids
+    media: Avatars
 
     async def _change(self, chat: UUID, account: UUID | None = None) -> None:
         seq = await self.store.advance(chat)
@@ -109,19 +114,21 @@ class GroupService:
 
     async def members(
         self, actor: UUID, chat: UUID
-    ) -> tuple[list[tuple[Peer, Role]], list[InviteView]]:
+    ) -> tuple[list[tuple[Peer, Role, UUID | None]], list[InviteView]]:
         async with self.uow.transaction(snapshot=True):
             grant = await self.access.authorize(actor, chat, None, write=False)
             if not grant.group:
                 raise AppError("chat_not_found", 404)
             members = await self.store.members(chat)
             peers = await self.profiles.profiles(set(members))
+            avatars = await self.media.avatars(set(members), set())
             invites = (
                 await self.store.pending(self.clock.now(), chat=chat)
                 if grant.role != "member"
                 else []
             )
-            return [(peers[key], m.role) for key, m in members.items()], await self._expand(invites)
+            people = [(peers[key], m.role, avatars.get(key)) for key, m in members.items()]
+            return people, await self._expand(invites)
 
     async def invites(self, actor: UUID) -> list[InviteView]:
         async with self.uow.transaction(snapshot=True):

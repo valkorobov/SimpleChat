@@ -92,7 +92,7 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
   </View>
 }
 
-export function AvatarEditor({ chat, saved }: { chat?: Chat; saved?: (assetId: string) => void }) {
+export function AvatarEditor({ chat }: { chat?: Chat }) {
   const { session, reloadChats } = useChats()
   const upload = useUpload(chat, true)
   const [busy, setBusy] = useState(false)
@@ -104,7 +104,6 @@ export function AvatarEditor({ chat, saved }: { chat?: Chat; saved?: (assetId: s
     setError(false)
     try {
       await uploads(session.session_id, chat).avatar(ready)
-      saved?.(ready)
       upload.clear(true)
       reloadChats()
     } catch { setError(true) } finally { setBusy(false) }

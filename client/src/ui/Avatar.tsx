@@ -5,7 +5,7 @@ import { api } from '../api/transport'
 import { PrivateImage } from '../features/media/PrivateImage'
 
 export function Avatar({ name, size = 44, chat, accountId, revision }: {
-  name: string; size?: number; chat?: Chat; accountId?: string; revision?: string
+  name: string; size?: number; chat?: Chat; accountId?: string; revision?: string | null
 }) {
   const { colors } = useTheme()
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => [...part][0]).join('').toUpperCase()
@@ -18,7 +18,7 @@ export function Avatar({ name, size = 44, chat, accountId, revision }: {
     width: size, height: size, borderRadius: size / 2, alignItems: 'center',
     justifyContent: 'center', backgroundColor: colors.sent,
   }}>
-    {sessionId && (accountId || chat?.avatar_id) ? <PrivateImage path={path} sessionId={sessionId}
+    {sessionId && (accountId ? revision !== null : chat?.avatar_id) ? <PrivateImage path={path} sessionId={sessionId}
       key={revision ?? chat?.avatar_id} cover style={{ width: size, height: size, borderRadius: size / 2 }}
       fallback={fallback} /> : fallback}
   </View>

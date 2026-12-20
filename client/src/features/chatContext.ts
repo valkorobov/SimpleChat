@@ -9,7 +9,6 @@ export type ChatDialog = 'write' | 'settings' | 'devices' | 'journal' | { eventI
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void
   session: Session; wide: boolean; positions: Map<string, number>
-  avatar?: string; setAvatar: (assetId: string) => void
   leaving: Set<string>; accessLost: boolean; dismissNotice: () => void
 }
 export const ChatContext = createContext<ChatState | null>(null)

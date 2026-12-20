@@ -14,7 +14,6 @@ function ChatNavigator({ session }: { session: Session }) {
   const id = usePathname().split('/')[2]
   const state = useChat(session, id)
   const [dialog, show] = useState<ChatDialog>(null)
-  const [avatar, setAvatar] = useState<string>()
   const positions = useRef(new Map<string, number>()).current
   const leaving = useRef(new Set<string>()).current
   const [accessLost, setAccessLost] = useState(false)
@@ -36,7 +35,7 @@ function ChatNavigator({ session }: { session: Session }) {
     const active = new Set(state.chats.map(item => item.membership_id))
     for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)
   }, [state.chats, positions])
-  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show, avatar, setAvatar,
+  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show,
     leaving, accessLost, dismissNotice: () => setAccessLost(false) }}>
     <NotificationProvider>
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas }}>

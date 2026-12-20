@@ -133,6 +133,7 @@ class SecurityChatPreviewResponse(BaseModel):
 class ChatListResponse(BaseModel):
     items: list[ChatResponse]
     system: SecurityChatPreviewResponse | None = None
+    own_avatar_id: UUID | None = None
 
 
 def make_router(get_service: Callable[..., object], get_actor: Callable[..., object]) -> APIRouter:
@@ -181,7 +182,9 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
                 unread_count=event.unread_count,
             )
         return ChatListResponse(
-            items=[ChatResponse.from_item(item) for item in page.items], system=system
+            items=[ChatResponse.from_item(item) for item in page.items],
+            system=system,
+            own_avatar_id=page.own_avatar_id,
         )
 
     return router

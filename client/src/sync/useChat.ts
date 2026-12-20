@@ -384,7 +384,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         BigInt(known.last_event_seq) < BigInt(chat.last_event_seq)) {
       const rows = [chat, ...chats().filter(row => row.chat_id !== chat.chat_id)];
       queue.retain(owner, rows);
-      client.setQueryData<ChatList>(listKey, page => ({ system: page?.system ?? null, items: rows }));
+      client.setQueryData<ChatList>(listKey, page => ({ ...page, items: rows }));
     }
     reload();
     return chat;
@@ -562,7 +562,8 @@ export function useChat(session: Session, selectedId?: string) {
   const chatsError = describe(list.error, strings.chats);
   const messages: Message[] = feed.data?.items ?? [];
   return {
-    chats, chat, securitySelected, system: list.data?.system, loadingChats: list.isPending, chatsError,
+    chats, chat, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
+    loadingChats: list.isPending, chatsError,
     reloadChats: sync.reload, checkPush: sync.checkPush, incoming,
     openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),
     createGroup: (title: string, description: string | null) =>

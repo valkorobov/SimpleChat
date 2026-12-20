@@ -33,6 +33,16 @@ class PostgresChangeJournal:
         self._require_transaction()
         await self._notify(UserChange(account_id))
 
+    async def users_changed(self, account_ids: set[UUID]) -> None:
+        self._require_transaction()
+        # Send ordinary per-user invalidations in a single transaction round trip.
+        await self._session.execute(
+            text(
+                "SELECT pg_notify(:channel, payload) FROM unnest(CAST(:batch AS text[])) AS t(payload)"
+            ),
+            {"channel": CHANNEL, "batch": [encode(UserChange(uid)) for uid in account_ids]},
+        )
+
     async def page(self, chat_id: UUID, after: int, limit: int) -> JournalPage:
         self._require_transaction()
         # A single statement keeps the floor and rows consistent even under READ COMMITTED.

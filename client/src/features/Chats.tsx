@@ -151,7 +151,7 @@ const sections = [
 
 function Preferences() {
   const { colors } = useTheme()
-  const { session: { profile }, show, avatar, setAvatar } = useChats()
+  const { session: { profile }, show, avatar } = useChats()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   async function logout() {
@@ -167,7 +167,7 @@ function Preferences() {
         <Text style={{ color: colors.secondary, fontSize: 15 }}>@{profile.username}</Text>
       </View>
     </View>
-    <AvatarEditor saved={setAvatar} />
+    <AvatarEditor />
     <Text style={{ color: colors.secondary, fontSize: 15, fontWeight: '600', marginTop: 8 }}>{ru.theme}</Text>
     <ThemeSwitch expanded />
     <View style={{ borderTopColor: colors.divider, borderTopWidth: 1, paddingTop: 8 }}>
