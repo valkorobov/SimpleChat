@@ -6,12 +6,14 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlsplit
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile
 
 import pytest
 from PIL import Image
 
-from simplechat.media.domain import MIB
+from simplechat.media.api.http import serve
+from simplechat.media.application.ports.inbound import Download
+from simplechat.media.domain import FILE_MIME, MIB
 from simplechat.media.infrastructure import processing
 from simplechat.media.infrastructure.processing import Rejected, process
 from simplechat.media.infrastructure.storage import Storage
@@ -116,44 +118,90 @@ def test_photo_delivery_does_not_require_browser_codec_support(
         assert image.format == "JPEG" and not image.getexif()
 
 
-def test_disguised_or_unsupported_uploads_are_rejected(scanner: MagicMock) -> None:
+def test_disguised_or_unsupported_inline_uploads_are_rejected(scanner: MagicMock) -> None:
     jpeg = picture("JPEG")
     for data, kind, name, mime in [
         (jpeg, "photo", "fake.png", "image/png"),
-        (jpeg, "file", "text.txt", "text/plain"),
         (jpeg, "photo", "pic.jpg", "image/webp"),
         (jpeg, "avatar", "text.txt", "text/plain"),
-        (b"\x00\x00bad", "file", "bad.csv", "text/csv"),
-        (b"%PDF-not valid", "file", "book.pdf", "application/pdf"),
         (b"not a video", "video", "video.mp4", "video/mp4"),
-        (b"data", "file", "bad.exe", "application/octet-stream"),
+        (b"<svg/>", "avatar", "active.svg", "image/svg+xml"),
+        (b"data", "video", "file.exe", "application/octet-stream"),
     ]:
         with pytest.raises(Rejected):
             process(data, kind, name, mime)
 
 
-def test_document_archive_and_encrypted_or_corrupt_content(scanner: MagicMock) -> None:
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [
+        ("README", "application/octet-stream"),
+        (".config", "text/plain"),
+        ("unknown.custom", "application/x-example"),
+        ("index.html", "text/html"),
+        ("active.svg", "image/svg+xml"),
+        ("binary.txt", "text/plain"),
+        ("table.csv", "text/csv"),
+        ("program.exe", "application/octet-stream"),
+        ("book.pdf", "application/pdf"),
+        ("archive.zip", "application/zip"),
+        ("photo.jpg", "image/jpeg"),
+        ("video.mp4", "video/mp4"),
+    ],
+)
+def test_any_clean_bytes_are_download_only(name: str, mime: str, scanner: MagicMock) -> None:
+    data = b"\x00\xff\x80arbitrary bytes"
+    result = process(data, "file", name, mime)
+    assert result == processing.Processed(data, FILE_MIME)
+    assert bytes(scanner.sendall.call_args_list[2].args[0]) == data
+
+
+async def test_active_file_content_cannot_be_rendered_inline_even_for_old_metadata() -> None:
+    data = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+    service = MagicMock()
+    service.storage.return_value.get.return_value = data
+    item = Download("key", 'схема;".svg', "image/svg+xml", len(data), "file", False)
+    response = await serve(service, item, "bytes=0-1")
+    assert response.status_code == 200 and response.body == data
+    assert response.headers["content-type"] == FILE_MIME
+    assert response.headers["content-disposition"] == (
+        "attachment; filename*=UTF-8''%D1%81%D1%85%D0%B5%D0%BC%D0%B0%3B%22.svg"
+    )
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in response.headers["content-security-policy"]
+    assert "accept-ranges" not in response.headers
+
+
+def test_antivirus_failures_reject_files_regardless_of_extension(scanner: MagicMock) -> None:
+    for finding in ("Heuristics.Encrypted.Doc", "Heuristics.Limits.Exceeded", "Test"):
+        scanner.recv.return_value = f"stream: {finding} FOUND\0".encode()
+        with pytest.raises(Rejected, match="unsafe_content"):
+            process(b"arbitrary", "file", "unknown", FILE_MIME)
+    scanner.recv.return_value = b""
+    with pytest.raises(OSError, match="scanner_unavailable"):
+        process(b"arbitrary", "file", "unknown", FILE_MIME)
+
+
+@pytest.mark.parametrize("compression", [ZIP_DEFLATED, ZIP_BZIP2])
+def test_archive_checks_follow_bytes_not_filename(scanner: MagicMock, compression: int) -> None:
     pdf = picture("PDF")
     assert process(pdf, "file", "book.pdf", "application/pdf").content == pdf
     buf = BytesIO()
-    with ZipFile(buf, "w", compression=ZIP_DEFLATED) as archive:
+    with ZipFile(buf, "w", compression=compression) as archive:
         archive.writestr("a.txt", "раз два три")
     raw = buf.getvalue()
-    assert process(raw, "file", "a.zip", "application/zip").content == raw
-    with pytest.raises(Rejected, match="invalid_archive"):
-        process(raw, "file", "a.docx", "application/octet-stream")
+    for name in ("a.zip", "a.docx", "document.epub", "archive"):
+        assert process(raw, "file", name, FILE_MIME).content == raw
     encrypted = bytearray(raw)
     encrypted[6] |= 1
     encrypted[encrypted.index(b"PK\x01\x02") + 8] |= 1
     with pytest.raises(Rejected, match="encrypted_file"):
-        process(bytes(encrypted), "file", "a.zip", "application/zip")
-    with pytest.raises(Rejected, match="invalid_archive"):
-        process(raw[:-25], "file", "a.zip", "application/zip")
+        process(bytes(encrypted), "file", "archive.dat", FILE_MIME)
     excessive = bytearray(raw)
     directory = raw.index(b"PK\x01\x02")
     excessive[directory + 24 : directory + 28] = (151 * MIB).to_bytes(4, "little")
     with pytest.raises(Rejected, match="archive_limits"):
-        process(bytes(excessive), "file", "a.zip", "application/zip")
+        process(bytes(excessive), "file", "archive.dat", FILE_MIME)
 
 
 def test_hevc_movie_becomes_h264_with_audio_and_poster(tmp_path: Path, scanner: MagicMock) -> None:

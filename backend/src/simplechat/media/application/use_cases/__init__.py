@@ -5,7 +5,7 @@ from uuid import UUID
 
 from simplechat.media.application.ports.inbound import Download, Grant, Upload
 from simplechat.media.application.ports.outbound import Asset, MediaStore, Objects, Permissions
-from simplechat.media.domain import ACTIVE, LIMITS, FileInfo, Purpose
+from simplechat.media.domain import ACTIVE, FILE_MIME, LIMITS, FileInfo, Purpose
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
 
@@ -40,8 +40,15 @@ class MediaService:
             raise AppError("invalid_size", 422)
         if (
             not name.strip()
-            or any(ord(c) < 32 or c in "/\\\x7f" for c in name)
-            or name in (".", "..")
+            or name.strip() in (".", "..")
+            or any(
+                ord(c) < 32
+                or "\x7f" <= c <= "\x9f"
+                or "\u2028" <= c <= "\u202e"
+                or "\u2066" <= c <= "\u2069"
+                or c in "/\\\u061c\u200e\u200f"
+                for c in name
+            )
         ):
             raise AppError("invalid_filename", 422)
         if chat is None and (mid or kind != "avatar"):
@@ -54,7 +61,16 @@ class MediaService:
             asset, upload = self.ids.new(), self.ids.new()
             url, headers = store.presign(f"incoming/{upload}")
             await self.store.create(
-                asset, upload, actor, chat, mid, name, kind, mime.lower(), size, now
+                asset,
+                upload,
+                actor,
+                chat,
+                mid,
+                name,
+                kind,
+                FILE_MIME if kind == "file" else mime.lower(),
+                size,
+                now,
             )
             return Grant(upload, asset, "pending", now + timedelta(minutes=10), url, headers)
 

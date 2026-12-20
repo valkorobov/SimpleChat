@@ -8,15 +8,14 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
-from simplechat.media.domain import LIMITS
+from simplechat.media.domain import FILE_MIME, LIMITS
 
 from .audiovisual import audiovisual
 from .formats import (
-    AUDIO,
     IMAGES,
     VIDEO,
     canonical_type,
-    document,
+    check_archive_limits,
 )
 from .formats import Processed as Processed
 from .formats import Rejected as Rejected
@@ -50,7 +49,7 @@ def _scan(data: bytes) -> None:
         raise OSError("scanner_unavailable")
 
 
-def _image(data: bytes, kind: str, ext: str, mime: str) -> Processed:
+def _image(data: bytes, kind: str, ext: str) -> Processed:
     try:
         with Image.open(BytesIO(data), formats=[IMAGES[ext]]) as source:
             if source.width * source.height > 50_000_000 or max(source.size) > 16384:
@@ -58,8 +57,6 @@ def _image(data: bytes, kind: str, ext: str, mime: str) -> Processed:
             if getattr(source, "is_animated", False) and source.format != "HEIF":
                 raise Rejected("invalid_media")
             source.load()
-            if kind == "file":
-                return Processed(data, mime)
             oriented = ImageOps.exif_transpose(source)
             transparent = "A" in oriented.getbands() or "transparency" in oriented.info
             mode = "RGBA" if transparent else "RGB"
@@ -93,16 +90,19 @@ def _image(data: bytes, kind: str, ext: str, mime: str) -> Processed:
 def process(data: bytes, kind: str, filename: str, mime: str) -> Processed:
     if not data or len(data) > LIMITS.get(kind, 0):
         raise Rejected("invalid_size")
+    if kind == "file":
+        # Preserve the original irrespective of the name or declared MIME type.
+        # A file is always a download, never input to an inline media decoder.
+        _scan(data)
+        check_archive_limits(data)
+        return Processed(data, FILE_MIME)
     ext = Path(filename).suffix.lower()
-    mime = canonical_type(ext, mime)
+    canonical_type(ext, mime)
     if (kind in ("photo", "avatar") and ext not in IMAGES) or (
         kind == "video" and ext not in VIDEO
     ):
         raise Rejected("unsupported_type")
     _scan(data)
     if ext in IMAGES:
-        return _image(data, kind, ext, mime)
-    if ext in VIDEO or ext in AUDIO:
-        return audiovisual(data, ext, mime, transcode=kind == "video")
-    document(data, ext, mime)
-    return Processed(data, mime)
+        return _image(data, kind, ext)
+    return audiovisual(data)

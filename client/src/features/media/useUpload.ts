@@ -100,7 +100,11 @@ export function useUpload(chat?: Chat, avatar = false) {
         state = await service.get(ticket.upload_id, signal)
       }
       if (state.status === 'ready') update({ ready: true, status: media.ready })
-      else update({ failed: true, terminal: true, status: state.status === 'rejected' ? media.rejected : media.failed })
+      else if (state.status === 'rejected' && (active.kind === 'video' || active.kind === 'photo') &&
+        ['invalid_media', 'invalid_size', 'unsupported_type'].includes(state.reason ?? '')) {
+        // Keep the original local file. Switching modes starts a separate scanned upload.
+        update({ terminal: true, originalOnly: true, status: media.undecodable })
+      } else update({ failed: true, terminal: true, status: state.status === 'rejected' ? media.rejected : media.failed })
     } catch (reason) {
       if (signal.aborted) return
       if (retry && reason instanceof ApiError && reason.code === 'upload_missing') {

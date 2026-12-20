@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from simplechat.media.application.ports.inbound import Download, Grant, Upload
 from simplechat.media.application.use_cases import MediaService
-from simplechat.media.domain import ACTIVE, CATALOG, Purpose, Sticker
+from simplechat.media.domain import ACTIVE, CATALOG, FILE_MIME, Purpose, Sticker
 from simplechat.shared.errors import AppError
 
 from .stickers import render
@@ -57,7 +57,12 @@ async def serve(service: MediaService, item: Download, header: str | None = None
     status = 200
     headers = {"Cross-Origin-Resource-Policy": "same-origin"}
     interval = None
+    mime = item.mime
     if item.kind == "file":
+        # Old records may still carry a browser-interpretable content type.
+        mime = FILE_MIME
+        headers["X-Content-Type-Options"] = "nosniff"
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
         headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(item.name, safe="")
     if item.kind == "video" and not item.preview:
         headers["Accept-Ranges"] = "bytes"
@@ -76,7 +81,7 @@ async def serve(service: MediaService, item: Download, header: str | None = None
             )
     except Exception as exc:
         raise AppError("storage_unavailable", 503) from exc
-    return Response(data, status_code=status, headers=headers, media_type=item.mime)
+    return Response(data, status_code=status, headers=headers, media_type=mime)
 
 
 Membership = Annotated[UUID | None, Header(alias="X-Membership-Id")]

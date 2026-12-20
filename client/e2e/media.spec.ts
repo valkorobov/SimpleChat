@@ -30,7 +30,7 @@ test('Загрузка документа, правка подписи, скач
     await button(sender, 'Открыть чат').click()
     await expect(sender).toHaveURL(/\/chats\/[0-9a-f-]{36}$/)
     const messages = '/v1' + new URL(sender.url()).pathname + '/messages'
-    const name = 'заметки.txt'
+    const name = 'заметки.md'
     const body = Buffer.from('Купить кофе и молоко\n' + suffix + '\n')
     const [chooser] = await Promise.all([
       sender.waitForEvent('filechooser', { timeout: 10_000 }),
@@ -39,7 +39,7 @@ test('Загрузка документа, правка подписи, скач
     const [put] = await Promise.all([
       sender.waitForResponse(res => res.request().method() === 'PUT'
         && res.request().headers()['if-none-match'] === '*', { timeout: 15_000 }),
-      chooser.setFiles({ name, mimeType: 'text/plain', buffer: body }),
+      chooser.setFiles({ name, mimeType: 'text/markdown', buffer: body }),
     ])
     expect(put.ok()).toBe(true)
     const caption = 'Список покупок'
@@ -53,6 +53,7 @@ test('Загрузка документа, правка подписи, скач
     expect(posted.status()).toBe(201)
     const message = await posted.json()
     expect(message.kind).toBe('file')
+    expect(message.attachment).toMatchObject({ name, mime: 'application/octet-stream', has_preview: false })
     await reader.getByRole('button', { name: /^Ева/ }).click()
     await expectOneBubble(reader, 'Ева', caption)
     const corrected = 'Купить до субботы'

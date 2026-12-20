@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from simplechat.media.domain import MIB
 
-from .formats import VIDEO, Processed, Rejected, run
+from .formats import Processed, Rejected, run
 
 _LIMITS = [
     "-v",
@@ -21,23 +21,15 @@ _LIMITS = [
     "-threads",
     "2",
 ]
-_DEMUXERS = {
-    ".mp4": "mov",
-    ".mov": "mov",
-    ".m4a": "mov",
-    ".wav": "wav",
-    ".mp3": "mp3",
-    ".ogg": "ogg",
-}
 
 
-def _probe(source: Path, ext: str) -> tuple[int, int, float]:
+def _probe(source: Path) -> tuple[int, int, float]:
     data = run(
         [
             "ffprobe",
             *_LIMITS,
             "-f",
-            _DEMUXERS[ext],
+            "mov",
             "-show_entries",
             "stream=codec_name,codec_type,width,height:stream_disposition=attached_pic:format=duration",
             "-of",
@@ -56,10 +48,6 @@ def _probe(source: Path, ext: str) -> tuple[int, int, float]:
             for s in info["streams"]
             if s["codec_type"] == "video" and not s["disposition"]["attached_pic"]
         ]
-        if ext not in VIDEO:
-            if videos or not any(s["codec_type"] == "audio" for s in info["streams"]):
-                raise Rejected("invalid_media")
-            return 0, 0, duration
         if len(videos) != 1 or videos[0]["codec_name"] not in ("h264", "hevc"):
             raise Rejected("unsupported_type")
         width, height = int(videos[0]["width"]), int(videos[0]["height"])
@@ -72,13 +60,13 @@ def _probe(source: Path, ext: str) -> tuple[int, int, float]:
         raise Rejected("invalid_media") from error
 
 
-def audiovisual(data: bytes, ext: str, mime: str, *, transcode: bool) -> Processed:
-    if _DEMUXERS[ext] == "mov" and data[4:8] != b"ftyp":
+def audiovisual(data: bytes) -> Processed:
+    if data[4:8] != b"ftyp":
         raise Rejected("invalid_media")
     with TemporaryDirectory(prefix="simplechat-") as directory:
         source = Path(directory) / "input"
         source.write_bytes(data)
-        _probe(source, ext)
+        _probe(source)
         ffmpeg = [
             "ffmpeg",
             "-nostdin",
@@ -87,15 +75,10 @@ def audiovisual(data: bytes, ext: str, mime: str, *, transcode: bool) -> Process
             "2",
             *_LIMITS,
             "-f",
-            _DEMUXERS[ext],
+            "mov",
             "-i",
             str(source),
         ]
-        if not transcode:
-            streams = ["-map", "0:V:0", "-map", "0:a:0?"] if ext in VIDEO else ["-map", "0:a:0"]
-            run([*ffmpeg, *streams, "-f", "null", "-"], 120)
-            return Processed(data, mime)
-
         # ffmpeg applies the display matrix before scaling. Re-probe the normalized
         # file so portrait dimensions reflect the actual display orientation.
         movie = Path(directory) / "video.mp4"
@@ -137,7 +120,7 @@ def audiovisual(data: bytes, ext: str, mime: str, *, transcode: bool) -> Process
         )
         if movie.stat().st_size > 100 * MIB:
             raise Rejected("invalid_size")
-        width, height, duration = _probe(movie, ".mp4")
+        width, height, duration = _probe(movie)
         run(
             [
                 "ffmpeg",

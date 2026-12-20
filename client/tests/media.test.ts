@@ -17,16 +17,34 @@ test('media formats use inclusive byte limits and preserve originals only in fil
   }
   const image = { ...file, size: 100 * MiB };
   assert.equal(fileInfo(image).error, 'photo');
-  assert.deepEqual(fileInfo(image, 'file'), { kind: 'file', name: file.name, size: image.size, mime: file.mime });
+  assert.deepEqual(fileInfo(image, 'file'), { kind: 'file', name: file.name, size: image.size, mime: 'application/octet-stream' });
 });
 
-test('reject empty, unsupported and mismatched inputs before requesting a PUT grant', () => {
+test('arbitrary downloads do not trust extensions or operating system MIME types', () => {
+  for (const [name, mime] of [
+    ['README', ''], ['.env', ''], ['файл.xyz', 'application/x-local-data'],
+    ['фото.jpg.exe', 'application/octet-stream'], ['report.svg', 'image/svg+xml'],
+    ['page.html', 'text/html'], ['sample.mkv', 'video/x-matroska'],
+    ['folder.tar.zst', 'application/zstd'], ['unknown.constructor', 'image/png'],
+    ['задачи.csv', 'text/plain; charset=UTF-8'], ['unknown', 'not a MIME type'],
+    ['image.jpg', 'text/html'], ['movie.mp4', 'application/zip'],
+  ]) {
+    const input = { ...file, name, mime };
+    const download = { kind: 'file', name, size: input.size, mime: 'application/octet-stream' };
+    assert.deepEqual(fileInfo(input), download);
+    assert.deepEqual(fileInfo(input, 'file'), download);
+    assert.equal(fileInfo(input, 'avatar').error, 'format');
+  }
+});
+
+test('reject empty files, misleading names and incompatible inline formats before PUT', () => {
   assert.equal(fileInfo({ ...file, size: 0 }).error, 'empty');
-  for (const name of ['test', 'jpg', 'image.jpg.exe', 'file.svg', 'constructor', 'document.pdf']) {
-    assert.equal(fileInfo({ ...file, name }).error, 'format');
+  for (const name of ['', ' ', '.', '..', 'a/b', 'a\\b', 'x\n.txt', 'x\u202egpj.exe', 'a'.repeat(256)]) {
+    assert.equal(fileInfo({ ...file, name }).error, 'name');
   }
   assert.equal(fileInfo({ ...file, name: 'audio.ogg', mime: '' }, 'avatar').error, 'format');
-  assert.equal(fileInfo({ ...file, name: 'задачи.csv', mime: 'text/plain; charset=UTF-8' }).mime, 'text/csv');
+  assert.equal(fileInfo({ ...file, mime: 'image/jpg' }, 'avatar').kind, 'avatar');
+  assert.equal(fileInfo({ ...file, mime: 'text/html' }, 'photo').error, 'format');
   assert.equal(fileInfo(file, 'video').error, 'format');
 });
 

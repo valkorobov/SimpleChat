@@ -3,6 +3,7 @@ from typing import Literal
 from uuid import UUID
 
 type Purpose = Literal["photo", "video", "file", "avatar"]
+FILE_MIME = "application/octet-stream"
 MIB = 1024**2
 LIMITS = {"photo": 20 * MIB, "video": 100 * MIB, "file": 100 * MIB, "avatar": 5 * MIB}
 type Status = Literal[

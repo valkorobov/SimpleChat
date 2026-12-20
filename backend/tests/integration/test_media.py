@@ -191,6 +191,9 @@ async def test_range_download_cancel_avatar_and_original_document(
     )
     for kind, name, mime, data in (
         ("file", "текст.txt", "text/plain", "Летнее море".encode()),
+        ("file", "данные", "application/octet-stream", b"\x00\xffraw"),
+        ("file", "чертёж.svg", "image/svg+xml", b"<svg/>"),
+        ("file", "index.html", "text/html", b"<h1>download only</h1>"),
         ("video", "clip.mp4", "video/mp4", video),
     ):
         grant = await upload(api, owner, chat, data, kind, name, mime)
@@ -203,6 +206,11 @@ async def test_range_download_cancel_avatar_and_original_document(
         full = (await api.get(url, headers=owner)).raise_for_status()
         assert (await api.delete("uploads/" + grant["upload_id"], headers=owner)).status_code == 409
         if kind == "file":
+            assert message["attachment"]["name"] == name
+            assert message["attachment"]["mime"] == "application/octet-stream"
+            assert not message["attachment"]["has_preview"]
+            assert full.headers["content-type"] == "application/octet-stream"
+            assert full.headers["x-content-type-options"] == "nosniff"
             assert full.content == data and full.headers["content-disposition"].startswith(
                 "attachment;"
             )

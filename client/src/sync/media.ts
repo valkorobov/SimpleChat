@@ -8,31 +8,32 @@ export type UploadKind = Format | 'avatar'
 export const MiB = 1024 * 1024
 export const maxSize = { file: 100, video: 100, photo: 20, avatar: 5 }
 
-const mimeTypes: Record<string, string> = {
+// Only these formats support inline previews. A generic attachment is always
+// transferred as opaque bytes, even when the OS reports an active content type.
+const previewTypes: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', heif: 'image/heif',
-  webp: 'image/webp', mp4: 'video/mp4', mov: 'video/quicktime', txt: 'text/plain', csv: 'text/csv',
-  pdf: 'application/pdf', zip: 'application/zip', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
-  ogg: 'audio/ogg', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  webp: 'image/webp', mp4: 'video/mp4', mov: 'video/quicktime',
 }
+const binary = 'application/octet-stream'
 
 export function fileInfo(file: LocalFile, mode?: UploadKind) {
-  const extension = file.name.match(/.\.([^.]+)$/)?.[1]?.toLowerCase() ?? ''
-  const mime = Object.hasOwn(mimeTypes, extension) ? mimeTypes[extension] : ''
-  const kind = mode ?? (mime.startsWith('image/') ? 'photo' : mime.startsWith('video/') ? 'video' : 'file')
-  const declared = file.mime.toLowerCase().split(';')[0]
-  const aliases: Record<string, string[]> = {
-    csv: ['text/plain', 'application/vnd.ms-excel'], jpg: ['image/jpg'], jpeg: ['image/jpg'],
-    m4a: ['audio/x-m4a'], wav: ['audio/x-wav'], ogg: ['application/ogg'], zip: ['application/x-zip-compressed'],
-  }
-  if (!mime || ((mode === 'avatar' || mode === 'photo') && !mime.startsWith('image/')) ||
-      (mode === 'video' && !mime.startsWith('video/')) ||
-      (declared && declared !== 'application/octet-stream' && declared !== mime && !aliases[extension]?.includes(declared))) {
-    return { error: 'format' } as const
+  const name = file.name.trim()
+  if (!name || name === '.' || name === '..' || [...file.name].length > 255 ||
+      /[/\\\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(file.name)) {
+    return { error: 'name' } as const
   }
   if (!Number.isSafeInteger(file.size) || file.size < 1) return { error: 'empty' } as const
+  const extension = file.name.match(/.\.([^.]+)$/)?.[1]?.toLowerCase() ?? ''
+  const expected = Object.hasOwn(previewTypes, extension) ? previewTypes[extension] : ''
+  const declared = file.mime.toLowerCase().split(';')[0].trim()
+  const matches = !declared || declared === binary || declared === expected ||
+    (expected === 'image/jpeg' && declared === 'image/jpg')
+  const preview = !matches ? undefined : expected.startsWith('image/') ? 'photo'
+    : expected.startsWith('video/') ? 'video' : undefined
+  const kind = mode ?? preview ?? 'file'
+  if (kind !== 'file' && (kind === 'avatar' ? 'photo' : kind) !== preview) {
+    return { error: 'format' } as const
+  }
   if (file.size > MiB * maxSize[kind]) return { error: kind } as const
-  return { kind, mime, size: file.size, name: file.name } as const
+  return { kind, mime: kind === 'file' ? binary : expected, size: file.size, name: file.name } as const
 }
