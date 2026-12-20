@@ -1,0 +1,59 @@
+# Повторяемый прогон переписки на iPhone
+
+Нужны macOS, Xcode с указанным runtime, Node 24, OpenSSL 3+, Ruby с `xcodeproj` (входит в CocoaPods), установленные зависимости клиента и Debug-сборка для симулятора. Запускайте из корня репозитория в отдельной оболочке. Для исходного вида берите `client/src` из первого коммита редизайна. Удобно создать отдельный git worktree. В этом сценарии реальные сервисы проекта не используются.
+
+## Одноразовый стенд
+
+```bash
+root="$PWD/client"
+qa="$root/tests/redesign"
+tmp=$(mktemp -d /private/tmp/simplechat-design.XXXXXX)
+device=$(xcrun simctl create "SimpleChat Design QA" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+xcrun simctl bootstatus "$device" -b
+xcodebuild -workspace "$root/ios/SimpleChat.xcworkspace" -scheme SimpleChat -configuration Debug \
+  -destination "id=$device" -derivedDataPath "$tmp/Derived" CODE_SIGNING_ALLOWED=NO -quiet build
+xcrun simctl install "$device" "$tmp/Derived/Build/Products/Debug-iphonesimulator/SimpleChat.app"
+cd "$tmp"
+mkdir client
+cp -cR "$root/node_modules" client/
+node "$qa/instrument.mjs" "$tmp/client"
+GEM_HOME=$(echo /opt/homebrew/Cellar/cocoapods/*/libexec) ruby "$qa/setup.rb"
+```
+
+Если Ruby уже видит `xcodeproj`, достаточно `ruby "$qa/setup.rb"`. Измерительные вызовы добавляются только во временную копию клиента. Для iOS 27 замените окончание идентификатора runtime на `iOS-27-0`.
+
+Локальный удостоверяющий центр действует два дня. Устанавливайте его только на этот одноразовый симулятор.
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=SimpleChat Test' \
+  -keyout ca.key -out ca.pem -addext "basicConstraints=critical,CA:TRUE"
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout key.pem -out host.csr
+printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n" > cfg
+openssl x509 -req -in host.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile cfg -out cert.pem
+openssl x509 -in ca.pem -outform DER -out ca.cer
+xcrun simctl keychain "$device" add-root-cert ca.cer
+node "$qa/fixtures.mjs" key.pem cert.pem > fixture.log 2>&1 &
+api=$!
+(cd client && EXPO_PUBLIC_API_URL=https://localhost:18443 EXPO_OFFLINE=1 exec ./node_modules/.bin/expo start --localhost --port 18181) > metro.log 2>&1 &
+metro=$!
+```
+
+## Прогон
+
+Дождитесь готовности обоих процессов в логах. В симуляторе должна быть экранная клавиатура. На новом устройстве `testLogin` выполнит вход. Для повторного прогона опустите его, выберите новое имя результата и перезапустите сервер с новым логом для сброса состояния. Для каждого отчёта нужен лог только одного `testMeasure`.
+
+```bash
+bash "$qa/run.sh" "$device" baseline testLogin testSettings testMeasure
+node "$qa/report.mjs" baseline fixture.log
+```
+
+Снимки находятся в каталоге результата и в `.xcresult`. Время свайпов и ввода фиксирует [probe.js](probe.js), RSS процесса симулятора — [run.sh](run.sh). Значения и ограничения описаны в [отчёте](../../../docs/redesign/README.md). [fixtures.mjs](fixtures.mjs) обслуживает только сценарии этих проверок. Использовать его как реальный backend нельзя.
+
+По завершении остановите тестовые процессы, удалите **только созданный для этого прогона** симулятор и временную папку с ключами.
+
+```bash
+kill "$metro" "$api"
+xcrun simctl shutdown "$device"
+xcrun simctl delete "$device"
+printf 'Временная папка для удаления: %s\n' "$tmp"
+```

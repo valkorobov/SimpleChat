@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>SimpleChat · Интерактивный макет</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="photos.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div id="demo" aria-label="Режимы макета">
+    <strong><i data-icon="brand"></i>SimpleChat</strong><small>Макет</small>
+    <div id="themes" class="seg"></div>
+    <button id="enlarge" aria-label="Крупный текст" aria-pressed="false">Аа</button>
+    <button id="states"><i data-icon="sliders"></i>Состояния</button>
+  </div>
+  <main>
+    <section id="list" aria-label="Список чатов">
+      <header>
+        <button id="settings" aria-label="Настройки"></button>
+        <strong>Чаты</strong>
+        <button id="new" aria-label="Новый чат" data-icon="compose"></button>
+      </header>
+      <div id="listScroll">
+        <h1>Чаты</h1>
+        <label id="searchBox"><i data-icon="search"></i><input id="search" type="search" aria-label="Поиск чатов" placeholder="Поиск"></label>
+        <div id="rows"></div>
+      </div>
+    </section>
+    <section id="thread" aria-label="Переписка">
+      <header>
+        <button id="back" data-icon="back" aria-label="К чатам"></button>
+        <button id="title"></button>
+        <button id="info" data-icon="info" aria-label="Сведения о чате"></button>
+      </header>
+      <div id="offline" role="status" hidden></div>
+      <div id="stream">
+        <div id="feed" tabindex="0" aria-label="История сообщений"><div id="messages"></div></div>
+        <button id="jump" data-icon="down" aria-label="К новым сообщениям" hidden></button>
+      </div>
+      <footer>
+        <form id="composer">
+          <div id="file" hidden></div>
+          <div id="inputRow">
+            <button type="button" id="attach" data-icon="plus" aria-label="Вложение"></button>
+            <textarea id="draft" rows="1" placeholder="Сообщение" aria-label="Сообщение"></textarea>
+            <button type="button" id="stickers" data-icon="smile" aria-label="Стикеры"></button>
+            <button id="send" data-icon="up" aria-label="Отправить" disabled></button>
+          </div>
+          <div id="counter" role="status" hidden></div>
+        </form>
+        <div id="keyboard" hidden></div>
+      </footer>
+    </section>
+    <section id="blank" hidden><i data-icon="brand"></i>Выберите чат</section>
+  </main>
+  <dialog id="sheet" aria-labelledby="heading"></dialog>
+  <dialog id="viewer" aria-label="Просмотр фотографии"></dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>
