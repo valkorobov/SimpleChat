@@ -24,6 +24,8 @@ from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import cleanup as push_cleanup
 from simplechat.notifications.infrastructure.worker import worker as send_push
 from simplechat.shared.runtime import SystemClock
+from simplechat.sync.application.ports.outbound import ResyncRequired
+from simplechat.sync.application.use_cases.presence import PresenceScope
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from simplechat.sync.infrastructure.persistence.models import ChatEventRow
 
@@ -52,26 +54,29 @@ async def purge_closed_group(session: AsyncSession) -> bool:
     return True
 
 
-async def _purge(database: async_sessionmaker[AsyncSession]) -> None:
+async def _purge(database: async_sessionmaker[AsyncSession], service: str = "all") -> None:
     while True:
         try:
-            async with database.begin() as session:
-                await SqlSessionStore(session).cleanup(SystemClock().now())
-                await SqlRecoveryStore(session).cleanup(SystemClock().now())
-                await push_cleanup(session, SystemClock().now())
-                now = SystemClock().now()
-                await session.execute(delete(ApprovalRow).where(ApprovalRow.expires_at <= now))
-                await session.execute(
-                    delete(ProtectionRow).where(
-                        ProtectionRow.created_at <= now - timedelta(days=90)
+            if service in ("identity", "all"):
+                async with database.begin() as session:
+                    await SqlSessionStore(session).cleanup(SystemClock().now())
+                    await SqlRecoveryStore(session).cleanup(SystemClock().now())
+                    if service == "all":
+                        await push_cleanup(session, SystemClock().now())
+                    now = SystemClock().now()
+                    await session.execute(delete(ApprovalRow).where(ApprovalRow.expires_at <= now))
+                    await session.execute(
+                        delete(ProtectionRow).where(
+                            ProtectionRow.created_at <= now - timedelta(days=90)
+                        )
                     )
-                )
-                await session.execute(
-                    delete(ChallengeRow).where(ChallengeRow.expires_at <= SystemClock().now())
-                )
-            async with database.begin() as session:
-                if await purge_closed_group(session):
-                    continue
+                    await session.execute(
+                        delete(ChallengeRow).where(ChallengeRow.expires_at <= SystemClock().now())
+                    )
+            if service in ("chat", "all"):
+                async with database.begin() as session:
+                    if await purge_closed_group(session):
+                        continue
         except (OSError, SQLAlchemyError, TimeoutError):
             logger.warning("Session or group cleanup unavailable, retrying on next interval")
         await asyncio.sleep(30)
@@ -93,14 +98,27 @@ async def _purge_journal(
         await asyncio.sleep(0.05 if removed else 60)
 
 
+async def _expire_presence(scope: PresenceScope) -> None:
+    while True:
+        try:
+            async with scope() as service:
+                if await service.expire():
+                    continue
+        except ResyncRequired:
+            logger.warning("Presence cleanup unavailable, retrying on next interval")
+        await asyncio.sleep(5)
+
+
 @asynccontextmanager
 async def maintenance(
     database: async_sessionmaker[AsyncSession],
     storage: Storage | None = None,
     apns: APNs | None = None,
     refresh_key: bytes | None = None,
+    presence: PresenceScope | None = None,
 ) -> AsyncIterator[None]:
     async with asyncio.TaskGroup() as group:
+        connections = group.create_task(_expire_presence(presence)) if presence else None
         push = (
             group.create_task(send_push(database, apns, refresh_key))
             if apns and refresh_key
@@ -115,6 +133,8 @@ async def maintenance(
         try:
             yield
         finally:
+            if connections:
+                connections.cancel()
             if push:
                 push.cancel()
             if media:

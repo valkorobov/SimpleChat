@@ -33,6 +33,18 @@ DELETE FROM recovery_codes WHERE session_id IS NOT NULL;
 DELETE FROM auth_challenges;
 DELETE FROM approval_requests;
 DELETE FROM sessions;
+-- Discard pending fanout to the sessions and installations just purged. Keep
+-- other producers' pending work and the consumer deduplication history intact.
+-- Older logical snapshots predate the service mailboxes (revision 0015).
+DO $queue$
+BEGIN
+    IF to_regclass('public.service_outbox') IS NOT NULL THEN
+        DELETE FROM service_outbox
+        WHERE topic = 'notification.commands.v1'
+           OR (topic = 'identity.events.v1' AND kind = 'session.revoked');
+    END IF;
+END
+$queue$;
 UPDATE invites SET revoked_at=now() WHERE revoked_at IS NULL;
 UPDATE group_invites SET resolved_at=now() WHERE resolved_at IS NULL;
 DELETE FROM security_events WHERE created_at<now()-interval '90 days';

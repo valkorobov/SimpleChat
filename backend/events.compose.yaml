@@ -1,0 +1,111 @@
+# Required brokers and optional local consoles. Only the two web consoles publish host ports.
+x-events: &events
+  networks: [events]
+
+services:
+  kafka:
+    <<: *events
+    image: apache/kafka:4.3.2
+    environment:
+      CLUSTER_ID: 9VFHT7nAR_uzi-LXPLOKLw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 20s
+      timeout: 10s
+      start_period: 30s
+      retries: 5
+
+  kafka-init:
+    <<: *events
+    image: apache/kafka:4.3.2
+    entrypoint: ["/bin/sh", "/init-topics.sh"]
+    volumes:
+      - ./init-topics.sh:/init-topics.sh:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  kafka-ui:
+    <<: *events
+    image: kafbat/kafka-ui:v1.5.1
+    profiles: [events]
+    networks: [events, consoles]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_CLUSTERS_0_NAME: simplechat
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"
+      DYNAMIC_CONFIG_ENABLED: "false"
+      GITHUB_RELEASE_INFO_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${SIMPLECHAT_KAFKA_UI_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  redis:
+    <<: *events
+    image: redis:8.8.6-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redisinsight:
+    <<: *events
+    image: redis/redisinsight:3.12.0
+    profiles: [events]
+    networks: [events, consoles]
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"
+      RI_REDIS_ALIAS: SimpleChat
+      RI_DATABASE_MANAGEMENT: "false"
+    volumes:
+      - redisinsight-data:/data
+    ports:
+      - "127.0.0.1:${SIMPLECHAT_REDIS_UI_PORT:-5540}:5540"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5540/api/health/"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+networks:
+  events:
+    internal: true
+  consoles:
+
+volumes:
+  kafka-data:
+  redis-data:
+  redisinsight-data:

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 
@@ -17,6 +18,7 @@ from simplechat.media.infrastructure.storage import Storage
 from tests.integration import test_api, test_media
 from tests.integration.test_api import PASSWORD, Session, auth
 from tests.integration.test_groups import account, group, join, membership
+from tests.socket_client import web_socket
 
 ARCHIVE_DIR = Path(__file__).resolve().parents[3] / "ops" / "backup"
 pytestmark = [
@@ -29,7 +31,7 @@ pytestmark = [
 api, users, admin = test_api.api, test_api.users, test_api.admin
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)  # Configure the source bucket before the API loads Storage.
 def stores(monkeypatch: pytest.MonkeyPatch):
     marker = uuid4().hex
     monkeypatch.setenv("SIMPLECHAT_S3_PUBLIC_ENDPOINT", os.environ["SIMPLECHAT_S3_ENDPOINT"])
@@ -52,6 +54,7 @@ def stores(monkeypatch: pytest.MonkeyPatch):
 
 async def test_restore_with_live_revocations(
     stores: tuple[Storage, Storage],
+    app: FastAPI,
     api: AsyncClient,
     users: tuple[Session, Session],
     settings: Settings,
@@ -91,9 +94,34 @@ async def test_restore_with_live_revocations(
         (await api.get(retained + "/attachment", headers=auth(alice))).raise_for_status().content
     )
 
+    db = await archive.connect(settings.database_url)
+    try:
+        # A restore purges session-specific work, preserving pending media tasks
+        # and a consumer's record of already processed commands.
+        await db.execute("""
+            INSERT INTO service_outbox(owner, topic, key, kind, payload) VALUES
+                ('sc_chat', 'notification.commands.v1', gen_random_uuid(), 'push.message',
+                 jsonb_build_object('message_id', gen_random_uuid(), 'membership_id', gen_random_uuid())),
+                ('sc_identity', 'identity.events.v1', gen_random_uuid(), 'session.revoked',
+                 jsonb_build_object('session_id', gen_random_uuid())),
+                ('sc_chat', 'media.commands.v1', gen_random_uuid(), 'media.delete',
+                 jsonb_build_object('upload_id', gen_random_uuid(), 'private', true, 'incoming', true));
+            INSERT INTO service_inbox(owner, consumer, event_id)
+            VALUES ('sc_media', 'media', gen_random_uuid());
+            INSERT INTO media_jobs(id, kind, payload, available_at)
+            VALUES (gen_random_uuid(), 'media.delete',
+                    jsonb_build_object('upload_id', gen_random_uuid(), 'private', true, 'incoming', true),
+                    now());
+        """)
+    finally:
+        await db.close()
+
     vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
     start = monotonic()
-    sid = await archive.capture(vault, settings.database_url, source)
+    ticket = (await api.post("sessions/ws-tickets", headers=auth(alice))).json()["ticket"]
+    async with web_socket(app, ticket, presence=True) as events:
+        assert '"ready"' in (await events.get())["text"]
+        sid = await archive.capture(vault, settings.database_url, source)
     first = await archive.checkpoint(vault, settings.database_url, sid)
     assert (await api.delete(erased, headers=owner)).status_code == 200
     assert (await api.delete(chat + "/members/" + account(bob), headers=owner)).status_code == 204
@@ -121,12 +149,27 @@ async def test_restore_with_live_revocations(
                 "ws_tickets",
                 "refresh_tokens",
                 "approval_requests",
+                "presence_connections",
                 "push_jobs",
                 "push_devices",
                 "auth_challenges",
                 "recovery_requests",
             ]:
                 assert await db.fetchval(f"SELECT count(*) FROM {table}") == 0
+            assert not await db.fetchval("""
+                SELECT EXISTS(SELECT FROM service_outbox
+                    WHERE topic='notification.commands.v1' OR kind='session.revoked')
+            """)
+            assert (
+                await db.fetchval("""
+                SELECT count(*) FROM service_outbox WHERE owner='sc_chat' AND kind='media.delete'
+            """)
+                == 1
+            )
+            assert (
+                await db.fetchval("SELECT count(*) FROM service_inbox WHERE owner='sc_media'") == 1
+            )
+            assert await db.fetchval("SELECT count(*) FROM media_jobs") == 1
             assert (
                 await db.fetchval(
                     "SELECT count(*) FROM messages WHERE text='removed after snapshot'"

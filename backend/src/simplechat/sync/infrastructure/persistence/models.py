@@ -7,6 +7,25 @@ from sqlalchemy.orm import Mapped, mapped_column
 from simplechat.shared.database import Base
 
 
+class PresenceRow(Base):
+    __tablename__ = "account_presence"
+
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConnectionRow(Base):
+    __tablename__ = "presence_connections"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("account_presence.account_id", ondelete="CASCADE"), index=True
+    )
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class ChatEventRow(Base):
     __tablename__ = "chat_events"
     __table_args__ = (

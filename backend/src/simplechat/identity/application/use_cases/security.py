@@ -34,7 +34,8 @@ class SecurityService:
         await self.changes.user_changed(account_id)
 
     async def preview(self, account_id: UUID) -> SecurityPreview | None:
-        return await self.store.preview(account_id, self.clock.now() - RETENTION)
+        async with self.uow.transaction(snapshot=True):
+            return await self.store.preview(account_id, self.clock.now() - RETENTION)
 
     async def events(
         self, session: Session, important: bool, before: int | None, limit: int

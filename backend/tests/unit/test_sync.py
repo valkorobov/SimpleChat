@@ -12,7 +12,7 @@ from simplechat.shared.errors import AppError
 from simplechat.sync.api.http import make_router
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired, SocketAccess
 from simplechat.sync.application.use_cases import WatchChanges
-from simplechat.sync.domain import Change, ChatChange, UserChange
+from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
 from simplechat.sync.infrastructure.notifications import CHANNEL, decode, encode
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from simplechat.sync.infrastructure.runtime import ChangeBuffer, SyncRuntime
@@ -94,16 +94,20 @@ async def test_personal_hints_coalesce_separately_from_chat_with_same_uuid() -> 
     buffer = ChangeBuffer()
     for seq in range(1, 301):
         buffer.put(UserChange(CHAT))
+        buffer.put(PresenceChange(CHAT))
         buffer.put(ChatChange(CHAT, seq))
     buffer.put(UserChange(OTHER))
     assert await buffer.get() == UserChange(CHAT)
+    assert await buffer.get() == PresenceChange(CHAT)
     assert await buffer.get() == ChatChange(CHAT, 300)
     assert await buffer.get() == UserChange(OTHER)
     buffer.put(UserChange(CHAT))
     assert await buffer.get() == UserChange(CHAT)
 
 
-@pytest.mark.parametrize("change", [ChatChange(CHAT, 1), UserChange(GRANT.account_id)])
+@pytest.mark.parametrize(
+    "change", [ChatChange(CHAT, 1), UserChange(GRANT.account_id), PresenceChange(GRANT.account_id)]
+)
 async def test_revoked_session_receives_no_further_signal(change: Change) -> None:
     source = Source()
     access = create_autospec(SocketAccess, instance=True)
@@ -221,16 +225,23 @@ async def test_runtime_shares_one_listener_and_releases_it_on_shutdown() -> None
             ):
                 notify(connection, 1, channel, "not-a-change")
                 notify(connection, 1, channel, "user:invalid")
+                notify(connection, 1, channel, "presence:invalid")
                 # Traffic for other accounts must not overflow any of these queues.
                 for i in range(1000, 1300):
                     notify(connection, 1, channel, encode(UserChange(UUID(int=i))))
+                    notify(connection, 1, channel, encode(PresenceChange(UUID(int=i))))
                 private = UserChange(GRANT.account_id)
                 notify(connection, 1, channel, encode(private))
                 notify(connection, 1, channel, encode(private))
+                presence = PresenceChange(GRANT.account_id)
+                notify(connection, 1, channel, encode(presence))
+                notify(connection, 1, channel, encode(presence))
                 change = ChatChange(CHAT, 123)
                 notify(connection, 1, channel, encode(change))
                 assert await first.get() == private
                 assert await second.get() == private
+                assert await first.get() == presence
+                assert await second.get() == presence
                 assert await first.get() == change
                 assert await second.get() == change
                 assert await peer.get() == change
@@ -276,3 +287,82 @@ async def test_socket_batch_failures_trigger_resync_without_caching_permissions(
         mock.side_effect = None
         mock.return_value = set()
         assert not await check()
+
+
+async def test_slow_renewal_never_pauses_delivery_or_renews_a_stale_connection(monkeypatch) -> None:
+    import asyncio
+    from contextlib import AsyncExitStack, asynccontextmanager
+
+    from simplechat.sync.application.use_cases import presence
+
+    now = 0.0
+    monkeypatch.setattr(presence, "monotonic", lambda: now)
+    service = AsyncMock()
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def scope():
+        yield service
+
+    shared = presence.Renewals(scope)
+    live, stale, closing = [presence.Heartbeat(shared) for _ in range(3)]
+    async with AsyncExitStack() as stack:
+        for pulse in (live, stale, closing):
+            await stack.enter_async_context(pulse.online(GRANT.account_id))
+        stack.callback(finish.set)
+        ids = [call.args[1] for call in service.connect.await_args_list]
+
+        async def renew(keys: set[UUID]) -> set[UUID]:
+            entered.set()
+            await finish.wait()
+            return keys - {ids[1]}
+
+        service.renew.side_effect = renew
+        now += presence.PING_INTERVAL
+        for pulse in (live, stale, closing):
+            assert await pulse.ping_due()
+            pulse.pong()
+        # The socket delivery loop must continue while the shared write is pending.
+        async with asyncio.timeout(2):
+            for pulse in (live, stale, closing):
+                assert not await pulse.ping_due()
+            await entered.wait()
+            assert not await live.ping_due()
+        service.renew.assert_awaited_once_with(set(ids))
+
+        now += presence.PING_INTERVAL
+        waiting = asyncio.create_task(closing.ping_due())
+        await asyncio.sleep(0)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        finish.set()
+        assert await live.ping_due()
+        with pytest.raises(ResyncRequired):
+            await stale.ping_due()
+
+        # A failed write cannot reuse the previous successful acknowledgment.
+        service.renew.side_effect = ResyncRequired
+        live.pong()
+        assert not await live.ping_due()
+        now += presence.PING_INTERVAL
+        with pytest.raises(ResyncRequired):
+            await live.ping_due()
+        assert service.renew.await_count == 2
+
+
+async def test_all_renewals_in_a_batch_share_one_timestamp_and_cutoff() -> None:
+    from contextlib import nullcontext
+    from datetime import UTC, datetime
+
+    from simplechat.sync.application.ports.outbound.presence import PresenceStore
+    from simplechat.sync.application.use_cases.presence import LEASE, PresenceService
+
+    now = datetime.now(UTC)
+    store = create_autospec(PresenceStore, instance=True)
+    store.renew_many.return_value = {CHAT}
+    service = PresenceService(
+        Mock(transaction=nullcontext), store, Mock(), Mock(), Mock(now=lambda: now)
+    )
+    assert await service.renew({CHAT, OTHER}) == {CHAT}
+    store.renew_many.assert_awaited_once_with({CHAT, OTHER}, now, now - LEASE)

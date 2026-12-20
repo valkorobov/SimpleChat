@@ -5,6 +5,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from simplechat.bootstrap import directory, transport
 from simplechat.bootstrap.settings import database_url
 from simplechat.conversations.infrastructure.persistence import models as conversations
 from simplechat.identity.infrastructure.persistence import (
@@ -22,6 +23,8 @@ from simplechat.shared.database import Base
 from simplechat.sync.infrastructure.persistence import models as sync
 
 model_registry = (
+    directory,
+    transport,
     conversations,
     identity,
     sessions,

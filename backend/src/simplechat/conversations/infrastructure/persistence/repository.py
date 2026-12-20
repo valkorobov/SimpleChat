@@ -229,6 +229,28 @@ class SqlConversationRepository:
         )
         return set(await self.session.scalars(query))
 
+    async def presence_peers(self, account_id: UUID) -> dict[UUID, UUID]:
+        # A direct chat gets its first event only on send. Merely opening a
+        # profile or sharing a group must never grant access to presence.
+        pair = DirectChatRow
+        peer = case(
+            (pair.first_account_id == account_id, pair.second_account_id),
+            else_=pair.first_account_id,
+        )
+        query = (
+            select(ChatRow.id, peer)
+            .join(pair, pair.chat_id == ChatRow.id)
+            .join(MembershipRow, MembershipRow.chat_id == ChatRow.id)
+            .where(
+                MembershipRow.account_id == account_id,
+                ChatRow.closed_at.is_(None),
+                ChatRow.last_event_seq > 0,
+                ~exists().where(BlockRow.blocker_id == account_id, BlockRow.blocked_id == peer),
+                ~exists().where(BlockRow.blocker_id == peer, BlockRow.blocked_id == account_id),
+            )
+        )
+        return {chat: account for chat, account in await self.session.execute(query)}
+
     async def avatar_viewers(self, account_id: UUID) -> set[UUID]:
         # A profile change must not disclose an unopened, empty direct chat.
         shared = select(MembershipRow.chat_id).where(MembershipRow.account_id == account_id)

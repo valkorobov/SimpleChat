@@ -4,11 +4,13 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from hashlib import sha256
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from simplechat.media.domain import Purpose
 from simplechat.shared.runtime import SystemClock
 
 from .persistence.models import AssetRow as Row
@@ -19,7 +21,20 @@ logger = logging.getLogger(__name__)
 type Database = async_sessionmaker[AsyncSession]
 
 
-def prepare(storage: Storage, row: Row) -> tuple[Processed, str]:
+class ProcessCommand(BaseModel):
+    id: UUID
+    upload_id: UUID
+    size: int = Field(strict=True, gt=0, le=104857600)
+    kind: Purpose
+    mime: str = Field(max_length=128)
+    suffix: str = Field(pattern=r"^([.][a-z0-9]{2,4})?$")
+
+    @property
+    def name(self) -> str:
+        return "upload" + self.suffix
+
+
+def prepare(storage: Storage, row: Row | ProcessCommand) -> tuple[Processed, str]:
     data = storage.get(f"incoming/{row.upload_id}", row.size)
     if len(data) != row.size:
         raise Rejected("size_mismatch")

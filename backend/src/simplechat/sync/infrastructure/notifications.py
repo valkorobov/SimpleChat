@@ -1,11 +1,13 @@
 from uuid import UUID
 
-from simplechat.sync.domain import Change, ChatChange, UserChange
+from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
 
 CHANNEL = "simplechat_chat_changes"
 
 
 def encode(change: Change) -> str:
+    if isinstance(change, PresenceChange):
+        return f"presence:{change.account_id}"
     if isinstance(change, UserChange):
         return f"user:{change.account_id}"
     return f"{change.chat_id}:{change.seq}"
@@ -13,6 +15,8 @@ def encode(change: Change) -> str:
 
 def decode(payload: str) -> Change:
     key, _, value = payload.partition(":")
+    if key == "presence":
+        return PresenceChange(UUID(value))
     if key == "user":
         return UserChange(UUID(value))
     if not value.isascii() or not value.isdecimal() or value.startswith("0"):

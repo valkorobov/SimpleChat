@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -41,6 +42,7 @@ class GroupService:
     clock: Clock
     ids: Ids
     media: Avatars
+    prepare_profiles: Callable[[set[UUID]], Awaitable[None]] | None = None
 
     async def _change(self, chat: UUID, account: UUID | None = None) -> None:
         seq = await self.store.advance(chat)
@@ -67,6 +69,8 @@ class GroupService:
         return _item(entry, None, preview)
 
     async def create(self, actor: UUID, title: str, description: str | None) -> ChatItem:
+        if self.prepare_profiles:
+            await self.prepare_profiles({actor})
         async with self.uow.transaction():
             now = self.clock.now()
             chat = self.ids.new()
@@ -135,6 +139,8 @@ class GroupService:
             return await self._expand(await self.store.pending(self.clock.now(), recipient=actor))
 
     async def invite(self, actor: UUID, chat: UUID, mid: UUID, target: UUID) -> InviteView:
+        if self.prepare_profiles:
+            await self.prepare_profiles({actor, target})
         if actor == target:
             raise AppError("already_member", 409)
         async with self.uow.transaction():
@@ -301,6 +307,8 @@ class GroupService:
             return sorted(peers.values(), key=lambda p: p.username)
 
     async def block(self, actor: UUID, target: UUID, on: bool) -> None:
+        if self.prepare_profiles:
+            await self.prepare_profiles({actor, target})
         if actor == target:
             raise AppError("self_block", 422)
         async with self.uow.transaction():

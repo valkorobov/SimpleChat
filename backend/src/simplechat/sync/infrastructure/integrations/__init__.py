@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -16,23 +17,25 @@ AccessScope = tuple[Sessions, ChatAccess, UnitOfWork]
 
 
 @dataclass(slots=True)
-class SocketAccessAdapter:
-    # Each check borrows a new session. An idle socket must not hold a DB connection.
-    scope: Callable[[], AbstractAsyncContextManager[AccessScope]]
+class BatchedAccess(ABC):
+    """Share in-flight authorization batches, never cache a permission across signals."""
 
-    _active: dict[Grant, list[asyncio.Future[bool]]] = field(default_factory=dict)
-    _members: dict[UUID, list[tuple[UUID, asyncio.Future[bool]]]] = field(default_factory=dict)
-    _tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    _active: dict[Grant, list[asyncio.Future[bool]]] = field(default_factory=dict, init=False)
+    _members: dict[UUID, list[tuple[UUID, asyncio.Future[bool]]]] = field(
+        default_factory=dict, init=False
+    )
+    _tasks: set[asyncio.Task[None]] = field(default_factory=set, init=False)
 
     def _schedule(self, job: Coroutine[object, object, None]) -> None:
         task = asyncio.create_task(job)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def consume(self, ticket: str, web: bool) -> Grant:
-        async with self.scope() as (sessions, _, _uow):
-            session = await sessions.consume(ticket, "web" if web else "ios")
-            return Grant(session.account_id, session.session_id, session.generation)
+    @abstractmethod
+    async def _valid(self, session_ids: set[UUID]) -> set[tuple[UUID, UUID, int]]: ...
+
+    @abstractmethod
+    async def _readers(self, chat_id: UUID) -> set[UUID]: ...
 
     # Only share a query with waiters already queued when the query starts.
     # A later signal always checks revocation and membership against fresh data.
@@ -46,10 +49,8 @@ class SocketAccessAdapter:
 
     async def _check_active(self) -> None:
         batch, self._active = self._active, {}
-        valid: set[tuple[UUID, UUID, int]] = set()
         try:
-            async with self.scope() as (sessions, _, _uow):
-                valid = await sessions.active_batch({g.session_id for g in batch})
+            valid = await self._valid({g.session_id for g in batch})
         except (Exception, asyncio.CancelledError):
             logger.warning("Session checks interrupted, requesting WebSocket resync")
             for waiters in batch.values():
@@ -73,10 +74,8 @@ class SocketAccessAdapter:
 
     async def _check_readers(self, chat_id: UUID) -> None:
         batch = self._members.pop(chat_id)
-        readers: set[UUID] = set()
         try:
-            async with self.scope() as (_, chats, uow), uow.transaction():
-                readers = await chats.readers(chat_id)
+            readers = await self._readers(chat_id)
         except (Exception, asyncio.CancelledError):
             logger.warning("Membership checks interrupted, requesting WebSocket resync")
             for _, waiter in batch:
@@ -86,3 +85,22 @@ class SocketAccessAdapter:
         for uid, waiter in batch:
             if not waiter.done():
                 waiter.set_result(uid in readers)
+
+
+@dataclass(slots=True)
+class SocketAccessAdapter(BatchedAccess):
+    # Each check borrows a new session. An idle socket must not hold a DB connection.
+    scope: Callable[[], AbstractAsyncContextManager[AccessScope]]
+
+    async def consume(self, ticket: str, web: bool) -> Grant:
+        async with self.scope() as (sessions, _, _uow):
+            session = await sessions.consume(ticket, "web" if web else "ios")
+            return Grant(session.account_id, session.session_id, session.generation)
+
+    async def _valid(self, session_ids: set[UUID]) -> set[tuple[UUID, UUID, int]]:
+        async with self.scope() as (sessions, _, _uow):
+            return await sessions.active_batch(session_ids)
+
+    async def _readers(self, chat_id: UUID) -> set[UUID]:
+        async with self.scope() as (_, chats, uow), uow.transaction():
+            return await chats.readers(chat_id)

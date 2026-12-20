@@ -1,5 +1,35 @@
 name: simplechat
-include: [media.compose.yaml]
+include: [media.compose.yaml, events.compose.yaml]
+
+x-env: &env
+  SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  SIMPLECHAT_WEB_ORIGIN: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
+
+x-rpc: &rpc
+  <<: *env
+  SIMPLECHAT_INTERNAL_TOKEN: ${SIMPLECHAT_INTERNAL_TOKEN:-}
+
+x-objects: &objects
+  SIMPLECHAT_S3_ENDPOINT: http://minio:9000
+  SIMPLECHAT_S3_BUCKET: simplechat-media
+  SIMPLECHAT_S3_ACCESS_KEY: simplechat-local
+  SIMPLECHAT_S3_SECRET_KEY: ${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}
+
+x-required: &required
+  migrate: {condition: service_completed_successfully}
+  kafka-init: {condition: service_completed_successfully}
+
+x-service: &service
+  image: &backend ${COMPOSE_PROJECT_NAME:-simplechat}-backend:local
+  pull_policy: never
+  networks: [default, events]
+  depends_on: *required
+  healthcheck:
+    test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+    interval: 3s
+    timeout: 4s
+    retries: 20
+
 services:
   db:
     image: postgres:18-alpine
@@ -15,38 +45,93 @@ services:
       timeout: 3s
       retries: 30
 
-  api:
+  migrate:
+    image: *backend
     build: .
-    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn simplechat.main:create_app --factory --host 0.0.0.0 --port 8000 --no-access-log"]
+    command: ["sh", "-ec", "alembic upgrade head && python -m simplechat.bootstrap.provision"]
+    depends_on:
+      db: {condition: service_healthy}
     environment:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
+      SIMPLECHAT_IDENTITY_PASSWORD: ${SIMPLECHAT_IDENTITY_PASSWORD:-}
+      SIMPLECHAT_CHAT_PASSWORD: ${SIMPLECHAT_CHAT_PASSWORD:-}
+      SIMPLECHAT_NOTIFICATIONS_PASSWORD: ${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}
+      SIMPLECHAT_REALTIME_PASSWORD: ${SIMPLECHAT_REALTIME_PASSWORD:-}
+      SIMPLECHAT_MEDIA_PASSWORD: ${SIMPLECHAT_MEDIA_PASSWORD:-}
+
+  identity:
+    <<: *service
+    environment:
+      <<: *rpc
+      SIMPLECHAT_SERVICE: identity
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_identity:${SIMPLECHAT_IDENTITY_PASSWORD:-}@db/simplechat
       SIMPLECHAT_FAILED_LOGINS: ${SIMPLECHAT_FAILED_LOGINS:-5}
       SIMPLECHAT_ACTIVITY_LIMIT: ${SIMPLECHAT_ACTIVITY_LIMIT:-3}
       SIMPLECHAT_SOCIAL_LIMIT: ${SIMPLECHAT_SOCIAL_LIMIT:-3}
+      SIMPLECHAT_APPLE_APP_ID: ${SIMPLECHAT_APPLE_APP_ID:-}
+      SIMPLECHAT_REFRESH_KEY: ${SIMPLECHAT_REFRESH_KEY:-}
+
+  chat:
+    <<: *service
+    environment:
+      <<: [*rpc, *objects]
+      SIMPLECHAT_SERVICE: chat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat:${SIMPLECHAT_CHAT_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_S3_PUBLIC_ENDPOINT: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
+    depends_on:
+      <<: *required
+      minio: {condition: service_healthy}
+
+  realtime:
+    <<: *service
+    environment:
+      <<: *rpc
+      SIMPLECHAT_SERVICE: realtime
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      <<: *required
+      redis: {condition: service_healthy}
+
+  media:
+    <<: *service
+    environment:
+      <<: [*env, *objects]
+      SIMPLECHAT_SERVICE: media
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_media:${SIMPLECHAT_MEDIA_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_CLAMAV_HOST: clamav
+      SIMPLECHAT_CLAMAV_PORT: 3310
+    depends_on:
+      <<: *required
+      minio: {condition: service_healthy}
+      clamav: {condition: service_started}
+
+  notifications:
+    <<: *service
+    environment:
+      <<: *rpc
+      SIMPLECHAT_SERVICE: notifications
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_notifications:${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_PUSH_KEY: ${SIMPLECHAT_PUSH_KEY:-}
       SIMPLECHAT_APNS_ENVIRONMENT: ${SIMPLECHAT_APNS_ENVIRONMENT:-}
       SIMPLECHAT_APNS_TEAM_ID: ${SIMPLECHAT_APNS_TEAM_ID:-}
       SIMPLECHAT_APNS_KEY_ID: ${SIMPLECHAT_APNS_KEY_ID:-}
       SIMPLECHAT_APNS_BUNDLE_ID: ${SIMPLECHAT_APNS_BUNDLE_ID:-}
       SIMPLECHAT_APNS_KEY_FILE: ${SIMPLECHAT_APNS_KEY_FILE:-}
-      SIMPLECHAT_APPLE_APP_ID: ${SIMPLECHAT_APPLE_APP_ID:-}
-      SIMPLECHAT_REFRESH_KEY: ${SIMPLECHAT_REFRESH_KEY:-}
-      SIMPLECHAT_WEB_ORIGIN: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:8443}
-      SIMPLECHAT_S3_ENDPOINT: http://minio:9000
-      SIMPLECHAT_S3_PUBLIC_ENDPOINT: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:8443}
-      SIMPLECHAT_S3_BUCKET: simplechat-media
-      SIMPLECHAT_S3_ACCESS_KEY: simplechat-local
-      SIMPLECHAT_S3_SECRET_KEY: ${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}
-      SIMPLECHAT_CLAMAV_HOST: clamav
-      SIMPLECHAT_CLAMAV_PORT: 3310
+
+  api:
+    image: caddy:2-alpine
     depends_on:
-      minio:
-        condition: service_healthy
-      clamav:
-        condition: service_started
-      db:
-        condition: service_healthy
+      identity: {condition: service_healthy}
+      chat: {condition: service_healthy}
+      notifications: {condition: service_healthy}
+      media: {condition: service_healthy}
+      realtime: {condition: service_healthy}
+    volumes:
+      - ./Gateway.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../contracts/openapi.json:/srv/openapi.json:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
       interval: 3s
       timeout: 4s
       retries: 20
@@ -61,10 +146,11 @@ services:
     volumes:
       - caddydata:/data
     ports:
-      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:${SIMPLECHAT_WEB_PORT:-8443}:8443"
 
   dev:
     profiles: [dev]
+    networks: [default, events]
     build: {context: ., target: dev}
     working_dir: /app
     environment:

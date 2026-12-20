@@ -17,4 +17,11 @@ class UserChange:
     account_id: UUID
 
 
-type Change = ChatChange | UserChange
+@dataclass(frozen=True, slots=True)
+class PresenceChange:
+    """Recipient of an invalidation, never the subject of a presence change."""
+
+    account_id: UUID
+
+
+type Change = ChatChange | UserChange | PresenceChange

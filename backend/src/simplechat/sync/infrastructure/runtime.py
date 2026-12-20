@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -8,7 +9,7 @@ from uuid import UUID
 import asyncpg
 
 from simplechat.sync.application.ports.outbound import Changes, ResyncRequired
-from simplechat.sync.domain import Change, ChatChange, UserChange
+from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
 from simplechat.sync.infrastructure.notifications import CHANNEL, decode
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ class ChangeBuffer:
     """One bounded queue per socket. Coalesce hints, never block the LISTEN callback."""
 
     def __init__(self) -> None:
-        self._pending: OrderedDict[UUID | UserChange, Change] = OrderedDict()
+        self._pending: OrderedDict[UUID | UserChange | PresenceChange, Change] = OrderedDict()
         self._ready = asyncio.Event()
         self._interrupted = False
 
@@ -26,10 +27,10 @@ class ChangeBuffer:
         if self._interrupted:
             return
         # A personal hint and a chat bearing the same UUID must never replace one another.
-        key = change if isinstance(change, UserChange) else change.chat_id
+        key = change.chat_id if isinstance(change, ChatChange) else change
         previous = self._pending.get(key)
         if previous is not None:
-            if isinstance(change, UserChange):
+            if not isinstance(change, ChatChange):
                 return
             if isinstance(previous, ChatChange) and previous.seq >= change.seq:
                 return
@@ -54,11 +55,10 @@ class ChangeBuffer:
         return change
 
 
-class SyncRuntime:
-    """A single dedicated asyncpg LISTEN connection per API process."""
+class SignalHub(ABC):
+    """Fan out a single subscription to local sockets. Any gap requires a fresh snapshot."""
 
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    def __init__(self) -> None:
         self._buffers: dict[ChangeBuffer, UUID] = {}
         self._task: asyncio.Task[None] | None = None
         self._started = asyncio.Event()
@@ -88,7 +88,7 @@ class SyncRuntime:
         finally:
             del self._buffers[buffer]
 
-    def _notify(self, connection: object, pid: int, channel: str, payload: str) -> None:
+    def _dispatch(self, payload: str) -> None:
         try:
             change = decode(payload)
         except ValueError:
@@ -96,9 +96,29 @@ class SyncRuntime:
             return
         for buffer, account_id in self._buffers.items():
             # Unrelated activity must not even fill another account's bounded queue.
-            if isinstance(change, UserChange) and change.account_id != account_id:
+            if not isinstance(change, ChatChange) and change.account_id != account_id:
                 continue
             buffer.put(change)
+
+    def _interrupt(self) -> None:
+        self._available = False
+        self._started.set()
+        for buffer in self._buffers:
+            buffer.interrupt()
+
+    @abstractmethod
+    async def _listen(self) -> None: ...
+
+
+class SyncRuntime(SignalHub):
+    """A single dedicated asyncpg LISTEN connection per API process."""
+
+    def __init__(self, dsn: str) -> None:
+        super().__init__()
+        self._dsn = dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+    def _notify(self, connection: object, pid: int, channel: str, payload: str) -> None:
+        self._dispatch(payload)
 
     @staticmethod
     def _on_disconnect(disconnected: asyncio.Event) -> Callable[[object], None]:
@@ -121,10 +141,7 @@ class SyncRuntime:
                 logger.warning("Chat notifications unavailable, retrying in %s s", delay)
             finally:
                 # A LISTEN gap requires the same full resync as a dropped socket.
-                self._available = False
-                self._started.set()
-                for buffer in self._buffers:
-                    buffer.interrupt()
+                self._interrupt()
                 if connection is not None:
                     connection.terminate()
             await asyncio.sleep(delay)

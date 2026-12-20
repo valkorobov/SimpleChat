@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from uuid import UUID
 
@@ -33,8 +34,11 @@ class ConversationService:
     ids: Ids
     system: SystemPreviewReader | None = None
     media: Avatars | None = None
+    prepare_profiles: Callable[[set[UUID]], Awaitable[None]] | None = None
 
     async def open_direct(self, account_id: UUID, peer_id: UUID) -> ChatItem:
+        if self.prepare_profiles:
+            await self.prepare_profiles({account_id, peer_id})
         if account_id == peer_id:
             raise AppError("self_chat", 422)
         pair = DirectPair.between(account_id, peer_id)
@@ -65,9 +69,9 @@ class ConversationService:
         return (await self.chat_list(account_id)).items
 
     async def chat_list(self, account_id: UUID) -> ChatList:
+        system = await self.system.preview(account_id) if self.system else None
         async with self.uow.transaction(snapshot=True):
             entries = await self.repository.entries(account_id)
-            system = await self.system.preview(account_id) if self.system else None
             ids = {e.peer_id for e in entries if e.peer_id is not None}
             avatars = (
                 await self.media.avatars(
@@ -148,6 +152,9 @@ class ConversationService:
 
     async def readers(self, chat_id: UUID) -> set[UUID]:
         return await self.repository.readers(chat_id)
+
+    async def presence_peers(self, account_id: UUID) -> dict[UUID, UUID]:
+        return await self.repository.presence_peers(account_id)
 
     async def avatar_viewers(self, account_id: UUID) -> set[UUID]:
         return await self.repository.avatar_viewers(account_id)

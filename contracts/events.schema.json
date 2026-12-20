@@ -8,7 +8,7 @@
       "required": ["v", "type"],
       "properties": {
         "v": { "const": 1 },
-        "type": { "const": "user.changed" }
+        "type": { "enum": ["user.changed", "presence.changed", "ping"] }
       }
     },
     {
@@ -24,6 +24,9 @@
         },
         "type": {
           "const": "ready"
+        },
+        "presence": {
+          "const": true
         }
       }
     },

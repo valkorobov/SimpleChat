@@ -11,9 +11,21 @@ from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from simplechat.notifications.application.delivery import MAX_ATTEMPTS, Outcome, Sender, alert
+from simplechat.notifications.application.delivery import (
+    MAX_ATTEMPTS,
+    Outcome,
+    PushAccess,
+    Sender,
+    alert,
+)
 from simplechat.notifications.infrastructure.apns import APNs
-from simplechat.notifications.infrastructure.persistence import PushDevice, PushJob, token_cipher
+from simplechat.notifications.infrastructure.persistence import (
+    PushDevice,
+    PushJob,
+    TokenKey,
+    token_cipher,
+)
+from simplechat.shared.errors import AppError
 from simplechat.shared.runtime import SystemClock
 
 logger = logging.getLogger(__name__)
@@ -124,11 +136,81 @@ async def finish(
             )
 
 
-async def deliver(database: Database, sender: Sender, key: bytes, lease: Lease) -> None:
+@dataclass(frozen=True, slots=True)
+class Destination:
+    ciphertext: bytes
+    registered_at: datetime
+    chat_id: UUID | None
+    membership_id: UUID | None
+    event_id: int | None
+
+
+async def _destination(
+    database: Database, lease: Lease, access: PushAccess | None
+) -> Destination | None:
+    if access is None:
+        async with database.begin() as session:
+            row = (
+                await session.execute(_VISIBLE, {"id": lease.job_id, "lease": lease.lease_id})
+            ).one_or_none()
+            return Destination(*row) if row is not None else None
+
+    owned = (
+        PushJob.id == lease.job_id,
+        PushJob.lease == lease.lease_id,
+        PushJob.device_id == lease.device_id,
+        PushJob.available_at > func.now(),
+        PushJob.created_at > func.now() - timedelta(hours=24),
+    )
     async with database.begin() as session:
-        row = (
-            await session.execute(_VISIBLE, {"id": lease.job_id, "lease": lease.lease_id})
+        candidate = (
+            await session.execute(
+                select(
+                    PushDevice.account_id,
+                    PushDevice.session_id,
+                    PushJob.message_id,
+                    PushJob.membership_id,
+                    PushJob.event_id,
+                )
+                .join_from(PushJob, PushDevice)
+                .where(*owned)
+            )
         ).one_or_none()
+    if candidate is None:
+        return None
+
+    # Do not reserve a database connection while waiting for Identity or Chat.
+    account, session_id, message, membership, event = candidate
+    if not await access.allowed(account, session_id, event_id=event):
+        return None
+    chat = None
+    if message is not None and membership is not None:
+        chat = await access.message_chat(account, message, membership)
+        if chat is None:
+            return None
+
+    # Revocation, token reassignment and lease expiry can race the HTTP checks.
+    # Read the encrypted token only after confirming we still own this job.
+    async with database.begin() as session:
+        current = await session.scalar(select(PushDevice).join(PushJob).where(*owned))
+        if current is None:
+            return None
+        return Destination(current.ciphertext, current.registered_at, chat, membership, event)
+
+
+async def deliver(
+    database: Database,
+    sender: Sender,
+    key: TokenKey,
+    lease: Lease,
+    access: PushAccess | None = None,
+) -> None:
+    try:
+        row = await _destination(database, lease, access)
+    except AppError:
+        # A check outage is not consent to deliver or evidence of revocation.
+        await finish(database, lease, Outcome("access_unavailable", retry=True))
+        return
     if row is None:
         await finish(database, lease, Outcome())
         return
@@ -148,22 +230,26 @@ async def deliver(database: Database, sender: Sender, key: bytes, lease: Lease) 
     await finish(database, lease, outcome, row.registered_at)
 
 
-async def _run(database: Database, sender: Sender, key: bytes) -> None:
+async def _run(
+    database: Database, sender: Sender, key: TokenKey, access: PushAccess | None
+) -> None:
     while True:
         try:
             lease = await claim(database)
             if lease is not None:
-                await deliver(database, sender, key, lease)
+                await deliver(database, sender, key, lease, access)
                 continue
         except (SQLAlchemyError, OSError, TimeoutError):
             logger.warning("Push queue unavailable, retrying")
         await asyncio.sleep(1)
 
 
-async def worker(database: Database, apns: APNs, key: bytes) -> None:
+async def worker(
+    database: Database, apns: APNs, key: TokenKey, access: PushAccess | None = None
+) -> None:
     try:
         async with asyncio.TaskGroup() as group:
             for _ in range(4):
-                group.create_task(_run(database, apns, key))
+                group.create_task(_run(database, apns, key, access))
     finally:
         await apns.close()

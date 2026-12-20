@@ -277,7 +277,7 @@ bash "$qa/run.sh" "$device" mini-regression testRowActions testMembershipChange 
 Сначала проверьте клиент из корня репозитория и [прогоните Playwright](#этап-9) на отдельном локальном сервере. Полный прогон создаёт тестовые аккаунты. На нём должны работать выдача приглашений, хранилище файлов и сканирование вложений.
 
 ```bash
-docker compose -f backend/compose.yaml exec -T api python -m simplechat.openapi | cmp - contracts/openapi.json
+docker compose -f backend/compose.yaml exec -T identity python -m simplechat.openapi | cmp - contracts/openapi.json
 (cd client && pnpm run typecheck && pnpm exec tsc --noEmit --noUnusedLocals --noUnusedParameters &&
   pnpm test && pnpm run check:api && pnpm run build:web && pnpm run export:ios)
 ./simplechat e2e

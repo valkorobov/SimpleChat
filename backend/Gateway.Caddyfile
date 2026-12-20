@@ -1,0 +1,37 @@
+{
+	admin off
+}
+
+:8000 {
+	request_header -X-Internal-Token
+	header {
+		Cache-Control no-store
+		X-Content-Type-Options nosniff
+	}
+	@identity path /.well-known/apple-app-site-association /v1/me /v1/profiles/by-username/* /v1/registrations /v1/invites /v1/sessions /v1/sessions/* /v1/passkeys/* /v1/factors /v1/factors/* /v1/approvals /v1/approvals/* /v1/recovery /v1/recovery/* /v1/security/*
+	@realtime path /v1/events /v1/presence
+	@notifications path /v1/notifications/*
+	@chat path /v1/chats /v1/chats/* /v1/messages/* /v1/group-invites /v1/group-invites/* /v1/blocks /v1/blocks/* /v1/me/avatar /v1/profiles/*/avatar /v1/sticker-packs /v1/stickers/* /v1/uploads /v1/uploads/*
+	handle @identity {
+		reverse_proxy identity:8000
+	}
+	handle @realtime {
+		reverse_proxy realtime:8000
+	}
+	handle @notifications {
+		reverse_proxy notifications:8000
+	}
+	handle @chat {
+		reverse_proxy chat:8000
+	}
+	handle /openapi.json {
+		root * /srv
+		file_server
+	}
+	handle /health {
+		respond "ok" 200
+	}
+	handle {
+		respond 404
+	}
+}

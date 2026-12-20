@@ -17,7 +17,7 @@ class SecurityPreview:
 
 
 class SecurityPreviewLookup(Protocol):
-    """Uses the chat list's transaction. No session or device data crosses this port."""
+    """Reads a separate Identity snapshot. No session or device data crosses this port."""
 
     async def preview(self, account_id: UUID) -> SecurityPreview | None: ...
 

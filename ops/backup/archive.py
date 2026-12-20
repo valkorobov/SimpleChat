@@ -212,6 +212,7 @@ def dump(archive: Archive, sid: str, url: str, snapshot: str) -> list[str]:
         url,
         "--no-owner",
         "--no-acl",
+        "--exclude-table-data=public.presence_connections",
         "--snapshot=" + snapshot,
         "--format=plain",
     )

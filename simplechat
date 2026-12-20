@@ -7,9 +7,35 @@ compose() {
 }
 
 prepare_env() {
-  if [ ! -e backend/.env ] && [ -z "${SIMPLECHAT_REFRESH_KEY:-}" ]; then
-    (umask 077; set -C; node -e 'console.log("SIMPLECHAT_REFRESH_KEY=" + require("node:crypto").randomBytes(32).toString("hex"))' > backend/.env)
-  fi
+  # Preserve the encryption key and any operator-provided configuration on upgrade.
+  (umask 077; node <<'NODE'
+const fs = require("node:fs");
+const path = "backend/.env";
+const existing = fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
+const configured = require("node:util").parseEnv(existing);
+const missing = [];
+for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHAT_PASSWORD",
+                      "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD"]) {
+  const name = "SIMPLECHAT_" + suffix;
+  if (!process.env[name] && !(name in configured)) {
+    configured[name] = require("node:crypto").randomBytes(32).toString("hex");
+    missing.push(name + "=" + configured[name]);
+  }
+}
+// Retain the APNs encryption key used before the split. Only Identity needs the root key.
+if (!process.env.SIMPLECHAT_PUSH_KEY && !("SIMPLECHAT_PUSH_KEY" in configured)) {
+  const key = process.env.SIMPLECHAT_REFRESH_KEY || configured.SIMPLECHAT_REFRESH_KEY;
+  if (!/^[0-9a-f]{64}$/i.test(key)) throw Error("Invalid SIMPLECHAT_REFRESH_KEY");
+  const derived = require("node:crypto").createHmac("sha256", Buffer.from(key, "hex"))
+    .update("simplechat.apns.token.v1").digest("hex");
+  missing.push("SIMPLECHAT_PUSH_KEY=" + derived);
+}
+if (missing.length) {
+  const prefix = existing && !existing.endsWith("\n") ? "\n" : "";
+  fs.appendFileSync(path, prefix + missing.join("\n") + "\n", {mode: 0o600});
+}
+NODE
+  )
 }
 
 frontend() {
@@ -22,7 +48,23 @@ case "${1:-up}" in
     frontend install --frozen-lockfile
     frontend run build:web
     compose up -d --wait --build web
-    printf '%s\n' 'SimpleChat — https://localhost:8443' 'Для двух тестовых приглашений выполните ./simplechat invites'
+    printf '%s\n' "SimpleChat — https://localhost:${SIMPLECHAT_WEB_PORT:-8443}" 'Для двух тестовых приглашений выполните ./simplechat invites'
+    ;;
+  backend-up)
+    prepare_env
+    compose up -d --wait --build api
+    ;;
+  check-services)
+    shift
+    compose exec -T identity python - "$@" < ops/check-services.py
+    ;;
+  events)
+    compose --profile events up -d --wait kafka-ui redisinsight
+    printf 'Kafbat UI — http://%s\nRedis Insight — http://%s\n' \
+      "$(compose --profile events port kafka-ui 8080)" "$(compose --profile events port redisinsight 5540)"
+    ;;
+  events-stop)
+    compose --profile events stop kafka-ui redisinsight
     ;;
   ios-trust)
     # Explicit, one-time opt-in for one Simulator. Never change the macOS keychain.
@@ -44,17 +86,18 @@ case "${1:-up}" in
     printf '%s\n' "Симулятор $device теперь доверяет локальному центру сертификации SimpleChat."
     ;;
   invites)
-    compose exec -T api python -m simplechat.cli demo-invites
+    compose exec -T identity python -m simplechat.cli demo-invites
     ;;
   admin)
-    compose exec api python -m simplechat.cli bootstrap-admin
+    compose exec identity python -m simplechat.cli bootstrap-admin
     ;;
   check)
     frontend install --frozen-lockfile
     frontend run typecheck
     frontend run test
     frontend run check:api
-    compose run --rm -T dev sh -ec 'uv sync --frozen; export PATH="/opt/venv/bin:$PATH"; ruff check; ruff format --check; mypy; pytest -q'
+    compose up -d --wait redis
+    compose run --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 dev sh -ec 'uv sync --frozen; export PATH="/opt/venv/bin:$PATH"; ruff check; ruff format --check; mypy; pytest -q'
     compose run --rm -T dev uv run --frozen python -m simplechat.openapi | cmp - contracts/openapi.json
     ;;
   check-media)
@@ -72,10 +115,10 @@ case "${1:-up}" in
     done
     ;;
   down)
-    compose down
+    compose --profile events down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|check-services [--media]|events|events-stop|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

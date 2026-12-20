@@ -17,8 +17,10 @@ async def web_socket(
     path: str = "/v1/events",
     headers: dict[str, str] | None = None,
     raw: str | None = None,
+    presence: bool = False,
+    frames: asyncio.Queue[dict[str, Any]] | None = None,
 ) -> AsyncIterator[asyncio.Queue[dict[str, Any]]]:
-    inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    inbound: asyncio.Queue[dict[str, Any]] = frames if frames is not None else asyncio.Queue()
     outbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     if headers is None:
         headers = {"x-simplechat-client": "ios"}
@@ -26,7 +28,7 @@ async def web_socket(
         "type": "websocket",
         "scheme": "wss",
         "path": path,
-        "query_string": b"",
+        "query_string": b"presence=1" if presence else b"",
         "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
         "subprotocols": [],
     }

@@ -1,7 +1,11 @@
 import asyncio
+from collections.abc import Callable
 from contextlib import aclosing, suppress
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from simplechat.shared.errors import AppError
@@ -11,7 +15,13 @@ from simplechat.sync.application.ports.outbound import (
     SocketAccess,
 )
 from simplechat.sync.application.use_cases import WatchChanges
-from simplechat.sync.domain import UserChange
+from simplechat.sync.application.use_cases.presence import (
+    Heartbeat,
+    PresenceScope,
+    PresenceService,
+    Renewals,
+)
+from simplechat.sync.domain import PresenceChange, UserChange
 
 
 class TicketFrame(BaseModel):
@@ -19,12 +29,59 @@ class TicketFrame(BaseModel):
     ticket: str = Field(min_length=1, max_length=1024)
 
 
-async def _send(socket: WebSocket, watch: WatchChanges, ticket: str, web: bool) -> None:
-    async with aclosing(watch.stream(ticket, web)) as stream:
+class PongFrame(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    v: Literal[1]
+    type: Literal["pong"]
+
+
+class ContactPresence(BaseModel):
+    chat_id: UUID
+    online: bool
+    last_seen_at: datetime | None
+
+
+class PresenceResponse(BaseModel):
+    server_time: datetime
+    items: list[ContactPresence]
+
+
+def presence_router(
+    get_presence: Callable[..., object], get_actor: Callable[..., object]
+) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/presence", tags=["chats"])
+    async def presence(
+        service: PresenceService = Depends(get_presence), actor: UUID = Depends(get_actor)
+    ) -> PresenceResponse:
+        page = await service.visible(actor)
+        return PresenceResponse(
+            server_time=page.server_time,
+            items=[
+                ContactPresence(chat_id=chat, online=last is None, last_seen_at=last)
+                for chat, last in page.by_chat.items()
+            ],
+        )
+
+    return router
+
+
+async def _send(
+    socket: WebSocket, watch: WatchChanges, ticket: str, web: bool, heartbeat: Heartbeat | None
+) -> None:
+    async with aclosing(watch.stream(ticket, web, heartbeat)) as stream:
         async for change in stream:
             async with asyncio.timeout(5):
                 if change is None:
-                    await socket.send_json({"v": 1, "type": "ready"})
+                    ready: dict[str, object] = {"v": 1, "type": "ready"}
+                    if heartbeat:
+                        ready["presence"] = True
+                    await socket.send_json(ready)
+                elif change == "ping":
+                    await socket.send_json({"v": 1, "type": "ping"})
+                elif isinstance(change, PresenceChange):
+                    await socket.send_json({"v": 1, "type": "presence.changed"})
                 elif isinstance(change, UserChange):
                     await socket.send_json({"v": 1, "type": "user.changed"})
                 else:
@@ -38,7 +95,23 @@ async def _send(socket: WebSocket, watch: WatchChanges, ticket: str, web: bool) 
                     )
 
 
-async def _serve(socket: WebSocket, watch: WatchChanges, web: bool) -> None:
+async def _receive(socket: WebSocket, heartbeat: Heartbeat | None) -> None:
+    while True:
+        frame = await socket.receive()
+        if frame["type"] == "websocket.disconnect":
+            if heartbeat and frame.get("code") == 1006:
+                heartbeat.lost()
+            return
+        text = frame.get("text")
+        if not heartbeat or not isinstance(text, str) or len(text.encode()) > 4096:
+            raise AppError("unexpected_frame")
+        PongFrame.model_validate_json(text)
+        heartbeat.pong()
+
+
+async def _serve(
+    socket: WebSocket, watch: WatchChanges, web: bool, heartbeat: Heartbeat | None
+) -> None:
     async with asyncio.timeout(5):
         frame = await socket.receive()
     if frame["type"] == "websocket.disconnect":
@@ -48,25 +121,30 @@ async def _serve(socket: WebSocket, watch: WatchChanges, web: bool) -> None:
         await socket.close(code=1009 if isinstance(body, str) else 1003)
         return
     ticket = TicketFrame.model_validate_json(body).ticket
-    sender = asyncio.create_task(_send(socket, watch, ticket, web))
-    receiver = asyncio.create_task(socket.receive())
+    sender = asyncio.create_task(_send(socket, watch, ticket, web, heartbeat))
+    receiver = asyncio.create_task(_receive(socket, heartbeat))
     try:
         # The client may disconnect while the server is waiting for its first notification.
         done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
         if sender in done:
             await sender
-        elif receiver.result()["type"] != "websocket.disconnect":
-            # The ticket is the only inbound application frame in v1.
-            raise AppError("unexpected_frame")
+        else:
+            await receiver
     finally:
         sender.cancel()
         receiver.cancel()
         await asyncio.gather(sender, receiver, return_exceptions=True)
 
 
-def make_router(runtime: SignalSource, access: SocketAccess, web_origin: str) -> APIRouter:
+def make_router(
+    runtime: SignalSource,
+    access: SocketAccess,
+    web_origin: str,
+    presence: PresenceScope | None = None,
+) -> APIRouter:
     router = APIRouter()
     watch = WatchChanges(runtime, access)
+    renewals = Renewals(presence) if presence else None
 
     @router.websocket("/events")
     async def events(socket: WebSocket) -> None:
@@ -85,7 +163,12 @@ def make_router(runtime: SignalSource, access: SocketAccess, web_origin: str) ->
         await socket.accept()
         with suppress(WebSocketDisconnect, OSError):
             try:
-                await _serve(socket, watch, web=web)
+                heartbeat = (
+                    Heartbeat(renewals)
+                    if renewals and socket.query_params.get("presence") == "1"
+                    else None
+                )
+                await _serve(socket, watch, web, heartbeat)
             except (AppError, ValidationError):
                 await socket.close(code=1008)
             except (ResyncRequired, TimeoutError):

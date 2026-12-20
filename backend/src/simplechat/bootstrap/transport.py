@@ -1,0 +1,229 @@
+"""Private HTTP, transactional Kafka publishing and offset-safe consumption."""
+
+import asyncio
+import logging
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from hmac import compare_digest
+from typing import Any
+from uuid import UUID
+
+import httpx
+from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
+from fastapi import Request
+from fastapi.encoders import jsonable_encoder
+from pydantic import TypeAdapter
+from sqlalchemy import BigInteger, DateTime, Identity, delete, select, text
+from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Mapped, mapped_column
+
+from simplechat.shared.database import Base
+from simplechat.shared.errors import AppError
+
+logger = logging.getLogger(__name__)
+type Database = async_sessionmaker[AsyncSession]
+_http: httpx.AsyncClient | None = None
+
+
+def _token() -> str:
+    value = os.environ.get("SIMPLECHAT_INTERNAL_TOKEN", "")
+    if len(value) < 32 or not value.isascii():
+        raise ValueError("Missing or invalid SIMPLECHAT_INTERNAL_TOKEN")
+    return value
+
+
+async def internal_auth(request: Request) -> None:
+    values = request.headers.getlist("x-internal-token")
+    if len(values) != 1 or not compare_digest(values[0].encode(), _token().encode()):
+        raise AppError("forbidden", 403)
+
+
+@asynccontextmanager
+async def http_pool() -> AsyncIterator[None]:
+    global _http
+    async with httpx.AsyncClient(
+        headers={"X-Internal-Token": _token()},
+        timeout=httpx.Timeout(4, connect=1),
+        trust_env=False,
+    ) as client:
+        _http = client
+        try:
+            yield
+        finally:
+            _http = None
+
+
+async def post(service: str, path: str, body: dict[str, Any]) -> Any:
+    if service not in {"identity", "chat"} or not path.startswith("/internal/"):
+        raise ValueError("Invalid internal destination")
+    if _http is None:
+        raise RuntimeError("Internal HTTP pool is not running")
+    url = os.getenv(f"SIMPLECHAT_{service.upper()}_URL", f"http://{service}:8000")
+    try:
+        response = await _http.post(url + path, json=jsonable_encoder(body))
+        if response.status_code == 204:
+            return None
+        if response.status_code in {400, 401, 403, 404, 409, 422}:
+            raise AppError(response.json()["code"], response.status_code)
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise AppError("service_unavailable", 503) from None
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    event_id: UUID
+    topic: str
+    key: UUID
+    kind: str
+    payload: dict[str, Any]
+    created_at: datetime
+
+
+_codec = TypeAdapter(Event)
+
+
+class Outbox(Base):
+    __tablename__ = "service_outbox"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    owner: Mapped[str] = mapped_column(server_default=text("current_user"), index=True)
+    event_id: Mapped[UUID] = mapped_column(server_default=text("gen_random_uuid()"), unique=True)
+    topic: Mapped[str]
+    key: Mapped[UUID]
+    kind: Mapped[str]
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("clock_timestamp()")
+    )
+
+
+class Inbox(Base):
+    __tablename__ = "service_inbox"
+    consumer: Mapped[str] = mapped_column(primary_key=True)
+    event_id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner: Mapped[str] = mapped_column(server_default=text("current_user"))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
+
+async def emit(
+    session: AsyncSession, topic: str, key: UUID, kind: str, payload: dict[str, Any]
+) -> None:
+    if not session.in_transaction():
+        raise RuntimeError("An event must be recorded in the business transaction")
+    await session.execute(insert(Outbox).values(topic=topic, key=key, kind=kind, payload=payload))
+
+
+async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
+    # One ordered publisher per service role, including across replicas. No business
+    # rows are locked. A crash after the broker ack can replay this batch.
+    async with database.begin() as session:
+        locked = await session.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(current_user::text, 70156))")
+        )
+        if not locked:
+            return 0
+        rows = (
+            await session.scalars(
+                select(Outbox)
+                .where(Outbox.owner == text("current_user"))
+                .order_by(Outbox.id)
+                .limit(100)
+            )
+        ).all()
+        if not rows:
+            return 0
+        for row in rows:
+            event = Event(row.event_id, row.topic, row.key, row.kind, row.payload, row.created_at)
+            async with asyncio.timeout(10):
+                await producer.send_and_wait(
+                    row.topic, _codec.dump_json(event), key=str(row.key).encode()
+                )
+        await session.execute(delete(Outbox).where(Outbox.id.in_([r.id for r in rows])))
+        return len(rows)
+
+
+def _brokers() -> str:
+    return os.environ["SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS"]
+
+
+async def publish(database: Database) -> None:
+    delay = 1
+    while True:
+        try:
+            producer = AIOKafkaProducer(
+                bootstrap_servers=_brokers(), enable_idempotence=True, request_timeout_ms=5000
+            )
+            async with AsyncExitStack() as stack:
+                stack.push_async_callback(producer.stop)
+                await producer.start()
+                while True:
+                    count = await publish_batch(database, producer)
+                    delay = 1
+                    if not count:
+                        await asyncio.sleep(0.075)
+        except Exception as error:
+            logger.warning("Outbox publication failed (%s), retrying", type(error).__name__)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 15)
+
+
+async def consume(
+    group: str, topics: list[str], handler: Callable[[Event], Awaitable[None]]
+) -> None:
+    delay = 1
+    while True:
+        try:
+            consumer = AIOKafkaConsumer(
+                *topics,
+                bootstrap_servers=_brokers(),
+                group_id=group,
+                enable_auto_commit=False,
+                auto_offset_reset="earliest",
+                isolation_level="read_committed",
+            )
+            async with AsyncExitStack() as stack:
+                stack.push_async_callback(consumer.stop)
+                await consumer.start()
+                async for message in consumer:
+                    event = _codec.validate_json(message.value)
+                    if event.topic != message.topic or str(event.key).encode() != message.key:
+                        raise ValueError("Event routing mismatch")
+                    await handler(event)
+                    await consumer.commit(
+                        {TopicPartition(message.topic, message.partition): message.offset + 1}
+                    )
+                    delay = 1
+        except Exception as error:
+            # Rejoin from the last committed offset. Never log the record or a token.
+            logger.warning("Consumer %s interrupted (%s), retrying", group, type(error).__name__)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 15)
+
+
+type Handler = Callable[[AsyncSession, Event], Awaitable[None]]
+
+
+async def apply_once(database: Database, group: str, handler: Handler, event: Event) -> None:
+    async with database.begin() as session:
+        claimed = await session.scalar(
+            insert(Inbox)
+            .values(consumer=group, event_id=event.event_id)
+            .on_conflict_do_nothing()
+            .returning(Inbox.event_id)
+        )
+        if claimed:
+            await handler(session, event)
+
+
+async def consume_once(database: Database, group: str, topics: list[str], handler: Handler) -> None:
+    async def accept(event: Event) -> None:
+        await apply_once(database, group, handler, event)
+
+    await consume(group, topics, accept)

@@ -1,15 +1,22 @@
+import asyncio
+import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
+from simplechat.bootstrap import directory, realtime, transport
+from simplechat.bootstrap import media as media_process
+from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
-from simplechat.bootstrap.maintenance import maintenance
+from simplechat.bootstrap.maintenance import _purge, _purge_journal, maintenance
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import Settings
 from simplechat.conversations.api import http as conversations
@@ -25,6 +32,7 @@ from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.domain.sessions import Session
+from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.media.api import http as media
 from simplechat.media.application.use_cases import MediaService
 from simplechat.media.infrastructure.storage import Storage
@@ -35,35 +43,112 @@ from simplechat.notifications.application.use_cases import NotificationService
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.shared.errors import AppError
 from simplechat.sync.api import http as sync
+from simplechat.sync.application.ports.outbound import ResyncRequired
+from simplechat.sync.application.use_cases.presence import PresenceService
 from simplechat.sync.infrastructure.integrations import AccessScope, SocketAccessAdapter
 from simplechat.sync.infrastructure.runtime import SyncRuntime
 
 
+def create_service() -> FastAPI:
+    """Compose entry point. An absent or misspelled role must not expose every API."""
+    service = os.environ["SIMPLECHAT_SERVICE"]
+    if service not in {"identity", "chat", "notifications", "media", "realtime"}:
+        raise ValueError("Invalid SIMPLECHAT_SERVICE")
+    return create_app(Settings.from_env(service))
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings.from_env()
+    service = config.service
     engine = create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
     database = async_sessionmaker(engine, expire_on_commit=False)
-    storage = Storage.from_env()
-    apns = APNs.from_env()
-    runtime = SyncRuntime(config.database_url)
+    storage = Storage.from_env() if service in {"all", "chat", "media"} else None
+    apns = APNs.from_env() if service in {"all", "notifications"} else None
+    if service == "all":
+        runtime = SyncRuntime(config.database_url)
     limits = RequestLimits(failure_threshold=config.failed_logins, social_limit=config.social_limit)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def presence_scope() -> AsyncIterator[PresenceService]:
         try:
-            await runtime.start()
-            async with maintenance(database, storage, apns, config.refresh_key):
+            async with database() as session:
+                yield Services(session, config).presence
+        except (OSError, SQLAlchemyError, TimeoutError) as error:
+            raise ResyncRequired from error
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(engine.dispose)
+            if service == "all":
+                # Single-process harness for contract generation and module tests.
+                await runtime.start()
+                stack.push_async_callback(runtime.stop)
+                await stack.enter_async_context(
+                    maintenance(database, storage, apns, config.refresh_key, presence_scope)
+                )
                 yield
-        finally:
-            await runtime.stop()
-            await engine.dispose()
+                return
+
+            async with database() as session:
+                role = await session.scalar(
+                    text("SELECT current_setting('simplechat.service', true)")
+                )
+                if role != service:
+                    raise RuntimeError("Database login does not match SIMPLECHAT_SERVICE")
+            if service != "media":
+                await stack.enter_async_context(transport.http_pool())
+            if service == "realtime":
+                await stack.enter_async_context(realtime_lifespan)
+            if service == "notifications":
+                await stack.enter_async_context(push.running(database, apns, config.push_key))
+            async with asyncio.TaskGroup() as group:
+                workers: list[asyncio.Task[None]] = []
+                if service in {"identity", "chat", "media"}:
+                    workers.append(group.create_task(transport.publish(database)))
+                if service in {"identity", "chat"}:
+                    workers.append(group.create_task(_purge(database, service)))
+                if service == "identity":
+                    workers.append(group.create_task(_purge_journal(database, SqlSecurityStore)))
+                if service == "chat":
+                    workers.append(group.create_task(_purge_journal(database)))
+                    workers.append(group.create_task(media_process.run_chat(database)))
+                    workers.append(
+                        group.create_task(
+                            transport.consume_once(
+                                database,
+                                "chat.profiles.v1",
+                                ["identity.events.v1"],
+                                directory.project,
+                            )
+                        )
+                    )
+                if service == "media":
+                    if not storage:
+                        raise ValueError("Media requires S3")
+                    workers.append(group.create_task(media_process.run_media(database, storage)))
+                try:
+                    yield
+                finally:
+                    for task in workers:
+                        task.cancel()
 
     app = FastAPI(title="SimpleChat", version="0.1.0", lifespan=lifespan)
 
-    @app.get("/.well-known/apple-app-site-association", include_in_schema=False)
+    @app.get("/health", include_in_schema=False)
+    async def health() -> dict[str, str]:
+        async with database() as session:
+            await session.execute(text("SELECT 1"))
+        return {"service": service}
+
     async def association() -> dict[str, dict[str, list[str]]]:
         apps = [config.apple_app_id] if config.apple_app_id else []
         return {"webcredentials": {"apps": apps}}
+
+    if service in {"all", "identity"}:
+        app.add_api_route(
+            "/.well-known/apple-app-site-association", association, include_in_schema=False
+        )
 
     @app.middleware("http")
     async def private_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -127,6 +212,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_conversations(services: Services = Depends(graph)) -> ConversationService:
         return services.conversations
 
+    async def get_presence(services: Services = Depends(graph)) -> PresenceService:
+        return services.presence
+
     async def get_media(services: Services = Depends(graph)) -> MediaService:
         return services.media
 
@@ -136,28 +224,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_messaging(services: Services = Depends(graph)) -> MessagingService:
         return services.messaging
 
-    current = sessions.make_current(get_sessions, config.web_origin)
+    async def remote_sessions() -> directory.RemoteSessions:
+        return directory.RemoteSessions()
+
+    resolver = get_sessions if service in {"all", "identity"} else remote_sessions
+    current = sessions.make_current(resolver, config.web_origin)
+    passive = sessions.make_current(resolver, config.web_origin, allow_activity=False)
+
+    async def presence_actor(session: Session = Depends(passive)) -> UUID:
+        return session.account_id
 
     async def actor(request: Request, session: Session = Depends(current)) -> UUID:
         limits.check_account(request.scope["path"], session.account_id)
         return session.account_id
 
-    for router in (
-        sessions.make_router(
-            get_accounts, get_factors, get_sessions, current, config.web_origin, limits.failed
-        ),
-        notifications.make_router(get_notifications, current),
-        security.make_router(get_security, current),
-        approvals.make_router(get_approvals, current, config.web_origin),
-        recovery.make_router(get_recovery, current, config.web_origin, limits.check_social),
-        identity.make_router(get_accounts, actor),
-        conversations.make_router(get_conversations, actor),
-        media.make_router(get_media, actor, sessions.make_viewer(get_sessions, config.web_origin)),
-        groups.make_router(get_groups, actor),
-        messaging.make_router(get_messaging, actor),
-        messaging.actions_router(get_messaging, actor),
-        sync.make_router(runtime, SocketAccessAdapter(access_scope), config.web_origin),
-    ):
-        app.include_router(router, prefix="/v1")
+    public = []
+    internal = []
+    if service in {"all", "identity"}:
+        public.append(
+            sessions.make_router(
+                get_accounts, get_factors, get_sessions, current, config.web_origin, limits.failed
+            )
+        )
+    if service in {"all", "notifications"}:
+        public.append(notifications.make_router(get_notifications, current))
+    if service in {"all", "identity"}:
+        public.extend(
+            [
+                security.make_router(get_security, current),
+                approvals.make_router(get_approvals, current, config.web_origin),
+                recovery.make_router(get_recovery, current, config.web_origin, limits.check_social),
+                identity.make_router(get_accounts, actor),
+            ]
+        )
+    if service in {"all", "chat"}:
+        public.extend(
+            [
+                conversations.make_router(get_conversations, actor),
+                media.make_router(
+                    get_media, actor, sessions.make_viewer(resolver, config.web_origin)
+                ),
+                groups.make_router(get_groups, actor),
+                messaging.make_router(get_messaging, actor),
+                messaging.actions_router(get_messaging, actor),
+            ]
+        )
+    if service == "all":
+        public.extend(
+            [
+                sync.presence_router(get_presence, presence_actor),
+                sync.make_router(
+                    runtime, SocketAccessAdapter(access_scope), config.web_origin, presence_scope
+                ),
+            ]
+        )
+    if service == "realtime":
+        realtime_lifespan = realtime.install(app, database, passive, config.web_origin)
+    if service == "identity":
+        internal.extend(
+            [
+                directory.router(graph),
+                realtime.identity_router(graph),
+                push.identity_router(database),
+            ]
+        )
+    if service == "chat":
+        internal.extend([realtime.chat_router(graph), push.chat_router(database)])
 
+    for router in public:
+        app.include_router(router, prefix="/v1")
+    for router in internal:
+        app.include_router(
+            router, dependencies=[Depends(transport.internal_auth)], include_in_schema=False
+        )
     return app

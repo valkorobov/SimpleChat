@@ -2,6 +2,9 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.bootstrap import notifications
+from simplechat.bootstrap.directory import Directory, RemoteSecurity
+from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.bootstrap.settings import Settings
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
@@ -44,7 +47,9 @@ from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import SqlPushStore
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
+from simplechat.sync.application.use_cases.presence import PresenceService
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
+from simplechat.sync.infrastructure.persistence.presence import SqlPresence
 
 
 class Services:
@@ -55,61 +60,76 @@ class Services:
         storage: Storage | None = None,
         apns: APNs | None = None,
     ) -> None:
+        service = settings.service
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
-        journal = PostgresChangeJournal(session)
-        self.security = SecurityService(
-            uow,
-            SqlSecurityStore(session, settings.failed_logins, settings.unusual_activity),
-            journal,
-            clock,
+        journal = (
+            PostgresChangeJournal(session) if service == "all" else ServiceJournal(session, service)
         )
-        self.notifications = NotificationService(
-            uow, SqlPushStore(session, settings.refresh_key), enabled=apns is not None
-        )
-        self.accounts = AccountService(
-            uow,
-            SqlAccountStore(session),
-            Argon2Passwords(),
-            InviteSecrets(),
-            clock,
-            ids,
-            security=self.security,
-        )
-        self.sessions = SessionService(
-            uow,
-            SqlSessionStore(session),
-            TokenSecrets(settings.refresh_key),
-            clock,
-            ids,
-            security=self.security,
-        )
-        recovery = SqlRecoveryStore(session)
-        self.factors = FactorService(
-            uow,
-            SqlFactorStore(session),
-            FactorCrypto(settings.refresh_key, settings.web_origin),
-            recovery,
-            self.accounts,
-            self.accounts.passwords,
-            self.sessions,
-            self.security,
-            clock,
-            ids,
-            SqlApprovals(session),
-        )
-        self.approvals = ApprovalService(self.factors)
-        self.recovery = RecoveryService(self.factors, recovery)
+        if service in {"notifications", "all"}:
+            push = (
+                notifications.store(session, settings.push_key)
+                if service == "notifications"
+                else SqlPushStore(session, settings.refresh_key)
+            )
+            self.notifications = NotificationService(uow, push, enabled=apns is not None)
+        if service in {"identity", "all"}:
+            self.security = SecurityService(
+                uow,
+                SqlSecurityStore(session, settings.failed_logins, settings.unusual_activity),
+                journal,
+                clock,
+            )
+            self.accounts = AccountService(
+                uow,
+                SqlAccountStore(session),
+                Argon2Passwords(),
+                InviteSecrets(),
+                clock,
+                ids,
+                security=self.security,
+            )
+            self.sessions = SessionService(
+                uow,
+                SqlSessionStore(session),
+                TokenSecrets(settings.refresh_key),
+                clock,
+                ids,
+                security=self.security,
+            )
+            recovery = SqlRecoveryStore(session)
+            self.factors = FactorService(
+                uow,
+                SqlFactorStore(session),
+                FactorCrypto(settings.refresh_key, settings.web_origin),
+                recovery,
+                self.accounts,
+                self.accounts.passwords,
+                self.sessions,
+                self.security,
+                clock,
+                ids,
+                SqlApprovals(session),
+            )
+            self.approvals = ApprovalService(self.factors)
+            self.recovery = RecoveryService(self.factors, recovery)
+        if service not in {"chat", "all"}:
+            return
+
+        directory = Directory(session) if service == "chat" else None
+        profiles = directory or self.accounts
+        prepare = directory.prepare if directory else None
         messages = SqlMessageStore(session)
         self.conversations = ConversationService(
             uow,
             SqlConversationRepository(session),
-            ProfileAdapter(self.accounts),
+            ProfileAdapter(profiles),
             PreviewAdapter(messages),
             PersonalChangesAdapter(journal),
             clock,
             ids,
-            system=SecurityPreviewAdapter(self.security),
+            system=SecurityPreviewAdapter(RemoteSecurity() if directory else self.security),
+            prepare_profiles=prepare,
         )
         self.media = MediaService(
             uow,
@@ -130,13 +150,18 @@ class Services:
             clock,
             ids,
             self.media,
+            prepare_profiles=prepare,
         )
         self.messaging = MessagingService(
             uow,
-            ConversationAdapter(self.conversations, self.accounts),
+            ConversationAdapter(self.conversations, profiles),
             messages,
             JournalAdapter(journal),
             clock,
             ids,
             AttachmentAdapter(self.media),
         )
+        if service == "all":
+            self.presence = PresenceService(
+                uow, SqlPresence(session), self.conversations, journal, clock
+            )

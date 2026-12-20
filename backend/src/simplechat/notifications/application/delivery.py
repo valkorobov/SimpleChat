@@ -27,6 +27,21 @@ class Sender(Protocol):
     async def send(self, job_id: UUID, token: str, payload: dict[str, object]) -> Outcome: ...
 
 
+class PushAccess(Protocol):
+    async def allowed(
+        self,
+        account_id: UUID,
+        session_id: UUID,
+        *,
+        generation: int | None = None,
+        event_id: int | None = None,
+    ) -> bool: ...
+
+    async def message_chat(
+        self, account_id: UUID, message_id: UUID, membership_id: UUID
+    ) -> UUID | None: ...
+
+
 def alert(
     chat_id: UUID | None, membership_id: UUID | None, event_id: int | None
 ) -> dict[str, object]:

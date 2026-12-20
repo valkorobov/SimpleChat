@@ -11,9 +11,13 @@ from getpass import GetPassWarning, getpass
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from simplechat.bootstrap.services import Services
-from simplechat.bootstrap.settings import Settings, database_url
+from simplechat.bootstrap.settings import database_url
+from simplechat.identity.application.use_cases import AccountService
+from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
+from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
+from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.errors import AppError
+from simplechat.shared.runtime import RandomIds, SystemClock
 
 
 def _arguments() -> argparse.Namespace:
@@ -45,11 +49,18 @@ def _password() -> str:
         return password
 
 
-async def _run(settings: Settings, args: argparse.Namespace, password: str) -> None:
-    engine = create_async_engine(settings.database_url, hide_parameters=True)
+async def _run(url: str, args: argparse.Namespace, password: str) -> None:
+    engine = create_async_engine(url, hide_parameters=True)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as session:
-            accounts = Services(session, settings).accounts
+            accounts = AccountService(
+                SqlUnitOfWork(session),
+                SqlAccountStore(session),
+                Argon2Passwords(),
+                InviteSecrets(),
+                SystemClock(),
+                RandomIds(),
+            )
             if args.command == "demo-invites":
                 invites = await accounts.demo_invites(password)
                 codes = [invite.code for invite in invites]
@@ -67,7 +78,7 @@ def main() -> int:
     args = _arguments()
     try:
         # Neither command handles sessions. No access to the API refresh key is needed.
-        settings = Settings(database_url(), secrets.token_bytes(32))
+        url = database_url()
         if args.command == "bootstrap-admin":
             args.login = args.login or input("Приватный логин: ")
             args.username = args.username or input("Публичное имя: ")
@@ -75,7 +86,7 @@ def main() -> int:
             password = _password()
         else:
             password = secrets.token_urlsafe(32)
-        asyncio.run(_run(settings, args, password))
+        asyncio.run(_run(url, args, password))
     except AppError as error:
         print(error.code, file=sys.stderr)
         return 1

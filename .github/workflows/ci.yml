@@ -19,6 +19,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
+      redis:
+        image: redis:8.8.6-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 5s --health-retries 20
       postgres:
         image: postgres:18-alpine
         env:
@@ -32,6 +39,7 @@ jobs:
           --health-interval 3s --health-timeout 5s --health-retries 20
     env:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/simplechat
+      SIMPLECHAT_TEST_REDIS_URL: redis://127.0.0.1:6379/15
       SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/simplechat
     defaults:
       run:
@@ -136,7 +144,7 @@ jobs:
         run: |
           docker compose -f backend/compose.yaml cp web:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/ca.crt"
           curl --silent --show-error --fail --cacert "$RUNNER_TEMP/ca.crt" https://localhost:8443/ >/dev/null
-          docker compose -f backend/compose.yaml exec -T api python - <<'PY'
+          docker compose -f backend/compose.yaml exec -T media python - <<'PY'
           import socket
           import time
           deadline = time.monotonic() + 180
@@ -154,6 +162,8 @@ jobs:
           PY
       - name: Test upload, scan, attachment access and cleanup in a separate bucket
         run: ./simplechat check-media
+      - name: Exercise Kafka, Redis and the split services through Caddy
+        run: ./simplechat check-services --media
       - name: Run the browser scenarios over HTTPS
         run: ./simplechat e2e
       - name: Stop the disposable stack

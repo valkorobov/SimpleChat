@@ -1,11 +1,29 @@
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.media.domain import Purpose, Status
 from simplechat.shared.database import Base
+
+
+class MediaJob(Base):
+    """Media's durable command or finished result, independent of Chat's asset row."""
+
+    __tablename__ = "media_jobs"
+    __table_args__ = (
+        Index(
+            "ix_media_jobs_due", "available_at", postgresql_where=text("available_at IS NOT NULL")
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease: Mapped[UUID | None]
 
 
 class AssetRow(Base):

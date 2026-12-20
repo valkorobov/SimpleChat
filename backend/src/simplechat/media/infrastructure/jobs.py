@@ -1,0 +1,158 @@
+"""Durable Media jobs. The consumer only commits a small intent, never S3 I/O."""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, StrictBool
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from simplechat.shared.runtime import SystemClock
+
+from .persistence.models import MediaJob
+from .processing import Rejected
+from .storage import Storage
+from .worker import Database, ProcessCommand, prepare
+
+logger = logging.getLogger(__name__)
+type Payload = dict[str, Any]
+type Publish = Callable[[AsyncSession, UUID, str, Payload], Awaitable[None]]
+
+
+class DeleteCommand(BaseModel):
+    upload_id: UUID
+    private: StrictBool
+    incoming: StrictBool
+
+
+async def schedule(
+    session: AsyncSession, asset: UUID, kind: str, payload: Payload, publish: Publish
+) -> None:
+    """Keep one job per asset, including a tombstone against late process commands."""
+    if kind == "media.process":
+        args = ProcessCommand(id=asset, **payload).model_dump(mode="json", exclude={"id"})
+    elif kind == "media.delete":
+        args = DeleteCommand.model_validate(payload).model_dump(mode="json")
+    else:
+        raise ValueError("unknown_media_command")
+
+    now = SystemClock().now()
+    created = await session.scalar(
+        insert(MediaJob)
+        .values(id=asset, kind=kind, payload=args, available_at=now)
+        .on_conflict_do_nothing()
+        .returning(MediaJob.id)
+    )
+    if created:
+        return
+    job = await session.get(MediaJob, asset, with_for_update=True)
+    assert job is not None
+    if job.payload["upload_id"] != args["upload_id"]:
+        raise ValueError("media_upload_conflict")
+    if kind == "media.process":
+        # A command may be reissued by Chat after downtime. Never overwrite an
+        # attached object or resurrect a cancelled upload by decoding it again.
+        if job.kind in ("media.ready", "media.rejected"):
+            await publish(session, asset, job.kind, job.payload)
+        return
+    if job.kind in ("media.delete", "media.deleted"):
+        # A later staging cleanup must retain the private-object tombstone,
+        # including a pending retry set while a delete was already leased.
+        args = job.payload | args
+        for flag in ("private", "incoming"):
+            args[flag] |= job.payload[flag]
+        if job.kind == "media.deleted" and args == job.payload:
+            await publish(session, asset, job.kind, job.payload)
+            return
+    job.kind, job.payload = kind, args
+    # A running decoder might still write objects. Do not start deleting until
+    # it has completed or its lease has expired.
+    if not job.lease:
+        job.available_at = now
+
+
+def _execute(storage: Storage, task: MediaJob) -> tuple[str, Payload]:
+    if task.kind == "media.delete":
+        command = DeleteCommand.model_validate(task.payload)
+        if command.private:
+            for name in ("source", "content", "preview"):
+                storage.remove(f"objects/{task.id}/{name}")
+        if command.incoming:
+            storage.remove(f"incoming/{command.upload_id}")
+        # Keep the local retry marker out of the result sent to Chat.
+        return "media.deleted", command.model_dump(mode="json")
+
+    source = ProcessCommand(id=task.id, **task.payload)
+    try:
+        result, digest = prepare(storage, source)
+    except Rejected as exc:
+        return "media.rejected", {"upload_id": str(source.upload_id), "reason": str(exc)}
+    return "media.ready", {
+        "upload_id": str(source.upload_id),
+        "digest": digest,
+        "content_type": result.mime,
+        "content_size": len(result.content),
+        "has_preview": bool(result.preview),
+        "width": result.width,
+        "height": result.height,
+        "duration": result.duration,
+    }
+
+
+async def run_one(db: Database, storage: Storage, publish: Publish, now: datetime) -> bool:
+    async with db.begin() as session:
+        task = await session.scalar(
+            select(MediaJob)
+            .where(MediaJob.available_at <= now)
+            .order_by(MediaJob.available_at)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if task is None:
+            return False
+        task.lease = uuid4()
+        task.available_at = now + timedelta(minutes=15)
+        await session.flush()
+        session.expunge(task)
+
+    try:
+        result = await asyncio.to_thread(_execute, storage, task)
+    except Exception:
+        logger.warning("Media storage or scanner unavailable, retrying")
+        result = None
+
+    async with db.begin() as session:
+        job = await session.get(MediaJob, task.id, with_for_update=True)
+        if job is None:
+            return True
+        if job.lease != task.lease:
+            # An expired decoder may have written private keys after the new
+            # worker removed them. Never clear another worker's lease. Changing
+            # its payload makes it schedule a fresh pass when it finishes.
+            if (
+                task.kind == "media.process"
+                and job.kind in ("media.delete", "media.deleted")
+                and job.payload["private"]
+            ):
+                job.kind = "media.delete"
+                if job.lease:
+                    job.payload = job.payload | {"_cleanup_after": str(task.lease)}
+                else:
+                    job.available_at = now
+            return True
+        job.lease = None
+        if (job.kind, job.payload) != (task.kind, task.payload):
+            # A delete overtook decoding, or the cleanup changed in flight.
+            job.available_at = now
+        elif result is None:
+            job.available_at = now + timedelta(seconds=30)
+        else:
+            job.kind, job.payload = result
+            job.available_at = None
+            await publish(session, job.id, job.kind, job.payload)
+    return True

@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.sync.application.ports.inbound import JournalEvent, JournalPage
-from simplechat.sync.domain import Change, ChatChange, UserChange
+from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
 from simplechat.sync.infrastructure.notifications import CHANNEL, encode
 from simplechat.sync.infrastructure.persistence.models import ChatEventFloorRow, ChatEventRow
 
@@ -34,13 +34,21 @@ class PostgresChangeJournal:
         await self._notify(UserChange(account_id))
 
     async def users_changed(self, account_ids: set[UUID]) -> None:
+        await self._batch([encode(UserChange(uid)) for uid in account_ids])
+
+    async def presence_changed(self, account_ids: set[UUID]) -> None:
+        await self._batch([encode(PresenceChange(uid)) for uid in account_ids])
+
+    async def _batch(self, payloads: list[str]) -> None:
         self._require_transaction()
+        if not payloads:
+            return
         # Send ordinary per-user invalidations in a single transaction round trip.
         await self._session.execute(
             text(
                 "SELECT pg_notify(:channel, payload) FROM unnest(CAST(:batch AS text[])) AS t(payload)"
             ),
-            {"channel": CHANNEL, "batch": [encode(UserChange(uid)) for uid in account_ids]},
+            {"channel": CHANNEL, "batch": payloads},
         )
 
     async def page(self, chat_id: UUID, after: int, limit: int) -> JournalPage:

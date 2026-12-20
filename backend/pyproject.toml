@@ -19,6 +19,8 @@ dependencies = [
   "pyotp>=2.12.5",
   "httpx[http2]>=0.28,<1",
   "pyjwt[crypto]>=2.10,<3",
+  "aiokafka>=0.12,<1",
+  "redis>=6,<9",
 ]
 
 [dependency-groups]
@@ -54,5 +56,5 @@ plugins = ["pydantic.mypy"]
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "pillow_heif"]
+module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "pillow_heif", "aiokafka", "aiokafka.*"]
 ignore_missing_imports = true
