@@ -30,7 +30,7 @@ export async function register(page: Page, code: string, username: string, displ
 
 export async function expectOneBubble(page: Page, author: string, text: string) {
   // Desktop also displays a preview in the sidebar. Count the accessible feed entries only.
-  const bubble = page.getByLabel(new RegExp(`^${author}, ${text}, `))
+  const bubble = page.getByTestId('message-history').getByLabel(new RegExp(`^${author}, ${text}, `))
   await expect(bubble).toHaveCount(1)
   await expect(bubble).toBeVisible()
   if (author === 'Вы') await expect(bubble).toHaveAttribute('aria-label', /, Отправлено$/)

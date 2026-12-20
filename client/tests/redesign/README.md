@@ -1,4 +1,4 @@
-# Повторяемый прогон переписки на iPhone
+# Проверки интерфейса SimpleChat на симуляторе
 
 Нужны macOS, Xcode с указанным runtime, Node 24, OpenSSL 3+, Ruby с `xcodeproj` (входит в CocoaPods), установленные зависимости клиента и Debug-сборка для симулятора. Запускайте из корня репозитория в отдельной оболочке. Для исходной версии клиента и измерительных вставок используйте отдельный git worktree на `7321cce`. При сборке применяйте настройки подписи из команды ниже, иначе Keychain может оказаться недоступен. В этом сценарии реальные сервисы проекта не используются.
 
@@ -81,6 +81,32 @@ bash "$qa/run.sh" "$device" appearance testAppearance testThemeChoice testToggle
 При смене темы XCTest проверяет также яркость снимка. Эта проверка рассчитана на содержимое тестового диалога и меню. Сравните снимки `theme-light`, `theme-dark`, `contrast-on` и `contrast-off` из результата. Проверьте фон, шапку, клавиатуру и рамку панели.
 
 На Web [сценарий Playwright](../../e2e/appearance.spec.ts) проверяет цвет текста поля, его фокус, черновик, адрес чата и выбранную тему в меню. Используйте тот же локальный стенд и переменные окружения, что и для остальных E2E.
+
+## Этап 4
+
+Для [проверок списка](ChatListUI.swift) используйте текущую версию клиента без измерительных вставок. Вместо `node "$qa/instrument.mjs" "$tmp/client"` скопируйте исходники в созданный выше каталог.
+
+```bash
+cp "$root"/{package.json,app.json,app.config.js,tsconfig.json} "$tmp/client/"
+cp -R "$root/src" "$tmp/client/"
+```
+
+При запуске тестового сервера добавьте `--list`. Этот набор включает локальные фотографии макета, группы, приглашение, архив, системный чат и непрочитанные. Запускайте сценарии на одном симуляторе за раз, так как они меняют общий список. При необходимости перезапустите процесс `fixtures.mjs`, чтобы сбросить тестовые данные.
+
+```bash
+# Вместо обычного запуска fixtures.mjs
+node "$qa/fixtures.mjs" key.pem cert.pem --list > fixture.log 2>&1 &
+api=$!
+
+# После запуска Metro. На уже авторизованном устройстве пропустите login.
+bash "$qa/run.sh" "$device" login testLogin
+bash "$qa/run.sh" "$device" list testChatList testListAccessibility testRowActions testMembershipChange testSecurityChat
+bash "$qa/run.sh" "$device" navigation testListNavigation testCompose testSettings
+```
+
+В `testRowActions` второй диалог заканчивается на `0201`. При выполнении команд в логе для него должны быть только запросы `PATCH … preferences`. Тест `testMembershipChange` через локальный `POST /fixture/rejoin` дважды меняет идентификатор членства. Первый раз открыто системное меню, второй раз показаны сведения. Маршрут есть только в тестовом сервере с флагом `--list`.
+
+Для прогона на iPad используйте `testTabletList testSettings`. Для проверки размера текста на iPhone повторите `testListAccessibility` с `xcrun simctl ui "$device" content_size accessibility-large`. Приложение на устройстве с VoiceOver нужно дополнительно проверить вручную. Выберите строку, перейдите к действиям ротора и проверьте доступность тех же команд, что в меню.
 
 ## Завершение
 

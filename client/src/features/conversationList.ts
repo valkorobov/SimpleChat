@@ -1,6 +1,14 @@
 import type { Chat } from '../api/chat'
+import { ru } from '../ui/strings.ts'
+import { groups } from './groups/strings.ts'
+import { security } from './security/strings.ts'
+import { strings } from './thread/strings.ts'
 
 export type Conversation = Chat | { kind: 'system' }
+
+export function conversationPath(item: Conversation) {
+  return '/chats/' + (item.kind === 'system' ? 'security' : item.chat_id)
+}
 
 // A rejoined group has a new membership and must not inherit the previous menu.
 export function chatForActions(chats: Chat[], membershipId: string) {
@@ -28,4 +36,37 @@ export function withSecurity(all: Chat[], latest?: string, archive = false): Con
   const rows: Conversation[] = chats
   rows.splice(index < 0 ? rows.length : index, 0, { kind: 'system' })
   return rows
+}
+
+// These are the same membership-scoped commands in the menu, VoiceOver and chat details.
+export function chatShortcuts(chat: Chat) {
+  if (chat.hidden) return []
+  const pin = { name: 'pin', label: chat.pinned_at ? groups.unpin : groups.pin,
+    symbol: chat.pinned_at ? 'pin.slash' : 'pin', fields: { pinned: !chat.pinned_at } } as const
+  const mute = { name: 'mute', label: chat.muted ? groups.unmute : groups.mute,
+    symbol: chat.muted ? 'bell' : 'bell.slash', fields: { muted: !chat.muted } } as const
+  const archive = { name: 'archive', label: chat.archived ? groups.restore : groups.toArchive,
+    symbol: chat.archived ? 'tray.and.arrow.up' : 'archivebox', fields: { archived: !chat.archived } } as const
+  return canPin(chat) ? [pin, mute, archive] : [mute, archive]
+}
+
+export function previewFor(chat: Chat, accountId: string) {
+  const last = chat.last_message
+  if (!last) return { text: ru.noMessages }
+  if (last.deleted_at) return { text: strings.deleted }
+  const author = last.sender_id === accountId ? ru.you
+    : chat.kind === 'group' ? last.author?.display_name || groups.member : undefined
+  return { author, text: last.text.replace(/\s+/g, ' ').trim() }
+}
+
+// Search the visible list only. A match never opens the thread or requests message history.
+export function searchChats(rows: Conversation[], query: string) {
+  const normalize = (text: string) => text.trim().toLowerCase().replace(/ё/g, 'е')
+  const needle = normalize(query)
+  if (!needle) return rows
+  return rows.filter(item => {
+    if (item.kind === 'system') return normalize(security.title).includes(needle)
+    return normalize(item.title).includes(needle) ||
+      (item.peer && normalize('@' + item.peer.username).includes(needle))
+  })
 }

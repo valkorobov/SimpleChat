@@ -264,7 +264,7 @@ function History({
             <Text style={[styles.link, { color: colors.accent }]}>{strings.firstUnread}</Text>}
         </Pressable>
       )}
-      <View style={styles.root} ref={read.viewport} collapsable={false}>
+      <View style={styles.root} ref={read.viewport} collapsable={false} testID="message-history">
         <FlatList
           ref={list}
           data={rows}

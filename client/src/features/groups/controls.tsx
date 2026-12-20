@@ -6,6 +6,7 @@ import { Avatar } from '../../ui/Avatar'
 import { Action, AppText, ListRow, Notice } from '../../ui/controls'
 import { layout, radius, space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
+import type { SymbolProps } from '../../ui/platformTypes'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
@@ -76,8 +77,8 @@ export function Person({ person, subtitle, onPress }: {
   </Pressable> : <View style={layout.row}>{row}</View>
 }
 
-export function Option({ icon, label, onPress, danger, disabled, confirmation, confirmLabel }: {
-  label: string; icon: LucideIcon; onPress: () => void; danger?: boolean; disabled?: boolean
+export function Option({ icon, symbol, label, onPress, danger, disabled, confirmation, confirmLabel }: {
+  label: string; icon: LucideIcon; symbol?: SymbolProps['symbol']; onPress: () => void; danger?: boolean; disabled?: boolean
   confirmation?: string; confirmLabel?: string
 }) {
   const { colors } = useTheme()
@@ -95,6 +96,6 @@ export function Option({ icon, label, onPress, danger, disabled, confirmation, c
       <AppText tone="accent">{groups.cancel}</AppText>
     </Pressable>
   </View>
-  return <ListRow action icon={icon} label={label} disabled={disabled} danger={danger}
+  return <ListRow action icon={icon} symbol={symbol} label={label} disabled={disabled} danger={danger}
     onPress={confirmation ? () => setConfirm(true) : onPress} />
 }

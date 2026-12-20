@@ -1,7 +1,8 @@
 # Generate a stand-alone UI test target outside the Expo Xcode project.
 require 'xcodeproj'
 require 'fileutils'
-FileUtils.cp(File.join(__dir__, 'DesignUI.swift'), '.')
+sources = %w[DesignUI.swift ChatListUI.swift]
+sources.each { |file| FileUtils.cp(File.join(__dir__, file), '.') }
 project = Xcodeproj::Project.new('Design.xcodeproj')
 target = project.new_target(:ui_test_bundle, 'DesignUI', :ios, '17.0')
 target.build_configurations.each do |config|
@@ -10,7 +11,7 @@ target.build_configurations.each do |config|
   config.build_settings['GENERATE_INFOPLIST_FILE'] = 'YES'
   config.build_settings['TARGETED_DEVICE_FAMILY'] = '1,2'
 end
-target.add_file_references([project.new_file('DesignUI.swift')])
+target.add_file_references(sources.map { |file| project.new_file(file) })
 project.save
 scheme = Xcodeproj::XCScheme.new
 scheme.add_build_target(target)

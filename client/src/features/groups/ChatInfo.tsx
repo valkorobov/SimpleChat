@@ -7,11 +7,16 @@ import type { Chat } from '../../api/chat'
 import { chatCommands, type Member } from '../../api/groups'
 import { Avatar } from '../../ui/Avatar'
 import { useChats } from '../chatContext'
+import { chatShortcuts } from '../conversationList'
 import { AvatarEditor } from '../media/Picker'
 import { Label, LoadState, Note, Option, Person, useGroupTask } from './controls'
 import { BlockOption } from './Manage'
 import { permissions } from './permissions'
 import { groups } from './strings'
+
+const shortcutIcons = {
+  pin: Pin, 'pin.slash': PinOff, bell: Bell, 'bell.slash': BellOff, archivebox: Archive, 'tray.and.arrow.up': ArchiveRestore,
+}
 
 export function ChatInfo({ chat }: { chat: Chat }) {
   const { session, show } = useChats()
@@ -35,12 +40,8 @@ export function ChatInfo({ chat }: { chat: Chat }) {
         <Option label={groups.editGroup} icon={Pencil} onPress={() => show('editGroup')} />
         <AvatarEditor chat={chat} />
       </>}
-      {!chat.archived && <Option label={chat.pinned_at ? groups.unpin : groups.pin}
-        icon={chat.pinned_at ? PinOff : Pin} disabled={busy} onPress={() => update({ pinned: !chat.pinned_at })} />}
-      <Option label={chat.muted ? groups.unmute : groups.mute} icon={chat.muted ? Bell : BellOff}
-        disabled={busy} onPress={() => update({ muted: !chat.muted })} />
-      <Option label={chat.archived ? groups.restore : groups.toArchive} icon={chat.archived ? ArchiveRestore : Archive}
-        disabled={busy} onPress={() => update({ archived: !chat.archived })} />
+      {chatShortcuts(chat).map(({ name, label, fields, symbol }) => <Option key={name}
+        label={label} symbol={symbol} icon={shortcutIcons[symbol]} disabled={busy} onPress={() => update(fields)} />)}
       {chat.kind === 'direct' && <>
         <Option label={groups.hide} icon={EyeOff} disabled={busy} confirmation={groups.hideHint}
           onPress={() => update({ hidden: true })} />

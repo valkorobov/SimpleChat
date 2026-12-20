@@ -1,28 +1,32 @@
+import { Link } from 'expo-router'
 import { Pin, PinOff } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Animated, Platform, Pressable, Text, View,
+import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, View,
   type GestureResponderEvent, type ViewInstance } from 'react-native'
 import type { Chat } from '../api/chat'
 import { chatCommands } from '../api/groups'
+import { isIPhone } from '../platform/iphone'
+import { AppText } from '../ui/controls'
+import { space } from '../ui/metrics'
+import { SymbolIcon } from '../ui/platform'
 import { useTheme } from '../ui/theme'
 import { useChats } from './chatContext'
-import { canPin, pinSwipe } from './conversationList'
+import { canPin, chatShortcuts, conversationPath, pinSwipe } from './conversationList'
 import { useGroupTask } from './groups/controls'
 import { groups } from './groups/strings'
 
 type Start = { x: number; y: number; pinned: boolean }
 const actionWidth = 108
 
-export function ChatRowButton({ item, select, children }: {
-  item: Chat; select: (chat: Chat) => void; children: ReactNode
+export function ChatRowButton({ item, select, label, selected, children }: {
+  item: Chat; select: (chat: Chat) => void; label: string; selected: boolean; children: ReactNode
 }) {
   const { colors, reduceMotion } = useTheme()
-  const { chat, session, show } = useChats()
+  const { session, show, dismissNotice } = useChats()
   const { busy, run, feedback } = useGroupTask()
-  const active = chat?.membership_id === item.membership_id
+  const shortcuts = chatShortcuts(item)
   const pinned = !!item.pinned_at
-  const pinLabel = pinned ? groups.unpin : groups.pin
-  const Icon = pinned ? PinOff : Pin
+  const pin = shortcuts.find(action => action.name === 'pin')
   const row = useRef<ViewInstance>(null)
   const start = useRef<Start | null>(null)
   const [offset] = useState(() => new Animated.Value(0))
@@ -31,10 +35,8 @@ export function ChatRowButton({ item, select, children }: {
     start.current = null
     show({ rowMembershipId: item.membership_id })
   }
-  const toggle = () => {
-    if (!busy && canPin(item)) {
-      void run(() => chatCommands(session.session_id, item).preferences({ pinned: !pinned }))
-    }
+  function apply(action: typeof shortcuts[number]) {
+    if (!busy) void run(() => chatCommands(session.session_id, item).preferences(action.fields))
   }
 
   useEffect(() => {
@@ -85,42 +87,58 @@ export function ChatRowButton({ item, select, children }: {
     onResponderGrant: move,
     onResponderMove: move,
     onResponderRelease(event: GestureResponderEvent) {
-      if (movement(event) === 'commit') toggle()
+      if (pin && movement(event) === 'commit') apply(pin)
       reset()
     },
     onResponderTerminate: reset,
   } : {}
   const button = <Pressable ref={row} testID={'chat-row-' + item.chat_id}
-    onPress={() => select(item)} onLongPress={menu}
-    accessibilityRole="button" accessibilityState={{ selected: active, busy }}
-    accessibilityActions={[{ name: 'menu', label: groups.chatInfo },
-      ...(canPin(item) ? [{ name: 'pin', label: pinLabel }] : [])]}
+    onPress={isIPhone ? undefined : () => select(item)} onLongPress={isIPhone ? undefined : menu}
+    role="button" accessibilityLabel={label} accessibilityState={{ selected }} aria-busy={busy}
+    accessibilityActions={[...shortcuts.map(({ name, label }) => ({ name, label })),
+      { name: 'menu', label: groups.chatInfo }]}
     onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-      if (actionName === 'menu') menu()
-      if (actionName === 'pin') toggle()
+      if (actionName === 'menu') return menu()
+      const action = shortcuts.find(action => action.name === actionName)
+      if (action) apply(action)
     }}
-    style={({ pressed }) => ({
-      flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12,
-      backgroundColor: pressed ? colors.pressed : active ? colors.selected : colors.surface,
-    })}>
-    {children}
-    {busy && <ActivityIndicator color={colors.accent} />}
+    style={{ borderRadius: isIPhone ? 0 : 16, backgroundColor: selected ? colors.selected : colors.surface }}>
+    {({ pressed }) => <View style={[styles.button, pressed && { backgroundColor: colors.pressed }]}>
+      <View style={{ flex: 1 }}>{children}</View>
+      {busy && <ActivityIndicator style={{ marginRight: space.md }} color={colors.accent} />}
+    </View>}
   </Pressable>
 
-  return <View style={{ marginHorizontal: 8 }}>
-    <View {...handlers} style={{ borderRadius: 16, overflow: 'hidden' }}>
-      {swipe ? <>
-        <View pointerEvents="none" accessibilityElementsHidden style={{ position: 'absolute', right: 0,
-          top: 0, bottom: 0, width: actionWidth, alignItems: 'center', justifyContent: 'center', gap: 4,
-          backgroundColor: colors.accent }}>
-          <Icon color={colors.onAccent} size={22} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: colors.onAccent, fontWeight: '600' }}>
-            {pinLabel}
-          </Text>
-        </View>
-        <Animated.View style={{ transform: [{ translateX: offset }] }}>{button}</Animated.View>
-      </> : button}
+  // No Link.Preview: a long press must not mount the thread, load history or move the read cursor.
+  const trigger = isIPhone ? <Link href={conversationPath(item)} push asChild onPress={dismissNotice}>
+    <Link.Trigger>{button}</Link.Trigger>
+    <Link.Menu>
+      {shortcuts.map(action => <Link.MenuAction key={action.label} icon={action.symbol}
+        onPress={() => apply(action)} disabled={busy}>{action.label}</Link.MenuAction>)}
+      <Link.MenuAction icon="info.circle" onPress={menu}>{groups.chatInfo}</Link.MenuAction>
+    </Link.Menu>
+  </Link> : button
+
+  return <View style={!isIPhone && styles.inset}>
+    <View {...handlers} style={swipe && { overflow: 'hidden', borderRadius: isIPhone ? 0 : 16 }}>
+      {swipe && pin ? <>
+        {/* UIKit lifts the pressed row for its menu. Reveal this layer only during a swipe. */}
+        <Animated.View pointerEvents="none" aria-hidden style={[styles.swipe, { backgroundColor: colors.accent,
+          opacity: offset.interpolate({ inputRange: [-10, 0], outputRange: [1, 0], extrapolate: 'clamp' }) }]}>
+          <SymbolIcon icon={pinned ? PinOff : Pin} symbol={pin.symbol} size={22} color={colors.onAccent} />
+          <AppText numberOfLines={1} adjustsFontSizeToFit variant="caption" tone="onAccent"
+            style={{ fontWeight: '600' }}>{pin.label}</AppText>
+        </Animated.View>
+        <Animated.View style={{ transform: [{ translateX: offset }] }}>{trigger}</Animated.View>
+      </> : trigger}
     </View>
     {feedback}
   </View>
 }
+
+const styles = StyleSheet.create({
+  inset: { marginHorizontal: space.sm },
+  button: { flexDirection: 'row', alignItems: 'center', borderRadius: isIPhone ? 0 : 16 },
+  swipe: { position: 'absolute', right: 0, top: 0, bottom: 0, width: actionWidth,
+    alignItems: 'center', justifyContent: 'center', gap: space.xs },
+})

@@ -1,4 +1,4 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
@@ -69,7 +69,7 @@ const profile = { account_id: id(1), display_name: 'Алексей Мироно�
 const session = { session_id: id(2), profile, access_token: 'fixture-access', refresh_token: 'fixture-refresh' }
 const iso = ms => new Date(ms).toISOString()
 
-export function createFixture(tls) {
+export function createFixture(tls, list = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -99,7 +99,8 @@ export function createFixture(tls) {
         sender_id: author.account_id, message_id: message.message_id }
       return message
     }
-    const length = i === 0 ? 88 : 8
+    const manyUnread = list && i === 7
+    const length = i === 0 ? 88 : manyUnread ? 105 : 8
     for (let j = 0; j < length; j++) {
       const back = length - j - 1
       const when = iso(start - (2 + i * (i + 8) + back * 3) * 60000)
@@ -107,13 +108,41 @@ export function createFixture(tls) {
       else if (!i && back === 2) append('', false, when, null, photo)
       else if (!i && back === 1) append('Красиво! Особенно сочетание цветов.', true, when)
       else if (!i && !back) append('Тогда оставляем этот вариант?', false, when)
-      else append(lines[(j + i) % lines.length], j % 4 < 2, when)
+      else if (list && !back && i === 2) append('Встречаемся у вокзала в восемь?', false, when)
+      else if (list && !back && i === 5) append('Фото с открытия уже в альбоме', false, when)
+      else append(lines[(j + i) % lines.length], !manyUnread && j % 4 < 2, when)
     }
-    const unread = i % 4 === 1 ? 2 : i % 5 === 3 ? 1 : 0
+    const unread = manyUnread ? length : i % 4 === 1 ? 2 : i % 5 === 3 ? 1 : 0
     chat.last_read_seq = String(length - unread)
     chat.unread_count = unread
     return { chat, messages, append }
   })
+
+  // Keep the measurements fixture unchanged. The list scenario uses the local mockup photos.
+  const avatars = new Map()
+  const invitations = []
+  let rejoin = 0
+  const event = { id: 1, kind: 'login', count: 1, created_at: iso(start - 40 * 60000) }
+  const system = list ? { kind: 'system', key: 'security', last_event: event, unread_count: 1 } : null
+  if (list) {
+    const photo = n => readFileSync(new URL('../../../docs/redesign/photo-' + n + '.jpg', import.meta.url))
+    avatars.set('/profiles/' + profile.account_id + '/avatar', photo(9))
+    const chats = threads.map(t => t.chat)
+    chats[0].pinned_at = iso(start - 86400000)
+    for (const [i, title] of [[2, 'Выходные в горах'], [5, 'Команда студии']]) {
+      Object.assign(chats[i], { kind: 'group', title, peer: null, members_count: 7 })
+    }
+    chats[3].title = chats[3].peer.display_name = 'Илья Александрович Петров'
+    chats.at(-1).archived = true
+    for (const [i, n] of [2, 3, 1, 5, 4, 8, null, 6, 7].entries()) {
+      if (!n) continue
+      const chat = chats[i]
+      chat.avatar_id = id(400 + i)
+      avatars.set((chat.peer ? '/profiles/' + chat.peer.account_id : '/chats/' + chat.chat_id) + '/avatar', photo(n))
+    }
+    invitations.push({ invite_id: id(500), chat_id: id(501), inviter: chats[0].peer,
+      recipient: profile, expires_at: iso(start + 86400000), title: 'Книжный клуб' })
+  }
 
   async function route(req, res) {
     const url = new URL(req.url, 'https://localhost:18443')
@@ -131,6 +160,14 @@ export function createFixture(tls) {
     const method = req.method
     if (url.pathname === '/metrics' && method === 'POST') {
       console.log(JSON.stringify(body))
+      return send(null, 204)
+    }
+    // Simulate missing the leave event: the same group returns with a new membership.
+    if (list && path === '/fixture/rejoin' && method === 'POST') {
+      const { chat } = threads[2]
+      chat.membership_id = id(600 + ++rejoin)
+      chat.title = 'Выходные в горах · ' + rejoin
+      notify({ type: 'user.changed' })
       return send(null, 204)
     }
     if (path === '/sessions' && method === 'POST') {
@@ -151,10 +188,29 @@ export function createFixture(tls) {
     if (path === '/approvals') return send({ required: false, requests: [] })
     if (path === '/approvals/review') return send(null)
     if (path === '/recovery') return send({ contacts: [], trusted_for: [], requests: [], votes: [], remaining: 0 })
-    if (path === '/security/events') return send({ items: [], unread_count: 0, last_read_id: 0, next_before: null })
+    if (path === '/security/events') return send({
+      items: list ? [{ ...event, important: true, session_id: session.session_id, os: 'iOS', version: '1.0',
+        device_name: 'iPhone', ip: null, region: null }] : [],
+      unread_count: system?.unread_count ?? 0, last_read_id: system?.unread_count === 0 ? 1 : 0, next_before: null,
+    })
+    if (system && path === '/security/read' && method === 'PUT') {
+      console.log(method, path, body.event_id)
+      if (body.event_id !== event.id) return send({ code: 'invalid_event' }, 400)
+      system.unread_count = 0
+      return send(null, 204)
+    }
     if (path === '/notifications/device') return send(null, 204)
-    if (['/blocks', '/group-invites', '/sticker-packs'].includes(path)) return send({ items: [] })
-    if (path === '/chats') return send({ items: threads.map(t => t.chat), own_avatar_id: null, system: null })
+    if (path === '/group-invites') return send({ items: invitations })
+    if (['/blocks', '/sticker-packs'].includes(path)) return send({ items: [] })
+    if (path === '/chats') {
+      const items = threads.map(t => t.chat)
+      if (list) items.sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''))
+      return send({ items, own_avatar_id: list ? id(499) : null, system })
+    }
+    if (avatars.has(path)) {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' })
+      return res.end(avatars.get(path))
+    }
     if (path === '/messages/' + threads[0].messages[85].message_id + '/attachment') {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' })
       return res.end(url.searchParams.get('variant') === 'preview' ? preview : image)
@@ -164,6 +220,10 @@ export function createFixture(tls) {
     if (!thread) return send({ code: 'not_found' }, 404)
     const { chat, messages, append } = thread
     const { membership_id, last_event_seq } = chat
+    if (action === 'members' && chat.kind === 'group') {
+      return send({ items: [{ ...profile, role: 'member' }, { ...chat.last_message.author, role: 'owner' }], invites: [] })
+    }
+    if (list && ['read', 'messages', 'preferences'].includes(action)) console.log(method, chatId, action)
     if (action === 'read') {
       if (method === 'PUT') {
         chat.last_read_seq = String(Math.max(+chat.last_read_seq, Math.min(+body.last_read_seq, messages.length)))
@@ -190,8 +250,10 @@ export function createFixture(tls) {
         events: delta.map(m => ({ seq: m.created_seq, entity_id: m.message_id, kind: 'message.created' })) })
     }
     if (action === 'preferences' && method === 'PATCH') {
+      if (req.headers['x-membership-id'] !== membership_id) return send({ code: 'not_member' }, 403)
       for (const key of ['archived', 'hidden', 'muted']) if (key in body) chat[key] = !!body[key]
       if ('pinned' in body) chat.pinned_at = body.pinned ? iso(Date.now()) : null
+      if (chat.archived || chat.hidden) chat.pinned_at = null
       notify({ type: 'user.changed' })
       return send(null, 204)
     }
@@ -217,6 +279,6 @@ export function createFixture(tls) {
 if (import.meta.main) {
   const [, , key, cert] = process.argv
   if (!key || !cert) throw new Error('Usage: node fixtures.mjs <key.pem> <cert.pem>')
-  createFixture({ key: readFileSync(key), cert: readFileSync(cert) })
+  createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, process.argv.includes('--list'))
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

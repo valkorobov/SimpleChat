@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chat } from '../src/api/chat'
-import { canPin, chatForActions, pinSwipe } from '../src/features/conversationList.ts'
+import { canPin, chatForActions, chatShortcuts, conversationPath, pinSwipe,
+  previewFor, searchChats, withSecurity } from '../src/features/conversationList.ts'
 
 const row: Chat = {
   kind: 'group', chat_id: 'a', membership_id: 'a-1', title: 'Клуб', peer: null, role: 'member',
@@ -37,4 +38,52 @@ test('a row menu follows the live membership and never falls back to another ope
   assert.equal(chatForActions([active], row.membership_id), undefined)
   assert.equal(chatForActions([{ ...row, membership_id: 'a-2' }], row.membership_id), undefined)
   assert.equal(chatForActions([{ ...row, hidden: true }], row.membership_id), undefined)
+})
+
+test('menu, accessibility actions and details reflect the current preferences', () => {
+  const actions = (chat: Chat) => chatShortcuts(chat).map(({ name, label, fields }) => [name, label, fields])
+  assert.deepEqual(actions(row), [
+    ['pin', 'Закрепить', { pinned: true }],
+    ['mute', 'Отключить уведомления', { muted: true }],
+    ['archive', 'В архив', { archived: true }],
+  ])
+  assert.deepEqual(actions({ ...row, pinned_at: row.created_at })[0], ['pin', 'Открепить', { pinned: false }])
+  assert.deepEqual(actions({ ...row, archived: true, muted: true }), [
+    ['mute', 'Включить уведомления', { muted: false }],
+    ['archive', 'Вернуть из архива', { archived: false }],
+  ])
+  assert.deepEqual(actions({ ...row, hidden: true }), [])
+})
+
+const peer = { account_id: 'p', display_name: 'Пётр', username: 'petya' }
+const last = { author: peer, sender_id: peer.account_id, message_id: 'm', created_seq: '1',
+  created_at: row.created_at, text: '  Привет!\nКак\tдела?  ' }
+
+test('preview distinguishes group and own messages, omits deleted content and leaves the message intact', () => {
+  const group = { ...row, last_message: last }
+  const direct: Chat = { ...group, kind: 'direct', peer }
+  assert.deepEqual(previewFor(group, 'me'), { author: 'Пётр', text: 'Привет! Как дела?' })
+  assert.deepEqual(previewFor(direct, 'me'), { author: undefined, text: 'Привет! Как дела?' })
+  assert.deepEqual(previewFor(direct, 'p'), { author: 'Вы', text: 'Привет! Как дела?' })
+  assert.deepEqual(previewFor({ ...group, last_message: { ...last, author: null, text: 'Фото' } }, 'me'),
+    { author: 'Участник', text: 'Фото' })
+  assert.deepEqual(previewFor({ ...group, last_message: { ...last, deleted_at: last.created_at } }, 'p'),
+    { text: 'Сообщение удалено' })
+  assert.deepEqual(previewFor(row, 'me'), { text: 'Пока нет сообщений' })
+  assert.equal(last.text, '  Привет!\nКак\tдела?  ')
+})
+
+test('search stays in the visible list, keeps the sort order and never searches message bodies', () => {
+  const direct: Chat = { ...row, chat_id: 'b', membership_id: 'b-1', kind: 'direct', peer,
+    title: peer.display_name, last_message: last, pinned_at: row.created_at }
+  const archive = { ...row, chat_id: 'c', membership_id: 'c-1', archived: true }
+  const all = [direct, row, archive, { ...row, hidden: true }]
+  const list = withSecurity(all, row.created_at)
+  assert.equal(searchChats(list, '  '), list)
+  assert.deepEqual(list.map(conversationPath), ['/chats/b', '/chats/security', '/chats/a'])
+  for (const q of ['  ПЕтр ', 'Пётр', '@PeT', 'petya']) assert.deepEqual(searchChats(list, q), [direct])
+  assert.deepEqual(searchChats(list, 'security'), [{ kind: 'system' }])
+  assert.deepEqual(searchChats(list, 'клуб'), [row])
+  assert.deepEqual(searchChats(list, 'Привет'), [])
+  assert.deepEqual(searchChats(withSecurity(all, row.created_at, true), 'КЛУБ'), [archive])
 })

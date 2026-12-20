@@ -11,10 +11,11 @@ test('Закрепление из списка, сохранение актив�
   const peer = await browser.newContext({ baseURL, ignoreHTTPSErrors: true, serviceWorkers: 'block' })
   try {
     const name = 'peer_' + suffix
+    const vera = await peer.newPage()
     await page.setViewportSize({ width: 1440, height: 900 })
     await Promise.all([
       register(page, first, 'writer_' + suffix, 'Нина'),
-      register(await peer.newPage(), second, name, 'Вера'),
+      register(vera, second, name, 'Вера'),
     ])
     await page.bringToFront()
     await button(page, 'Новый чат').click()
@@ -33,6 +34,7 @@ test('Закрепление из списка, сохранение актив�
       ])
       expect(response.status()).toBe(204)
       expect(response.request().postDataJSON()).toEqual(patch)
+      expect(await response.request().headerValue('x-membership-id')).toMatch(/^[0-9a-f-]{36}$/)
       await expect(button(page, label)).toHaveCount(0)
     }
 
@@ -49,22 +51,49 @@ test('Закрепление из списка, сохранение актив�
     await expect(rows.first()).toHaveAttribute('data-testid', rowId)
     await expect(page).toHaveURL(groupURL)
     await expect(field(page, 'Сообщение')).toHaveValue('Черновик группы')
+    await row.click({ button: 'right' })
+    await change('Отключить уведомления', { muted: true })
+    await expect(row).toHaveAccessibleName(/Уведомления отключены/)
+    await expect(field(page, 'Сообщение')).toHaveValue('Черновик группы')
 
     await page.reload()
     await expect(rows.first()).toHaveAttribute('data-testid', rowId)
     await row.click({ button: 'right' })
     await change('Открепить', { pinned: false })
     await expect(rows.nth(1)).toHaveAttribute('data-testid', rowId)
+
+    const requests: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path === '/v1' + direct + '/messages' || path === '/v1' + direct + '/read') requests.push(path)
+    })
+    await vera.goto(direct)
+    await field(vera, 'Сообщение').fill('До завтра')
+    await button(vera, 'Отправить').click()
+    await expectOneBubble(vera, 'Вы', 'До завтра')
+    await page.bringToFront()
+    await expect(row).toHaveAccessibleName(/Непрочитанных: 1.*До завтра/)
+    await field(page, 'Сообщение').fill('Другой черновик')
+    await row.click({ delay: 700 })
+    await change('Включить уведомления', { muted: false })
+    await expect(row).toHaveAccessibleName(/Непрочитанных: 1/)
     await row.press('Shift+F10')
     await change('В архив', { archived: true })
     await expect(row).toHaveCount(0)
     await button(page, 'Архив').click()
+    await expect(row).toHaveAccessibleName(/Непрочитанных: 1/)
     await row.click({ button: 'right' })
     await expect(button(page, 'Закрепить')).toHaveCount(0)
     await change('Вернуть из архива', { archived: false })
     await expect(row).toHaveCount(0)
     await button(page, 'К чатам').click()
+    await expect(row).toHaveAccessibleName(/Непрочитанных: 1/)
+    await expect(page).toHaveURL(groupURL)
+    await expect(field(page, 'Сообщение')).toHaveValue('Другой черновик')
+    expect(requests).toEqual([])
     await row.click()
     await expect(page).toHaveURL(new URL(direct, groupURL).href)
+    await expectOneBubble(page, 'Вера', 'До завтра')
+    await expect(row).not.toHaveAccessibleName(/Непрочитанных/)
   } finally { await peer.close() }
 })

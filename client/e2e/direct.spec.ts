@@ -289,7 +289,7 @@ test('Доставка без дублей и синхронизация про�
     expect(history.items.at(-1).text).toBe(incoming)
     await expectOneBubble(boris, 'Алиса', incoming)
     await expectOneBubble(boris, 'Алиса', 'Ниже границы экрана 2')
-    await expect(boris.getByLabel(/^(Алиса|Вы), /)).toHaveCount(9)
+    await expect(boris.getByTestId('message-history').getByLabel(/^(Алиса|Вы), /)).toHaveCount(9)
     await expect(field(boris, 'Сообщение')).toHaveValue(draft)
     await expect(badges(list)).toHaveCount(0)
     expect(listReads).toEqual([])

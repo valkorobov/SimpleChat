@@ -76,9 +76,9 @@ export function useReadPosition(active: boolean, onRead: (seq: string) => void) 
     }
   }, [schedule])
 
-  function ready() {
+  const ready = useCallback(() => {
     positioned.current = true
     schedule()
-  }
+  }, [schedule])
   return { viewport, track, schedule, ready }
 }

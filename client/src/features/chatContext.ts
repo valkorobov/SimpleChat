@@ -1,5 +1,7 @@
-import { createContext, useContext } from 'react'
+import { useRouter } from 'expo-router'
+import { createContext, useCallback, useContext } from 'react'
 import type { Session } from '../api/transport'
+import { conversationPath, type Conversation } from './conversationList'
 import type { useChat } from '../sync/useChat'
 
 export type ChatPanel = 'write' | 'settings' | 'devices' | 'journal' | { eventId: number }
@@ -17,4 +19,18 @@ export function useChats() {
   const value = useContext(ChatContext)
   if (!value) throw new Error('Missing ChatContext')
   return value
+}
+
+export function useSelectChat() {
+  const router = useRouter()
+  const { chat, securitySelected, wide, show, dismissNotice } = useChats()
+  const active = chat?.chat_id
+  return useCallback((item: Conversation) => {
+    show(null)
+    dismissNotice()
+    if (item.kind === 'system' ? securitySelected : item.chat_id === active) return
+    const path = conversationPath(item)
+    if (wide && (active || securitySelected)) router.replace(path)
+    else router.push(path)
+  }, [show, dismissNotice, active, securitySelected, wide, router])
 }

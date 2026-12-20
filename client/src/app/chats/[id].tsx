@@ -1,6 +1,6 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { ActivityIndicator } from 'react-native'
-import { useChats } from '../../features/Chats'
+import { useChats } from '../../features/chatContext'
 import { SecurityThread } from '../../features/security'
 import { Thread } from '../../features/thread'
 import { Center } from '../../ui/controls'

@@ -44,9 +44,14 @@ final class DesignUI: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
     }
 
+    func row(_ number: Int) -> XCUIElement {
+        let id = String(format: "chat-row-00000000-0000-4000-8000-%012d", number)
+        return app.buttons.matching(NSPredicate(format: "identifier == %@", id)).firstMatch
+    }
+
     func openThread() {
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
-        let row = app.buttons.matching(NSPredicate(format: "identifier == 'chat-row-00000000-0000-4000-8000-000000000200'")).firstMatch
+        let row = row(200)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         sleep(1)
         capture("chats")
@@ -151,7 +156,11 @@ extension DesignUI {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.36))
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        sleep(1)
         capture("back")
+        if app.navigationBars.firstMatch.exists {
+            XCTAssertGreaterThanOrEqual(row(200).frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+        }
     }
 }
 

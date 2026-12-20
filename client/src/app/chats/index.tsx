@@ -1,5 +1,6 @@
 import { MessagesSquare } from 'lucide-react-native'
-import { Chats, useChats } from '../../features/Chats'
+import { Chats } from '../../features/Chats'
+import { useChats } from '../../features/chatContext'
 import { Center } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 
