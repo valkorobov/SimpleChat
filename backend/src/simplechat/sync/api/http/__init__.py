@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
 from simplechat.sync.application.ports.outbound import (
     ResyncRequired,
@@ -80,19 +81,22 @@ async def _send(
                     await socket.send_json(ready)
                 elif change == "ping":
                     await socket.send_json({"v": 1, "type": "ping"})
-                elif isinstance(change, PresenceChange):
-                    await socket.send_json({"v": 1, "type": "presence.changed"})
-                elif isinstance(change, UserChange):
-                    await socket.send_json({"v": 1, "type": "user.changed"})
                 else:
-                    await socket.send_json(
-                        {
-                            "v": 1,
-                            "type": "chat.changed",
-                            "chat_id": str(change.chat_id),
-                            "last_event_seq": str(change.seq),
-                        }
-                    )
+                    with telemetry.span("websocket.send", linked=True):
+                        if isinstance(change, PresenceChange):
+                            await socket.send_json({"v": 1, "type": "presence.changed"})
+                        elif isinstance(change, UserChange):
+                            await socket.send_json({"v": 1, "type": "user.changed"})
+                        else:
+                            await socket.send_json(
+                                {
+                                    "v": 1,
+                                    "type": "chat.changed",
+                                    "chat_id": str(change.chat_id),
+                                    "last_event_seq": str(change.seq),
+                                }
+                            )
+                        telemetry.metrics.sent.add(1)
 
 
 async def _receive(socket: WebSocket, heartbeat: Heartbeat | None) -> None:

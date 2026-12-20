@@ -21,6 +21,8 @@ dependencies = [
   "pyjwt[crypto]>=2.10,<3",
   "aiokafka>=0.12,<1",
   "redis>=6,<9",
+  "opentelemetry-sdk>=1.46,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
 ]
 
 [dependency-groups]

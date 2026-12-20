@@ -30,15 +30,18 @@ class WatchChanges:
                             change = await signals.get()
                     except TimeoutError:
                         pass
-                    if not await self._access.active(grant):
-                        raise AppError("session_expired", 401)
-                    if isinstance(change, PresenceChange):
-                        if heartbeat and change.account_id == grant.account_id:
+                    with signals.delivery() if change is not None else nullcontext():
+                        if not await self._access.active(grant):
+                            raise AppError("session_expired", 401)
+                        if isinstance(change, PresenceChange):
+                            if heartbeat and change.account_id == grant.account_id:
+                                yield change
+                        elif isinstance(change, UserChange):
+                            if change.account_id == grant.account_id:
+                                yield change
+                        elif change is not None and await self._access.member(
+                            grant, change.chat_id
+                        ):
                             yield change
-                    elif isinstance(change, UserChange):
-                        if change.account_id == grant.account_id:
-                            yield change
-                    elif change is not None and await self._access.member(grant, change.chat_id):
-                        yield change
                     if heartbeat and await heartbeat.ping_due():
                         yield "ping"

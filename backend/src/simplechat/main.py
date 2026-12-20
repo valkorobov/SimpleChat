@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
-from simplechat.bootstrap import directory, realtime, transport
+from simplechat.bootstrap import directory, observability, realtime, transport
 from simplechat.bootstrap import media as media_process
 from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
@@ -60,6 +60,7 @@ def create_service() -> FastAPI:
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings.from_env()
     service = config.service
+    observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
     engine = create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
     database = async_sessionmaker(engine, expire_on_commit=False)
     storage = Storage.from_env() if service in {"all", "chat", "media"} else None
@@ -80,6 +81,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
             stack.push_async_callback(engine.dispose)
+            if observe:
+                await stack.enter_async_context(observability.running(engine, database, service))
             if service == "all":
                 # Single-process harness for contract generation and module tests.
                 await runtime.start()
@@ -297,4 +300,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(
             router, dependencies=[Depends(transport.internal_auth)], include_in_schema=False
         )
+    if observe:
+        app.add_middleware(observability.HttpTelemetry)
     return app

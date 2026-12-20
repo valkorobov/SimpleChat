@@ -19,7 +19,7 @@ class Broker:
         self.records = []
         self.fail_at = 2
 
-    async def send_and_wait(self, topic, record, *, key):
+    async def send_and_wait(self, topic, record, *, key, headers):
         data = json.loads(record)
         assert data["topic"] == topic and data["key"].encode() == key
         self.records.append(data)

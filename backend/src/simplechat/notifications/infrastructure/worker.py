@@ -25,6 +25,7 @@ from simplechat.notifications.infrastructure.persistence import (
     TokenKey,
     token_cipher,
 )
+from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
 from simplechat.shared.runtime import SystemClock
 
@@ -38,6 +39,7 @@ class Lease:
     lease_id: UUID
     device_id: UUID
     attempt: int
+    traceparent: str | None = None
 
 
 async def claim(database: Database) -> Lease | None:
@@ -60,7 +62,7 @@ async def claim(database: Database) -> Lease | None:
         job.lease = uuid4()
         job.available_at = now + timedelta(seconds=60)
         job.attempts += 1
-        return Lease(job.id, job.lease, job.device_id, job.attempts)
+        return Lease(job.id, job.lease, job.device_id, job.attempts, job.traceparent)
 
 
 # Read only the fields needed to route a neutral alert. A fresh membership for
@@ -237,7 +239,8 @@ async def _run(
         try:
             lease = await claim(database)
             if lease is not None:
-                await deliver(database, sender, key, lease, access)
+                with telemetry.span("push.deliver", source=lease.traceparent, linked=True):
+                    await deliver(database, sender, key, lease, access)
                 continue
         except (SQLAlchemyError, OSError, TimeoutError):
             logger.warning("Push queue unavailable, retrying")

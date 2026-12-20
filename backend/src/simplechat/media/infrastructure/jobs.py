@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.shared import telemetry
 from simplechat.shared.runtime import SystemClock
 
 from .persistence.models import MediaJob
@@ -70,6 +71,7 @@ async def schedule(
             await publish(session, asset, job.kind, job.payload)
             return
     job.kind, job.payload = kind, args
+    job.traceparent = telemetry.parent()
     # A running decoder might still write objects. Do not start deleting until
     # it has completed or its lease has expired.
     if not job.lease:
@@ -120,9 +122,17 @@ async def run_one(db: Database, storage: Storage, publish: Publish, now: datetim
         await session.flush()
         session.expunge(task)
 
+    with telemetry.span("media.job", source=task.traceparent, linked=True):
+        return await _process(db, storage, publish, now, task)
+
+
+async def _process(
+    db: Database, storage: Storage, publish: Publish, now: datetime, task: MediaJob
+) -> bool:
     try:
         result = await asyncio.to_thread(_execute, storage, task)
-    except Exception:
+    except Exception as error:
+        telemetry.failure("media.job", error)
         logger.warning("Media storage or scanner unavailable, retrying")
         result = None
 

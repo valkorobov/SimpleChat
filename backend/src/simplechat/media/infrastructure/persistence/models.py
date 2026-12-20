@@ -7,10 +7,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.media.domain import Purpose, Status
-from simplechat.shared.database import Base
+from simplechat.shared.database import Base, DeferredOperation
 
 
-class MediaJob(Base):
+class MediaJob(DeferredOperation, Base):
     """Media's durable command or finished result, independent of Chat's asset row."""
 
     __tablename__ = "media_jobs"

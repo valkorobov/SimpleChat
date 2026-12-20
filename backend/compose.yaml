@@ -1,7 +1,9 @@
 name: simplechat
-include: [media.compose.yaml, events.compose.yaml]
+include: [media.compose.yaml, events.compose.yaml, observability.compose.yaml]
 
 x-env: &env
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${SIMPLECHAT_OTLP_ENDPOINT:-}
+  OTEL_TRACES_SAMPLER_ARG: ${SIMPLECHAT_TRACE_RATIO:-1}
   SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
   SIMPLECHAT_WEB_ORIGIN: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
 
@@ -22,7 +24,7 @@ x-required: &required
 x-service: &service
   image: &backend ${COMPOSE_PROJECT_NAME:-simplechat}-backend:local
   pull_policy: never
-  networks: [default, events]
+  networks: [default, events, telemetry]
   depends_on: *required
   healthcheck:
     test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]

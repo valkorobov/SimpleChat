@@ -106,6 +106,12 @@ Kafka и Redis запускаются вместе с бэкендом. Пане
 
 `./simplechat events-stop` останавливает только панели, `./simplechat down` — весь стенд. Топики, данные Redis и настройки Redis Insight сохраняются в именованных томах.
 
+### Трейсы, метрики и логи
+
+`./simplechat observability` собирает бэкенд, подключает пять сервисов к OpenTelemetry Collector и открывает доступ к [Grafana](http://127.0.0.1:3000/d/simplechat) на loopback с правами просмотра. Если Web ещё не запускали, выполните `./simplechat up`. Сервисы могут перезапуститься. Команда `./simplechat observability-stop` отключает экспорт и останавливает панель и хранилища телеметрии. Пока Collector работает, `up` и `backend-up` сохраняют экспорт. После `down` для включения снова выполните `observability`.
+
+На панели SimpleChat видны задержки и ошибки HTTP, соединения WebSocket, возраст outbox и отставание групп Kafka. В [Traces Drilldown](http://127.0.0.1:3000/a/grafana-exploretraces-app) доступны трейсы Tempo. Скопируйте заголовок `X-Trace-Id` из ответа на отправку сообщения, откройте Explore → Tempo и вставьте идентификатор. [Инструкция для разработчика](docs/observability.md) описывает переход к логам в Loki, настройки и проверку тестового стенда.
+
 ## Проверки
 
 ```sh

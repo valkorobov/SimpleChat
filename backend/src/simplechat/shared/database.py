@@ -1,9 +1,15 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import MetaData, text
+from sqlalchemy import MetaData, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class DeferredOperation:
+    traceparent: Mapped[str | None] = mapped_column(
+        String(55), server_default=text("nullif(current_setting('simplechat.traceparent',true),'')")
+    )
 
 
 class Base(DeclarativeBase):

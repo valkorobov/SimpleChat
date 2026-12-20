@@ -42,9 +42,16 @@ frontend() {
   (cd client && pnpm "$@")
 }
 
+use_telemetry() {
+  if [ -n "$(compose --profile observability ps --status running -q collector)" ]; then
+    export SIMPLECHAT_OTLP_ENDPOINT="${SIMPLECHAT_OTLP_ENDPOINT:-http://collector:4318}"
+  fi
+}
+
 case "${1:-up}" in
   up)
     prepare_env
+    use_telemetry
     frontend install --frozen-lockfile
     frontend run build:web
     compose up -d --wait --build web
@@ -52,6 +59,7 @@ case "${1:-up}" in
     ;;
   backend-up)
     prepare_env
+    use_telemetry
     compose up -d --wait --build api
     ;;
   check-services)
@@ -65,6 +73,21 @@ case "${1:-up}" in
     ;;
   events-stop)
     compose --profile events stop kafka-ui redisinsight
+    ;;
+  observability)
+    prepare_env
+    export SIMPLECHAT_OTLP_ENDPOINT="${SIMPLECHAT_OTLP_ENDPOINT:-http://collector:4318}"
+    compose --profile observability up -d --wait --build grafana api
+    printf 'Grafana — http://%s/d/simplechat\n' "$(compose --profile observability port grafana 3000)"
+    ;;
+  observability-stop)
+    export SIMPLECHAT_OTLP_ENDPOINT=""
+    running=$(compose ps --status running --services identity chat realtime media notifications)
+    if [ -n "$running" ]; then
+      # Only the five selected Compose service names can occur here.
+      compose up -d --wait --no-deps $running
+    fi
+    compose --profile observability stop grafana collector tempo loki prometheus
     ;;
   ios-trust)
     # Explicit, one-time opt-in for one Simulator. Never change the macOS keychain.
@@ -115,10 +138,10 @@ case "${1:-up}" in
     done
     ;;
   down)
-    compose --profile events down
+    compose --profile events --profile observability down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|check-services [--media]|events|events-stop|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|check-services [--media] [--traces]|events|events-stop|observability|observability-stop|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.notifications.application.delivery import PushAccess
 from simplechat.notifications.application.use_cases import Principal
-from simplechat.shared.database import Base
+from simplechat.shared.database import Base, DeferredOperation
 from simplechat.shared.errors import AppError
 
 
@@ -42,7 +42,7 @@ class PushDevice(Base):
     )
 
 
-class PushJob(Base):
+class PushJob(DeferredOperation, Base):
     __tablename__ = "push_jobs"
     __table_args__ = (
         UniqueConstraint("device_id", "message_id"),

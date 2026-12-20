@@ -4,9 +4,11 @@ import asyncio
 import logging
 from uuid import UUID
 
+from opentelemetry.trace import SpanKind
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from simplechat.shared import telemetry
 from simplechat.sync.domain import Change, PresenceChange
 from simplechat.sync.infrastructure.notifications import CHANNEL, encode
 from simplechat.sync.infrastructure.runtime import SignalHub
@@ -21,7 +23,10 @@ class RedisRuntime(SignalHub):
         self.channel = channel
 
     async def publish(self, change: Change) -> None:
-        await self.redis.publish(self.channel, encode(change))
+        with telemetry.span("redis.publish", SpanKind.PRODUCER):
+            payload = encode(change)
+            parent = telemetry.parent()
+            await self.redis.publish(self.channel, f"{payload}|{parent}" if parent else payload)
 
     async def presence_changed(self, account_ids: set[UUID]) -> None:
         # Send only the recipient of an invalidation. The subject, status and
@@ -53,8 +58,13 @@ class RedisRuntime(SignalHub):
                         if not frame or frame["type"] not in ("message", "pong"):
                             raise RedisError("Subscription interrupted")
                         if frame["type"] == "message":
-                            self._dispatch(frame["data"])
-            except (RedisError, OSError, UnicodeError):
+                            payload, _, parent = frame["data"].partition("|")
+                            with telemetry.span(
+                                "redis.receive", SpanKind.CONSUMER, source=parent, linked=True
+                            ):
+                                self._dispatch(payload)
+            except (RedisError, OSError, UnicodeError) as error:
+                telemetry.failure("redis.listen", error)
                 logger.warning("Realtime signals unavailable, retrying in %s s", delay)
             finally:
                 self._interrupt()
