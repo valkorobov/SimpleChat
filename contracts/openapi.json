@@ -242,6 +242,53 @@
         "title": "CurrentSession",
         "type": "object"
       },
+      "EditBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "mentions": {
+            "items": {
+              "$ref": "#/components/schemas/Mention-Input"
+            },
+            "maxItems": 820,
+            "title": "Mentions",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 8192,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version",
+          "text"
+        ],
+        "title": "EditBody",
+        "type": "object"
+      },
+      "EditConflict": {
+        "properties": {
+          "code": {
+            "const": "version_conflict",
+            "default": "version_conflict",
+            "title": "Code",
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/MessageResponse"
+          }
+        },
+        "required": [
+          "current"
+        ],
+        "title": "EditConflict",
+        "type": "object"
+      },
       "EventPageResponse": {
         "properties": {
           "events": {
@@ -553,6 +600,18 @@
             "title": "Created Seq",
             "type": "string"
           },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
           "message_id": {
             "format": "uuid",
             "title": "Message Id",
@@ -651,6 +710,55 @@
         "title": "MembersResponse",
         "type": "object"
       },
+      "Mention-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "start",
+          "end"
+        ],
+        "title": "Mention",
+        "type": "object"
+      },
+      "Mention-Output": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "start",
+          "end"
+        ],
+        "title": "Mention",
+        "type": "object"
+      },
       "MessageResponse": {
         "properties": {
           "author": {
@@ -662,6 +770,16 @@
                 "type": "null"
               }
             ]
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
+            "type": "boolean"
+          },
+          "can_edit": {
+            "default": false,
+            "title": "Can Edit",
+            "type": "boolean"
           },
           "chat_id": {
             "format": "uuid",
@@ -693,15 +811,53 @@
             "title": "Created Seq",
             "type": "string"
           },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
+          },
           "kind": {
             "const": "text",
             "title": "Kind",
             "type": "string"
           },
+          "mentions": {
+            "items": {
+              "$ref": "#/components/schemas/Mention-Output"
+            },
+            "title": "Mentions",
+            "type": "array"
+          },
           "message_id": {
             "format": "uuid",
             "title": "Message Id",
             "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/Reaction"
+            },
+            "title": "Reactions",
+            "type": "array"
           },
           "sender_id": {
             "format": "uuid",
@@ -867,6 +1023,29 @@
           "display_name"
         ],
         "title": "Profile",
+        "type": "object"
+      },
+      "Reaction": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "emoji_id": {
+            "title": "Emoji Id",
+            "type": "string"
+          },
+          "mine": {
+            "title": "Mine",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "emoji_id",
+          "count",
+          "mine"
+        ],
+        "title": "Reaction",
         "type": "object"
       },
       "ReadResponse": {
@@ -1230,6 +1409,14 @@
             "const": "text",
             "title": "Kind",
             "type": "string"
+          },
+          "mentions": {
+            "items": {
+              "$ref": "#/components/schemas/Mention-Input"
+            },
+            "maxItems": 820,
+            "title": "Mentions",
+            "type": "array"
           },
           "text": {
             "maxLength": 4096,
@@ -3398,6 +3585,372 @@
         "summary": "Me",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/v1/messages/{message_id}": {
+      "delete": {
+        "operationId": "remove_v1_messages__message_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove",
+        "tags": [
+          "messaging"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_v1_messages__message_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditConflict"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit",
+        "tags": [
+          "messaging"
+        ]
+      }
+    },
+    "/v1/messages/{message_id}/reactions/{emoji_id}": {
+      "delete": {
+        "operationId": "remove_reaction_v1_messages__message_id__reactions__emoji_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "emoji_id",
+            "required": true,
+            "schema": {
+              "title": "Emoji Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Reaction",
+        "tags": [
+          "messaging"
+        ]
+      },
+      "put": {
+        "operationId": "put_reaction_v1_messages__message_id__reactions__emoji_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "emoji_id",
+            "required": true,
+            "schema": {
+              "title": "Emoji Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Reaction",
+        "tags": [
+          "messaging"
         ]
       }
     },

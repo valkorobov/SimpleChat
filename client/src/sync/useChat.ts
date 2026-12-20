@@ -4,12 +4,15 @@ import * as Network from 'expo-network';
 import { useEffect, useMemo, useReducer } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
-  getChats, getEvents, getHistory, markRead, openDirect, sendText, type Chat, type ChatList, type History, type Message,
+  changeMessage, getChats, getEvents, getHistory, markRead, openDirect, sendText,
+  type Chat, type ChatList, type History, type Message, type MessageAction,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
 import { acceptInvite, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory } from './catchUp';
+import type { Draft } from './mentions';
 import { mergeHistory, Outbox, type Pending } from './outbox';
+import { ReactionQueue } from './reactions';
 import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
 
@@ -33,7 +36,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const queue = new Outbox(owner);
   const reads = new ReadPositions();
   const hints = new Map<string, string>();
-  const drafts = new Map<string, string>();
+  const drafts = new Map<string, Draft>();
+  const reactions = new ReactionQueue();
   const fetchingMore = new Set<string>();
   const errors = new Map<string, string>();
   const manual = new Set<string>();
@@ -99,16 +103,36 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
   }
 
+  function applyReceipt(chat: Chat, message: Message) {
+    if (message.chat_id !== chat.chat_id || !member(chat)) return;
+    client.setQueryData<History>(historyKey(chat), data => data && {
+      ...data, items: mergeHistory(data.items, [message]),
+    });
+    changed(chat.chat_id, message.updated_seq);
+  }
+
+  async function update(chat: Chat, messageId: string, action: MessageAction) {
+    if (!current(controller.signal) || !member(chat)) throw new ApiError(409, 'stale_membership');
+    const signal = memberSignal(chat.membership_id);
+    try {
+      const result = await changeMessage(sessionId, chat, messageId, action, signal);
+      if (current(signal) && result.message_id === messageId) applyReceipt(chat, result);
+    } catch (error) {
+      if (current(signal) && member(chat)) {
+        if (error instanceof ApiError && error.current?.message_id === messageId) applyReceipt(chat, error.current);
+        requestRefresh(true);
+      }
+      throw error;
+    }
+  }
+
   async function transmit(chat: Chat, item: Pending) {
     const signal = memberSignal(chat.membership_id);
     try {
       const message = await sendText(sessionId, item, signal);
       if (!current(signal) || !member(chat)) return;
-      client.setQueryData<History>(historyKey(chat), data => data && {
-        ...data, items: mergeHistory(data.items, [message]),
-      });
       queue.remove(item.id);
-      changed(chat.chat_id, message.updated_seq);
+      applyReceipt(chat, message);
     } catch (error) {
       if (!current(signal) || !member(chat)) return;
       const uncertain = error instanceof ApiError && (error.status === 0 || error.status >= 500);
@@ -426,7 +450,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const id = chat?.membership_id;
     return {
       pending: chat ? queue.list(chat.chat_id) : [],
-      draft: id ? drafts.get(id) ?? '' : '',
+      draft: (id && drafts.get(id)) || { text: '' },
       fetchingMore: !!id && fetchingMore.has(id),
       error: notice ?? (id ? errors.get(id) : undefined),
       onRead(seq: string) {
@@ -434,18 +458,18 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         const latest = chats().find(row => row.membership_id === id);
         if (latest && reads.observe(latest, seq)) void flushRead(latest);
       },
-      onDraft(text: string) {
-        if (!id) return;
-        drafts.set(id, text);
+      onDraft(draft: Draft) {
+        if (!chat || !id || !member(chat)) return;
+        drafts.set(id, draft);
         render();
       },
       onSend() {
         if (!chat || !id || !chats().some(row => row.membership_id === id && !row.blocked)
           || !current(controller.signal)) return;
-        const text = drafts.get(id);
-        if (!text) return;
+        const draft = drafts.get(id);
+        if (!draft) return;
         const item = queue.enqueue({
-          chatId: chat.chat_id, membershipId: id, text, id: randomUUID(),
+          chatId: chat.chat_id, membershipId: id, ...draft, id: randomUUID(),
         }, online());
         if (!item) errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
         else {
@@ -471,6 +495,12 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         manual.delete(key);
         if (id) errors.delete(id);
         render();
+      },
+      async onChangeMessage(messageId: string, action: MessageAction) {
+        if (!chat) throw new ApiError(409, 'stale_membership');
+        if (action.kind !== 'reaction') return update(chat, messageId, action);
+        const key = [chat.membership_id, messageId, action.emoji].join('/');
+        return reactions.toggle(key, !action.add, add => update(chat, messageId, { ...action, add }));
       },
       onLoadMore() { if (chat) void loadMore(chat); },
       onReload() {

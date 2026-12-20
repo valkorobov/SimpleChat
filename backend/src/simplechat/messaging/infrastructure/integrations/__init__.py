@@ -14,6 +14,12 @@ class ConversationAdapter:
     access: ChatAccess
     profiles: ProfileLookup
 
+    async def roles(self, chat_id: UUID) -> dict[UUID, str]:
+        return await self.access.roles(chat_id)
+
+    async def change(self, chat_id: UUID) -> int:
+        return await self.access.change(chat_id)
+
     async def authors(self, ids: set[UUID]) -> dict[UUID, Author]:
         return {
             key: Author(key, p.username, p.display_name)
@@ -24,7 +30,9 @@ class ConversationAdapter:
         self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
     ) -> ChatState:
         access = await self.access.authorize(account_id, chat_id, membership_id, write=write)
-        return ChatState(access.membership_id, access.last_event_seq, access.group, access.blocked)
+        return ChatState(
+            access.membership_id, access.last_event_seq, access.group, access.blocked, access.role
+        )
 
     async def advance(self, chat_id: UUID) -> int:
         return await self.access.advance(chat_id)
@@ -33,6 +41,9 @@ class ConversationAdapter:
 @dataclass(slots=True)
 class JournalAdapter:
     journal: ChangeJournal
+
+    async def changed(self, message: TextMessage, kind: str) -> None:
+        await self.journal.append(message.chat_id, message.updated_seq, kind, message.message_id)
 
     async def message_created(self, message: TextMessage) -> None:
         await self.journal.append(

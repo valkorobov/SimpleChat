@@ -9,6 +9,7 @@ const sender = crypto.randomUUID();
 const message = (seq: string): Message => ({
   message_id: crypto.randomUUID(), chat_id: chat.chat_id, sender_id: sender,
   created_seq: seq, updated_seq: seq, content_version: 1, kind: 'text', text: 'Привет',
+  can_edit: true, can_delete: true,
   created_at: '2026-12-13T10:00:00Z',
 });
 const [one, two, three, four] = ['1', '2', '3', '4'].map(message);

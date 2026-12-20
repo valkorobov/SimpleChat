@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { button, expectOneBubble, field, register } from './chat'
+import { invitePair } from './invites'
 
 const unread = (page: Page, count: number) => page.getByLabel('Непрочитанных: ' + count, { exact: true })
 const badges = (page: Page) => page.getByLabel(/^Непрочитанных: /)
@@ -63,9 +64,7 @@ function observeEvents(page: Page) {
 test('Доставка без дублей и синхронизация прочтения в двух вкладках', async ({
   browser, baseURL,
 }) => {
-  const codeA = process.env.SIMPLECHAT_INVITE_A
-  const codeB = process.env.SIMPLECHAT_INVITE_B
-  if (!codeA || !codeB) throw new Error('Задайте SIMPLECHAT_INVITE_A и SIMPLECHAT_INVITE_B')
+  const [codeA, codeB] = invitePair('A', 'B')
   const suffix = randomBytes(6).toString('hex')
   const options = { baseURL, ignoreHTTPSErrors: true, serviceWorkers: 'block' as const }
   const mobile = await browser.newContext({ ...options, viewport: { width: 390, height: 844 } })

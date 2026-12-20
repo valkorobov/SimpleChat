@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
-import { button, expectOneBubble, field, register } from './chat'
+import { button, createGroup, expectOneBubble, field, find, invite, join, register } from './chat'
+import { invitePair } from './invites'
 
 const group = 'Книжный клуб'
 const inbox = (page: Page) => button(page, 'Приглашения в группы')
@@ -10,35 +11,6 @@ async function send(page: Page, text: string) {
   await field(page, 'Сообщение').fill(text)
   await button(page, 'Отправить').click()
   await expectOneBubble(page, 'Вы', text)
-}
-
-async function find(page: Page, name: string) {
-  await field(page, 'Поиск по имени').fill('@' + name)
-  await button(page, 'Найти').click()
-}
-
-async function invite(page: Page, name: string) {
-  await info(page).click()
-  await button(page, 'Пригласить участника').click()
-  await find(page, name)
-  await button(page, 'Пригласить').click()
-  await expect(button(page, 'Отозвать приглашение')).toBeVisible()
-}
-
-async function join(page: Page, url: string) {
-  await page.bringToFront()
-  await inbox(page).click()
-  await expect(page.getByText(group, { exact: true })).toBeVisible()
-  const [snapshot] = await Promise.all([
-    page.waitForResponse(res => new URL(res.url()).pathname === '/v1' + new URL(url).pathname + '/messages'
-      && res.request().method() === 'GET', { timeout: 10_000 }),
-    button(page, 'Вступить').click(),
-  ])
-  expect(snapshot.status()).toBe(200)
-  await expect(page).toHaveURL(url)
-  const { membership_id } = await snapshot.json()
-  expect(membership_id).toEqual(expect.any(String))
-  return membership_id as string
 }
 
 test('Группа, согласие на вступление, отзыв доступа и повторное вступление', async ({
@@ -54,23 +26,15 @@ test('Группа, согласие на вступление, отзыв до�
     browser.newContext({ ...options, viewport: { width, height: 844 } })))
   try {
     const [owner, admin, member, guest] = await Promise.all(contexts.map(context => context.newPage()))
-    const code = (key: string) => {
-      const value = process.env['SIMPLECHAT_INVITE_' + key]
-      if (!value) throw new Error('Задайте SIMPLECHAT_INVITE_' + key)
-      return value
-    }
+    const [codeE, codeF] = invitePair('E', 'F')
+    const [codeG, codeH] = invitePair('G', 'H')
     const [, , sessionId] = await Promise.all([
-      register(owner, code('E'), 'owner_' + suffix, 'Наташа'),
-      register(admin, code('F'), adminName, 'Саша'),
-      register(member, code('G'), memberName, 'Антон'),
-      register(guest, code('H'), guestName, 'Лена'),
+      register(owner, codeE, 'owner_' + suffix, 'Наташа'),
+      register(admin, codeF, adminName, 'Саша'),
+      register(member, codeG, memberName, 'Антон'),
+      register(guest, codeH, guestName, 'Лена'),
     ])
-    await button(owner, 'Новый чат').click()
-    await button(owner, 'Создать группу').click()
-    await field(owner, 'Название группы').fill(group)
-    await button(owner, 'Создать').click()
-    await expect(owner).toHaveURL(/\/chats\/[0-9a-f-]{36}$/)
-    const groupURL = owner.url()
+    const groupURL = await createGroup(owner, group)
     const chat = '/v1' + new URL(groupURL).pathname
     const headers = { 'X-SimpleChat-Client': 'web', 'X-Session-Id': sessionId }
     const first = 'Встречаемся в субботу'
@@ -78,7 +42,7 @@ test('Группа, согласие на вступление, отзыв до�
     await send(owner, first)
 
     await invite(owner, adminName)
-    await join(admin, groupURL)
+    await join(admin, groupURL, group)
     await expectOneBubble(admin, 'Наташа', first)
     await send(admin, second)
     await owner.bringToFront()
@@ -103,7 +67,7 @@ test('Группа, согласие на вступление, отзыв до�
     await member.bringToFront()
     await expect(inbox(member)).toBeVisible()
     expect((await member.request.get(chat + '/messages', { headers })).status()).toBe(404)
-    const original = await join(member, groupURL)
+    const original = await join(member, groupURL, group)
     await expectOneBubble(member, 'Наташа', first)
     await expectOneBubble(member, 'Саша', second)
     await expect(member.getByText('Новые сообщения', { exact: true })).toHaveCount(0)
@@ -123,7 +87,7 @@ test('Группа, согласие на вступление, отзыв до�
       expect((await member.request.get(chat + path, { headers })).status()).toBe(404)
     }
     await invite(owner, memberName)
-    expect(await join(member, groupURL)).not.toBe(original)
+    expect(await join(member, groupURL, group)).not.toBe(original)
     await expectOneBubble(member, 'Наташа', third)
     await expect(field(member, 'Сообщение')).toHaveValue('')
     await button(owner, 'Закрыть').click()

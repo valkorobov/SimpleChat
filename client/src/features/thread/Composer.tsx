@@ -2,6 +2,8 @@ import { ArrowUp } from 'lucide-react-native'
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import { useTheme } from '../../ui/theme'
+import type { Draft } from '../../sync/mentions'
+import { useMentions } from './Mentions'
 import { strings } from './strings'
 
 const LIMIT = 4096
@@ -9,8 +11,8 @@ const LINE_HEIGHT = 22
 type WebKey = Pick<KeyboardEvent, 'key' | 'isComposing' | 'shiftKey' | 'keyCode' | 'repeat'>
 
 export type ComposerProps = {
-  draft: string
-  onDraft: (value: string) => void
+  draft: Draft
+  onDraft: (value: Draft) => void
   onSend: () => void
 }
 
@@ -20,9 +22,10 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const [height, setHeight] = useState(44)
   const [focused, setFocused] = useState(false)
-  const length = Array.from(draft.replace(/\r\n?/g, '\n')).length
+  const mentions = useMentions(draft, onDraft, input)
+  const length = Array.from(draft.text).length
   const over = length > LIMIT
-  const disabled = !draft.trim() || over
+  const disabled = !draft.text.trim() || over
   const maxHeight = 6 * LINE_HEIGHT * fontScale + 22
 
   // scrollHeight includes the current box height. Reset it before measuring deletions.
@@ -33,7 +36,7 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
     node.style.height = Math.min(maxHeight, Math.max(44, node.scrollHeight)) + 'px'
   }
 
-  useLayoutEffect(resizeWeb, [draft, maxHeight])
+  useLayoutEffect(resizeWeb, [draft.text, maxHeight])
 
   function submit() {
     if (disabled) return
@@ -44,6 +47,7 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
   return (
     <View style={[styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
       <View style={styles.content}>
+        {mentions.suggestions}
         {length >= LIMIT * 0.9 && (
           <Text
             accessibilityLiveRegion="polite"
@@ -62,8 +66,9 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
           >
             <TextInput
               ref={input}
-              value={draft}
-              onChangeText={onDraft}
+              value={draft.text}
+              onChangeText={mentions.onChangeText}
+              onSelectionChange={mentions.onSelectionChange}
               placeholder={strings.composer}
               accessibilityLabel={strings.composer}
               placeholderTextColor={colors.secondary}
@@ -85,7 +90,7 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
               }}
               style={[
                 styles.input, { color: colors.text, maxHeight },
-                Platform.OS === 'web' ? { outlineWidth: 0 } : { height: draft ? height : 44 },
+                Platform.OS === 'web' ? { outlineWidth: 0 } : { height: draft.text ? height : 44 },
               ]}
             />
           </View>

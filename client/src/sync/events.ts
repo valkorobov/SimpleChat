@@ -27,13 +27,22 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
     next > last || page.has_more !== (next < last) || (next === after && page.has_more)) return null;
 
   // Metadata events advance the cursor too, but never refer to a message.
-  const references = new Map<string, string>();
+  const references = new Map<string, { created?: string; latest: string; deleted: boolean; edited: boolean }>();
   let cursor = after;
   for (const event of page.events) {
     if (event?.seq !== String(++cursor) || !uuid(event.entity_id)) return null;
     if (event.kind === 'membership.changed' || event.kind === 'chat.updated') continue;
-    if (event.kind !== 'message.created' || references.has(event.entity_id)) return null;
-    references.set(event.entity_id, event.seq);
+    const prior = references.get(event.entity_id);
+    if (prior?.deleted) return null;
+    if (event.kind === 'message.created') {
+      if (prior) return null;
+      references.set(event.entity_id, { created: event.seq, latest: event.seq, deleted: false, edited: false });
+    } else if (['message.edited', 'message.deleted', 'reaction.changed'].includes(event.kind)) {
+      references.set(event.entity_id, {
+        created: prior?.created, latest: event.seq, deleted: event.kind === 'message.deleted',
+        edited: !!prior?.edited || event.kind === 'message.edited',
+      });
+    } else return null;
   }
   if (references.size !== page.messages.length) return null;
 
@@ -42,18 +51,25 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
   const positions = new Map<string, string>();
   const commands = new Map<string, string>();
   for (const message of page.messages) {
-    if (message?.chat_id !== chatId || !references.has(message.message_id) ||
-      message.created_seq !== references.get(message.message_id) || incoming.has(message.message_id) ||
+    const ref = references.get(message?.message_id);
+    if (!ref || message.chat_id !== chatId || incoming.has(message.message_id) ||
       !uuid(message.sender_id) || message.kind !== 'text' || typeof message.text !== 'string' ||
-      !message.text.trim() || message.text.includes('\0') || Array.from(message.text).length > 4096 ||
       !utcTime(message.created_at) ||
       !Number.isSafeInteger(message.content_version) || message.content_version < 1) return null;
+    const created = sequence(message.created_seq);
+    if (created === null || created === 0n || positions.has(message.created_seq) ||
+      (ref.created ? ref.created !== message.created_seq : created > after)) return null;
     const updated = sequence(message.updated_seq);
     // The entity snapshot may already include changes from a later page.
-    if (updated === null || updated > last) return null;
+    if (updated === null || updated > last || (updated <= next && message.updated_seq !== ref.latest)) return null;
+    if (message.deleted_at != null) {
+      if (!utcTime(message.deleted_at) || message.text || message.reactions?.length || message.mentions?.length ||
+        message.content_version < 2 || (!ref.deleted && updated <= next)) return null;
+    } else if (ref.deleted || !message.text.trim() || message.text.includes('\0') ||
+      Array.from(message.text).length > 4096 || (ref.edited && message.content_version < 2)) return null;
     if (message.updated_seq === message.created_seq) {
       if (message.content_version !== 1) return null;
-    } else if (updated <= next) return null;
+    } else if (updated < created) return null;
     if (message.client_message_id != null) {
       if (!uuid(message.client_message_id)) return null;
       const key = message.sender_id + '/' + message.client_message_id;
@@ -75,5 +91,9 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
     if ((position && position !== cached.message_id) || (command && command !== cached.message_id)) return null;
   }
   if (!page.events.length) return history;
-  return { ...history, snapshot_seq: page.next_after, items: mergeHistory(history.items, page.messages) };
+  // Updating an old, unloaded row must not move the pagination boundary past
+  // pages we have never seen. Its latest state will come with those pages.
+  const first = history.has_more && history.items.length ? BigInt(history.items[0].created_seq) : 0n;
+  const visible = page.messages.filter(row => BigInt(row.created_seq) >= first);
+  return { ...history, snapshot_seq: page.next_after, items: mergeHistory(history.items, visible) };
 }

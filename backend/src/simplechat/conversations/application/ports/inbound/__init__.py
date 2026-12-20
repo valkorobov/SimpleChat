@@ -18,9 +18,13 @@ class Access:
 class ChatAccess(Protocol):
     """Operations participating in the calling use case's transaction."""
 
+    async def change(self, chat_id: UUID) -> int: ...
+
     async def authorize(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID | None, *, write: bool
     ) -> Access: ...
+
+    async def roles(self, chat_id: UUID) -> dict[UUID, str]: ...
 
     async def advance(self, chat_id: UUID) -> int: ...
 
@@ -40,6 +44,7 @@ class LastMessage:
     created_at: datetime
     created_seq: int
     author: Peer | None = None
+    deleted_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

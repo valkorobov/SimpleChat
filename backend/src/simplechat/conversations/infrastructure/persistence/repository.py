@@ -162,10 +162,11 @@ class SqlConversationRepository:
         # Re-read membership *after* obtaining the chat lock: a joined FOR UPDATE
         # can otherwise return the pre-expulsion membership from the old snapshot.
         pair = None
+        direct = await self.session.get(DirectChatRow, chat_id)
+        if direct:
+            pair = DirectPair(direct.first_account_id, direct.second_account_id)
         if lock:
-            direct = await self.session.get(DirectChatRow, chat_id)
-            if direct:
-                pair = DirectPair(direct.first_account_id, direct.second_account_id)
+            if pair:
                 await lock_pair(self.session, pair)
             await self.session.scalar(
                 select(ChatRow.id).where(ChatRow.id == chat_id).with_for_update()
@@ -189,6 +190,12 @@ class SqlConversationRepository:
             row.kind == "group",
             bool(pair and await blocked(self.session, pair)),
         )
+
+    async def roles(self, chat_id: UUID) -> dict[UUID, str]:
+        query = select(MembershipRow.account_id, MembershipRow.role).where(
+            MembershipRow.chat_id == chat_id
+        )
+        return {key: role for key, role in await self.session.execute(query)}
 
     async def reveal(self, chat_id: UUID) -> None:
         await self.session.execute(

@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from simplechat.messaging.application.ports.inbound import (
@@ -13,8 +14,9 @@ from simplechat.messaging.application.ports.inbound import (
     MessageView,
     Messaging,
     SendMessage,
+    VersionConflict,
 )
-from simplechat.messaging.domain import MAX_TEXT_LENGTH, normalize_line_endings
+from simplechat.messaging.domain import MAX_TEXT_LENGTH, Mention, Reaction, normalize_line_endings
 
 
 class SendTextBody(BaseModel):
@@ -22,6 +24,7 @@ class SendTextBody(BaseModel):
 
     client_message_id: UUID
     kind: Literal["text"]
+    mentions: list[Mention] = Field(default_factory=list, max_length=820)
     text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH, strict=True)
 
     @field_validator("text", mode="before")
@@ -29,6 +32,13 @@ class SendTextBody(BaseModel):
     def normalize_before_length_check(cls, value: object) -> object:
         # Validate length after CRLF conversion, as in the domain.
         return normalize_line_endings(value) if isinstance(value, str) else value
+
+
+class EditBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1, strict=True)
+    text: str = Field(max_length=8192, strict=True)
+    mentions: list[Mention] = Field(default_factory=list, max_length=820)
 
 
 class MessageResponse(BaseModel):
@@ -43,6 +53,12 @@ class MessageResponse(BaseModel):
     content_version: int
     created_at: datetime
     author: Author | None = None
+    mentions: list[Mention] = Field(default_factory=list)
+    reactions: list[Reaction] = Field(default_factory=list)
+    edited_at: datetime | None = None
+    deleted_at: datetime | None = None
+    can_edit: bool = False
+    can_delete: bool = False
 
     @classmethod
     def from_view(cls, view: MessageView) -> "MessageResponse":
@@ -58,6 +74,12 @@ class MessageResponse(BaseModel):
             content_version=view.content_version,
             created_at=view.created_at,
             author=view.author,
+            mentions=list(view.mentions),
+            reactions=list(view.reactions),
+            edited_at=view.edited_at,
+            deleted_at=view.deleted_at,
+            can_edit=view.can_edit,
+            can_delete=view.can_delete,
         )
 
 
@@ -101,7 +123,14 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
         service: Annotated[Messaging, Depends(get_service)],
     ) -> MessageResponse:
         result = await service.send(
-            SendMessage(actor, chat_id, membership_id, body.client_message_id, body.text)
+            SendMessage(
+                actor,
+                chat_id,
+                membership_id,
+                body.client_message_id,
+                body.text,
+                tuple(body.mentions),
+            )
         )
         if not result.created:
             response.status_code = 200
@@ -148,6 +177,79 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
             next_after=str(page.next_after),
             last_event_seq=str(page.last_event_seq),
             has_more=page.has_more,
+        )
+
+    return router
+
+
+class EditConflict(BaseModel):
+    code: Literal["version_conflict"] = "version_conflict"
+    current: MessageResponse
+
+
+Membership = Annotated[UUID, Header(alias="X-Membership-Id")]
+
+
+def actions_router(
+    get_service: Callable[..., object], get_actor: Callable[..., object]
+) -> APIRouter:
+    router = APIRouter(prefix="/messages/{message_id}", tags=["messaging"])
+
+    @router.patch(
+        "",
+        response_model=MessageResponse,
+        response_model_exclude_none=True,
+        responses={409: {"model": EditConflict}},
+    )
+    async def edit(
+        message_id: UUID,
+        body: EditBody,
+        mid: Membership,
+        actor: UUID = Depends(get_actor),
+        service: Messaging = Depends(get_service),
+    ) -> MessageResponse | JSONResponse:
+        try:
+            message = await service.edit(
+                actor, mid, message_id, body.expected_version, body.text, tuple(body.mentions)
+            )
+        except VersionConflict as error:
+            conflict = EditConflict(current=MessageResponse.from_view(error.current))
+            return JSONResponse(
+                conflict.model_dump(mode="json", exclude_none=True), status_code=409
+            )
+        return MessageResponse.from_view(message)
+
+    @router.delete("", response_model_exclude_none=True)
+    async def remove(
+        message_id: UUID,
+        mid: Membership,
+        actor: UUID = Depends(get_actor),
+        service: Messaging = Depends(get_service),
+    ) -> MessageResponse:
+        return MessageResponse.from_view(await service.delete(actor, mid, message_id))
+
+    @router.put("/reactions/{emoji_id}", response_model_exclude_none=True)
+    async def put_reaction(
+        message_id: UUID,
+        emoji_id: str,
+        mid: Membership,
+        actor: UUID = Depends(get_actor),
+        service: Messaging = Depends(get_service),
+    ) -> MessageResponse:
+        return MessageResponse.from_view(
+            await service.react(actor, mid, message_id, emoji_id, True)
+        )
+
+    @router.delete("/reactions/{emoji_id}", response_model_exclude_none=True)
+    async def remove_reaction(
+        message_id: UUID,
+        emoji_id: str,
+        mid: Membership,
+        actor: UUID = Depends(get_actor),
+        service: Messaging = Depends(get_service),
+    ) -> MessageResponse:
+        return MessageResponse.from_view(
+            await service.react(actor, mid, message_id, emoji_id, False)
         )
 
     return router

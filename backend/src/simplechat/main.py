@@ -118,6 +118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         conversations.make_router(get_conversations, actor),
         groups.make_router(get_groups, actor),
         messaging.make_router(get_messaging, actor),
+        messaging.actions_router(get_messaging, actor),
         sync.make_router(runtime, SocketAccessAdapter(access_scope), config.web_origin),
     ):
         app.include_router(router, prefix="/v1")

@@ -120,6 +120,12 @@ class ConversationService:
             raise AppError("stale_membership", 409)
         return access
 
+    async def roles(self, chat_id: UUID) -> dict[UUID, str]:
+        return await self.repository.roles(chat_id)
+
+    async def change(self, chat_id: UUID) -> int:
+        return await self.repository.advance(chat_id)
+
     async def advance(self, chat_id: UUID) -> int:
         await self.repository.reveal(chat_id)
         return await self.repository.advance(chat_id)

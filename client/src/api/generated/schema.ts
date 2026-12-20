@@ -381,6 +381,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove */
+        delete: operations["remove_v1_messages__message_id__delete"];
+        options?: never;
+        head?: never;
+        /** Edit */
+        patch: operations["edit_v1_messages__message_id__patch"];
+        trace?: never;
+    };
+    "/v1/messages/{message_id}/reactions/{emoji_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Reaction */
+        put: operations["put_reaction_v1_messages__message_id__reactions__emoji_id__put"];
+        post?: never;
+        /** Remove Reaction */
+        delete: operations["remove_reaction_v1_messages__message_id__reactions__emoji_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/profiles/by-username/{username}": {
         parameters: {
             query?: never;
@@ -662,6 +698,25 @@ export interface components {
              */
             session_id: string;
         };
+        /** EditBody */
+        EditBody: {
+            /** Expected Version */
+            expected_version: number;
+            /** Mentions */
+            mentions?: components["schemas"]["Mention-Input"][];
+            /** Text */
+            text: string;
+        };
+        /** EditConflict */
+        EditConflict: {
+            /**
+             * Code
+             * @default version_conflict
+             * @constant
+             */
+            code: "version_conflict";
+            current: components["schemas"]["MessageResponse"];
+        };
         /** EventPageResponse */
         EventPageResponse: {
             /** Events */
@@ -798,6 +853,8 @@ export interface components {
             created_at: string;
             /** Created Seq */
             created_seq: string;
+            /** Deleted At */
+            deleted_at?: string | null;
             /**
              * Message Id
              * Format: uuid
@@ -841,9 +898,43 @@ export interface components {
             /** Items */
             items: components["schemas"]["MemberResponse"][];
         };
+        /** Mention */
+        "Mention-Input": {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** End */
+            end: number;
+            /** Start */
+            start: number;
+        };
+        /** Mention */
+        "Mention-Output": {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** End */
+            end: number;
+            /** Start */
+            start: number;
+        };
         /** MessageResponse */
         MessageResponse: {
             author?: components["schemas"]["Author"] | null;
+            /**
+             * Can Delete
+             * @default false
+             */
+            can_delete: boolean;
+            /**
+             * Can Edit
+             * @default false
+             */
+            can_edit: boolean;
             /**
              * Chat Id
              * Format: uuid
@@ -860,16 +951,24 @@ export interface components {
             created_at: string;
             /** Created Seq */
             created_seq: string;
+            /** Deleted At */
+            deleted_at?: string | null;
+            /** Edited At */
+            edited_at?: string | null;
             /**
              * Kind
              * @constant
              */
             kind: "text";
+            /** Mentions */
+            mentions?: components["schemas"]["Mention-Output"][];
             /**
              * Message Id
              * Format: uuid
              */
             message_id: string;
+            /** Reactions */
+            reactions?: components["schemas"]["Reaction"][];
             /**
              * Sender Id
              * Format: uuid
@@ -934,6 +1033,15 @@ export interface components {
             display_name: string;
             /** Username */
             username: string;
+        };
+        /** Reaction */
+        Reaction: {
+            /** Count */
+            count: number;
+            /** Emoji Id */
+            emoji_id: string;
+            /** Mine */
+            mine: boolean;
         };
         /** ReadResponse */
         ReadResponse: {
@@ -1074,6 +1182,8 @@ export interface components {
              * @constant
              */
             kind: "text";
+            /** Mentions */
+            mentions?: components["schemas"]["Mention-Input"][];
             /** Text */
             text: string;
         };
@@ -2027,6 +2137,161 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_v1_messages__message_id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_v1_messages__message_id__patch: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditConflict"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_reaction_v1_messages__message_id__reactions__emoji_id__put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+                emoji_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_reaction_v1_messages__message_id__reactions__emoji_id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+                emoji_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
                 };
             };
             /** @description Validation Error */

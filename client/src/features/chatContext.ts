@@ -3,6 +3,7 @@ import type { Session } from '../api/transport'
 import type { useChat } from '../sync/useChat'
 
 export type ChatDialog = 'write' | 'settings' | 'devices' | 'journal' | { eventId: number }
+  | { messageId: string }
   | 'createGroup' | 'chatInfo' | 'invite' | 'editGroup' | 'incoming' | 'blocked' | { memberId: string } | null
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void

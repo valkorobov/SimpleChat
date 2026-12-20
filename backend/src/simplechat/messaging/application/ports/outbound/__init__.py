@@ -3,7 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from simplechat.messaging.application.ports.inbound import Author, ChatEvent
-from simplechat.messaging.domain import TextMessage
+from simplechat.messaging.domain import Reaction, TextMessage
 
 
 @dataclass(frozen=True, slots=True)
@@ -12,9 +12,13 @@ class ChatState:
     last_event_seq: int
     group: bool = False
     blocked: bool = False
+    role: str = "member"
 
 
 class Conversations(Protocol):
+    async def roles(self, chat_id: UUID) -> dict[UUID, str]: ...
+    async def change(self, chat_id: UUID) -> int: ...
+
     async def authors(self, ids: set[UUID]) -> dict[UUID, Author]: ...
 
     async def authorize(
@@ -31,6 +35,8 @@ class JournalWindow:
 
 
 class Journal(Protocol):
+    async def changed(self, message: TextMessage, kind: str) -> None: ...
+
     async def page(self, chat_id: UUID, after: int, limit: int) -> JournalWindow: ...
 
     async def message_created(self, message: TextMessage) -> None: ...
@@ -47,6 +53,11 @@ class Submission:
 
 
 class MessageStore(Protocol):
+    async def locate(self, identifier: UUID) -> UUID | None: ...
+    async def reactions(self, actor: UUID, ids: set[UUID]) -> dict[UUID, tuple[Reaction, ...]]: ...
+    async def react(self, actor: UUID, identifier: UUID, emoji: str, on: bool) -> bool: ...
+    async def save(self, message: TextMessage, actor: UUID, mid: UUID) -> None: ...
+
     async def find(self, sender_id: UUID, client_message_id: UUID) -> Submission | None: ...
 
     async def add(self, submission: Submission) -> None: ...

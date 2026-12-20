@@ -1,17 +1,18 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from simplechat.messaging.application.ports.inbound import (
     MAX_EVENT_PAGE_SIZE,
     MAX_PAGE_SIZE,
-    Author,
     EventPage,
     HistoryPage,
     MessageView,
     SendMessage,
     SendResult,
+    VersionConflict,
 )
 from simplechat.messaging.application.ports.outbound import (
+    ChatState,
     Conversations,
     Journal,
     MessageStore,
@@ -19,10 +20,14 @@ from simplechat.messaging.application.ports.outbound import (
     SubmissionCollision,
 )
 from simplechat.messaging.domain import (
+    EMOJIS,
+    MESSAGE_EVENTS,
     InvalidText,
+    Mention,
     TextMessage,
     normalize_text,
     submission_digest,
+    validate_mentions,
 )
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
@@ -30,18 +35,13 @@ from simplechat.shared.ports import Clock, Ids, UnitOfWork
 MAX_SEQUENCE = 2**63 - 1
 
 
-def _view(message: TextMessage, account_id: UUID, author: Author | None = None) -> MessageView:
-    return MessageView(
-        message_id=message.message_id,
-        author=author,
-        chat_id=message.chat_id,
-        sender_id=message.sender_id,
-        client_message_id=(message.client_message_id if message.sender_id == account_id else None),
-        text=message.text,
-        created_seq=message.created_seq,
-        updated_seq=message.updated_seq,
-        content_version=message.content_version,
-        created_at=message.created_at,
+def _may_delete(actor: UUID, access: ChatState, sender: UUID, roles: dict[UUID, str]) -> bool:
+    if actor == sender:
+        return True
+    if not access.group:
+        return False
+    return access.role == "owner" or (
+        access.role == "admin" and roles.get(sender, "member") == "member"
     )
 
 
@@ -54,17 +54,176 @@ class MessagingService:
     clock: Clock
     ids: Ids
 
+    async def _views(
+        self, actor: UUID, access: ChatState, rows: list[TextMessage]
+    ) -> tuple[MessageView, ...]:
+        if not rows:
+            return ()
+        authors = await self.chats.authors({row.sender_id for row in rows}) if access.group else {}
+        roles = (
+            await self.chats.roles(rows[0].chat_id)
+            if access.group and access.role == "admin"
+            else {}
+        )
+        changed = {
+            row.message_id
+            for row in rows
+            if row.updated_seq > row.created_seq and not row.deleted_at
+        }
+        reactions = await self.messages.reactions(actor, changed) if changed else {}
+        return tuple(
+            MessageView(
+                message_id=row.message_id,
+                chat_id=row.chat_id,
+                sender_id=row.sender_id,
+                client_message_id=row.client_message_id if actor == row.sender_id else None,
+                created_seq=row.created_seq,
+                updated_seq=row.updated_seq,
+                content_version=row.content_version,
+                created_at=row.created_at,
+                text=row.text,
+                mentions=row.mentions,
+                author=authors.get(row.sender_id) if not row.deleted_at else None,
+                edited_at=row.edited_at,
+                deleted_at=row.deleted_at,
+                reactions=reactions.get(row.message_id, ()),
+                can_edit=actor == row.sender_id and not access.blocked and row.deleted_at is None,
+                can_delete=row.deleted_at is None
+                and _may_delete(actor, access, row.sender_id, roles),
+            )
+            for row in rows
+        )
+
+    async def _mentions(
+        self,
+        access: ChatState,
+        chat_id: UUID,
+        text: str,
+        mentions: tuple[Mention, ...],
+        old: TextMessage | None = None,
+    ) -> None:
+        if not mentions:
+            return
+        if not access.group:
+            raise AppError("invalid_mentions", 422)
+        members = await self.chats.roles(chat_id)
+        authors = await self.chats.authors(
+            {m.account_id for m in mentions if m.account_id in members}
+        )
+        try:
+            validate_mentions(
+                text,
+                mentions,
+                {key: p.username for key, p in authors.items()},
+                prior_text=old.text if old else "",
+                prior=old.mentions if old else (),
+            )
+        except InvalidText as e:
+            raise AppError("invalid_mentions", 422) from e
+
+    async def _target(
+        self, actor: UUID, mid: UUID, identifier: UUID
+    ) -> tuple[ChatState, TextMessage]:
+        chat = await self.messages.locate(identifier)
+        if chat is None:
+            raise AppError("message_not_found", 404)
+        access = await self.chats.authorize(actor, chat, mid, write=True)
+        row = (await self.messages.by_ids(chat, {identifier})).get(identifier)
+        if not row:
+            raise AppError("message_not_found", 404)
+        return access, row
+
+    async def _save(
+        self, actor: UUID, access: ChatState, row: TextMessage, event: str
+    ) -> MessageView:
+        row = replace(row, updated_seq=await self.chats.change(row.chat_id))
+        await self.messages.save(row, actor, access.membership_id)
+        await self.journal.changed(row, event)
+        return (await self._views(actor, access, [row]))[0]
+
+    async def edit(
+        self,
+        actor: UUID,
+        mid: UUID,
+        identifier: UUID,
+        version: int,
+        text: str,
+        mentions: tuple[Mention, ...],
+    ) -> MessageView:
+        async with self.uow.transaction():
+            access, row = await self._target(actor, mid, identifier)
+            if row.sender_id != actor:
+                raise AppError("forbidden", 403)
+            if access.blocked:
+                raise AppError("blocked", 403)
+            if row.deleted_at:
+                raise AppError("message_deleted", 409)
+            if version != row.content_version:
+                raise VersionConflict((await self._views(actor, access, [row]))[0])
+            try:
+                text = normalize_text(text)
+            except InvalidText as e:
+                raise AppError("invalid_message_text", 422) from e
+            await self._mentions(access, row.chat_id, text, mentions, row)
+            if (text, mentions) == (row.text, row.mentions):
+                return (await self._views(actor, access, [row]))[0]
+            updated = replace(
+                row,
+                text=text,
+                mentions=mentions,
+                edited_at=self.clock.now(),
+                content_version=row.content_version + 1,
+            )
+            return await self._save(actor, access, updated, "message.edited")
+
+    async def delete(self, actor: UUID, mid: UUID, identifier: UUID) -> MessageView:
+        async with self.uow.transaction():
+            access, row = await self._target(actor, mid, identifier)
+            roles = await self.chats.roles(row.chat_id) if access.group else {}
+            if not _may_delete(actor, access, row.sender_id, roles):
+                raise AppError("forbidden", 403)
+            if row.deleted_at:
+                return (await self._views(actor, access, [row]))[0]
+            marker = replace(
+                row,
+                text="",
+                mentions=(),
+                edited_at=None,
+                deleted_at=self.clock.now(),
+                content_version=row.content_version + 1,
+            )
+            return await self._save(actor, access, marker, "message.deleted")
+
+    async def react(
+        self, actor: UUID, mid: UUID, identifier: UUID, emoji: str, on: bool
+    ) -> MessageView:
+        if emoji not in EMOJIS:
+            raise AppError("invalid_emoji", 422)
+        async with self.uow.transaction():
+            access, row = await self._target(actor, mid, identifier)
+            if access.blocked and on:
+                raise AppError("blocked", 403)
+            if row.deleted_at:
+                raise AppError("message_deleted", 409)
+            if not await self.messages.react(actor, identifier, emoji, on):
+                return (await self._views(actor, access, [row]))[0]
+            return await self._save(actor, access, row, "reaction.changed")
+
     async def send(self, command: SendMessage) -> SendResult:
         try:
             text = normalize_text(command.text)
         except InvalidText as exc:
             raise AppError("invalid_message_text", 422) from exc
-        digest = submission_digest(command.chat_id, text)
+        try:
+            digest = submission_digest(command.chat_id, text, command.mentions)
+        except InvalidText as e:
+            raise AppError("invalid_mentions", 422) from e
         try:
             async with self.uow.transaction(snapshot=False):
-                result, group = await self._find_authorized(command, digest)
+                result, access = await self._find_authorized(command, digest)
                 if result is not None:
                     return result
+                await self._mentions(access, command.chat_id, text, command.mentions)
                 seq = await self.chats.advance(command.chat_id)
                 message = TextMessage(
                     message_id=self.ids.new(),
@@ -72,6 +231,7 @@ class MessagingService:
                     sender_id=command.account_id,
                     client_message_id=command.client_message_id,
                     text=text,
+                    mentions=command.mentions,
                     created_seq=seq,
                     updated_seq=seq,
                     content_version=1,
@@ -79,24 +239,21 @@ class MessagingService:
                 )
                 await self.messages.add(Submission(message, digest))
                 await self.journal.message_created(message)
-                author = (
-                    (await self.chats.authors({command.account_id})).get(command.account_id)
-                    if group
-                    else None
+                return SendResult(
+                    (await self._views(command.account_id, access, [message]))[0], created=True
                 )
-                return SendResult(_view(message, command.account_id, author), created=True)
         except SubmissionCollision:
             # A different chat can use the same client UUID while we hold our chat lock.
             # Roll back the sequence increment before checking the winning submission.
             async with self.uow.transaction(snapshot=False):
-                result, group = await self._find_authorized(command, digest)
+                result, access = await self._find_authorized(command, digest)
                 if result is None:
                     raise AppError("idempotency_conflict", 409) from None
                 return result
 
     async def _find_authorized(
         self, command: SendMessage, digest: bytes
-    ) -> tuple[SendResult | None, bool]:
+    ) -> tuple[SendResult | None, ChatState]:
         access = await self.chats.authorize(
             command.account_id, command.chat_id, command.membership_id, write=True
         )
@@ -104,17 +261,12 @@ class MessagingService:
             raise AppError("blocked", 403)
         previous = await self.messages.find(command.account_id, command.client_message_id)
         if previous is None:
-            return None, access.group
+            return None, access
         if previous.message.chat_id != command.chat_id or previous.digest != digest:
             raise AppError("idempotency_conflict", 409)
-        author = (
-            (await self.chats.authors({command.account_id})).get(command.account_id)
-            if access.group
-            else None
-        )
         return SendResult(
-            _view(previous.message, command.account_id, author), created=False
-        ), access.group
+            (await self._views(command.account_id, access, [previous.message]))[0], created=False
+        ), access
 
     async def history(
         self, account_id: UUID, chat_id: UUID, *, before: int | None = None, limit: int = 50
@@ -126,14 +278,10 @@ class MessagingService:
         async with self.uow.transaction(snapshot=True):
             access = await self.chats.authorize(account_id, chat_id, None, write=False)
             rows = await self.messages.latest(chat_id, before, limit + 1)
-            authors = await self.chats.authors({r.sender_id for r in rows}) if access.group else {}
             return HistoryPage(
                 membership_id=access.membership_id,
                 snapshot_seq=access.last_event_seq,
-                items=tuple(
-                    _view(row, account_id, authors.get(row.sender_id))
-                    for row in reversed(rows[:limit])
-                ),
+                items=await self._views(account_id, access, list(reversed(rows[:limit]))),
                 has_more=len(rows) > limit,
             )
 
@@ -162,25 +310,20 @@ class MessagingService:
 
             # Forward unknown event kinds for client-side snapshot recovery. Never
             # interpret their entity IDs as message references.
-            ids = dict.fromkeys(e.entity_id for e in page.events if e.kind == "message.created")
+            ids = dict.fromkeys(e.entity_id for e in page.events if e.kind in MESSAGE_EVENTS)
             rows = await self.messages.by_ids(chat_id, set(ids)) if ids else {}
-            authors = (
-                await self.chats.authors({r.sender_id for r in rows.values()})
-                if access.group
-                else {}
-            )
             messages = []
             for message_id in ids:
                 row = rows.get(message_id)
                 if row is None or row.chat_id != chat_id or row.message_id != message_id:
                     raise AppError("cursor_expired", 410)
-                messages.append(_view(row, account_id, authors.get(row.sender_id)))
+                messages.append(row)
 
             next_after = after + len(page.events)
             return EventPage(
                 membership_id=access.membership_id,
                 events=page.events,
-                messages=tuple(messages),
+                messages=await self._views(account_id, access, messages),
                 next_after=next_after,
                 last_event_seq=last,
                 has_more=next_after < last,

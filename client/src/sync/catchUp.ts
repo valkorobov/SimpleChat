@@ -47,11 +47,13 @@ export async function catchUp(chat: Membership, feed: Feed): Promise<History> {
   const current = feed.cached();
   if (!current || current === before) return snapshot;
   checkMember(chat, current);
-  // A POST can be acknowledged after the server took the snapshot. Its receipt
-  // is outside that snapshot and the outbox may already have removed the entry.
+  // A receipt can arrive after the server took this snapshot. Keep both new
+  // sends and newer versions of rows that remain in the replacement page.
   const prior = new Set(before?.items.map(row => row.message_id));
-  const receipts = current.items.filter(row => row.client_message_id && row.chat_id === chat.chat_id &&
-    !prior.has(row.message_id) && BigInt(row.created_seq) > BigInt(snapshot.snapshot_seq));
+  const visible = new Set(snapshot.items.map(row => row.message_id));
+  const receipts = current.items.filter(row => row.chat_id === chat.chat_id && (
+    (visible.has(row.message_id) && BigInt(row.updated_seq) > BigInt(snapshot.snapshot_seq)) ||
+    (row.client_message_id && !prior.has(row.message_id) && BigInt(row.created_seq) > BigInt(snapshot.snapshot_seq))));
   return receipts.length ? { ...snapshot, items: mergeHistory(snapshot.items, receipts) } : snapshot;
 }
 

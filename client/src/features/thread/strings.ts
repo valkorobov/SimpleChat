@@ -11,6 +11,24 @@ export const strings = {
   composer: 'Сообщение',
   send: 'Отправить',
   me: 'Вы',
+  menu: 'Меню сообщения',
+  edited: 'Изменено',
+  edit: 'Изменить',
+  editor: 'Текст сообщения',
+  save: 'Сохранить',
+  conflict: 'Сообщение изменено на другом устройстве',
+  replace: 'Сохранить мою версию',
+  current: 'Сейчас в чате',
+  draft: 'Ваша версия',
+  deleteForAll: 'Удалить для всех',
+  remove: 'Удалить',
+  confirm: 'Удалить сообщение для всех?',
+  deleted: 'Сообщение удалено',
+  unavailable: 'Сообщение недоступно',
+  mention: (username: string) => 'Упомянуть @' + username,
+  invalidMentions: 'Состав группы или имя изменились. Выберите участника снова.',
+  reaction: (emoji: string, mine: boolean) => (mine ? 'Снять реакцию ' : 'Поставить реакцию ') + emoji,
+  reactionFailed: 'Не удалось изменить реакцию. Повторите попытку.',
   sent: 'Отправлено',
   sending: 'Отправляется',
   offline: 'Не отправлено',
@@ -19,6 +37,10 @@ export const strings = {
   retry: 'Повторить',
   discard: 'Убрать из очереди',
   overLimit: (extra: number) => `Уберите ${extra} ${symbols(extra)}`,
+}
+
+export const emoji: Record<string, string> = {
+  like: '👍', heart: '❤️', laugh: '😂', wow: '😮', sad: '😢', fire: '🔥', clap: '👏', thanks: '🙏',
 }
 
 function symbols(n: number) {

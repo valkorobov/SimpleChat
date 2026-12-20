@@ -9,6 +9,7 @@ const membership = uuid(2);
 const makeMessage = (id: number, seq: string): Message => ({
   message_id: uuid(id), chat_id: chat, sender_id: uuid(3), created_seq: seq, updated_seq: seq,
   kind: 'text', text: 'Привет!', content_version: 1, created_at: '2026-12-13T10:00:00Z',
+  can_edit: true, can_delete: true,
 });
 const first = makeMessage(10, '9007199254740992');
 const second = makeMessage(11, '9007199254740993');
@@ -147,4 +148,31 @@ test('a page may contain at most 200 events', () => {
   const messages = Array.from({ length: 201 }, (_, i) => makeMessage(100 + i, String(i + 1)));
   assert.equal(applyEvents(start, chat, page(messages)), null);
   assert.equal(applyEvents(start, chat, page(messages.slice(0, 200)))?.items.length, 200);
+});
+
+test('edits and reactions to one row share one state, a tombstone cannot be replaced by an old page', () => {
+  const events = [
+    { kind: 'message.edited', seq: second.created_seq, entity_id: first.message_id },
+    { kind: 'reaction.changed', seq: third.created_seq, entity_id: first.message_id },
+  ];
+  const edited = { ...first, text: 'Исправлено', content_version: 2, updated_seq: third.created_seq,
+    reactions: [{ emoji_id: 'like', count: 1, mine: false }] };
+  const delta = { ...page([second, third]), events, messages: [edited] };
+  const applied = applyEvents(history, chat, delta);
+  assert.deepEqual(applied?.items, [edited]);
+  assert.equal(applyEvents(history, chat, { ...delta, messages: [first] }), null);
+  const deleted = { ...first, text: '', updated_seq: '9007199254740995', content_version: 3,
+    deleted_at: '2026-12-13T10:01:00Z' };
+  assert.deepEqual(applyEvents({ ...history, items: [deleted] }, chat, delta)?.items, [deleted]);
+  const remove = { ...delta, events: [events[0], { ...events[1], kind: 'message.deleted' }],
+    messages: [{ ...deleted, updated_seq: third.created_seq }] };
+  assert.equal(applyEvents(history, chat, remove)?.items[0].text, '');
+  assert.equal(applyEvents(history, chat, { ...remove, messages: [edited] }), null);
+});
+
+test('a reaction to a row on an earlier unloaded page does not skip a whole span of history', () => {
+  const older = { ...makeMessage(11, '10'), updated_seq: second.created_seq };
+  const delta = { ...page([second]), messages: [older],
+    events: [{ kind: 'reaction.changed', entity_id: older.message_id, seq: second.created_seq }] };
+  assert.deepEqual(applyEvents(history, chat, delta), { ...history, snapshot_seq: second.created_seq });
 });

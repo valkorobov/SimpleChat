@@ -16,13 +16,6 @@ frontend() {
   (cd client && pnpm "$@")
 }
 
-e2e_pair() {
-  codes=$(compose exec -T api python -m simplechat.cli demo-invites)
-  first=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[0]')
-  second=$(printf '%s' "$codes" | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).codes[1]')
-  export "SIMPLECHAT_INVITE_$1=$first" "SIMPLECHAT_INVITE_$2=$second"
-}
-
 case "${1:-up}" in
   up)
     prepare_env
@@ -65,14 +58,10 @@ case "${1:-up}" in
     compose run --rm -T dev uv run --frozen python -m simplechat.openapi | cmp - contracts/openapi.json
     ;;
   e2e)
+    shift
+    export SIMPLECHAT_E2E_CLI="$PWD/simplechat"
     for browser in chromium webkit; do
-      (
-        e2e_pair A B
-        e2e_pair C D
-        e2e_pair E F
-        e2e_pair G H
-        frontend run test:e2e --browser="$browser"
-      )
+      frontend run test:e2e --browser="$browser" "$@"
     done
     ;;
   down)

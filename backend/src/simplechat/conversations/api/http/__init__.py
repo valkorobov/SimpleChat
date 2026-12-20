@@ -45,6 +45,7 @@ class LastMessageResponse(BaseModel):
     created_at: datetime
     created_seq: str
     author: PeerResponse | None = None
+    deleted_at: datetime | None = None
 
 
 class ChatResponse(BaseModel):
@@ -79,6 +80,7 @@ class ChatResponse(BaseModel):
                 text=message.text,
                 created_at=message.created_at,
                 created_seq=str(message.created_seq),
+                deleted_at=message.deleted_at,
                 author=PeerResponse.model_validate(message.author, from_attributes=True)
                 if message.author
                 else None,

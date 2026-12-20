@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
+import { invitePair } from './invites'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const security = (page: Page) => page.getByRole('button', { name: /^SimpleChat Security/ })
@@ -66,9 +67,7 @@ test('Устройства, журнал и синхронизация сист�
   browser, baseURL,
 }) => {
   test.setTimeout(90_000)
-  const codeC = process.env.SIMPLECHAT_INVITE_C
-  const codeD = process.env.SIMPLECHAT_INVITE_D
-  if (!codeC || !codeD) throw new Error('Задайте SIMPLECHAT_INVITE_C и SIMPLECHAT_INVITE_D')
+  const [codeC, codeD] = invitePair('C', 'D')
   const account = () => ({
     username: 'test_' + randomBytes(6).toString('hex'), password: randomBytes(24).toString('base64url'),
   })

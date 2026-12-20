@@ -61,6 +61,7 @@ class PreviewAdapter:
                     value.text,
                     value.created_at,
                     value.created_seq,
+                    deleted_at=value.deleted_at,
                 ),
                 value.unread_count,
             )

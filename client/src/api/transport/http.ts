@@ -34,11 +34,13 @@ export type RequestOptions = {
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly current?: Schema['MessageResponse'];
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, current?: Schema['MessageResponse']) {
     super(code);
     this.status = status;
     this.code = code;
+    this.current = current;
     this.name = 'ApiError';
   }
 }
@@ -131,7 +133,9 @@ export class Transport {
       });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
-        throw new ApiError(response.status, data?.code ?? data?.error?.code ?? 'http_error');
+        const code = data?.code ?? data?.error?.code ?? 'http_error';
+        throw new ApiError(response.status, code,
+          response.status === 409 && code === 'version_conflict' ? data?.current : undefined);
       }
       return response.status === 204 ? undefined as T : await response.json();
     } catch (error) {

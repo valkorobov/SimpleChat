@@ -86,6 +86,16 @@ function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
   onLoadMore, onRetry, onDiscard, positions, active, onRead,
 }: ThreadProps) {
+  const { show, thread: { onChangeMessage } } = useChats()
+  const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
+  useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
+  const actions = useMemo(() => ({
+    onMenu: (messageId: string) => show({ messageId }),
+    onRetry: (id: string) => handlers.current.onRetry(id),
+    onDiscard: (id: string) => handlers.current.onDiscard(id),
+    onReaction: (id: string, emoji: string, add: boolean) =>
+      handlers.current.onChangeMessage(id, { kind: 'reaction', emoji, add }),
+  }), [show])
   const { colors } = useTheme()
   const rows = useMemo<Row[]>(() => {
     if (!pending.length) return messages
@@ -108,7 +118,15 @@ function History({
       const message = messages[i]
       if (BigInt(message.created_seq) <= BigInt(boundary.read)) break
       if (message.sender_id !== accountId && BigInt(message.created_seq) <= BigInt(boundary.last)) {
-        if (--remaining === 0) return i
+        if (message.deleted_at && BigInt(message.updated_seq) <= BigInt(boundary.last)) continue
+        if (--remaining === 0) {
+          // A deletion after opening removes the count, not the next unread row.
+          for (let j = i; j < messages.length; j++) {
+            if (BigInt(messages[j].created_seq) > BigInt(boundary.last)) break
+            if (!messages[j].deleted_at && messages[j].sender_id !== accountId) return j
+          }
+          return -1
+        }
       }
     }
     return -1
@@ -121,7 +139,15 @@ function History({
   const pinned = useRef(restore.current === undefined)
   const scroll = useRef({ y: 0, height: 0, firstId: messages[0]?.message_id })
   const [showJump, setShowJump] = useState(false)
-  const [arrivals, setArrivals] = useState(0)
+  const [unseenSince, setUnseenSince] = useState<string>()
+  const arrivals = useMemo(() => {
+    if (!unseenSince) return 0
+    let count = 0
+    for (let i = messages.length - 1; i >= 0 && BigInt(messages[i].created_seq) > BigInt(unseenSince); i--) {
+      if (!messages[i].deleted_at && messages[i].sender_id !== accountId) count++
+    }
+    return count
+  }, [messages, unseenSince, accountId])
   const last = useRef(messages.at(-1)?.created_seq)
 
   useEffect(() => {
@@ -144,12 +170,8 @@ function History({
     const before = last.current
     last.current = messages.at(-1)?.created_seq
     if (!before || before === last.current || pinned.current) return
-    let count = 0
-    for (let i = messages.length - 1; i >= 0 && BigInt(messages[i].created_seq) > BigInt(before); i--) {
-      if (messages[i].sender_id !== accountId) count++
-    }
-    if (count) setArrivals(n => n + count)
-  }, [messages, accountId])
+    setUnseenSince(value => value ?? before)
+  }, [messages])
 
   function scrollToLatest() {
     pinned.current = true
@@ -167,7 +189,7 @@ function History({
     setShowJump(!nearEnd)
     if (nearEnd) {
       positions?.delete(chat.membership_id)
-      setArrivals(0)
+      setUnseenSince(undefined)
     } else {
       positions?.set(chat.membership_id, y)
       if (y < previous && y < 96 && hasMore && !fetchingMore && !error) onLoadMore()
@@ -263,8 +285,7 @@ function History({
                 showAuthor={chat.kind === 'group' && !mine}
                 firstUnread={index === unreadIndex}
                 track={read.track}
-                onRetry={onRetry}
-                onDiscard={onDiscard}
+                {...actions}
               />
             )
           }}

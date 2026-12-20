@@ -19,6 +19,7 @@ from simplechat.messaging.application.ports.outbound import (
 from simplechat.messaging.application.use_cases import MessagingService
 from simplechat.messaging.domain import (
     InvalidText,
+    Reaction,
     TextMessage,
     normalize_text,
     submission_digest,
@@ -75,6 +76,7 @@ class TestMessaging(IsolatedAsyncioTestCase):
         self.chats.advance.return_value = 7
         self.messages = create_autospec(MessageStore, instance=True)
         self.messages.find.return_value = None
+        self.messages.reactions.return_value = {}
         self.journal = create_autospec(Journal, instance=True)
         clock = create_autospec(Clock, instance=True)
         clock.now.return_value = NOW
@@ -197,6 +199,29 @@ class TestMessaging(IsolatedAsyncioTestCase):
                 await self.service.events(PEER, CHAT, after=after)
         self.journal.page.assert_not_awaited()
         self.messages.by_ids.assert_not_awaited()
+
+    async def test_repeated_references_fetch_one_current_state_and_batch_reactions(self) -> None:
+        other = replace(
+            MESSAGE, message_id=UUID(int=8), sender_id=PEER, created_seq=5, updated_seq=9
+        )
+        changed = replace(MESSAGE, updated_seq=10, content_version=2)
+        events = (
+            ChatEvent(8, "message.edited", MESSAGE_ID),
+            ChatEvent(9, "reaction.changed", other.message_id),
+            ChatEvent(10, "reaction.changed", MESSAGE_ID),
+        )
+        self.journal.page.return_value = JournalWindow(0, events)
+        self.messages.by_ids.return_value = {other.message_id: other, MESSAGE_ID: changed}
+        mine = Reaction("clap", 1, True)
+        theirs = Reaction("heart", 1, False)
+        self.messages.reactions.return_value = {MESSAGE_ID: (mine,), other.message_id: (theirs,)}
+        page = await self.service.events(SENDER, CHAT, after=7)
+        ids = {MESSAGE_ID, other.message_id}
+        self.messages.by_ids.assert_awaited_once_with(CHAT, ids)
+        self.messages.reactions.assert_awaited_once_with(SENDER, ids)
+        self.assertEqual(page.events, events)
+        self.assertEqual([msg.reactions for msg in page.messages], [(mine,), (theirs,)])
+        self.assertEqual([msg.updated_seq for msg in page.messages], [10, 9])
 
     async def test_event_page_rejects_expired_future_and_noncontiguous_cursors(self) -> None:
         for floor, after, sequence in (

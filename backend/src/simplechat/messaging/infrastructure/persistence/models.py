@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.shared.database import Base
@@ -25,8 +26,9 @@ class MessageRow(Base):
         CheckConstraint("content_version >= 1", name="version"),
         CheckConstraint("octet_length(submission_digest) = 32", name="digest_length"),
         CheckConstraint(
-            "kind = 'text' AND char_length(text) BETWEEN 1 AND 4096 "
-            r"AND text ~ '\S' AND position(chr(13) in text) = 0",
+            "(deleted_at IS NULL AND kind = 'text' AND char_length(text) BETWEEN 1 AND 4096 "
+            r"AND text ~ '\S' AND position(chr(13) in text) = 0)"
+            " OR (deleted_at IS NOT NULL AND text = '' AND mentions = '[]'::jsonb)",
             name="text_content",
         ),
     )
@@ -42,3 +44,22 @@ class MessageRow(Base):
     updated_seq: Mapped[int] = mapped_column(BigInteger)
     content_version: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[UUID | None]
+    deleted_membership_id: Mapped[UUID | None]
+    mentions: Mapped[list[dict[str, str | int]]] = mapped_column(JSONB, server_default="[]")
+
+
+class ReactionRow(Base):
+    __tablename__ = "message_reactions"
+    __table_args__ = (
+        CheckConstraint(
+            "emoji_id IN ('like','heart','laugh','wow','sad','fire','clap','thanks')", name="emoji"
+        ),
+    )
+    message_id: Mapped[UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    emoji_id: Mapped[str] = mapped_column(String(12), primary_key=True)

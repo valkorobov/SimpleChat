@@ -3,6 +3,8 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from simplechat.messaging.domain import Mention, Reaction
+
 MAX_PAGE_SIZE = 100
 MAX_EVENT_PAGE_SIZE = 200
 PREVIEW_LENGTH = 160
@@ -16,6 +18,7 @@ class Preview:
     created_at: datetime
     created_seq: int
     unread_count: int
+    deleted_at: datetime | None = None
 
 
 class PreviewLookup(Protocol):
@@ -35,6 +38,7 @@ class SendMessage:
     membership_id: UUID
     client_message_id: UUID
     text: str
+    mentions: tuple[Mention, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +60,17 @@ class MessageView:
     content_version: int
     created_at: datetime
     author: Author | None = None
+    mentions: tuple[Mention, ...] = ()
+    reactions: tuple[Reaction, ...] = ()
+    edited_at: datetime | None = None
+    deleted_at: datetime | None = None
+    can_edit: bool = False
+    can_delete: bool = False
+
+
+class VersionConflict(Exception):
+    def __init__(self, current: MessageView):
+        self.current = current
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +105,20 @@ class EventPage:
 
 
 class Messaging(Protocol):
+    async def edit(
+        self,
+        actor: UUID,
+        mid: UUID,
+        identifier: UUID,
+        version: int,
+        text: str,
+        mentions: tuple[Mention, ...],
+    ) -> MessageView: ...
+    async def delete(self, actor: UUID, mid: UUID, identifier: UUID) -> MessageView: ...
+    async def react(
+        self, actor: UUID, mid: UUID, identifier: UUID, emoji: str, on: bool
+    ) -> MessageView: ...
+
     async def send(self, command: SendMessage) -> SendResult: ...
 
     async def history(

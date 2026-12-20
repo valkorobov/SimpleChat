@@ -1,5 +1,6 @@
 import type { components } from './generated/schema'
 import type { Pending } from '../sync/outbox'
+import type { Draft } from '../sync/mentions'
 import { api } from './transport'
 
 type Schema = components['schemas']
@@ -37,10 +38,30 @@ export function markRead(sessionId: string, chat: Chat, seq: string, signal: Abo
 }
 
 export function sendText(sessionId: string, item: Pending, signal: AbortSignal) {
-  const body: Schema['SendTextBody'] = { client_message_id: item.id, kind: 'text', text: item.text }
+  const body: Schema['SendTextBody'] = {
+    client_message_id: item.id, kind: 'text', text: item.text, mentions: item.mentions,
+  }
   return api.request<Message>(`/chats/${item.chatId}/messages`, {
     method: 'POST', sessionId, signal, body, activity: true, headers: { 'X-Membership-Id': item.membershipId },
   })
+}
+
+export type MessageAction =
+  | { kind: 'edit'; version: number; draft: Draft }
+  | { kind: 'delete' }
+  | { kind: 'reaction'; emoji: string; add: boolean }
+
+export function changeMessage(sessionId: string, chat: Chat, messageId: string, action: MessageAction, signal: AbortSignal) {
+  const options = { sessionId, signal, activity: true, headers: { 'X-Membership-Id': chat.membership_id } }
+  const path = '/messages/' + messageId
+  if (action.kind === 'reaction') return api.request<Message>(path + '/reactions/' + action.emoji, {
+    ...options, method: action.add ? 'PUT' : 'DELETE',
+  })
+  if (action.kind === 'delete') return api.request<Message>(path, { ...options, method: 'DELETE' })
+  const body: Schema['EditBody'] = {
+    expected_version: action.version, text: action.draft.text, mentions: action.draft.mentions ?? [],
+  }
+  return api.request<Message>(path, { ...options, method: 'PATCH', body })
 }
 
 export function findProfile(sessionId: string, username: string, signal: AbortSignal) {

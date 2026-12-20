@@ -55,6 +55,7 @@ async def test_submission_key_is_shared_across_devices_but_private_to_each_autho
         assert own.json()["client_message_id"] == key
         public = other.json()
         del public["client_message_id"]
+        public.update(can_edit=False, can_delete=False)
         assert by_sender[public["sender_id"]] == public
 
 

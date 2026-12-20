@@ -20,6 +20,8 @@ import { Note, Option } from './groups/controls'
 import { Blocked, GroupEditor, Incoming } from './groups/Manage'
 import { groupError, groups } from './groups/strings'
 import { SecurityDetail, SecurityJournal, SecurityRow, useSecurityPreview } from './security'
+import { MessageMenu } from './thread/MessageMenu'
+import { strings as messages } from './thread/strings'
 
 export { ChatContext, useChats, type ChatDialog } from './chatContext'
 const titles = { ...ru, ...groups }
@@ -47,9 +49,9 @@ function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Text numberOfLines={1} style={{ color: colors.secondary, fontSize: 15, lineHeight: 22, flex: 1 }}>
-          {last?.sender_id === session.profile.account_id ? ru.you + ': '
+          {last?.deleted_at ? '' : last?.sender_id === session.profile.account_id ? ru.you + ': '
             : item.kind === 'group' && last ? (last.author?.display_name || groups.member) + ': ' : ''}
-          {last ? last.text.replace(/\s+/g, ' ') : ru.noMessages}
+          {last?.deleted_at ? messages.deleted : last ? last.text.replace(/\s+/g, ' ') : ru.noMessages}
         </Text>
         {item.unread_count > 0 && <View style={{ minWidth: 22, paddingHorizontal: 6,
           borderRadius: 12, alignItems: 'center', backgroundColor: colors.accent }}>
@@ -281,7 +283,9 @@ export function ChatDialogHost() {
   const parent = dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' ? 'settings'
     : dialog === 'createGroup' ? 'write'
     : dialog === 'invite' || dialog === 'editGroup' || member ? 'chatInfo' : null
-  const title = typeof dialog === 'object' ? member ? groups.member : ru.event : titles[dialog]
+  const message = typeof dialog === 'object' && 'messageId' in dialog
+  const title = typeof dialog === 'object' ? member ? groups.member : message ? messages.menu : ru.event : titles[dialog]
+  const key = typeof dialog !== 'object' ? dialog : member ? dialog.memberId : message ? dialog.messageId : dialog.eventId
   const back = () => show(parent)
   const restricted = parent === 'chatInfo' && chat?.role === 'member'
   return <Modal visible transparent onRequestClose={back}>
@@ -299,7 +303,7 @@ export function ChatDialogHost() {
           </Text>
           <IconButton onPress={close} icon={X} label={ru.close} />
         </View>
-        <ScrollView key={typeof dialog === 'object' ? member ? dialog.memberId : dialog.eventId : dialog} keyboardShouldPersistTaps="handled"
+        <ScrollView key={key} keyboardShouldPersistTaps="handled"
           style={{ flexGrow: 0, marginHorizontal: -4 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
           {dialog === 'write' ? <Lookup select={select} />
             : dialog === 'devices' ? <Devices sessionId={session.session_id} />
@@ -310,6 +314,7 @@ export function ChatDialogHost() {
             : dialog === 'blocked' ? <Blocked />
             : typeof dialog === 'object' && 'eventId' in dialog ? <SecurityDetail eventId={dialog.eventId} />
             : !chat ? null
+            : message ? <MessageMenu chat={chat} messageId={dialog.messageId} />
             : restricted ? <Note>{groups.noRights}</Note>
             : dialog === 'invite' ? <Lookup select={select} inviteTo={chat} />
             : dialog === 'editGroup' ? <GroupEditor select={select} chat={chat} />

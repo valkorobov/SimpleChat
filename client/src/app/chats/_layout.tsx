@@ -24,7 +24,7 @@ function ChatNavigator({ session }: { session: Session }) {
     if (!old || old.membership_id === state.chat?.membership_id) return
     const voluntary = leaving.delete(old.membership_id)
     if (dialog === 'chatInfo' || dialog === 'editGroup' || dialog === 'invite' ||
-      (dialog && typeof dialog === 'object' && 'memberId' in dialog)) show(null)
+      (dialog && typeof dialog === 'object' && ('memberId' in dialog || 'messageId' in dialog))) show(null)
     if (old.chat_id !== id) return
     if (state.chat) return
     setAccessLost(old.kind === 'group' && !voluntary)

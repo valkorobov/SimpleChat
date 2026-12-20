@@ -1,15 +1,21 @@
 from itertools import batched
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Uuid, column, func, select, true, values
+from sqlalchemy import BigInteger, Uuid, column, delete, func, select, true, update, values
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.messaging.application.ports.inbound import PREVIEW_LENGTH, Preview
 from simplechat.messaging.application.ports.outbound import Submission, SubmissionCollision
-from simplechat.messaging.domain import TextMessage
+from simplechat.messaging.domain import Mention, Reaction, TextMessage
 
-from .models import MessageRow
+from .models import MessageRow, ReactionRow
+
+
+def _mentions(message: TextMessage) -> list[dict[str, str | int]]:
+    return [
+        {"account_id": str(m.account_id), "start": m.start, "end": m.end} for m in message.mentions
+    ]
 
 
 def _message(row: MessageRow) -> TextMessage:
@@ -23,12 +29,80 @@ def _message(row: MessageRow) -> TextMessage:
         created_seq=row.created_seq,
         updated_seq=row.updated_seq,
         content_version=row.content_version,
+        edited_at=row.edited_at,
+        deleted_at=row.deleted_at,
+        mentions=tuple(
+            Mention(UUID(str(m["account_id"])), int(m["start"]), int(m["end"]))
+            for m in row.mentions
+        ),
     )
 
 
 class SqlMessageStore:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def locate(self, identifier: UUID) -> UUID | None:
+        query = select(MessageRow.chat_id).where(MessageRow.id == identifier)
+        return (await self.session.execute(query)).scalar_one_or_none()
+
+    async def reactions(self, actor: UUID, ids: set[UUID]) -> dict[UUID, tuple[Reaction, ...]]:
+        query = (
+            select(
+                ReactionRow.message_id,
+                ReactionRow.emoji_id,
+                func.count(),
+                func.bool_or(ReactionRow.account_id == actor),
+            )
+            .where(ReactionRow.message_id.in_(ids))
+            .group_by(ReactionRow.message_id, ReactionRow.emoji_id)
+            .order_by(ReactionRow.emoji_id)
+        )
+        result: dict[UUID, list[Reaction]] = {}
+        for identifier, emoji, count, mine in await self.session.execute(query):
+            result.setdefault(identifier, []).append(Reaction(emoji, count, mine))
+        return {key: tuple(items) for key, items in result.items()}
+
+    async def react(self, actor: UUID, identifier: UUID, emoji: str, on: bool) -> bool:
+        if on:
+            add = (
+                insert(ReactionRow)
+                .values(message_id=identifier, account_id=actor, emoji_id=emoji)
+                .on_conflict_do_nothing()
+                .returning(ReactionRow.message_id)
+            )
+            return await self.session.scalar(add) is not None
+        remove = (
+            delete(ReactionRow)
+            .where(
+                ReactionRow.message_id == identifier,
+                ReactionRow.account_id == actor,
+                ReactionRow.emoji_id == emoji,
+            )
+            .returning(ReactionRow.message_id)
+        )
+        return await self.session.scalar(remove) is not None
+
+    async def save(self, message: TextMessage, actor: UUID, mid: UUID) -> None:
+        statement = (
+            update(MessageRow)
+            .where(MessageRow.id == message.message_id)
+            .values(
+                text=message.text,
+                mentions=_mentions(message),
+                content_version=message.content_version,
+                updated_seq=message.updated_seq,
+                edited_at=message.edited_at,
+            )
+        )
+        if message.deleted_at:
+            statement = statement.values(
+                deleted_at=message.deleted_at, deleted_by=actor, deleted_membership_id=mid
+            )
+            await self.session.execute(
+                delete(ReactionRow).where(ReactionRow.message_id == message.message_id)
+            )
+        await self.session.execute(statement)
 
     async def find(self, sender_id: UUID, client_message_id: UUID) -> Submission | None:
         row = await self.session.scalar(
@@ -51,6 +125,7 @@ class SqlMessageStore:
                 submission_digest=submission.digest,
                 kind="text",
                 text=message.text,
+                mentions=_mentions(message),
                 created_seq=message.created_seq,
                 updated_seq=message.updated_seq,
                 content_version=message.content_version,
@@ -101,6 +176,7 @@ class SqlMessageStore:
                     MessageRow.sender_id,
                     func.left(MessageRow.text, PREVIEW_LENGTH).label("text"),
                     MessageRow.created_at,
+                    MessageRow.deleted_at,
                     MessageRow.created_seq,
                 )
                 .where(MessageRow.chat_id == cursors.c.chat_id)
@@ -116,6 +192,7 @@ class SqlMessageStore:
                     MessageRow.chat_id == cursors.c.chat_id,
                     MessageRow.created_seq > cursors.c.read_seq,
                     MessageRow.sender_id != account_id,
+                    MessageRow.deleted_at.is_(None),
                 )
                 .correlate(cursors)
                 .scalar_subquery()
@@ -131,5 +208,6 @@ class SqlMessageStore:
                     created_at=row.created_at,
                     created_seq=row.created_seq,
                     unread_count=row.unread_count,
+                    deleted_at=row.deleted_at,
                 )
         return result

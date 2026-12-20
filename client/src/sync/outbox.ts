@@ -1,6 +1,8 @@
+import type { Draft } from './mentions';
+
 type Session = Readonly<{ accountId: string; sessionId: string }>;
 type Membership = Readonly<{ chat_id: string; membership_id: string }>;
-type Command = Readonly<{ chatId: string; membershipId: string; id: string; text: string }>;
+type Command = Readonly<{ chatId: string; membershipId: string; id: string } & Draft>;
 type Receipt = Readonly<{
   chat_id: string;
   sender_id: string;
@@ -41,6 +43,7 @@ export class Outbox {
     const { id, chatId, membershipId } = command;
     const item: Pending = {
       id, chatId, membershipId, text, createdAt: this.now(), status: online ? 'sending' : 'offline',
+      ...(command.mentions?.length ? { mentions: command.mentions.map(value => ({ ...value })) } : {}),
     };
     this.entries.set(item.id, { item, canRetry: false, retried: false });
     return item;
