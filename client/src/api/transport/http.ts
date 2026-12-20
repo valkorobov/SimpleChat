@@ -29,6 +29,7 @@ export type RequestOptions = {
   signal?: AbortSignal;
   sessionId?: string;
   activity?: boolean;
+  binary?: boolean;
 };
 
 export class ApiError extends Error {
@@ -107,6 +108,19 @@ export class Transport {
     return new NativeSocket(url, undefined, { headers: { 'X-SimpleChat-Client': 'ios' } });
   }
 
+  // Native players and the system document downloader read files directly.
+  // Keep the access credential in request headers, never in the asset URL.
+  mediaSource(sessionId: string, messageId: string) {
+    if (this.session?.session_id !== sessionId) throw new ApiError(401, 'session_changed');
+    const path = '/v1/messages/' + encodeURIComponent(messageId) + '/attachment?variant=content';
+    const uri = this.storage.origin() + path;
+    if (this.storage.client === 'web') return { uri: uri + '&playback_session=' + encodeURIComponent(sessionId) };
+    if (!this.access) throw new ApiError(401, 'session_changed');
+    return { uri, headers: {
+      'X-SimpleChat-Client': 'ios', 'X-Session-Id': sessionId, Authorization: 'Bearer ' + this.access,
+    } };
+  }
+
   private async send<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const { method = 'GET', signal, sessionId, body, activity } = options;
     if (signal?.aborted) throw cancelled();
@@ -125,7 +139,7 @@ export class Transport {
     const abort = () => controller.abort();
     this.pending.add(controller);
     signal?.addEventListener('abort', abort);
-    const timeout = setTimeout(abort, 10000);
+    const timeout = setTimeout(abort, options.binary ? 120000 : 10000);
     try {
       const response = await fetch(this.storage.origin() + '/v1' + path, {
         method, headers, signal: controller.signal, credentials: web ? 'same-origin' : 'omit',
@@ -137,6 +151,7 @@ export class Transport {
         throw new ApiError(response.status, code,
           response.status === 409 && code === 'version_conflict' ? data?.current : undefined);
       }
+      if (options.binary) return await response.blob() as T;
       return response.status === 204 ? undefined as T : await response.json();
     } catch (error) {
       if (error instanceof ApiError) throw error;

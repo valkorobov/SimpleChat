@@ -1,0 +1,182 @@
+import { useEffect, useRef, useState } from 'react'
+import { AppState, Platform } from 'react-native'
+import type { Chat } from '../../api/chat'
+import { uploads, type Ticket } from '../../api/media'
+import { ApiError } from '../../api/transport'
+import { chooseFile, fileAvailable, releaseFile, transfer } from '../../platform/files'
+import { fileInfo, type LocalFile, type UploadKind } from '../../sync/media'
+import { useChats } from '../chatContext'
+import { bytes, media, validation } from './strings'
+
+type Attempt = {
+  controller: AbortController
+  file: LocalFile
+  kind: UploadKind
+  ticket?: Ticket
+  ready?: boolean
+  failed?: boolean
+  originalOnly?: boolean
+  terminal?: boolean
+  status: string
+}
+
+export function useUpload(chat?: Chat, avatar = false) {
+  const { session, dialog } = useChats()
+  const service = uploads(session.session_id, chat)
+  const current = useRef<Attempt | undefined>(undefined)
+  const mounted = useRef(true)
+  const [attempt, setAttempt] = useState<Attempt>()
+  const [error, setError] = useState('')
+  const [replacement, setReplacement] = useState<LocalFile>()
+  const replacementRef = useRef<LocalFile | undefined>(undefined)
+
+  function discard(published = false, keepFile = false) {
+    const active = current.current
+    current.current = undefined
+    if (!active) return
+    active.controller.abort()
+    if (active.ticket && !published) void service.cancel(active.ticket.upload_id).catch(() => {})
+    if (!keepFile) releaseFile(active.file)
+    if (mounted.current) setAttempt(undefined)
+  }
+
+  function replace(next?: LocalFile) {
+    if (replacementRef.current) releaseFile(replacementRef.current)
+    replacementRef.current = next
+    if (mounted.current) setReplacement(next)
+  }
+
+  async function begin(file: LocalFile, mode?: UploadKind, retry = true, resume?: Ticket) {
+    const info = fileInfo(file, mode)
+    if (info.error) {
+      if (info.error === 'photo' && !avatar && !fileInfo(file, 'file').error) {
+        discard()
+        const active: Attempt = { controller: new AbortController(), file, kind: 'photo',
+          status: validation.photo, originalOnly: true }
+        current.current = active
+        setAttempt(active)
+        setError('')
+        return
+      }
+      if (current.current?.file !== file) releaseFile(file)
+      setError(validation[info.error])
+      return
+    }
+    discard(!!resume, current.current?.file === file)
+    if (!resume && !fileAvailable(file)) {
+      setError(media.choose)
+      return
+    }
+    const active: Attempt = { controller: new AbortController(), file, kind: info.kind,
+      ticket: resume, status: resume ? media.checking : media.preparing }
+    current.current = active
+    setError('')
+    setAttempt({ ...active })
+    const signal = active.controller.signal
+    function update(fields: Partial<Attempt>) {
+      if (signal.aborted) return
+      Object.assign(active, fields)
+      setAttempt({ ...active })
+    }
+    try {
+      const ticket = resume ?? await service.start(info, signal)
+      if (signal.aborted) return
+      active.ticket = ticket
+      if (!resume) {
+        try {
+          await transfer(file, ticket.put_url, ticket.headers, signal, sent =>
+            update({ status: bytes(sent) + ' / ' + bytes(file.size) }))
+        } catch {
+          // A lost PUT response does not imply a missing object. Ask the API first.
+          if (signal.aborted) return
+        }
+      }
+      update({ status: media.checking })
+      let state = resume ? await service.get(ticket.upload_id, signal) : undefined
+      if (!state || state.status === 'pending') state = await service.complete(ticket.upload_id, signal)
+      while (state.status === 'processing' || state.status === 'pending') {
+        await new Promise(resolve => setTimeout(resolve, 1200))
+        if (signal.aborted) return
+        state = await service.get(ticket.upload_id, signal)
+      }
+      if (state.status === 'ready') update({ ready: true, status: media.ready })
+      else update({ failed: true, terminal: true, status: state.status === 'rejected' ? media.rejected : media.failed })
+    } catch (reason) {
+      if (signal.aborted) return
+      if (retry && reason instanceof ApiError && reason.code === 'upload_missing') {
+        void begin(file, info.kind, false)
+      } else update({ failed: true, terminal: reason instanceof ApiError && reason.status > 0 && reason.status < 500,
+        status: media.failed })
+    }
+  }
+
+  function select(file: LocalFile) {
+    if (!mounted.current) return releaseFile(file)
+    if (current.current) replace(file)
+    else void begin(file, avatar ? 'avatar' : undefined)
+  }
+
+  useEffect(() => {
+    mounted.current = true
+    let background = AppState.currentState === 'background'
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'background') background = true
+      if (!background || state !== 'active') return
+      background = false
+      const active = current.current
+      if (active?.ticket && !active.terminal) void begin(active.file, active.kind, true, active.ticket)
+    })
+    return () => {
+      mounted.current = false
+      sub.remove()
+      replace()
+      discard()
+    }
+  }, [session.session_id, chat?.membership_id])
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || dialog || avatar) return
+    function take(event: ClipboardEvent | DragEvent) {
+      const files = 'clipboardData' in event ? event.clipboardData?.files : event.dataTransfer?.files
+      if (!files?.length) return
+      event.preventDefault()
+      if (files.length !== 1) return setError(media.one)
+      const file = files[0]
+      select({ name: file.name, size: file.size, mime: file.type, file, uri: URL.createObjectURL(file) })
+    }
+    const over = (event: DragEvent) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
+    window.addEventListener('paste', take)
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', take)
+    return () => {
+      window.removeEventListener('paste', take)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', take)
+    }
+  }, [avatar, dialog, chat?.membership_id])
+
+  return {
+    attempt, error, replacement,
+    async pick() {
+      setError('')
+      try {
+        const file = await chooseFile(avatar)
+        if (file) select(file)
+      } catch { setError(media.choose) }
+    },
+    retry() { if (attempt) void begin(attempt.file, attempt.kind, true, attempt.terminal ? undefined : attempt.ticket) },
+    original() { if (attempt) void begin(attempt.file, 'file') },
+    replace(accept: boolean) {
+      if (accept && replacement) {
+        replacementRef.current = undefined
+        void begin(replacement, avatar ? 'avatar' : undefined)
+      }
+      replace()
+    },
+    clear(published = false) {
+      replace()
+      discard(published)
+      setError('')
+    },
+  }
+}

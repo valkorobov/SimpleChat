@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.messaging.domain import Mention, Reaction
+from simplechat.messaging.domain import Mention, MessageKind, Reaction
 
 MAX_PAGE_SIZE = 100
 MAX_EVENT_PAGE_SIZE = 200
@@ -39,6 +39,21 @@ class SendMessage:
     client_message_id: UUID
     text: str
     mentions: tuple[Mention, ...] = ()
+    kind: MessageKind = "text"
+    asset_id: UUID | None = None
+    sticker_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Attachment:
+    asset_id: UUID
+    name: str
+    mime: str
+    size: int
+    has_preview: bool
+    width: int | None
+    height: int | None
+    duration: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +81,9 @@ class MessageView:
     deleted_at: datetime | None = None
     can_edit: bool = False
     can_delete: bool = False
+    kind: MessageKind = "text"
+    attachment: Attachment | None = None
+    sticker_id: str | None = None
 
 
 class VersionConflict(Exception):
@@ -113,6 +131,7 @@ class Messaging(Protocol):
         version: int,
         text: str,
         mentions: tuple[Mention, ...],
+        is_caption: bool = False,
     ) -> MessageView: ...
     async def delete(self, actor: UUID, mid: UUID, identifier: UUID) -> MessageView: ...
     async def react(

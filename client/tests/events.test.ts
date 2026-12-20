@@ -176,3 +176,21 @@ test('a reaction to a row on an earlier unloaded page does not skip a whole span
     events: [{ kind: 'reaction.changed', entity_id: older.message_id, seq: second.created_seq }] };
   assert.deepEqual(applyEvents(history, chat, delta), { ...history, snapshot_seq: second.created_seq });
 });
+
+test('attachment and sticker events accept empty text, edits retain assets, deletion removes them', () => {
+  const attachment = { asset_id: uuid(70), name: 'Фото.jpg', mime: 'image/jpeg', size: 56,
+    has_preview: true, height: 16, width: 16, duration: null };
+  const photo: Message = { ...second, kind: 'photo', text: '', attachment };
+  const sticker: Message = { ...third, kind: 'sticker', text: '', sticker_id: 'hello' };
+  assert.deepEqual(applyEvents(history, chat, page([photo, sticker]))?.items, [first, photo, sticker]);
+  assert.equal(applyEvents(history, chat, page([{ ...photo, attachment: null }])), null);
+  assert.equal(applyEvents(history, chat, page([photo, { ...sticker, text: 'caption' }])), null);
+  const update = { ...photo, updated_seq: third.created_seq, content_version: 2, text: 'Парк', caption: 'Парк' };
+  const events = [page([photo]).events[0], { kind: 'message.edited', seq: third.created_seq, entity_id: photo.message_id }];
+  const delta = { ...page([second, third]), events, messages: [update] };
+  assert.deepEqual(applyEvents(history, chat, delta)?.items, [first, update]);
+  const deleted = { ...update, text: '', caption: null, deleted_at: '2026-12-13T10:01:00Z' };
+  events[1].kind = 'message.deleted';
+  assert.equal(applyEvents(history, chat, { ...delta, messages: [deleted] }), null);
+  assert.ok(applyEvents(history, chat, { ...delta, messages: [{ ...deleted, attachment: null }] }));
+});

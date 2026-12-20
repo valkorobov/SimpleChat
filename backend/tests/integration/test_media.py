@@ -1,0 +1,263 @@
+"""Exercise upload, scan, attachment permissions and cleanup with an isolated S3 bucket."""
+
+import asyncio
+import os
+import subprocess
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from httpx import AsyncClient
+from PIL import Image
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+
+from simplechat.media.infrastructure.storage import Storage
+from simplechat.media.infrastructure.worker import cleanup
+from tests.integration import test_api
+from tests.integration.test_api import Session, auth
+from tests.integration.test_groups import account, group, items, join, membership
+
+pytestmark = pytest.mark.integration
+api = test_api.api
+users = test_api.users
+admin = test_api.admin
+
+
+def picture() -> bytes:
+    buffer = BytesIO()
+    image = Image.new("RGB", (75, 126), "teal")
+    exif = Image.Exif()
+    exif[270] = "private metadata"
+    image.save(buffer, "JPEG", exif=exif)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def objects(monkeypatch: pytest.MonkeyPatch) -> Storage:
+    if not os.getenv("SIMPLECHAT_TEST_S3"):
+        pytest.skip("Set SIMPLECHAT_TEST_S3 on an isolated MinIO and ClamAV installation")
+    monkeypatch.setenv("SIMPLECHAT_S3_PUBLIC_ENDPOINT", os.environ["SIMPLECHAT_S3_ENDPOINT"])
+    storage = Storage.from_env()
+    assert storage
+    storage.init()
+    return storage
+
+
+async def upload(
+    api: AsyncClient,
+    headers: dict[str, str],
+    chat: dict[str, Any] | None,
+    data: bytes,
+    kind: str = "photo",
+    name: str = "море.jpg",
+    mime: str = "image/jpeg",
+) -> dict[str, Any]:
+    body = {
+        "chat_id": chat["chat_id"] if chat else None,
+        "size": len(data),
+        "name": name,
+        "mime": mime,
+        "kind": kind,
+    }
+    grant = (await api.post("uploads", headers=headers, json=body)).raise_for_status().json()
+    path = "uploads/" + grant["upload_id"]
+    assert (await api.post(path + "/complete", headers=headers)).status_code == 409
+    async with AsyncClient(trust_env=False) as direct:
+        first = await direct.put(grant["put_url"], headers=grant["headers"], content=data)
+        assert first.status_code == 200
+        assert (
+            await direct.put(grant["put_url"], headers=grant["headers"], content=b"replacement")
+        ).status_code == 412
+    for _ in range(2):
+        state = (await api.post(path + "/complete", headers=headers)).raise_for_status().json()
+    async with asyncio.timeout(25):
+        while state["status"] == "processing":
+            await asyncio.sleep(0.2)
+            state = (await api.get(path, headers=headers)).raise_for_status().json()
+    assert state["status"] == "ready", state
+    return grant
+
+
+async def test_history_preview_revocation_rejoin_and_cleanup(
+    objects: Storage, api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine
+) -> None:
+    alice, bob = users
+    chat = await group(api, alice)
+    base = f"chats/{chat['chat_id']}"
+    owner = membership(alice, chat)
+    grant = await upload(api, owner, chat, picture())
+    body = {
+        "kind": "photo",
+        "asset_id": grant["asset_id"],
+        "caption": "Привет",
+        "client_message_id": str(uuid4()),
+    }
+
+    async def publish(command: dict[str, Any]):
+        return await api.post(base + "/messages", headers=owner, json=command)
+
+    results = await asyncio.gather(
+        publish(body), publish(dict(body, client_message_id=str(uuid4())))
+    )
+    assert sorted(r.status_code for r in results) == [201, 409]
+    original = next(r for r in results if r.is_success).json()
+    body["client_message_id"] = original["client_message_id"]
+    path = "messages/" + original["message_id"]
+    assert original["attachment"]["height"] == 126
+    assert (await api.get(path + "/attachment", headers=auth(bob))).status_code == 404
+    joined = await join(api, alice, chat, bob)
+    for variant in ("preview", "content"):
+        photo = (
+            await api.get(path + "/attachment?variant=" + variant, headers=auth(bob))
+        ).raise_for_status()
+        assert Image.open(BytesIO(photo.content)).size == (75, 126)
+        assert b"private metadata" not in photo.content
+    assert (
+        await api.put(path + "/reactions/like", headers=membership(bob, joined))
+    ).status_code == 200
+    updated = (
+        (await api.patch(path, headers=owner, json={"caption": None, "expected_version": 1}))
+        .raise_for_status()
+        .json()
+    )
+    assert updated["text"] == "" and updated["attachment"] == original["attachment"]
+    assert updated["reactions"][0]["count"] == 1
+    assert (await publish(body)).json() == updated
+    stale = await upload(api, membership(bob, joined), chat, picture())
+    assert (await api.delete(base + "/members/" + account(bob), headers=owner)).status_code == 204
+    for variant in ("preview", "content"):
+        assert (
+            await api.get(path + "/attachment?variant=" + variant, headers=auth(bob))
+        ).status_code == 404
+    back = await join(api, alice, chat, bob)
+    denied = await api.post(
+        base + "/messages",
+        headers=membership(bob, back),
+        json=dict(body, asset_id=stale["asset_id"], client_message_id=str(uuid4())),
+    )
+    assert denied.status_code == 409 and denied.json()["code"] == "stale_membership"
+    marker = (await api.delete(path, headers=owner)).raise_for_status().json()
+    assert "attachment" not in marker and not marker["text"] and not marker["reactions"]
+    for variant in ("preview", "content"):
+        assert (
+            await api.get(path + "/attachment?variant=" + variant, headers=auth(bob))
+        ).status_code == 404
+    assert (await publish(body)).json() == marker
+    db = async_sessionmaker(engine)
+    while await cleanup(db, objects, datetime.now(UTC) + timedelta(days=2)):
+        pass
+    for variant in ("preview", "content", "source"):
+        assert objects.size(f"objects/{grant['asset_id']}/{variant}") is None
+    assert objects.size("incoming/" + stale["upload_id"]) is None
+
+
+async def test_range_download_cancel_avatar_and_original_document(
+    objects: Storage, api: AsyncClient, users: tuple[Session, Session]
+) -> None:
+    alice, bob = users
+    chat = await group(api, alice)
+    base = f"chats/{chat['chat_id']}"
+    owner = membership(alice, chat)
+    avatar = await upload(api, owner, chat, picture(), "avatar")
+    assert (
+        await api.put(base + "/avatar", headers=owner, json={"asset_id": avatar["asset_id"]})
+    ).status_code == 204
+    assert (await items(api, alice))[0]["avatar_id"] == avatar["asset_id"]
+    assert (await api.get(base + "/avatar", headers=auth(bob))).status_code == 404
+    image = (await api.get(base + "/avatar", headers=auth(alice))).raise_for_status()
+    assert Image.open(BytesIO(image.content)).size == (512, 512)
+    video = await asyncio.to_thread(
+        subprocess.check_output,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=128x96:rate=5",
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            "-movflags",
+            "frag_keyframe+empty_moov",
+            "-f",
+            "mp4",
+            "pipe:1",
+        ],
+    )
+    for kind, name, mime, data in (
+        ("file", "текст.txt", "text/plain", "Летнее море".encode()),
+        ("video", "clip.mp4", "video/mp4", video),
+    ):
+        grant = await upload(api, owner, chat, data, kind, name, mime)
+        body = {"kind": kind, "client_message_id": str(uuid4()), "asset_id": grant["asset_id"]}
+        message = (
+            (await api.post(base + "/messages", headers=owner, json=body)).raise_for_status().json()
+        )
+        path = "messages/" + message["message_id"]
+        url = path + "/attachment"
+        full = (await api.get(url, headers=owner)).raise_for_status()
+        assert (await api.delete("uploads/" + grant["upload_id"], headers=owner)).status_code == 409
+        if kind == "file":
+            assert full.content == data and full.headers["content-disposition"].startswith(
+                "attachment;"
+            )
+            assert (await api.get(url + "?variant=preview", headers=owner)).status_code == 404
+        else:
+            assert (await api.get(url + "?variant=preview", headers=owner)).status_code == 200
+            part = await api.get(url, headers={**owner, "Range": "bytes=2-11"})
+            assert part.status_code == 206 and part.content == full.content[2:12]
+            assert part.headers["content-range"] == f"bytes 2-11/{len(full.content)}"
+            assert (
+                await api.get(url, headers={**owner, "Range": "bytes=-12"})
+            ).content == full.content[-12:]
+            assert (await api.get(url, headers={**owner, "Range": "bytes=99-3"})).status_code == 416
+        assert (await api.delete(path, headers=owner)).status_code == 200
+        assert (await api.get(url, headers={**owner, "Range": "bytes=0-9"})).status_code == 404
+    abandoned = await upload(api, owner, chat, picture())
+    assert (await api.delete("uploads/" + abandoned["upload_id"], headers=owner)).status_code == 204
+    assert (
+        await api.post(
+            base + "/messages",
+            headers=owner,
+            json={
+                "kind": "photo",
+                "client_message_id": str(uuid4()),
+                "asset_id": abandoned["asset_id"],
+            },
+        )
+    ).status_code == 409
+
+
+async def test_catalogue_and_sticker_actions(
+    api: AsyncClient, users: tuple[Session, Session]
+) -> None:
+    alice, bob = users
+    chat = await group(api, alice)
+    owner = membership(alice, chat)
+    stickers = (await items(api, alice, "sticker-packs"))[0]["stickers"]
+    for entry in stickers:
+        png = (await api.get("stickers/" + entry["sticker_id"])).raise_for_status().content
+        assert Image.open(BytesIO(png)).mode == "RGBA"
+    url = f"chats/{chat['chat_id']}/messages"
+    body = {
+        "kind": "sticker",
+        "client_message_id": str(uuid4()),
+        "sticker_id": stickers[0]["sticker_id"],
+    }
+    assert (
+        await api.post(url, headers=owner, json=dict(body, sticker_id="missing"))
+    ).status_code == 404
+    sent = (await api.post(url, headers=owner, json=body)).raise_for_status().json()
+    assert not sent["can_edit"] and sent["sticker_id"] == body["sticker_id"]
+    path = "messages/" + sent["message_id"]
+    assert (
+        await api.patch(path, headers=owner, json={"expected_version": 1, "caption": "нет"})
+    ).status_code == 422
+    assert (await api.put(path + "/reactions/fire", headers=owner)).status_code == 200
+    assert "sticker_id" not in (await api.delete(path, headers=owner)).raise_for_status().json()
+    assert (await api.post(url, headers=owner, json=body)).json()["deleted_at"]

@@ -37,10 +37,12 @@ export function markRead(sessionId: string, chat: Chat, seq: string, signal: Abo
   return api.request<ReadState>(`/chats/${chat.chat_id}/read`, { method: 'PUT', sessionId, body, signal })
 }
 
-export function sendText(sessionId: string, item: Pending, signal: AbortSignal) {
-  const body: Schema['SendTextBody'] = {
-    client_message_id: item.id, kind: 'text', text: item.text, mentions: item.mentions,
-  }
+export function sendMessage(sessionId: string, item: Pending, signal: AbortSignal) {
+  const { media, id: client_message_id, text, mentions } = item
+  const body: Schema['SendTextBody' | 'SendMediaBody' | 'SendStickerBody'] =
+    !media ? { client_message_id, kind: 'text', text, mentions }
+    : media.kind === 'sticker' ? { client_message_id, kind: 'sticker', sticker_id: media.sticker_id }
+    : { client_message_id, kind: media.kind, asset_id: media.asset_id, caption: text.trim() ? text : null }
   return api.request<Message>(`/chats/${item.chatId}/messages`, {
     method: 'POST', sessionId, signal, body, activity: true, headers: { 'X-Membership-Id': item.membershipId },
   })
@@ -48,6 +50,7 @@ export function sendText(sessionId: string, item: Pending, signal: AbortSignal) 
 
 export type MessageAction =
   | { kind: 'edit'; version: number; draft: Draft }
+  | { kind: 'caption'; version: number; text: string }
   | { kind: 'delete' }
   | { kind: 'reaction'; emoji: string; add: boolean }
 
@@ -58,9 +61,9 @@ export function changeMessage(sessionId: string, chat: Chat, messageId: string, 
     ...options, method: action.add ? 'PUT' : 'DELETE',
   })
   if (action.kind === 'delete') return api.request<Message>(path, { ...options, method: 'DELETE' })
-  const body: Schema['EditBody'] = {
-    expected_version: action.version, text: action.draft.text, mentions: action.draft.mentions ?? [],
-  }
+  const body: Schema['EditCaptionBody' | 'EditBody'] = action.kind === 'caption'
+    ? { expected_version: action.version, caption: action.text.trim() ? action.text : null }
+    : { expected_version: action.version, text: action.draft.text, mentions: action.draft.mentions ?? [] }
   return api.request<Message>(path, { ...options, method: 'PATCH', body })
 }
 

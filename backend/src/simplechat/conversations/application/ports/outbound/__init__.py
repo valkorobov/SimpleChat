@@ -50,6 +50,10 @@ class ChatPreview:
     unread_count: int
 
 
+class Avatars(Protocol):
+    async def avatars(self, people: set[UUID], chats: set[UUID]) -> dict[UUID, UUID]: ...
+
+
 class ProfileReader(Protocol):
     async def profiles(self, account_ids: set[UUID]) -> dict[UUID, Peer]: ...
 

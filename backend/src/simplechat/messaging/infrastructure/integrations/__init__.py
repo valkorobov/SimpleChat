@@ -3,10 +3,35 @@ from uuid import UUID
 
 from simplechat.conversations.application.ports.inbound import ChatAccess
 from simplechat.identity.application.ports.inbound import ProfileLookup
-from simplechat.messaging.application.ports.inbound import Author, ChatEvent
+from simplechat.media.application.ports.inbound import Assets
+from simplechat.messaging.application.ports.inbound import Attachment, Author, ChatEvent
 from simplechat.messaging.application.ports.outbound import ChatState, JournalWindow
 from simplechat.messaging.domain import TextMessage
 from simplechat.sync.application.ports.inbound import ChangeJournal
+
+
+@dataclass(slots=True)
+class AttachmentAdapter:
+    media: Assets
+
+    async def attach(
+        self, asset: UUID, actor: UUID, chat: UUID, mid: UUID, kind: str, message: UUID
+    ) -> None:
+        await self.media.attach(asset, actor, chat, mid, kind, message)
+
+    async def release(self, asset: UUID) -> None:
+        await self.media.release(asset)
+
+    async def files(self, ids: set[UUID]) -> dict[UUID, Attachment]:
+        return {
+            key: Attachment(
+                key, f.name, f.mime, f.size, f.has_preview, f.width, f.height, f.duration
+            )
+            for key, f in (await self.media.files(ids)).items()
+        }
+
+    def active(self, sticker: str) -> bool:
+        return self.media.active(sticker)
 
 
 @dataclass(slots=True)

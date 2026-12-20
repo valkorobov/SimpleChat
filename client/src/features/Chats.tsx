@@ -21,6 +21,8 @@ import { Blocked, GroupEditor, Incoming } from './groups/Manage'
 import { groupError, groups } from './groups/strings'
 import { SecurityDetail, SecurityJournal, SecurityRow, useSecurityPreview } from './security'
 import { MessageMenu } from './thread/MessageMenu'
+import { Viewer } from './media/Attachment'
+import { AvatarEditor } from './media/Picker'
 import { strings as messages } from './thread/strings'
 
 export { ChatContext, useChats, type ChatDialog } from './chatContext'
@@ -37,7 +39,7 @@ function Row({ item, select }: { item: Chat; select: (chat: Chat) => void }) {
       flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 8,
       borderRadius: 16, padding: 12, backgroundColor: active ? colors.sent : pressed ? colors.reaction : colors.surface,
     })}>
-    <Avatar name={item.title} size={48} />
+    <Avatar name={item.title} size={48} chat={item} />
     <View style={{ flex: 1, gap: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, fontWeight: '600', flex: 1 }}>
@@ -121,7 +123,7 @@ function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?:
       onSubmitEditing={submit} style={{ minHeight: 48, paddingHorizontal: 14, fontSize: 16,
         color: colors.text, borderRadius: 12, borderWidth: 1, borderColor: colors.outline }} />
     {!!peer && <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-      <Avatar name={peer.display_name} />
+      <Avatar name={peer.display_name} accountId={peer.account_id} />
       <View style={{ flex: 1 }}>
         <Text style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}>{peer.display_name}</Text>
         <Text style={{ color: colors.secondary, fontSize: 15 }}>@{peer.username}</Text>
@@ -143,7 +145,7 @@ const sections = [
 
 function Preferences() {
   const { colors } = useTheme()
-  const { session: { profile }, show } = useChats()
+  const { session: { profile }, show, avatar, setAvatar } = useChats()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   async function logout() {
@@ -153,12 +155,13 @@ function Preferences() {
   }
   return <View style={{ gap: 16 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Avatar name={profile.display_name} size={56} />
+      <Avatar name={profile.display_name} size={56} accountId={profile.account_id} revision={avatar} />
       <View style={{ flex: 1 }}>
         <Text style={{ color: colors.text, fontWeight: '600', fontSize: 18 }}>{profile.display_name}</Text>
         <Text style={{ color: colors.secondary, fontSize: 15 }}>@{profile.username}</Text>
       </View>
     </View>
+    <AvatarEditor saved={setAvatar} />
     <Text style={{ color: colors.secondary, fontSize: 15, fontWeight: '600', marginTop: 8 }}>{ru.theme}</Text>
     <ThemeSwitch expanded />
     <View style={{ borderTopColor: colors.divider, borderTopWidth: 1, paddingTop: 8 }}>
@@ -196,7 +199,7 @@ function useSelectChat() {
 
 export function Chats() {
   const { colors } = useTheme()
-  const { chats, session, loadingChats, chatsError, reloadChats, show, incoming, accessLost, dismissNotice } = useChats()
+  const { chats, session, avatar, loadingChats, chatsError, reloadChats, show, incoming, accessLost, dismissNotice } = useChats()
   const [archive, setArchive] = useState(false)
   const { latest } = useSecurityPreview()
   const rows = useMemo(() => withSecurity(chats, latest?.created_at, archive), [chats, latest?.created_at, archive])
@@ -239,7 +242,7 @@ export function Chats() {
     <Pressable accessibilityRole="button" onPress={() => show('settings')}
       style={{ flexDirection: 'row', padding: 16, gap: 12, borderTopWidth: 1, borderColor: colors.divider,
         alignItems: 'center' }}>
-      <Avatar name={session.profile.display_name} size={40} />
+      <Avatar name={session.profile.display_name} size={40} accountId={session.profile.account_id} revision={avatar} />
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '600', fontSize: 16 }}>
           {session.profile.display_name}
@@ -278,6 +281,7 @@ export function ChatDialogHost() {
     return () => subscription.remove()
   }, [])
   if (!dialog) return null
+  if (typeof dialog === 'object' && 'attachmentId' in dialog) return <Viewer id={dialog.attachmentId} hidden={hidden} />
   const close = () => show(null)
   const member = typeof dialog === 'object' && 'memberId' in dialog
   const parent = dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' ? 'settings'

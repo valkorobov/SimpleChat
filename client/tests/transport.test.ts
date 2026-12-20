@@ -87,6 +87,21 @@ test('iOS rotates once for concurrent requests, reusing the operation after a lo
   assert.ok(requests.every(req => req.headers.get('X-SimpleChat-Client') === 'ios'));
 });
 
+test('private media uses a session-bound URL on web and bearer headers only on iOS', async t => {
+  for (const client of ['web', 'ios'] as const) {
+    const { api } = environment(t, client, path =>
+      path === '/v1/sessions' ? Response.json(client === 'ios' ? grant : session) : new Response('asset'));
+    await api.login(login);
+    const base = 'https://chat.test/v1/messages/id/attachment?variant=content';
+    const source = api.mediaSource(session.session_id, 'id');
+    assert.equal(source.uri, client === 'web' ? base + '&playback_session=device-A' : base);
+    assert.equal(source.headers?.Authorization, client === 'web' ? undefined : 'Bearer access-1');
+    assert.throws(() => api.mediaSource('wrong-session', 'id'), { code: 'session_changed' });
+    const blob = await api.request<Blob>('/messages/id/attachment', { binary: true, sessionId: session.session_id });
+    assert.equal(await blob.text(), 'asset');
+  }
+});
+
 test('web tabs recheck after acquiring the lock, so only one consumes a refresh cookie', async t => {
   let rotations = 0;
   let expired = false;

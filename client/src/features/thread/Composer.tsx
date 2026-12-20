@@ -1,19 +1,24 @@
-import { ArrowUp } from 'lucide-react-native'
+import { ArrowUp, Paperclip, Sticker } from 'lucide-react-native'
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import { useTheme } from '../../ui/theme'
+import { IconButton } from '../../ui/controls'
+import type { Media } from '../../sync/media'
 import type { Draft } from '../../sync/mentions'
+import { useChats } from '../chatContext'
+import { StickerPicker, UploadCard } from '../media/Picker'
+import { media } from '../media/strings'
+import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
 import { strings } from './strings'
 
-const LIMIT = 4096
 const LINE_HEIGHT = 22
 type WebKey = Pick<KeyboardEvent, 'key' | 'isComposing' | 'shiftKey' | 'keyCode' | 'repeat'>
 
 export type ComposerProps = {
   draft: Draft
   onDraft: (value: Draft) => void
-  onSend: () => void
+  onSend: (media?: Media) => boolean
 }
 
 export function Composer({ draft, onDraft, onSend }: ComposerProps) {
@@ -22,10 +27,16 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const [height, setHeight] = useState(44)
   const [focused, setFocused] = useState(false)
+  const [stickers, setStickers] = useState(false)
+  const { chat } = useChats()
+  const upload = useUpload(chat)
+  const { attempt } = upload
+  const limit = attempt ? 1024 : 4096
+  const label = attempt ? media.caption : strings.composer
   const mentions = useMentions(draft, onDraft, input)
   const length = Array.from(draft.text).length
-  const over = length > LIMIT
-  const disabled = !draft.text.trim() || over
+  const over = length > limit
+  const disabled = over || !!upload.replacement || (attempt ? !attempt.ready : !draft.text.trim())
   const maxHeight = 6 * LINE_HEIGHT * fontScale + 22
 
   // scrollHeight includes the current box height. Reset it before measuring deletions.
@@ -40,23 +51,33 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
 
   function submit() {
     if (disabled) return
-    onSend()
+    if (attempt) {
+      if (!attempt.ready || !attempt.ticket || attempt.kind === 'avatar') return
+      if (onSend({ kind: attempt.kind, asset_id: attempt.ticket.asset_id, name: attempt.file.name })) upload.clear(true)
+    } else onSend()
     input.current?.focus()
   }
 
   return (
     <View style={[styles.footer, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
       <View style={styles.content}>
-        {mentions.suggestions}
-        {length >= LIMIT * 0.9 && (
+        {stickers ? <StickerPicker send={value => {
+          if (onSend(value)) setStickers(false)
+        }} /> : <UploadCard upload={upload} />}
+        {!attempt && !stickers && mentions.suggestions}
+        {length >= limit * 0.9 && (
           <Text
             accessibilityLiveRegion="polite"
             style={[styles.counter, { color: over ? colors.danger : colors.secondary }]}
           >
-            {over ? strings.overLimit(length - LIMIT) : `${length} / ${LIMIT}`}
+            {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
           </Text>
         )}
         <View style={styles.row}>
+          <IconButton icon={Paperclip} label={media.attach} onPress={() => {
+            setStickers(false)
+            void upload.pick()
+          }} />
           <View
             style={[
               styles.field,
@@ -69,8 +90,8 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
               value={draft.text}
               onChangeText={mentions.onChangeText}
               onSelectionChange={mentions.onSelectionChange}
-              placeholder={strings.composer}
-              accessibilityLabel={strings.composer}
+              placeholder={label}
+              accessibilityLabel={label}
               placeholderTextColor={colors.secondary}
               selectionColor={colors.accent}
               multiline
@@ -94,6 +115,7 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
               ]}
             />
           </View>
+          <IconButton icon={Sticker} label={media.stickers} onPress={() => setStickers(value => !value)} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={strings.send}
@@ -116,7 +138,7 @@ export function Composer({ draft, onDraft, onSend }: ComposerProps) {
 const styles = StyleSheet.create({
   footer: { paddingVertical: 12, paddingHorizontal: 16, borderTopWidth: StyleSheet.hairlineWidth },
   content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
+  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
   field: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 22, paddingHorizontal: 16 },
   input: { paddingHorizontal: 0, paddingVertical: 11, minHeight: 44, fontSize: 16, lineHeight: LINE_HEIGHT },
   send: { width: 44, height: 44, marginBottom: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },

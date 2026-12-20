@@ -5,13 +5,16 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from simplechat.conversations.infrastructure.persistence.models import ChatRow
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
+from simplechat.media.infrastructure.persistence.models import AssetRow
+from simplechat.media.infrastructure.storage import Storage
+from simplechat.media.infrastructure.worker import worker
 from simplechat.messaging.infrastructure.persistence.models import MessageRow
 from simplechat.shared.runtime import SystemClock
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
@@ -31,6 +34,11 @@ async def purge_closed_group(session: AsyncSession) -> bool:
     )
     if chat is None:
         return False
+    await session.execute(
+        update(AssetRow)
+        .where(AssetRow.chat_id == chat)
+        .values(status="expired", available_at=SystemClock().now())
+    )
     await session.execute(delete(MessageRow).where(MessageRow.chat_id == chat))
     await session.execute(delete(ChatEventRow).where(ChatEventRow.chat_id == chat))
     await session.execute(delete(ChatRow).where(ChatRow.id == chat))
@@ -67,8 +75,11 @@ async def _purge_journal(
 
 
 @asynccontextmanager
-async def maintenance(database: async_sessionmaker[AsyncSession]) -> AsyncIterator[None]:
+async def maintenance(
+    database: async_sessionmaker[AsyncSession], storage: Storage | None = None
+) -> AsyncIterator[None]:
     async with asyncio.TaskGroup() as group:
+        media = group.create_task(worker(database, storage)) if storage else None
         credentials = group.create_task(_purge(database), name="simplechat-session-cleanup")
         journal = group.create_task(_purge_journal(database), name="simplechat-journal-cleanup")
         security = group.create_task(
@@ -77,6 +88,8 @@ async def maintenance(database: async_sessionmaker[AsyncSession]) -> AsyncIterat
         try:
             yield
         finally:
+            if media:
+                media.cancel()
             credentials.cancel()
             journal.cancel()
             security.cancel()

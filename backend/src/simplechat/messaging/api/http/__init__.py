@@ -10,13 +10,20 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from simplechat.messaging.application.ports.inbound import (
     MAX_EVENT_PAGE_SIZE,
     MAX_PAGE_SIZE,
+    Attachment,
     Author,
     MessageView,
     Messaging,
     SendMessage,
     VersionConflict,
 )
-from simplechat.messaging.domain import MAX_TEXT_LENGTH, Mention, Reaction, normalize_line_endings
+from simplechat.messaging.domain import (
+    MAX_TEXT_LENGTH,
+    Mention,
+    MessageKind,
+    Reaction,
+    normalize_line_endings,
+)
 
 
 class SendTextBody(BaseModel):
@@ -34,6 +41,27 @@ class SendTextBody(BaseModel):
         return normalize_line_endings(value) if isinstance(value, str) else value
 
 
+class SendMediaBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_message_id: UUID
+    kind: Literal["photo", "video", "file"]
+    asset_id: UUID
+    caption: str | None = Field(default=None, max_length=2048)
+
+
+class SendStickerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_message_id: UUID
+    kind: Literal["sticker"]
+    sticker_id: str = Field(max_length=40, pattern=r"^[a-z0-9_-]+$")
+
+
+class EditCaptionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1, strict=True)
+    caption: str | None = Field(max_length=2048)
+
+
 class EditBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: int = Field(ge=1, strict=True)
@@ -46,7 +74,10 @@ class MessageResponse(BaseModel):
     chat_id: UUID
     sender_id: UUID
     client_message_id: UUID | None = None
-    kind: Literal["text"]
+    kind: MessageKind
+    caption: str | None = None
+    attachment: Attachment | None = None
+    sticker_id: str | None = None
     text: str
     created_seq: str
     updated_seq: str
@@ -67,7 +98,10 @@ class MessageResponse(BaseModel):
             chat_id=view.chat_id,
             sender_id=view.sender_id,
             client_message_id=view.client_message_id,
-            kind="text",
+            kind=view.kind,
+            caption=view.text or None if view.attachment else None,
+            attachment=view.attachment,
+            sticker_id=view.sticker_id,
             text=view.text,
             created_seq=str(view.created_seq),
             updated_seq=str(view.updated_seq),
@@ -116,7 +150,9 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
     )
     async def send_message(
         chat_id: UUID,
-        body: SendTextBody,
+        body: Annotated[
+            SendTextBody | SendMediaBody | SendStickerBody, Field(discriminator="kind")
+        ],
         response: Response,
         membership_id: Annotated[UUID, Header(alias="X-Membership-Id")],
         actor: Annotated[UUID, Depends(get_actor)],
@@ -128,8 +164,15 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
                 chat_id,
                 membership_id,
                 body.client_message_id,
-                body.text,
-                tuple(body.mentions),
+                body.text
+                if isinstance(body, SendTextBody)
+                else (body.caption or "")
+                if isinstance(body, SendMediaBody)
+                else "",
+                tuple(body.mentions) if isinstance(body, SendTextBody) else (),
+                kind=body.kind,
+                asset_id=body.asset_id if isinstance(body, SendMediaBody) else None,
+                sticker_id=body.sticker_id if isinstance(body, SendStickerBody) else None,
             )
         )
         if not result.created:
@@ -203,14 +246,20 @@ def actions_router(
     )
     async def edit(
         message_id: UUID,
-        body: EditBody,
+        body: EditBody | EditCaptionBody,
         mid: Membership,
         actor: UUID = Depends(get_actor),
         service: Messaging = Depends(get_service),
     ) -> MessageResponse | JSONResponse:
         try:
             message = await service.edit(
-                actor, mid, message_id, body.expected_version, body.text, tuple(body.mentions)
+                actor,
+                mid,
+                message_id,
+                body.expected_version,
+                body.text if isinstance(body, EditBody) else body.caption or "",
+                tuple(body.mentions) if isinstance(body, EditBody) else (),
+                is_caption=isinstance(body, EditCaptionBody),
             )
         except VersionConflict as error:
             conflict = EditConflict(current=MessageResponse.from_view(error.current))

@@ -6,6 +6,22 @@
 https://localhost:8443 {
     tls internal
     encode gzip
+    @upload {
+        method PUT
+        path /simplechat-media/incoming/*
+    }
+    handle @upload {
+        request_body {
+            max_size 104857600
+        }
+        reverse_proxy minio:9000 {
+            header_up -Cookie
+            header_up -Authorization
+        }
+    }
+    handle /simplechat-media/* {
+        respond 404
+    }
     handle /v1/* {
         reverse_proxy api:8000
     }

@@ -13,6 +13,7 @@ function ChatNavigator({ session }: { session: Session }) {
   const id = usePathname().split('/')[2]
   const state = useChat(session, id)
   const [dialog, show] = useState<ChatDialog>(null)
+  const [avatar, setAvatar] = useState<string>()
   const positions = useRef(new Map<string, number>()).current
   const leaving = useRef(new Set<string>()).current
   const [accessLost, setAccessLost] = useState(false)
@@ -24,7 +25,7 @@ function ChatNavigator({ session }: { session: Session }) {
     if (!old || old.membership_id === state.chat?.membership_id) return
     const voluntary = leaving.delete(old.membership_id)
     if (dialog === 'chatInfo' || dialog === 'editGroup' || dialog === 'invite' ||
-      (dialog && typeof dialog === 'object' && ('memberId' in dialog || 'messageId' in dialog))) show(null)
+      (dialog && typeof dialog === 'object' && !('eventId' in dialog))) show(null)
     if (old.chat_id !== id) return
     if (state.chat) return
     setAccessLost(old.kind === 'group' && !voluntary)
@@ -34,7 +35,7 @@ function ChatNavigator({ session }: { session: Session }) {
     const active = new Set(state.chats.map(item => item.membership_id))
     for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)
   }, [state.chats, positions])
-  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show,
+  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show, avatar, setAvatar,
     leaving, accessLost, dismissNotice: () => setAccessLost(false) }}>
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas }}>
       {wide && <View style={{ width: Math.min(380, Math.max(300, width * .32)), borderRightWidth: 1,

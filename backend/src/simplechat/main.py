@@ -22,6 +22,9 @@ from simplechat.identity.application.use_cases import AccountService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.domain.sessions import Session
+from simplechat.media.api import http as media
+from simplechat.media.application.use_cases import MediaService
+from simplechat.media.infrastructure.storage import Storage
 from simplechat.messaging.api import http as messaging
 from simplechat.messaging.application.use_cases import MessagingService
 from simplechat.shared.errors import AppError
@@ -34,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings.from_env()
     engine = create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
     database = async_sessionmaker(engine, expire_on_commit=False)
+    storage = Storage.from_env()
     runtime = SyncRuntime(config.database_url)
     limits = RequestLimits()
 
@@ -41,7 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             await runtime.start()
-            async with maintenance(database):
+            async with maintenance(database, storage):
                 yield
         finally:
             await runtime.stop()
@@ -79,12 +83,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def graph() -> AsyncIterator[Services]:
         async with database() as session:
-            yield Services(session, config)
+            yield Services(session, config, storage)
 
     @asynccontextmanager
     async def access_scope() -> AsyncIterator[AccessScope]:
         async with database() as session:
-            services = Services(session, config)
+            services = Services(session, config, storage)
             yield services.sessions, services.conversations, services.uow
 
     async def get_accounts(services: Services = Depends(graph)) -> AccountService:
@@ -98,6 +102,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def get_conversations(services: Services = Depends(graph)) -> ConversationService:
         return services.conversations
+
+    async def get_media(services: Services = Depends(graph)) -> MediaService:
+        return services.media
 
     async def get_groups(services: Services = Depends(graph)) -> GroupService:
         return services.groups
@@ -116,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         security.make_router(get_security, current),
         identity.make_router(get_accounts, actor),
         conversations.make_router(get_conversations, actor),
+        media.make_router(get_media, actor, sessions.make_viewer(get_sessions, config.web_origin)),
         groups.make_router(get_groups, actor),
         messaging.make_router(get_messaging, actor),
         messaging.actions_router(get_messaging, actor),

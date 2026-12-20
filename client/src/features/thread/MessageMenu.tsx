@@ -11,6 +11,7 @@ import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { ErrorText, Label, Note, Option } from '../groups/controls'
 import { groupError } from '../groups/strings'
+import { media } from '../media/strings'
 import { useMentions } from './Mentions'
 import { emoji, strings } from './strings'
 
@@ -47,7 +48,8 @@ function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => 
   const moderate = chat.role === 'owner' || (chat.role === 'admin' &&
     (data ? !author || author.role === 'member' : row.can_delete))
   const canDelete = mine || (chat.kind === 'group' && moderate)
-  const canEdit = mine && !chat.blocked
+  const canEdit = mine && !chat.blocked && row.kind !== 'sticker'
+  const caption = row.kind !== 'text'
 
   async function submit(action: MessageAction) {
     if (busy) return
@@ -72,27 +74,31 @@ function Actions({ chat, row, close }: { chat: Chat; row: Message; close: () => 
 
   if (version !== undefined) {
     const length = [...draft.text].length
+    const limit = caption ? 1024 : 4096
+    const label = caption ? media.caption : strings.editor
     return <View style={{ gap: 12 }}>
       {conflict && <>
         <ErrorText text={strings.conflict} />
         <Label>{strings.current}</Label>
         <Text selectable style={{ color: colors.text, fontSize: 16, lineHeight: 22 }}>{row.text}</Text>
       </>}
-      <Label>{conflict ? strings.draft : strings.editor}</Label>
-      <TextInput autoFocus ref={input} accessibilityLabel={strings.editor} multiline editable={!busy}
+      <Label>{conflict ? strings.draft : label}</Label>
+      <TextInput autoFocus ref={input} accessibilityLabel={label} multiline editable={!busy}
         value={draft.text} onChangeText={suggestions.onChangeText} onSelectionChange={suggestions.onSelectionChange}
         style={{ fontSize: 16, lineHeight: 22, textAlignVertical: 'top', color: colors.text, padding: 12,
           minHeight: 96, maxHeight: 200, borderRadius: 12, borderWidth: 1, borderColor: colors.outline }} />
-      {suggestions.suggestions}
-      {length > 4096 && <ErrorText text={strings.overLimit(length - 4096)} />}
+      {!caption && suggestions.suggestions}
+      {length > limit && <ErrorText text={strings.overLimit(length - limit)} />}
       {!!error && <ErrorText text={error} />}
       <Action label={conflict ? strings.replace : strings.save} busy={busy}
-        disabled={!canEdit || length > 4096 || !draft.text.trim()}
-        onPress={() => submit({ kind: 'edit', draft, version })} />
+        disabled={!canEdit || length > limit || (!caption && !draft.text.trim())}
+        onPress={() => submit(caption ? { kind: 'caption', text: draft.text, version } : { kind: 'edit', draft, version })} />
     </View>
   }
   return <View style={{ gap: 12 }}>
-    <Text numberOfLines={3} style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>{row.text}</Text>
+    <Text numberOfLines={3} style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>
+      {row.text || row.attachment?.name || media.sticker}
+    </Text>
     {!!error && <ErrorText text={error} />}
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {Object.entries(emoji).map(([id, symbol]) => {

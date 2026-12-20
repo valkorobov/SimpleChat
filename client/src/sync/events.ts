@@ -53,7 +53,8 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
   for (const message of page.messages) {
     const ref = references.get(message?.message_id);
     if (!ref || message.chat_id !== chatId || incoming.has(message.message_id) ||
-      !uuid(message.sender_id) || message.kind !== 'text' || typeof message.text !== 'string' ||
+      !uuid(message.sender_id) || !['text', 'file', 'photo', 'video', 'sticker'].includes(message.kind) ||
+      typeof message.text !== 'string' ||
       !utcTime(message.created_at) ||
       !Number.isSafeInteger(message.content_version) || message.content_version < 1) return null;
     const created = sequence(message.created_seq);
@@ -64,9 +65,24 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
     if (updated === null || updated > last || (updated <= next && message.updated_seq !== ref.latest)) return null;
     if (message.deleted_at != null) {
       if (!utcTime(message.deleted_at) || message.text || message.reactions?.length || message.mentions?.length ||
+        message.attachment || message.sticker_id || message.caption ||
         message.content_version < 2 || (!ref.deleted && updated <= next)) return null;
-    } else if (ref.deleted || !message.text.trim() || message.text.includes('\0') ||
-      Array.from(message.text).length > 4096 || (ref.edited && message.content_version < 2)) return null;
+    } else {
+      if (ref.deleted || message.text.includes('\0') || (ref.edited && message.content_version < 2)) return null;
+      if (message.kind === 'text') {
+        if (!message.text.trim() || Array.from(message.text).length > 4096 ||
+          message.attachment || message.sticker_id || message.caption) return null;
+      } else if (message.kind === 'sticker') {
+        if (typeof message.sticker_id !== 'string' || !message.sticker_id || message.text ||
+          message.attachment || message.caption || ref.edited) return null;
+      } else {
+        const file = message.attachment;
+        if (!file || !uuid(file.asset_id) || !Number.isSafeInteger(file.size) || file.size < 1 ||
+          typeof file.name !== 'string' || !file.name || !file.mime || typeof file.has_preview !== 'boolean' ||
+          message.sticker_id || (message.caption != null && message.caption !== message.text) ||
+          Array.from(message.text).length > 1024) return null;
+      }
+    }
     if (message.updated_seq === message.created_seq) {
       if (message.content_version !== 1) return null;
     } else if (updated < created) return null;

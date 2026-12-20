@@ -107,6 +107,24 @@ export interface paths {
         patch: operations["update_v1_chats__chat_id__patch"];
         trace?: never;
     };
+    "/v1/chats/{chat_id}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Group Avatar */
+        get: operations["group_avatar_v1_chats__chat_id__avatar_get"];
+        /** Put Group Avatar */
+        put: operations["put_group_avatar_v1_chats__chat_id__avatar_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chats/{chat_id}/close": {
         parameters: {
             query?: never;
@@ -381,6 +399,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Profile Avatar */
+        put: operations["put_profile_avatar_v1_me_avatar_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messages/{message_id}": {
         parameters: {
             query?: never;
@@ -397,6 +432,23 @@ export interface paths {
         head?: never;
         /** Edit */
         patch: operations["edit_v1_messages__message_id__patch"];
+        trace?: never;
+    };
+    "/v1/messages/{message_id}/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attachment */
+        get: operations["attachment_v1_messages__message_id__attachment_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/messages/{message_id}/reactions/{emoji_id}": {
@@ -426,6 +478,23 @@ export interface paths {
         };
         /** Find Profile */
         get: operations["find_profile_v1_profiles_by_username__username__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/profiles/{account_id}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Profile Avatar */
+        get: operations["profile_avatar_v1_profiles__account_id__avatar_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -605,10 +674,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sticker-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Packs */
+        get: operations["packs_v1_sticker_packs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/stickers/{sticker_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sticker */
+        get: operations["sticker_v1_stickers__sticker_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start */
+        post: operations["start_v1_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_v1_uploads__upload_id__get"];
+        put?: never;
+        post?: never;
+        /** Cancel */
+        delete: operations["cancel_v1_uploads__upload_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["complete_v1_uploads__upload_id__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Attachment */
+        Attachment: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /** Duration */
+            duration: number | null;
+            /** Has Preview */
+            has_preview: boolean;
+            /** Height */
+            height: number | null;
+            /** Mime */
+            mime: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Width */
+            width: number | null;
+        };
         /** Author */
         Author: {
             /**
@@ -620,6 +797,14 @@ export interface components {
             display_name: string;
             /** Username */
             username: string;
+        };
+        /** AvatarBody */
+        AvatarBody: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
         };
         /** BlocksResponse */
         BlocksResponse: {
@@ -636,6 +821,8 @@ export interface components {
         ChatResponse: {
             /** Archived */
             archived: boolean;
+            /** Avatar Id */
+            avatar_id?: string | null;
             /** Blocked */
             blocked: boolean;
             /** Blocked By Me */
@@ -707,6 +894,13 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** EditCaptionBody */
+        EditCaptionBody: {
+            /** Caption */
+            caption: string | null;
+            /** Expected Version */
+            expected_version: number;
+        };
         /** EditConflict */
         EditConflict: {
             /**
@@ -746,6 +940,31 @@ export interface components {
             kind: string;
             /** Seq */
             seq: string;
+        };
+        /** Grant */
+        Grant: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /** Put Url */
+            put_url: string;
+            status: components["schemas"]["Status"];
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
         };
         /** GroupBody */
         GroupBody: {
@@ -922,8 +1141,11 @@ export interface components {
             /** Start */
             start: number;
         };
+        /** @enum {string} */
+        MessageKind: "text" | "photo" | "video" | "file" | "sticker";
         /** MessageResponse */
         MessageResponse: {
+            attachment?: components["schemas"]["Attachment"] | null;
             author?: components["schemas"]["Author"] | null;
             /**
              * Can Delete
@@ -935,6 +1157,8 @@ export interface components {
              * @default false
              */
             can_edit: boolean;
+            /** Caption */
+            caption?: string | null;
             /**
              * Chat Id
              * Format: uuid
@@ -955,11 +1179,7 @@ export interface components {
             deleted_at?: string | null;
             /** Edited At */
             edited_at?: string | null;
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "text";
+            kind: components["schemas"]["MessageKind"];
             /** Mentions */
             mentions?: components["schemas"]["Mention-Output"][];
             /**
@@ -974,6 +1194,8 @@ export interface components {
              * Format: uuid
              */
             sender_id: string;
+            /** Sticker Id */
+            sticker_id?: string | null;
             /** Text */
             text: string;
             /** Updated Seq */
@@ -986,6 +1208,20 @@ export interface components {
              * Format: uuid
              */
             account_id: string;
+        };
+        /** Pack */
+        Pack: {
+            /** Name */
+            name: string;
+            /** Stickers */
+            stickers: components["schemas"]["Sticker"][];
+            /** Version */
+            version: number;
+        };
+        /** Packs */
+        Packs: {
+            /** Items */
+            items: components["schemas"]["Pack"][];
         };
         /** Peer */
         Peer: {
@@ -1034,6 +1270,8 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** @enum {string} */
+        Purpose: "photo" | "video" | "file" | "avatar";
         /** Reaction */
         Reaction: {
             /** Count */
@@ -1170,6 +1408,41 @@ export interface components {
             /** Event Id */
             event_id: number;
         };
+        /** SendMediaBody */
+        SendMediaBody: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Client Message Id
+             * Format: uuid
+             */
+            client_message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "file" | "photo" | "video";
+        };
+        /** SendStickerBody */
+        SendStickerBody: {
+            /**
+             * Client Message Id
+             * Format: uuid
+             */
+            client_message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "sticker";
+            /** Sticker Id */
+            sticker_id: string;
+        };
         /** SendTextBody */
         SendTextBody: {
             /**
@@ -1178,8 +1451,8 @@ export interface components {
              */
             client_message_id: string;
             /**
-             * Kind
-             * @constant
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
             kind: "text";
             /** Mentions */
@@ -1234,10 +1507,49 @@ export interface components {
              */
             server_time: string;
         };
+        /** StartBody */
+        StartBody: {
+            /** Chat Id */
+            chat_id?: string | null;
+            kind: components["schemas"]["Purpose"];
+            /** Mime */
+            mime: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+        };
+        /** @enum {string} */
+        Status: "pending" | "processing" | "ready" | "attached" | "rejected" | "cancelled" | "expired";
+        /** Sticker */
+        Sticker: {
+            /** Label */
+            label: string;
+            /** Sticker Id */
+            sticker_id: string;
+            /** Symbol */
+            symbol: string;
+        };
         /** Ticket */
         Ticket: {
             /** Ticket */
             ticket: string;
+        };
+        /** Upload */
+        Upload: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /** Reason */
+            reason?: string | null;
+            status: components["schemas"]["Status"];
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1477,6 +1789,77 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GroupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    group_avatar_v1_chats__chat_id__avatar_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_group_avatar_v1_chats__chat_id__avatar_put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id"?: string | null;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarBody"];
             };
         };
         responses: {
@@ -1839,7 +2222,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendTextBody"];
+                "application/json": components["schemas"]["SendTextBody"] | components["schemas"]["SendMediaBody"] | components["schemas"]["SendStickerBody"];
             };
         };
         responses: {
@@ -2150,6 +2533,40 @@ export interface operations {
             };
         };
     };
+    put_profile_avatar_v1_me_avatar_put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_v1_messages__message_id__delete: {
         parameters: {
             query?: never;
@@ -2200,7 +2617,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EditBody"];
+                "application/json": components["schemas"]["EditBody"] | components["schemas"]["EditCaptionBody"];
             };
         };
         responses: {
@@ -2220,6 +2637,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EditConflict"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attachment_v1_messages__message_id__attachment_get: {
+        parameters: {
+            query?: {
+                variant?: "content" | "preview";
+                playback_session?: string | null;
+            };
+            header?: {
+                Range?: string | null;
+                "X-SimpleChat-Client"?: ("web" | "ios") | null;
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -2326,6 +2781,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    profile_avatar_v1_profiles__account_id__avatar_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -2701,6 +3190,209 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    packs_v1_sticker_packs_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Packs"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sticker_v1_stickers__sticker_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sticker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_v1_uploads_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id"?: string | null;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Grant"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_v1_uploads__upload_id__get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id"?: string | null;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_v1_uploads__upload_id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id"?: string | null;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_v1_uploads__upload_id__complete_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id"?: string | null;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
             };
             /** @description Validation Error */
             422: {

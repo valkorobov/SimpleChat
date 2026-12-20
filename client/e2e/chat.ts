@@ -42,6 +42,8 @@ export async function find(page: Page, name: string) {
 
 export async function invite(page: Page, name: string) {
   await button(page, 'Сведения о чате').click()
+  // The centered sheet moves when the member list arrives.
+  await expect(page.getByRole('heading', { name: /^\d+ участник(а|ов)?$/ })).toBeVisible()
   await button(page, 'Пригласить участника').click()
   await find(page, name)
   await button(page, 'Пригласить').click()

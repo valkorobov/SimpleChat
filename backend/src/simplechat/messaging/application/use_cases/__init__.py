@@ -12,6 +12,7 @@ from simplechat.messaging.application.ports.inbound import (
     VersionConflict,
 )
 from simplechat.messaging.application.ports.outbound import (
+    Attachments,
     ChatState,
     Conversations,
     Journal,
@@ -25,6 +26,8 @@ from simplechat.messaging.domain import (
     InvalidText,
     Mention,
     TextMessage,
+    caption,
+    media_digest,
     normalize_text,
     submission_digest,
     validate_mentions,
@@ -53,6 +56,7 @@ class MessagingService:
     journal: Journal
     clock: Clock
     ids: Ids
+    assets: Attachments | None = None
 
     async def _views(
         self, actor: UUID, access: ChatState, rows: list[TextMessage]
@@ -71,6 +75,8 @@ class MessagingService:
             if row.updated_seq > row.created_seq and not row.deleted_at
         }
         reactions = await self.messages.reactions(actor, changed) if changed else {}
+        ids = {row.asset_id for row in rows if row.asset_id is not None}
+        files = await self.assets.files(ids) if ids and self.assets else {}
         return tuple(
             MessageView(
                 message_id=row.message_id,
@@ -82,12 +88,18 @@ class MessagingService:
                 content_version=row.content_version,
                 created_at=row.created_at,
                 text=row.text,
+                kind=row.kind,
+                attachment=files.get(row.asset_id) if row.asset_id else None,
+                sticker_id=row.sticker_id,
                 mentions=row.mentions,
                 author=authors.get(row.sender_id) if not row.deleted_at else None,
                 edited_at=row.edited_at,
                 deleted_at=row.deleted_at,
                 reactions=reactions.get(row.message_id, ()),
-                can_edit=actor == row.sender_id and not access.blocked and row.deleted_at is None,
+                can_edit=actor == row.sender_id
+                and not access.blocked
+                and row.deleted_at is None
+                and row.kind != "sticker",
                 can_delete=row.deleted_at is None
                 and _may_delete(actor, access, row.sender_id, roles),
             )
@@ -149,6 +161,7 @@ class MessagingService:
         version: int,
         text: str,
         mentions: tuple[Mention, ...],
+        is_caption: bool = False,
     ) -> MessageView:
         async with self.uow.transaction():
             access, row = await self._target(actor, mid, identifier)
@@ -158,10 +171,16 @@ class MessagingService:
                 raise AppError("blocked", 403)
             if row.deleted_at:
                 raise AppError("message_deleted", 409)
+            if (
+                row.kind == "sticker"
+                or is_caption != (row.kind != "text")
+                or (is_caption and mentions)
+            ):
+                raise AppError("invalid_edit", 422)
             if version != row.content_version:
                 raise VersionConflict((await self._views(actor, access, [row]))[0])
             try:
-                text = normalize_text(text)
+                text = caption(text) if is_caption else normalize_text(text)
             except InvalidText as e:
                 raise AppError("invalid_message_text", 422) from e
             await self._mentions(access, row.chat_id, text, mentions, row)
@@ -184,8 +203,12 @@ class MessagingService:
                 raise AppError("forbidden", 403)
             if row.deleted_at:
                 return (await self._views(actor, access, [row]))[0]
+            if row.asset_id and self.assets:
+                await self.assets.release(row.asset_id)
             marker = replace(
                 row,
+                asset_id=None,
+                sticker_id=None,
                 text="",
                 mentions=(),
                 edited_at=None,
@@ -211,11 +234,17 @@ class MessagingService:
 
     async def send(self, command: SendMessage) -> SendResult:
         try:
-            text = normalize_text(command.text)
+            text = normalize_text(command.text) if command.kind == "text" else caption(command.text)
         except InvalidText as exc:
             raise AppError("invalid_message_text", 422) from exc
         try:
-            digest = submission_digest(command.chat_id, text, command.mentions)
+            digest = (
+                submission_digest(command.chat_id, text, command.mentions)
+                if command.kind == "text"
+                else media_digest(
+                    command.chat_id, command.kind, command.asset_id, command.sticker_id, text
+                )
+            )
         except InvalidText as e:
             raise AppError("invalid_mentions", 422) from e
         try:
@@ -224,9 +253,31 @@ class MessagingService:
                 if result is not None:
                     return result
                 await self._mentions(access, command.chat_id, text, command.mentions)
+                identifier = self.ids.new()
+                if command.kind == "sticker":
+                    if (
+                        not self.assets
+                        or not command.sticker_id
+                        or not self.assets.active(command.sticker_id)
+                    ):
+                        raise AppError("sticker_not_found", 404)
+                elif command.kind != "text":
+                    if not self.assets or not command.asset_id:
+                        raise AppError("asset_not_found", 404)
+                    await self.assets.attach(
+                        command.asset_id,
+                        command.account_id,
+                        command.chat_id,
+                        command.membership_id,
+                        command.kind,
+                        identifier,
+                    )
                 seq = await self.chats.advance(command.chat_id)
                 message = TextMessage(
-                    message_id=self.ids.new(),
+                    message_id=identifier,
+                    kind=command.kind,
+                    asset_id=command.asset_id,
+                    sticker_id=command.sticker_id,
                     chat_id=command.chat_id,
                     sender_id=command.account_id,
                     client_message_id=command.client_message_id,

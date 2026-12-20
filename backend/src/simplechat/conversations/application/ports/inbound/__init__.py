@@ -68,6 +68,7 @@ class ChatItem:
     muted: bool
     blocked_by_me: bool
     blocked: bool
+    avatar_id: UUID | None = None
 
     @property
     def sort_key(self) -> tuple[bool, datetime, UUID]:

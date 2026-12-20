@@ -12,6 +12,9 @@ dependencies = [
   "argon2-cffi>=25.1,<26",
   "cryptography>=46,<50",
   "uvicorn[standard]>=0.37,<1",
+  "boto3>=1.38,<2",
+  "pillow>=12,<14",
+  "pillow-heif>=1,<2",
 ]
 
 [dependency-groups]
@@ -48,5 +51,5 @@ plugins = ["pydantic.mypy"]
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*"]
+module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "pillow_heif"]
 ignore_missing_imports = true

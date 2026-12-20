@@ -7,6 +7,7 @@ import type { Chat } from '../../api/chat'
 import { chatCommands, type Member } from '../../api/groups'
 import { Avatar } from '../../ui/Avatar'
 import { useChats } from '../chatContext'
+import { AvatarEditor } from '../media/Picker'
 import { Label, LoadState, Note, Option, Person, useGroupTask } from './controls'
 import { BlockOption } from './Manage'
 import { permissions } from './permissions'
@@ -20,7 +21,7 @@ export function ChatInfo({ chat }: { chat: Chat }) {
     run(() => commands.preferences(fields), () => show(null))
   return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Avatar name={chat.title} size={52} />
+      <Avatar name={chat.title} size={52} chat={chat} />
       <View style={{ flex: 1, gap: 4 }}>
         <Label>{chat.title}</Label>
         <Note>{chat.peer ? '@' + chat.peer.username : groups[chat.role]}</Note>
@@ -32,6 +33,7 @@ export function ChatInfo({ chat }: { chat: Chat }) {
       {chat.kind === 'group' && chat.role !== 'member' && <>
         <Option label={groups.invite} icon={UserPlus} onPress={() => show('invite')} />
         <Option label={groups.editGroup} icon={Pencil} onPress={() => show('editGroup')} />
+        <AvatarEditor chat={chat} />
       </>}
       {!chat.archived && <Option label={chat.pinned_at ? groups.unpin : groups.pin}
         icon={chat.pinned_at ? PinOff : Pin} disabled={busy} onPress={() => update({ pinned: !chat.pinned_at })} />}

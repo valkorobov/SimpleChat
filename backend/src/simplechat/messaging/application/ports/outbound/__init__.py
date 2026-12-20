@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.messaging.application.ports.inbound import Author, ChatEvent
+from simplechat.messaging.application.ports.inbound import Attachment, Author, ChatEvent
 from simplechat.messaging.domain import Reaction, TextMessage
 
 
@@ -13,6 +13,15 @@ class ChatState:
     group: bool = False
     blocked: bool = False
     role: str = "member"
+
+
+class Attachments(Protocol):
+    async def attach(
+        self, asset: UUID, actor: UUID, chat: UUID, mid: UUID, kind: str, message: UUID
+    ) -> None: ...
+    async def release(self, asset: UUID) -> None: ...
+    async def files(self, ids: set[UUID]) -> dict[UUID, Attachment]: ...
+    def active(self, sticker: str) -> bool: ...
 
 
 class Conversations(Protocol):

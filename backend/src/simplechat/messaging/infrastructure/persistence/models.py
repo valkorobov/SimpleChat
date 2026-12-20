@@ -14,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from simplechat.messaging.domain import MessageKind
 from simplechat.shared.database import Base
 
 
@@ -26,9 +27,11 @@ class MessageRow(Base):
         CheckConstraint("content_version >= 1", name="version"),
         CheckConstraint("octet_length(submission_digest) = 32", name="digest_length"),
         CheckConstraint(
-            "(deleted_at IS NULL AND kind = 'text' AND char_length(text) BETWEEN 1 AND 4096 "
-            r"AND text ~ '\S' AND position(chr(13) in text) = 0)"
-            " OR (deleted_at IS NOT NULL AND text = '' AND mentions = '[]'::jsonb)",
+            "(deleted_at IS NULL AND ("
+            "(kind='text' AND asset_id IS NULL AND sticker_id IS NULL AND char_length(text) BETWEEN 1 AND 4096 AND text ~ '\\S') OR "
+            "(kind IN ('photo','video','file') AND asset_id IS NOT NULL AND sticker_id IS NULL AND char_length(text) <= 1024) OR "
+            "(kind='sticker' AND asset_id IS NULL AND sticker_id IS NOT NULL AND text='')) AND position(chr(13) in text)=0)"
+            " OR (deleted_at IS NOT NULL AND text='' AND asset_id IS NULL AND sticker_id IS NULL AND mentions='[]'::jsonb)",
             name="text_content",
         ),
     )
@@ -38,7 +41,9 @@ class MessageRow(Base):
     sender_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
     client_message_id: Mapped[UUID]
     submission_digest: Mapped[bytes] = mapped_column(LargeBinary)
-    kind: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[MessageKind] = mapped_column(String(16))
+    asset_id: Mapped[UUID | None] = mapped_column(ForeignKey("media_assets.id"), unique=True)
+    sticker_id: Mapped[str | None] = mapped_column(String(40))
     text: Mapped[str] = mapped_column(Text)
     created_seq: Mapped[int] = mapped_column(BigInteger)
     updated_seq: Mapped[int] = mapped_column(BigInteger)

@@ -1,0 +1,34 @@
+services:
+  minio:
+    build:
+      context: .
+      dockerfile: Dockerfile.minio
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: simplechat-local
+      MINIO_ROOT_PASSWORD: ${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}
+      MINIO_BROWSER: "off"
+    volumes:
+      - objects:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  clamav:
+    image: clamav/clamav:stable
+    platform: linux/amd64
+    environment:
+      CLAMD_CONF_StreamMaxLength: 100M
+      CLAMD_CONF_MaxFileSize: 100M
+      CLAMD_CONF_MaxScanSize: 256M
+      CLAMD_CONF_MaxScanTime: "120000"
+      CLAMD_CONF_AlertEncrypted: "yes"
+      CLAMD_CONF_AlertExceedsMax: "yes"
+    volumes:
+      - signatures:/var/lib/clamav
+
+volumes:
+  objects:
+  signatures:

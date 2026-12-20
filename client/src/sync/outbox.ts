@@ -1,8 +1,9 @@
 import type { Draft } from './mentions';
+import type { Media } from './media';
 
 type Session = Readonly<{ accountId: string; sessionId: string }>;
 type Membership = Readonly<{ chat_id: string; membership_id: string }>;
-type Command = Readonly<{ chatId: string; membershipId: string; id: string } & Draft>;
+type Command = Readonly<{ chatId: string; membershipId: string; id: string; media?: Media } & Draft>;
 type Receipt = Readonly<{
   chat_id: string;
   sender_id: string;
@@ -39,11 +40,14 @@ export class Outbox {
     this.prune();
     if (this.entries.size >= CAPACITY || this.entries.has(command.id)) return null;
     const text = command.text.replace(/\r\n?/g, '\n');
-    if (!text.trim() || text.includes('\0') || Array.from(text).length > 4096) return null;
+    if ((!command.media && !text.trim()) || text.includes('\0') ||
+      Array.from(text).length > (command.media ? 1024 : 4096) ||
+      (command.media?.kind === 'sticker' && text)) return null;
     const { id, chatId, membershipId } = command;
     const item: Pending = {
       id, chatId, membershipId, text, createdAt: this.now(), status: online ? 'sending' : 'offline',
-      ...(command.mentions?.length ? { mentions: command.mentions.map(value => ({ ...value })) } : {}),
+      ...(command.media ? { media: { ...command.media } } :
+        command.mentions?.length ? { mentions: command.mentions.map(value => ({ ...value })) } : {}),
     };
     this.entries.set(item.id, { item, canRetry: false, retried: false });
     return item;

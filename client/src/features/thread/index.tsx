@@ -54,7 +54,7 @@ export function Thread(props: ThreadProps) {
             <ArrowLeft size={24} color={colors.accent} />
           </Pressable>
         )}
-        <Avatar name={chat.title} size={44} />
+        <Avatar name={chat.title} size={44} chat={chat} />
         <Pressable style={styles.peer} accessibilityRole="button"
           accessibilityLabel={chat.title} onPress={() => show('chatInfo')}>
           <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: colors.text }]}>
@@ -77,7 +77,7 @@ export function Thread(props: ThreadProps) {
       <History key={chat.membership_id} {...props} />
       {chat.blocked ? <Text style={{ color: colors.secondary, backgroundColor: colors.surface,
         padding: 16, fontSize: 16, textAlign: 'center' }}>{groups.noSending}</Text> :
-        <Composer key={chat.chat_id} draft={props.draft} onDraft={props.onDraft} onSend={props.onSend} />}
+        <Composer key={'composer:' + chat.membership_id} draft={props.draft} onDraft={props.onDraft} onSend={props.onSend} />}
     </KeyboardAvoidingView>
   )
 }
@@ -86,11 +86,12 @@ function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
   onLoadMore, onRetry, onDiscard, positions, active, onRead,
 }: ThreadProps) {
-  const { show, thread: { onChangeMessage } } = useChats()
+  const { show, thread: { onChangeMessage }, session } = useChats()
   const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
   useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
   const actions = useMemo(() => ({
     onMenu: (messageId: string) => show({ messageId }),
+    onView: (attachmentId: string) => show({ attachmentId }),
     onRetry: (id: string) => handlers.current.onRetry(id),
     onDiscard: (id: string) => handlers.current.onDiscard(id),
     onReaction: (id: string, emoji: string, add: boolean) =>
@@ -278,6 +279,7 @@ function History({
             return (
               <Bubble
                 row={item}
+                sessionId={session.session_id}
                 previous={rows[index - 1]}
                 mine={mine}
                 blocked={chat.blocked}

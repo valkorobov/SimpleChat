@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
+
+type MessageKind = Literal["text", "photo", "video", "file", "sticker"]
 
 MAX_TEXT_LENGTH = 4096
 
@@ -70,6 +73,20 @@ def validate_mentions(
         last = mention.end
 
 
+def caption(value: str) -> str:
+    normalized = normalize_line_endings(value)
+    if len(normalized) > 1024 or "\x00" in normalized:
+        raise InvalidText
+    return normalized if normalized.strip() else ""
+
+
+def media_digest(
+    chat_id: UUID, kind: str, asset: UUID | None, sticker: str | None, value: str
+) -> bytes:
+    key = asset.bytes if asset else (sticker or "").encode()
+    return sha256(kind.encode() + b"\0" + chat_id.bytes + key + b"\0" + value.encode()).digest()
+
+
 def submission_digest(
     chat_id: UUID, normalized_text: str, mentions: tuple[Mention, ...] = ()
 ) -> bytes:
@@ -99,3 +116,6 @@ class TextMessage:
     mentions: tuple[Mention, ...] = ()
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
+    kind: MessageKind = "text"
+    asset_id: UUID | None = None
+    sticker_id: str | None = None

@@ -1,0 +1,30 @@
+import { maxSize, MiB } from '../../sync/media.ts'
+
+export const media = {
+  attach: 'Прикрепить файл', photos: 'Фото и видео', files: 'Файлы', cancel: 'Отмена',
+  caption: 'Подпись', stickers: 'Стикеры', sticker: 'Стикер', video: 'Видео', photo: 'Фото', file: 'Файл',
+  stickerName: (label: string) => 'Стикер ' + label, open: (name: string) => 'Открыть ' + name,
+  download: (name: string) => 'Скачать ' + name, failed: 'Не удалось загрузить файл.',
+  unavailable: 'Не удалось открыть файл. Повторите попытку.',
+  checking: 'Проверяем файл', preparing: 'Подготовка', ready: 'Файл готов',
+  retry: 'Повторить загрузку', remove: 'Отменить загрузку', choose: 'Выберите файл заново.',
+  replace: 'Заменить вложение?', replaceAction: 'Заменить', one: 'Выберите один файл',
+  original: 'Отправить файлом', metadata: 'В исходном файле сохранятся метаданные, включая место съёмки.',
+  rejected: 'Файл не прошёл проверку. Выберите другой файл.',
+  avatar: 'Изменить аватар', saveAvatar: 'Сохранить аватар', cancelAvatar: 'Отменить изменение аватара',
+  noStickers: 'Нет доступных стикеров.',
+}
+
+export const validation = {
+  format: 'Формат файла не поддерживается.', empty: 'Нельзя отправить пустой файл.',
+  photo: `Размер фото превышает ${maxSize.photo} МиБ. Выберите другое фото.`,
+  video: `Размер видео превышает ${maxSize.video} МиБ. Выберите другое видео.`,
+  file: `Размер файла превышает ${maxSize.file} МиБ. Выберите другой файл.`,
+  avatar: `Размер аватара превышает ${maxSize.avatar} МиБ. Выберите другое фото.`,
+}
+
+export function bytes(size: number) {
+  if (size < 1024) return size + ' Б'
+  const [amount, suffix] = size >= MiB ? [size / MiB, ' МиБ'] : [size / 1024, ' КиБ']
+  return amount.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + suffix
+}

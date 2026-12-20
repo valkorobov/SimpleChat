@@ -25,6 +25,9 @@ def _message(row: MessageRow) -> TextMessage:
         sender_id=row.sender_id,
         client_message_id=row.client_message_id,
         text=row.text,
+        kind=row.kind,
+        asset_id=row.asset_id,
+        sticker_id=row.sticker_id,
         created_at=row.created_at,
         created_seq=row.created_seq,
         updated_seq=row.updated_seq,
@@ -97,7 +100,11 @@ class SqlMessageStore:
         )
         if message.deleted_at:
             statement = statement.values(
-                deleted_at=message.deleted_at, deleted_by=actor, deleted_membership_id=mid
+                deleted_at=message.deleted_at,
+                deleted_by=actor,
+                deleted_membership_id=mid,
+                asset_id=None,
+                sticker_id=None,
             )
             await self.session.execute(
                 delete(ReactionRow).where(ReactionRow.message_id == message.message_id)
@@ -123,7 +130,9 @@ class SqlMessageStore:
                 sender_id=message.sender_id,
                 client_message_id=message.client_message_id,
                 submission_digest=submission.digest,
-                kind="text",
+                kind=message.kind,
+                asset_id=message.asset_id,
+                sticker_id=message.sticker_id,
                 text=message.text,
                 mentions=_mentions(message),
                 created_seq=message.created_seq,
@@ -174,6 +183,7 @@ class SqlMessageStore:
                 select(
                     MessageRow.id,
                     MessageRow.sender_id,
+                    MessageRow.kind,
                     func.left(MessageRow.text, PREVIEW_LENGTH).label("text"),
                     MessageRow.created_at,
                     MessageRow.deleted_at,
@@ -204,7 +214,14 @@ class SqlMessageStore:
                 result[row.chat_id] = Preview(
                     message_id=row.id,
                     sender_id=row.sender_id,
-                    text=row.text,
+                    text=row.text
+                    if row.deleted_at or row.text
+                    else {
+                        "photo": "Фото",
+                        "file": "Файл",
+                        "video": "Видео",
+                        "sticker": "Стикер",
+                    }.get(row.kind, ""),
                     created_at=row.created_at,
                     created_seq=row.created_seq,
                     unread_count=row.unread_count,

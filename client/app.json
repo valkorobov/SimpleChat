@@ -8,6 +8,13 @@
     "userInterfaceStyle": "automatic",
     "ios": { "bundleIdentifier": "dev.simplechat.mobile", "supportsTablet": true },
     "web": { "bundler": "metro", "output": "single" },
-    "plugins": ["expo-router", "expo-secure-store"]
+    "plugins": [
+      "expo-router", "expo-secure-store", "expo-video",
+      ["expo-image-picker", {
+        "photosPermission": "Выберите фото или видео для сообщения или аватара.",
+        "cameraPermission": false,
+        "microphonePermission": false
+      }]
+    ]
   }
 }

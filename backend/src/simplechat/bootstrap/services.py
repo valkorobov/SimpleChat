@@ -21,8 +21,16 @@ from simplechat.identity.infrastructure.integrations.sessions import TokenSecret
 from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
+from simplechat.media.application.use_cases import MediaService
+from simplechat.media.infrastructure.integrations import AccessAdapter
+from simplechat.media.infrastructure.persistence.repository import SqlMediaStore
+from simplechat.media.infrastructure.storage import Storage
 from simplechat.messaging.application.use_cases import MessagingService
-from simplechat.messaging.infrastructure.integrations import ConversationAdapter, JournalAdapter
+from simplechat.messaging.infrastructure.integrations import (
+    AttachmentAdapter,
+    ConversationAdapter,
+    JournalAdapter,
+)
 from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
@@ -30,7 +38,9 @@ from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJou
 
 
 class Services:
-    def __init__(self, session: AsyncSession, settings: Settings) -> None:
+    def __init__(
+        self, session: AsyncSession, settings: Settings, storage: Storage | None = None
+    ) -> None:
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
         journal = PostgresChangeJournal(session)
@@ -63,6 +73,15 @@ class Services:
             ids,
             system=SecurityPreviewAdapter(self.security),
         )
+        self.media = MediaService(
+            uow,
+            SqlMediaStore(session),
+            storage,
+            AccessAdapter(self.conversations, journal),
+            clock,
+            ids,
+        )
+        self.conversations.media = self.media
         self.groups = GroupService(
             uow,
             SqlGroups(session),
@@ -80,4 +99,5 @@ class Services:
             JournalAdapter(journal),
             clock,
             ids,
+            AttachmentAdapter(self.media),
         )

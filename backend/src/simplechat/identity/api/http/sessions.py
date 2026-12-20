@@ -325,3 +325,43 @@ def make_router(
         return Ticket(ticket=await sessions.ticket(session))
 
     return router
+
+
+def make_viewer(
+    get_sessions: Callable[..., object], web_origin: str
+) -> Callable[..., Coroutine[Any, Any, UUID]]:
+    """Browser video elements cannot set custom request headers for Range requests."""
+
+    async def viewer(
+        request: Request,
+        sessions: Sessions = Depends(get_sessions),
+        playback_session: UUID | None = None,
+        client: Annotated[Client | None, Header(alias="X-SimpleChat-Client")] = None,
+        expected_id: SessionHeader = None,
+    ) -> UUID:
+        if playback_session is not None:
+            if (
+                client
+                or expected_id
+                or request.headers.get("sec-fetch-site") != "same-origin"
+                or request.headers.get("sec-fetch-dest") != "video"
+                or request.headers.get("origin", web_origin) != web_origin
+                or "authorization" in request.headers
+            ):
+                raise AppError("invalid_client", 403)
+            client = "web"
+            expected_id = playback_session
+        elif client and expected_id and len(request.headers.getlist("x-session-id")) == 1:
+            _check_transport(request, web_origin, client)
+        else:
+            raise AppError("session_id_required", 400)
+        session = await sessions.resolve(
+            _access(request, client),
+            client,
+            activity=False,
+            expected_id=expected_id,
+            ip=_peer_ip(request),
+        )
+        return session.account_id
+
+    return viewer

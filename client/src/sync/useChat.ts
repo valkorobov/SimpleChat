@@ -4,13 +4,14 @@ import * as Network from 'expo-network';
 import { useEffect, useMemo, useReducer } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
-  changeMessage, getChats, getEvents, getHistory, markRead, openDirect, sendText,
+  changeMessage, getChats, getEvents, getHistory, markRead, openDirect, sendMessage,
   type Chat, type ChatList, type History, type Message, type MessageAction,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
 import { acceptInvite, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory } from './catchUp';
 import type { Draft } from './mentions';
+import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
 import { ReactionQueue } from './reactions';
 import { applyRead, mergeChatList, ReadPositions } from './read';
@@ -129,7 +130,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   async function transmit(chat: Chat, item: Pending) {
     const signal = memberSignal(chat.membership_id);
     try {
-      const message = await sendText(sessionId, item, signal);
+      const message = await sendMessage(sessionId, item, signal);
       if (!current(signal) || !member(chat)) return;
       queue.remove(item.id);
       applyReceipt(chat, message);
@@ -463,21 +464,21 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         drafts.set(id, draft);
         render();
       },
-      onSend() {
+      onSend(media?: Media) {
         if (!chat || !id || !chats().some(row => row.membership_id === id && !row.blocked)
-          || !current(controller.signal)) return;
-        const draft = drafts.get(id);
-        if (!draft) return;
+          || !current(controller.signal)) return false;
+        const draft = media?.kind === 'sticker' ? { text: '' } : drafts.get(id) ?? { text: '' };
         const item = queue.enqueue({
-          chatId: chat.chat_id, membershipId: id, ...draft, id: randomUUID(),
+          chatId: chat.chat_id, membershipId: id, ...draft, media, id: randomUUID(),
         }, online());
         if (!item) errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
         else {
-          drafts.delete(id);
+          if (media?.kind !== 'sticker') drafts.delete(id);
           errors.delete(id);
           if (item.status === 'sending') void transmit(chat, item);
         }
         render();
+        return !!item;
       },
       onRetry(key: string) {
         if (!chat || chat.blocked || !queue.list(chat.chat_id).some(item => item.id === key)) return;

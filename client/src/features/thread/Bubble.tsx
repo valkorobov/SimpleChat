@@ -5,6 +5,9 @@ import type { Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import { useTheme } from '../../ui/theme'
 import { IconButton } from '../../ui/controls'
+import { Attachment } from '../media/Attachment'
+import { StickerBubble } from '../media/Picker'
+import { media } from '../media/strings'
 import { LinkedText } from './Mentions'
 import { dayLabel, emoji, strings, timeLabel } from './strings'
 
@@ -17,7 +20,7 @@ export type Actions = {
 const sentAt = (row: Row) => 'created_at' in row ? Date.parse(row.created_at) : row.createdAt
 
 export const Bubble = memo(function Bubble({
-  row, previous, mine, author, showAuthor, blocked, firstUnread, onRetry, onDiscard, track, onMenu, onReaction,
+  row, previous, mine, author, showAuthor, blocked, firstUnread, onRetry, onDiscard, track, onMenu, onReaction, onView, sessionId,
 }: Actions & {
   row: Row
   previous?: Row
@@ -28,6 +31,8 @@ export const Bubble = memo(function Bubble({
   firstUnread: boolean
   track: (seq: string, node: TextInstance | null) => void
   onMenu: (id: string) => void
+  onView: (id: string) => void
+  sessionId: string
   onReaction: (id: string, emoji: string, add: boolean) => Promise<void>
 }) {
   const { colors } = useTheme()
@@ -37,6 +42,9 @@ export const Bubble = memo(function Bubble({
   const pending: Pending | null = 'status' in row ? row : null
   const message = 'message_id' in row ? row : undefined
   const deleted = !!message?.deleted_at
+  const sticker = message?.sticker_id || (pending?.media?.kind === 'sticker' && pending.media.sticker_id)
+  const label = deleted ? strings.deleted : row.text || (sticker ? media.sticker : message?.attachment?.name ||
+    (pending?.media && pending.media.kind !== 'sticker' ? pending.media.name : ''))
   const edited = !deleted && !!message?.edited_at
   const [failed, setFailed] = useState(false)
   const canAct = !!message && !deleted && (!blocked || mine || message.reactions?.some(value => value.mine))
@@ -86,8 +94,8 @@ export const Bubble = memo(function Bubble({
         <View style={{ flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'center' }}>
           <Pressable
             ref={bubble}
-            accessible
-            accessibilityLabel={[author, deleted ? strings.deleted : row.text, edited && strings.edited, time, status].filter(Boolean).join(', ')}
+            accessible={!message?.attachment}
+            accessibilityLabel={[author, label, edited && strings.edited, time, status].filter(Boolean).join(', ')}
             onLongPress={canAct && Platform.OS !== 'web' ? open : undefined}
             accessibilityActions={canAct ? [{ name: 'menu', label: strings.menu }] : undefined}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') open() }}
@@ -100,9 +108,12 @@ export const Bubble = memo(function Bubble({
           >
             {showAuthor && <Text numberOfLines={1} style={{ width: '100%', color: colors.accent,
               fontSize: 14, fontWeight: '600', marginBottom: 4 }}>{author}</Text>}
-            <Text ref={textRef} selectable style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
-              {deleted ? strings.deleted : <LinkedText text={row.text} mentions={row.mentions} />}
-            </Text>
+            {!deleted && !!sticker && <StickerBubble id={sticker} sessionId={sessionId} />}
+            {!deleted && !!message?.attachment && <Attachment row={message} sessionId={sessionId} open={onView} />}
+            {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
+              <Text ref={textRef} selectable style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
+                {deleted ? strings.deleted : <LinkedText text={label} mentions={row.mentions} />}
+              </Text>}
             <View style={styles.meta}>
               {pending && (
                 <Text
@@ -113,7 +124,7 @@ export const Bubble = memo(function Bubble({
                 </Text>
               )}
               {edited && <Text style={[styles.caption, { color: colors.secondary }]}>{strings.edited}</Text>}
-              <Text style={[styles.caption, { color: colors.secondary }]}>{time}</Text>
+              <Text ref={!deleted && !row.text ? textRef : undefined} style={[styles.caption, { color: colors.secondary }]}>{time}</Text>
               {mine && !pending && !deleted && <Check size={16} color={colors.accent} />}
             </View>
           </Pressable>

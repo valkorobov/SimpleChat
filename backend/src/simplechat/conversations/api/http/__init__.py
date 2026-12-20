@@ -63,6 +63,7 @@ class ChatResponse(BaseModel):
     muted: bool
     blocked_by_me: bool
     blocked: bool
+    avatar_id: UUID | None = None
     created_at: datetime
     last_event_seq: str
     last_read_seq: str
@@ -97,6 +98,7 @@ class ChatResponse(BaseModel):
             muted=item.muted,
             blocked_by_me=item.blocked_by_me,
             blocked=item.blocked,
+            avatar_id=item.avatar_id,
             chat_id=item.chat_id,
             membership_id=item.membership_id,
             peer=PeerResponse(

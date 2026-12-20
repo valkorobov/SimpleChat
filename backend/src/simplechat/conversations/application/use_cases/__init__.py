@@ -9,6 +9,7 @@ from simplechat.conversations.application.ports.inbound import (
     ReadState,
 )
 from simplechat.conversations.application.ports.outbound import (
+    Avatars,
     ChatPreview,
     ConversationRepository,
     PersonalChanges,
@@ -31,6 +32,7 @@ class ConversationService:
     clock: Clock
     ids: Ids
     system: SystemPreviewReader | None = None
+    media: Avatars | None = None
 
     async def open_direct(self, account_id: UUID, peer_id: UUID) -> ChatItem:
         if account_id == peer_id:
@@ -52,7 +54,12 @@ class ConversationService:
                 account_id, {entry.chat_id: entry.last_read_seq}
             )
             await self.changes.user_changed(account_id)
-            return _item(entry, peer, previews.get(entry.chat_id))
+            item = _item(entry, peer, previews.get(entry.chat_id))
+            if self.media:
+                return replace(
+                    item, avatar_id=(await self.media.avatars({peer_id}, set())).get(peer_id)
+                )
+            return item
 
     async def list_chats(self, account_id: UUID) -> list[ChatItem]:
         return (await self.chat_list(account_id)).items
@@ -72,6 +79,11 @@ class ConversationService:
                 if e.peer_id is None and e.chat_id in previews
             )
             peers = await self.profiles.profiles(ids)
+            avatars = (
+                await self.media.avatars(ids, {e.chat_id for e in entries if not e.peer_id})
+                if self.media
+                else {}
+            )
             items = []
             for entry in entries:
                 peer = peers.get(entry.peer_id) if entry.peer_id else None
@@ -86,7 +98,12 @@ class ConversationService:
                             preview.message, author=peers.get(preview.message.sender_id)
                         ),
                     )
-                items.append(_item(entry, peer, preview))
+                items.append(
+                    replace(
+                        _item(entry, peer, preview),
+                        avatar_id=avatars.get(entry.peer_id or entry.chat_id),
+                    )
+                )
         return ChatList(sorted(items, key=lambda item: item.sort_key, reverse=True), system)
 
     async def mark_read(
