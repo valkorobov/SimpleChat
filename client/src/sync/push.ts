@@ -1,5 +1,20 @@
 import type { Chat } from '../api/chat'
 
+export type PushPermission = 'ask' | 'blocked' | 'allowed'
+
+// The system prompt can itself cause a foreground event. Consume the
+// automatic attempt before presenting it; keep an explicit retry available.
+export function pushPermissionCheck(read: () => Promise<PushPermission>, request: () => Promise<PushPermission>,
+  isActive: () => boolean) {
+  let prompted = false
+  return async (manual = false): Promise<PushPermission> => {
+    const state = await read()
+    if (state !== 'ask' || !isActive() || (prompted && !manual)) return state
+    prompted = true
+    return request()
+  }
+}
+
 export type MessageHint = { kind: 'message'; chatId: string; membershipId: string }
 type Hint = MessageHint | { kind: 'security'; eventId: number }
 const uuid = (id: unknown): id is string => typeof id === 'string' &&

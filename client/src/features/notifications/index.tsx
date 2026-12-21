@@ -7,7 +7,7 @@ import { AppState, Linking, View } from 'react-native'
 import type { components } from '../../api/generated/schema'
 import { getSecurityEvent } from '../../api/security'
 import { api, ApiError } from '../../api/transport'
-import { decodePush } from '../../sync/push'
+import { decodePush, pushPermissionCheck, type PushPermission } from '../../sync/push'
 import { useChats } from '../chatContext'
 import { Label, Note, Option, Section } from '../groups/controls'
 import { space } from '../../ui/metrics'
@@ -22,6 +22,14 @@ const descriptions = {
 type Status = keyof typeof descriptions
 const Context = createContext<{ status: Status; sync: (ask?: boolean) => void }>({ status: 'checking', sync() {} })
 
+function permissionState(permission: Notifications.NotificationPermissionsStatus): PushPermission {
+  const ios = permission.ios?.status
+  if (permission.granted || ios === Notifications.IosAuthorizationStatus.PROVISIONAL ||
+    ios === Notifications.IosAuthorizationStatus.EPHEMERAL) return 'allowed'
+  if (ios === Notifications.IosAuthorizationStatus.DENIED) return 'blocked'
+  return ios === Notifications.IosAuthorizationStatus.NOT_DETERMINED || permission.canAskAgain ? 'ask' : 'blocked'
+}
+
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const { session, reloadChats, show, checkPush } = useChats()
   const [status, setStatus] = useState<Status>('checking')
@@ -34,17 +42,26 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     const { signal } = controller
     let activeToken: string | null | undefined
     let queue = Promise.resolve()
+    const checkPermission = pushPermissionCheck(
+      () => Notifications.getPermissionsAsync().then(permissionState),
+      () => Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowSound: true, allowBadge: false },
+      }).then(permissionState),
+      () => !signal.aborted && AppState.currentState === 'active',
+    )
     async function update(ask: boolean, replacement?: string) {
       if (signal.aborted) return
-      const permission = ask ? await Notifications.requestPermissionsAsync({
-        ios: { allowAlert: true, allowSound: true, allowBadge: false },
-      }) : await Notifications.getPermissionsAsync()
+      const permission = await checkPermission(ask)
       if (signal.aborted) return
-      const allowed = permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL
-      if (!allowed) {
-        if (activeToken !== null) await api.request<void>('/notifications/device', { method: 'DELETE', sessionId: id, signal })
-        activeToken = null
-        setStatus(permission.canAskAgain ? 'ask' : 'blocked')
+      if (permission !== 'allowed') {
+        setStatus(permission)
+        if (permission === 'blocked' && activeToken !== null) {
+          // Keep the link to iOS Settings visible even when the server is offline.
+          try {
+            await api.request<void>('/notifications/device', { method: 'DELETE', sessionId: id, signal })
+            activeToken = null
+          } catch { /* Retry revocation on the next foreground event. */ }
+        }
         return
       }
       const token = replacement ?? (await Notifications.getDevicePushTokenAsync()).data
@@ -117,7 +134,7 @@ export function NotificationSettings() {
     </View>
     {status === 'ask' && <Option icon={Bell} symbol="bell" label="Разрешить уведомления" onPress={() => sync(true)} />}
     {(status === 'failed' || status === 'unconfigured') &&
-      <Option icon={RefreshCw} symbol="arrow.clockwise" label="Повторить" onPress={() => sync()} />}
+      <Option icon={RefreshCw} symbol="arrow.clockwise" label="Повторить" onPress={() => sync(true)} />}
     {(status === 'enabled' || status === 'blocked') &&
       <Option icon={Settings} symbol="gearshape" label="Открыть настройки iOS" onPress={() => {
         setSettingsError(false)
