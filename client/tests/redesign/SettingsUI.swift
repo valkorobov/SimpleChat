@@ -137,6 +137,79 @@ extension DesignUI {
         XCTAssertTrue(app.buttons["Войти"].waitForExistence(timeout: 10))
     }
 
+    // Fresh install with EXPO_PUBLIC_API_URL set to the empty string in Debug.
+    func testFirstServer() {
+        let address = app.textFields["Адрес сервера"]
+        XCTAssertTrue(address.waitForExistence(timeout: 45))
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        capture("first-server")
+        enter("https://localhost:18443", into: address)
+        checkConfirmation("Продолжить")
+        tapSetting("Продолжить")
+        let server = app.buttons["Сервер"]
+        XCTAssertTrue(server.waitForExistence(timeout: 8))
+        XCTAssertEqual(server.value as? String, "localhost:18443")
+        XCTAssertTrue(app.secureTextFields.firstMatch.exists)
+    }
+
+    // Stop the fixture after signing in on the disposable simulator.
+    func testUnreachableServer() {
+        let back = "Вернуться ко входу"
+        XCTAssertTrue(app.buttons[back].waitForExistence(timeout: 45))
+        tapSetting(back)
+        app.alerts.buttons["Отмена"].tap()
+        XCTAssertTrue(app.buttons["Попробовать снова"].exists)
+        tapSetting(back)
+        app.alerts.buttons[back].tap()
+        XCTAssertTrue(app.buttons["Сервер"].waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Сервер"].waitForExistence(timeout: 45))
+    }
+
+    // Start signed out with a localhost default. The fixture certificate
+    // covers both hostnames, so we can also test restoring a custom address.
+    func testServerSelection() throws {
+        let server = app.buttons["Сервер"]
+        XCTAssertTrue(server.waitForExistence(timeout: 45))
+        capture("server-login")
+        tapSetting("Сервер")
+        let field = app.textFields["Адрес сервера"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        let original = try XCTUnwrap(field.value as? String)
+        capture("server-edit")
+        field.tap()
+        field.typeText("/v1")
+        tapSetting("Сохранить")
+        let invalid = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Введите HTTPS'")).firstMatch
+        XCTAssertTrue(invalid.waitForExistence(timeout: 5))
+        tapSetting("Закрыть")
+        tapSetting("Сервер")
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, original)
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count))
+        field.typeText("https://127.0.0.1:18443/")
+        checkConfirmation("Сохранить")
+        tapSetting("Сохранить")
+        XCTAssertTrue(server.waitForExistence(timeout: 8))
+        XCTAssertEqual(server.value as? String, "127.0.0.1:18443")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(server.waitForExistence(timeout: 45))
+        XCTAssertEqual(server.value as? String, "127.0.0.1:18443")
+        enter("UserMobile", into: app.textFields["Логин"])
+        enter(samplePassword, into: app.secureTextFields.firstMatch)
+        tapSetting("Войти")
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        app.terminate()
+        app.launch()
+        openPreferences("Выйти из аккаунта")
+        tapSetting("Выйти")
+        XCTAssertTrue(server.waitForExistence(timeout: 10))
+        XCTAssertEqual(server.value as? String, "127.0.0.1:18443")
+    }
+
     func testSignInCode() {
         let login = app.textFields["Логин"]
         XCTAssertTrue(login.waitForExistence(timeout: 45))

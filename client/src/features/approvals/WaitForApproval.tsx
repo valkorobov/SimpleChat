@@ -4,7 +4,7 @@ import { AppState, Text, View } from 'react-native'
 import { approve, cancelApproval, claimApproval } from '../../api/approvals'
 import { ApiError, type LoginApproval } from '../../api/transport'
 import { isIOS } from '../../platform/apple'
-import { passkeyNotice } from '../../platform/passkeys'
+import { getPasskeyNotice } from '../../platform/passkeys'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { access } from '../accessStrings'
@@ -21,6 +21,7 @@ export function Phrase({ phrase }: { phrase: string }) {
 }
 
 export function WaitForApproval({ pending, back }: { pending: LoginApproval; back: () => void }) {
+  const passkeyNotice = getPasskeyNotice()
   const [closed, setClosed] = useState('')
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
@@ -83,7 +84,7 @@ export function WaitForApproval({ pending, back }: { pending: LoginApproval; bac
     {offline && <Note>{ru.network}</Note>}
     {!!error && <ErrorText text={error} />}
     {!approved && passkeyNotice && <Note>{passkeyNotice === 'passkey_local'
-      ? 'На localhost подтвердите запрос в веб-версии с доверенным ключом.' : errors[passkeyNotice]}</Note>}
+      ? 'Подтвердите запрос в веб-версии с доверенным ключом.' : errors[passkeyNotice]}</Note>}
     {!approved && <Option label="Подтвердить на этом устройстве" icon={KeyRound} symbol="key" disabled={busy || !!passkeyNotice}
       confirmation="После подтверждения это устройство получит полный доступ к аккаунту без ожидания."
       onPress={() => act(false)} />}

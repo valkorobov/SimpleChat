@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Keyboard, View } from 'react-native'
 import { startRecovery, submitStep, type Progress, type Setup } from '../../api/recovery'
 import { isIOS } from '../../platform/apple'
-import { passkeyNotice } from '../../platform/passkeys'
+import { getPasskeyNotice } from '../../platform/passkeys'
 import { Action, ListRow } from '../../ui/controls'
 import { useFormScroll } from '../../ui/FormScroll'
 import { space } from '../../ui/metrics'
@@ -24,6 +24,7 @@ async function submit<T>(id: string, action: Step, body = {}) {
 }
 
 function Request({ request, done, back }: { request: Pending; done: (success: boolean) => void; back: () => void }) {
+  const passkeyNotice = getPasskeyNotice()
   const { request_id: id, method, purpose } = request
   const [code, setCode] = useState('')
   const [progress, setProgress] = useState<Progress>()
@@ -141,6 +142,7 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
     <Action label="Перейти ко входу" onPress={onBack} />
   </View>
 
+  const passkeyNotice = getPasskeyNotice()
   const unavailable = purpose === 'totp' && !!passkeyNotice
   const disabled = unavailable || task.busy || !login.trim()
   return <View style={{ gap: space.lg }}>

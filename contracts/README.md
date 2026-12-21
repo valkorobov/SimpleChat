@@ -2,7 +2,7 @@
 
 Межсервисные [события и команды Kafka](../docs/adr/ADR-010-kafka-redis.md#топики-kafka) используются только внутри бэкенда.
 
-В [openapi.json](openapi.json) зафиксированы пути и схемы текущей версии. Клиент подключается к тому же HTTPS-источнику, что и Web. Для нативной сборки адрес сервера задаёт EXPO_PUBLIC_API_URL.
+В [openapi.json](openapi.json) зафиксированы пути и схемы текущей версии. В Web адрес API задаёт `location.origin`. На iOS пользователь выбирает HTTPS-адрес при входе, а `EXPO_PUBLIC_API_URL` задаёт начальное значение. Клиент добавляет `/v1` к адресу сервера и использует тот же хост и порт для WebSocket.
 
 Все HTTP-запросы используют заголовок X-SimpleChat-Client со значением web или ios. При изменяющем запросе Web отправляет X-CSRF-Protection со значением 1. Сервер сверяет Origin с настройкой SIMPLECHAT_WEB_ORIGIN. Браузер принимает cookie по HTTPS. iOS вместо cookie получает поля access_token и refresh_token и отправляет Authorization с префиксом Bearer. Идентификатор сессии X-Session-Id обязателен для защищённых запросов, кроме проверки текущей сессии и обновления токенов.
 

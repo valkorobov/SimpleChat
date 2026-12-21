@@ -6,7 +6,7 @@ import { findProfile, type Profile } from '../../api/chat'
 import type { Proof } from '../../api/factors'
 import { recoverySettings, type Codes, type RequestInfo } from '../../api/recovery'
 import { isIOS } from '../../platform/apple'
-import { passkeyNotice } from '../../platform/passkeys'
+import { getPasskeyNotice } from '../../platform/passkeys'
 import { Action, ListRow } from '../../ui/controls'
 import { SheetDetail } from '../../ui/Sheet'
 import { space } from '../../ui/metrics'
@@ -36,6 +36,7 @@ function Request({ item }: { item: RequestInfo }) {
 
 export function RecoverySettings() {
   const { session: { session_id: sessionId, profile } } = useChats()
+  const passkeyNotice = getPasskeyNotice()
   const service = recoverySettings(sessionId)
   const factors = useFactors()
   const restricted = !factors.data || !!factors.data.restricted_until

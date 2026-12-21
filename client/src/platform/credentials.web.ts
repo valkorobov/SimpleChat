@@ -1,6 +1,7 @@
 import type { Credentials, StoredSession } from '../api/transport/http';
 
 const key = 'simplechat.session.v1';
+export const server = undefined; // Only the native app offers server selection.
 
 // Browsers without Web Locks use an atomic IndexedDB lease. The expiry also
 // releases it if the tab is killed while a refresh is in flight.

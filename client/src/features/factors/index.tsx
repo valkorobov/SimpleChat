@@ -6,7 +6,7 @@ import { isIOS } from '../../platform/apple'
 import { changeFactors, registerKey, type FactorAction, type FactorKey, type Factors, type Options,
   type Proof } from '../../api/factors'
 import { ApiError } from '../../api/transport'
-import { passkeyNotice } from '../../platform/passkeys'
+import { getPasskeyNotice } from '../../platform/passkeys'
 import { Action, AppText, ListRow } from '../../ui/controls'
 import { useFormScroll } from '../../ui/FormScroll'
 import { space } from '../../ui/metrics'
@@ -41,6 +41,7 @@ function Edit({ data, selection, cancel, done, scroll }: {
   data: Factors; selection: Selection; cancel: () => void; done: () => void; scroll: Scroll
 }) {
   const { session: { profile, session_id: id } } = useChats()
+  const passkeyNotice = getPasskeyNotice()
   const { action, key } = selection
   const [name, setName] = useState(key?.name ?? '')
   const [password, setPassword] = useState('')
@@ -146,6 +147,7 @@ export function SecuritySettings({ scroll, section, open }: {
   const staleKey = selection?.key && !data?.keys.some(key => key.id === selection.key?.id)
   useEffect(() => { if (until || staleKey) select(undefined) }, [until, staleKey])
   if (!data) return <LoadState pending={isPending} retry={refetch} />
+  const passkeyNotice = getPasskeyNotice()
   const restricted = !!until
   const loginKeys = data.keys.filter(key => !key.trusted)
   const devices = data.keys.filter(key => key.trusted)

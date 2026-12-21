@@ -196,12 +196,16 @@ node "$qa/report.mjs" release
 
 Используйте одноразовый симулятор без сессии. Для ранее выполненного `testLogin` сначала запустите `testSignOut`. Нужна пересборка приложения с регистрацией `ChatPrivacySubscriber` через CocoaPods. Обновления Metro достаточно только для следующих правок TypeScript.
 
+Для проверки первого запуска без адреса на чистом симуляторе запустите Metro с `EXPO_PUBLIC_API_URL=''` и выполните `bash "$qa/run.sh" "$device" setup testFirstServer`. Для проверки недоступного сервера после тестового входа остановите только процесс `fixtures.mjs`, оставьте Metro запущенным и выполните `bash "$qa/run.sh" "$device" offline testUnreachableServer`. Сценарий подтверждает удаление локальной тестовой сессии. На Web [проверка адреса](../../e2e/server.spec.ts) перехватывает запросы API и не требует приглашений.
+
 Запускайте проверки с `--settings` последовательно. Сценарии меняют состояние одного синтетического аккаунта. Режим включает тестовые чаты, отдельную сессию браузера, журнал и переключение ограничений. Он не реализует серверную проверку пароля, TOTP и подписей.
 
 ```bash
 kill "$api"
 node "$qa/fixtures.mjs" key.pem cert.pem --settings > fixture-settings.log 2>&1 &
 api=$!
+# Меняет localhost на 127.0.0.1, проверяет перезапуск до и после входа и выходит из аккаунта.
+bash "$qa/run.sh" "$device" server testServerSelection
 bash "$qa/run.sh" "$device" access testAccessForms testRegistration
 bash "$qa/run.sh" "$device" preferences testSettingsJourney testThemeChoice testSettingsAccessibility
 bash "$qa/run.sh" "$device" security testDevices testRestrictions testFactorFlow testRecoveryFlow \

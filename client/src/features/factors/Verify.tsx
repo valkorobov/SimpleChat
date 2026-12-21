@@ -3,7 +3,7 @@ import { Fingerprint } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { listFactors, verifyKey, type Proof } from '../../api/factors'
-import { passkeyNotice } from '../../platform/passkeys'
+import { getPasskeyNotice } from '../../platform/passkeys'
 import { Action, AppText, Field as FormField, Notice } from '../../ui/controls'
 import { space } from '../../ui/metrics'
 import { useChats } from '../chatContext'
@@ -51,6 +51,7 @@ export function Verify({ action, target, onConfirm, disabled }: {
     return () => { active.current = false }
   }, [])
   if (!data) return <LoadState pending={isPending} retry={refetch} />
+  const passkeyNotice = getPasskeyNotice()
   const withPassword = data.password_enabled && action !== 'password_enable' && action !== 'password_disable'
   const withKey = data.keys.some(key => !key.trusted && (action !== 'key_remove' || key.id !== target))
   const needCode = withPassword && data.totp_enabled

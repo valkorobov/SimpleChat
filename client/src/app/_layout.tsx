@@ -2,13 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Slot } from 'expo-router'
 import { WifiOff } from 'lucide-react-native'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { ActivityIndicator, AppState, Platform, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Platform, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { api, ApiError } from '../api/transport'
 import { isIOS } from '../platform/apple'
+import { server } from '../platform/credentials'
 import { Access } from '../features/Access'
 import { ThemeProvider, useTheme } from '../ui/theme'
-import { Center } from '../ui/controls'
+import { Center, ListRow } from '../ui/controls'
 import { browserStyles } from '../ui/browserStyles'
 import { ru } from '../ui/strings'
 
@@ -22,18 +23,26 @@ function SessionGate() {
   const { colors } = useTheme()
   const session = useSyncExternalStore(api.subscribe, api.current, () => null)
   const [checking, setChecking] = useState(true)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<'urlMissing' | 'secureStorage' | 'iosConnection' | 'offline'>()
   const [hidden, setHidden] = useState(false)
   function check() {
     setChecking(true)
-    setError('')
+    setError(undefined)
     void api.restore().catch(reason => {
       const code = reason instanceof ApiError ? reason.code : undefined
-      if (code === 'api_url_missing') setError(ru.urlMissing)
-      else if (code === 'secure_storage_failed') setError(ru.secureStorage)
-      else if (code === 'network_error' && __DEV__ && Platform.OS === 'ios') setError(ru.iosConnection)
-      else setError(ru.offline)
+      if (code === 'api_url_missing') setError('urlMissing')
+      else if (code === 'secure_storage_failed') setError('secureStorage')
+      else setError(isIOS ? 'iosConnection' : 'offline')
     }).finally(() => setChecking(false))
+  }
+  function returnToLogin() {
+    Alert.alert('Вернуться ко входу?',
+      'Данные входа будут удалены с этого устройства. На недоступном сервере сессия останется активной.',
+      [{ text: 'Отмена', style: 'cancel' }, { text: 'Вернуться ко входу', style: 'destructive', onPress: () => {
+        setChecking(true)
+        void api.forgetUnrestoredSession().then(() => setError(undefined), () => setError('secureStorage'))
+          .finally(() => setChecking(false))
+      } }])
   }
   useEffect(() => {
     check()
@@ -70,7 +79,12 @@ function SessionGate() {
     style={{ flex: 1, backgroundColor: isIOS && !session ? colors.canvas : colors.surface }}>
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       {checking ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
-        : error ? <Center icon={WifiOff} text={error} action={{ label: ru.tryAgain, onPress: check }} />
+        : error ? <>
+          <Center icon={WifiOff} text={ru[error]} subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: check }} />
+          {!session && error === 'iosConnection' && <View style={{ alignItems: 'center' }}>
+            <ListRow action label="Вернуться ко входу" onPress={returnToLogin} />
+          </View>}
+        </>
         : session ? <PrivateRoutes key={session.session_id} /> : <Access />}
       {hidden && <View accessibilityViewIsModal style={{ position: 'absolute', inset: 0, backgroundColor: colors.canvas }} />}
     </View>

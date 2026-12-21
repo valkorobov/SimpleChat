@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import type { Setup } from '../../api/recovery'
-import { createKey, getKey, passkeyNotice } from '../../platform/passkeys'
+import { createKey, getKey, getPasskeyNotice } from '../../platform/passkeys'
 import { Action } from '../../ui/controls'
 import { Enrollment } from '../factors/Enrollment'
 import { Field } from '../factors/Verify'
@@ -19,6 +19,7 @@ export function SetupForm({ setup, purpose, busy, feedback, onFinish }: {
   const [totp, setTotp] = useState('')
   const length = [...password].length
   const valid = !setup.password_required || (length >= 12 && length <= 128 && password === repeat)
+  const passkeyNotice = getPasskeyNotice()
   const unavailable = setup.passkey_required && !!passkeyNotice
   const canFinish = saved && valid && !unavailable && (!setup.totp_secret || totp.length === 6)
   function finish() { if (canFinish && !busy) onFinish(prepare) }

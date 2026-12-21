@@ -5,7 +5,7 @@ import { Text, View } from 'react-native'
 import { approve, liftRestriction, listApprovals, rejectApproval, type Approval } from '../../api/approvals'
 import { changeFactors, type Factors } from '../../api/factors'
 import { isIOS } from '../../platform/apple'
-import { passkeyNotice } from '../../platform/passkeys'
+import { getPasskeyNotice } from '../../platform/passkeys'
 import { SheetDetail } from '../../ui/Sheet'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
@@ -20,6 +20,7 @@ function Request({ item, done }: { item: Approval; done: (status: string) => voi
   const { session: { session_id: id } } = useChats()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const passkeyNotice = getPasskeyNotice()
   const current = item.session_id === id
   async function decide(allow: boolean) {
     if (busy) return

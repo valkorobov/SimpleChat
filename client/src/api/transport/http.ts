@@ -190,9 +190,13 @@ export class Transport {
     return this.send<T>(path, { ...options, sessionId: undefined });
   }
 
-  authenticate(path: string, body: unknown, signal?: AbortSignal): Promise<Session | LoginApproval> {
+  async authenticate(path: string, body: unknown, signal?: AbortSignal): Promise<Session | LoginApproval> {
+    // A queued login must still target the server shown when the form was submitted.
+    const origin = this.storage.origin();
     return this.storage.exclusive(async () => {
-      if (this.session || (await this.storage.read()).session_id) throw new ApiError(401, 'session_changed');
+      if (this.session || (await this.storage.read()).session_id || this.storage.origin() !== origin) {
+        throw new ApiError(401, 'session_changed');
+      }
       const result = await this.send<Grant | LoginApproval>(path, {
         method: 'POST', body, signal, headers: this.storage.deviceHeaders,
       });
@@ -296,6 +300,15 @@ export class Transport {
     }
     return this.checking;
   };
+
+  // Only for a failed native cold start, after explicit confirmation. A live
+  // session still requires logout and revocation on its original server.
+  forgetUnrestoredSession() {
+    return this.storage.exclusive(async () => {
+      if (this.storage.client !== 'ios' || this.session) throw new ApiError(401, 'session_changed');
+      await this.storage.write(null);
+    });
+  }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const revision = this.revision;

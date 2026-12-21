@@ -1,4 +1,4 @@
-import { AtSign, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, MessagesSquare, UserRound } from 'lucide-react-native'
+import { AtSign, Eye, EyeOff, Fingerprint, Globe, KeyRound, LockKeyhole, MessagesSquare, UserRound } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import {
   AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, type TextInput,
@@ -7,7 +7,8 @@ import {
 import { api, ApiError, type Registration, type LoginApproval } from '../api/transport'
 import { passkeyLogin } from '../api/factors'
 import { isIOS } from '../platform/apple'
-import { passkeyNotice } from '../platform/passkeys'
+import { server } from '../platform/credentials'
+import { getPasskeyNotice } from '../platform/passkeys'
 import { Action, AppText, Field as FormField, IconButton, ListRow, Notice, Separator } from '../ui/controls'
 import { FormScroll } from '../ui/FormScroll'
 import { layout, space, target } from '../ui/metrics'
@@ -49,7 +50,7 @@ function problem(error: unknown): Problem {
     if (error.code === 'invalid_session_response') return { message: s.session }
     if (error.code === 'secure_storage_failed') return { message: ru.secureStorage }
     if (error.code === 'network_error') {
-      return { message: __DEV__ && Platform.OS === 'ios' ? ru.iosConnection : s.network }
+      return { message: isIOS ? ru.iosConnection : s.network }
     }
     if (error.status >= 400) return { message: s.server(error.status) }
   }
@@ -78,11 +79,43 @@ function autofill(field: Field, register: boolean): TextInputProps['autoComplete
   return 'off'
 }
 
+function ServerForm({ origin, done }: { origin?: string; done: (value: string) => void }) {
+  const [value, setValue] = useState(origin ?? '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function save() {
+    if (busy) return
+    setBusy(true)
+    try {
+      const selected = await server.select(value)
+      Keyboard.dismiss()
+      done(selected)
+    } catch (reason) {
+      setError(problem(reason).message)
+      setBusy(false)
+    }
+  }
+  return <View style={{ gap: space.lg }}>
+    <SettingsGroup title="Адрес сервера"
+      note="Введите адрес сайта SimpleChat без пути /v1. Используйте только сервер, которому доверяете.">
+      <FormField inset confirmation icon={Globe} symbol="globe" accessibilityLabel="Адрес сервера"
+        placeholder="https://chat.example.com" inputMode="url" autoCapitalize="none" autoCorrect={false}
+        autoComplete="off" spellCheck={false} clearButtonMode="while-editing" returnKeyType="done"
+        value={value} editable={!busy} invalid={!!error} accessibilityHint={error || undefined}
+        onChangeText={text => { setValue(text); setError('') }} onSubmitEditing={save} />
+    </SettingsGroup>
+    {!!error && <Notice text={error} />}
+    <Action confirmation label={origin ? 'Сохранить' : 'Продолжить'} onPress={save} busy={busy} />
+  </View>
+}
+
 export function Access() {
   const { colors } = useTheme()
   const wide = useWindowDimensions().width >= 520
-  const [register, setRegister] = useState(false)
-  const [recover, setRecover] = useState(false)
+  const [page, setPage] = useState<'join' | 'recover' | 'server'>()
+  const [origin, setOrigin] = useState(() => server?.current())
+  const register = page === 'join'
+  const recover = page === 'recover'
   const [approval, setApproval] = useState<LoginApproval>()
   const [hidden, setHidden] = useState(false)
   useEffect(() => {
@@ -91,10 +124,12 @@ export function Access() {
     return () => sub.remove()
   }, [])
   if (isIOS) {
-    const close = () => { setRegister(false); setRecover(false) }
+    const close = () => setPage(undefined)
+    const open = (next: typeof page) => { Keyboard.dismiss(); setPage(next) }
+    const saved = (value: string) => { setOrigin(value); close() }
     return <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <FormScroll key={approval ? 'pending' : 'sign-in'} keyboardDismissMode="interactive" style={{ flex: 1 }}
-        accessibilityElementsHidden={register || recover || hidden}
+        accessibilityElementsHidden={!!page || hidden}
         contentContainerStyle={[styles.page, { paddingTop: 76, paddingBottom: space.xxl }]}>
         <View style={[styles.panel, { gap: space.xxl }]}>
           <View style={{ alignItems: 'center', gap: space.sm }}>
@@ -103,15 +138,17 @@ export function Access() {
             </View>
             <AppText accessibilityRole="header" dynamicTypeRamp="largeTitle" style={styles.phoneTitle}>{s.brand}</AppText>
           </View>
-          {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
-            <AccessForm register={false} pending={setApproval}
-              toggle={() => { Keyboard.dismiss(); setRegister(true) }}
-              recover={() => { Keyboard.dismiss(); setRecover(true) }} />}
+          {!origin ? <ServerForm done={saved} /> :
+            approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
+            <AccessForm key={origin} register={false} pending={setApproval}
+              serverRow={{ host: new URL(origin).host, edit: () => open('server') }}
+              toggle={() => open('join')} recover={() => open('recover')} />}
         </View>
       </FormScroll>
       <View style={styles.theme}><Panel floating><ThemeSwitch /></Panel></View>
-      {(register || recover) && <PhoneSheet size="large" hidden={hidden} back={close} close={close}
-        pages={[register ? { key: 'join', title: 'Регистрация',
+      {page && <PhoneSheet size={page === 'server' ? 'medium' : 'large'} hidden={hidden} back={close} close={close}
+        pages={[page === 'server' ? { key: page, title: 'Сервер', content: <ServerForm origin={origin} done={saved} /> } :
+          register ? { key: 'join', title: 'Регистрация',
           content: <AccessForm register toggle={close} recover={close} pending={setApproval} /> } :
           { key: 'recover', title: 'Восстановление', content: <RecoveryAccess onBack={close} /> }]} />}
     </View>
@@ -137,18 +174,20 @@ export function Access() {
           {recover ? s.recover : register ? s.join : s.signIn}
         </AppText>
         {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
-          recover ? <RecoveryAccess onBack={() => setRecover(false)} /> :
+          recover ? <RecoveryAccess onBack={() => setPage(undefined)} /> :
           <AccessForm key={register ? 'join' : 'login'} register={register}
-            pending={setApproval} recover={() => setRecover(true)} toggle={() => setRegister(!register)} />}
+            pending={setApproval} recover={() => setPage('recover')} toggle={() => setPage(register ? undefined : 'join')} />}
       </View>
       <View style={styles.theme}><ThemeSwitch /></View>
     </ScrollView>
   )
 }
 
-function AccessForm({ register, toggle, recover, pending }: {
+function AccessForm({ register, toggle, recover, pending, serverRow }: {
   register: boolean; toggle: () => void; recover: () => void; pending: (approval: LoginApproval) => void
+  serverRow?: { host: string; edit: () => void }
 }) {
+  const passkeyNotice = getPasskeyNotice()
   const [values, setValues] = useState<Registration>({
     code: '', login: '', password: '', username: '', display_name: '',
   })
@@ -289,6 +328,8 @@ function AccessForm({ register, toggle, recover, pending }: {
     </View>
     return <View style={{ gap: space.lg }}>
       <SettingsGroup title={s.signIn}>
+        {serverRow && <ListRow label="Сервер" value={serverRow.host}
+          icon={Globe} symbol="globe" disclosure disabled={busy} onPress={serverRow.edit} />}
         {fields[0]}
         {fields[1]}
       </SettingsGroup>
@@ -298,7 +339,7 @@ function AccessForm({ register, toggle, recover, pending }: {
         <ListRow label={s.passkeyLogin} onPress={loginKey} busy={usingKey} action disabled={busy || !!passkeyNotice}
           icon={Fingerprint} symbol="person.badge.key" />
         {passkeyNotice && <AppText variant="caption" tone="secondary" style={styles.center}>
-          {passkeyNotice === 'passkey_local' ? 'Для входа по ключу нужен связанный домен. На localhost войдите по паролю.' : keyErrors[passkeyNotice]}
+          {passkeyNotice === 'passkey_local' ? 'Для входа по ключу нужен связанный домен. На этом сервере войдите по паролю.' : keyErrors[passkeyNotice]}
         </AppText>}
       </View>
       <Section>

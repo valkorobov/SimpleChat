@@ -3,8 +3,13 @@
 export function passkeySiteIssue(origin?: string) {
   if (!origin) return
   const url = new URL(origin)
-  if (url.hostname === 'localhost' || /^[.0-9]+$/.test(url.hostname)) return 'passkey_local'
+  if (url.hostname === 'localhost' || /^[.0-9]+$/.test(url.hostname) || url.hostname.startsWith('[')) return 'passkey_local'
   if (url.protocol !== 'https:' || url.port) return 'passkey_origin'
+}
+
+// Changing the API address cannot add an associated domain to the signed app.
+export function passkeyServerIssue(selected?: string, associated?: string) {
+  return passkeySiteIssue(selected) ?? (!associated || selected !== associated ? 'passkey_domain' : undefined)
 }
 
 // react-native-passkey exposes structured error names. Never display the

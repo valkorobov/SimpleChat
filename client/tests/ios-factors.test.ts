@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { factorRecheck } from '../src/features/factors/recheck.ts'
-import { nativePasskeyFailure, passkeySiteIssue } from '../src/platform/passkeyStatus.ts'
+import { nativePasskeyFailure, passkeyServerIssue, passkeySiteIssue } from '../src/platform/passkeyStatus.ts'
 
 test('new-session restrictions are checked against the server even when the local clock is ahead', () => {
   const until = '2026-01-03T00:00:00Z'
@@ -26,6 +26,15 @@ test('iOS separates site setup from native credential, cancellation and timeout 
   assert.equal(nativePasskeyFailure({ error: 'TimedOut' }), 'passkey_timeout')
   assert.equal(nativePasskeyFailure({ error: 'CredentialAlreadyExists' }), 'key_registered')
   assert.equal(nativePasskeyFailure({ message: 'do not expose this' }), 'passkey_failed')
+})
+
+test('choosing a server cannot grant it the build’s associated domain', () => {
+  const associated = 'https://chat.test'
+  assert.equal(passkeyServerIssue('https://[::1]', associated), 'passkey_local')
+  assert.equal(passkeyServerIssue('https://chat.test:9443', associated), 'passkey_origin')
+  assert.equal(passkeyServerIssue('https://other.test', associated), 'passkey_domain')
+  assert.equal(passkeyServerIssue(associated, undefined), 'passkey_domain')
+  assert.equal(passkeyServerIssue(associated, associated), undefined)
 })
 
 test('the private AASA development mode is explicit and stays out of normal and production builds', () => {
