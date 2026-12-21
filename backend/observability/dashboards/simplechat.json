@@ -23,6 +23,11 @@
       "title": "Explore",
       "url": "/explore",
       "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Alert rules",
+      "url": "/alerting/list"
     }
   ],
   "panels": [
@@ -520,6 +525,88 @@
           "refId": "A",
           "expr": "sum by (component) (increase(simplechat_failures_total[5m])) or vector(0)",
           "legendFormat": "{{component}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "Повторные попытки за 5 минут",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (group,dependency) (increase(simplechat_retries_total[5m])) or vector(0)",
+          "legendFormat": "{{group}} {{dependency}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "Записи DLQ за 5 минут",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(kafka_partition_current_offset_ratio{topic=\"delivery.dlq.v1\"}[5m])) or vector(0)",
+          "legendFormat": "DLQ",
           "instant": false,
           "range": true
         }

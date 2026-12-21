@@ -15,7 +15,8 @@ const existing = fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
 const configured = require("node:util").parseEnv(existing);
 const missing = [];
 for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHAT_PASSWORD",
-                      "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD"]) {
+                      "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD",
+                      "CHAT_DLQ_KEY", "NOTIFICATIONS_DLQ_KEY", "REALTIME_DLQ_KEY", "MEDIA_DLQ_KEY"]) {
   const name = "SIMPLECHAT_" + suffix;
   if (!process.env[name] && !(name in configured)) {
     configured[name] = require("node:crypto").randomBytes(32).toString("hex");
@@ -73,6 +74,17 @@ case "${1:-up}" in
     ;;
   events-stop)
     compose --profile events stop kafka-ui redisinsight
+    ;;
+  dlq)
+    shift
+    case "${2:-}" in
+      chat.profiles.v1|chat-media) owner=chat ;;
+      media) owner=media ;;
+      realtime.v1) owner=realtime ;;
+      notifications.v1) owner=notifications ;;
+      *) echo 'Использование: ./simplechat dlq show|replay GROUP PARTITION OFFSET' >&2; exit 2 ;;
+    esac
+    compose exec -T "$owner" python -m simplechat.bootstrap.replay "$@"
     ;;
   observability)
     prepare_env
@@ -141,7 +153,7 @@ case "${1:-up}" in
     compose --profile events --profile observability down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|check-services [--media] [--traces]|events|events-stop|observability|observability-stop|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|check-services [--media] [--traces]|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

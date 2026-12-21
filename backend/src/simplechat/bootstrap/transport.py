@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
+from simplechat.bootstrap import dead_letters
 from simplechat.shared import telemetry
 from simplechat.shared.database import Base, DeferredOperation
 from simplechat.shared.errors import AppError
@@ -59,31 +60,56 @@ async def http_pool() -> AsyncIterator[None]:
             _http = None
 
 
+# A consume ticket and a session activity update are not safe to repeat.
+_READS = {
+    "/internal/profiles",
+    "/internal/security-preview",
+    "/internal/realtime/active",
+    "/internal/realtime/peers",
+    "/internal/realtime/readers",
+    "/internal/push/session",
+    "/internal/push/chat",
+    "/internal/push/inactive",
+}
+
+
 async def post(service: str, path: str, body: dict[str, Any]) -> Any:
     if service not in {"identity", "chat"} or not path.startswith("/internal/"):
         raise ValueError("Invalid internal destination")
     if _http is None:
         raise RuntimeError("Internal HTTP pool is not running")
     url = os.getenv(f"SIMPLECHAT_{service.upper()}_URL", f"http://{service}:8000")
+    retryable = path in _READS or (path == "/internal/resolve" and body.get("activity") is False)
     try:
-        with telemetry.span(
-            "POST " + path,
-            SpanKind.CLIENT,
-            attributes={"server.address": service, "http.request.method": "POST"},
-        ) as current:
-            response = await _http.post(
-                url + path, json=jsonable_encoder(body), headers=telemetry.headers()
-            )
-            current.set_attribute("http.response.status_code", response.status_code)
-            if response.status_code >= 500:
-                current.set_status(StatusCode.ERROR)
+        async with asyncio.timeout(4):
+            for attempt in range(2):
+                try:
+                    with telemetry.span(
+                        "POST " + path,
+                        SpanKind.CLIENT,
+                        attributes={"server.address": service, "http.request.method": "POST"},
+                    ) as current:
+                        response = await _http.post(
+                            url + path, json=jsonable_encoder(body), headers=telemetry.headers()
+                        )
+                        current.set_attribute("http.response.status_code", response.status_code)
+                        if response.status_code >= 500:
+                            current.set_status(StatusCode.ERROR)
+                    if attempt or not retryable or response.status_code not in {502, 503, 504}:
+                        break
+                except httpx.TransportError:
+                    if attempt or not retryable:
+                        raise
+                telemetry.metrics.retries.add(1, {"dependency": service})
+                await asyncio.sleep(dead_letters.jitter(0.1))
         if response.status_code == 204:
             return None
         if response.status_code in {400, 401, 403, 404, 409, 422}:
             raise AppError(response.json()["code"], response.status_code)
         response.raise_for_status()
         return response.json()
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError) as error:
+        telemetry.failure("http." + service, error)
         raise AppError("service_unavailable", 503) from None
 
 
@@ -98,6 +124,28 @@ class Event:
 
 
 _codec = TypeAdapter(Event)
+_KINDS = {
+    "chat.events.v1": {"chat.changed", "user.changed"},
+    "identity.events.v1": {"profile.changed", "session.revoked", "user.changed"},
+    "media.commands.v1": {"media.process", "media.delete"},
+    "media.events.v1": {"media.deleted", "media.rejected", "media.ready"},
+    "notification.commands.v1": {"push.message", "push.security"},
+}
+
+
+def decode_event(topic: str, key: bytes | None, raw: bytes | None) -> Event:
+    try:
+        event = _codec.validate_json(raw or b"")
+    except (ValueError, TypeError):
+        raise dead_letters.InvalidRecord("Invalid v1 event") from None
+    if (
+        event.topic != topic
+        or str(event.key).encode() != key
+        or event.kind not in _KINDS.get(topic, set())
+        or event.created_at.tzinfo is None
+    ):
+        raise dead_letters.InvalidRecord("Event routing mismatch")
+    return event
 
 
 class Outbox(DeferredOperation, Base):
@@ -216,8 +264,37 @@ async def publish(database: Database) -> None:
         except Exception as error:
             telemetry.failure("kafka.publish", error)
             logger.warning("Outbox publication failed (%s), retrying", type(error).__name__)
-            await asyncio.sleep(delay)
+            await asyncio.sleep(dead_letters.jitter(delay))
             delay = min(delay * 2, 15)
+
+
+async def _deliver(
+    message: Any,
+    group: str,
+    handler: Callable[[Event], Awaitable[None]],
+    dlq: dead_letters.Quarantine,
+) -> None:
+    raw = dict(message.headers).get("traceparent") or b""
+    source = raw.decode("ascii", errors="replace") if len(raw) == 55 else None
+
+    async def accept() -> None:
+        await handler(decode_event(message.topic, message.key, message.value))
+        telemetry.metrics.events.add(
+            1, {"operation": "consume", "topic": message.topic, "group": group}
+        )
+
+    with telemetry.span(
+        "kafka.process",
+        SpanKind.CONSUMER,
+        source=source,
+        linked=True,
+        attributes={
+            "messaging.system": "kafka",
+            "messaging.destination.name": message.topic,
+            "messaging.consumer.group.name": group,
+        },
+    ):
+        await dead_letters.dispatch(message, accept, dlq)
 
 
 async def consume(
@@ -236,6 +313,7 @@ async def consume(
             )
             async with AsyncExitStack() as stack:
                 stack.push_async_callback(consumer.stop)
+                dlq = dead_letters.Quarantine(group, _brokers(), stack)
                 await consumer.start()
                 while True:
                     batches = await consumer.getmany(timeout_ms=1000, max_records=100)
@@ -243,36 +321,7 @@ async def consume(
                         if not records:
                             continue
                         for message in records:
-                            event = _codec.validate_json(message.value)
-                            if (
-                                event.topic != message.topic
-                                or str(event.key).encode() != message.key
-                            ):
-                                raise ValueError("Event routing mismatch")
-                            raw = dict(message.headers).get("traceparent") or b""
-                            source = (
-                                raw.decode("ascii", errors="replace") if len(raw) == 55 else None
-                            )
-                            with telemetry.span(
-                                "kafka.process",
-                                SpanKind.CONSUMER,
-                                source=source,
-                                linked=True,
-                                attributes={
-                                    "messaging.system": "kafka",
-                                    "messaging.destination.name": message.topic,
-                                    "messaging.consumer.group.name": group,
-                                },
-                            ):
-                                await handler(event)
-                                telemetry.metrics.events.add(
-                                    1,
-                                    {
-                                        "operation": "consume",
-                                        "topic": message.topic,
-                                        "group": group,
-                                    },
-                                )
+                            await _deliver(message, group, handler, dlq)
                         # Only acknowledge a contiguous, fully applied partition batch.
                         await consumer.commit({partition: records[-1].offset + 1})
                         delay = 1
@@ -280,7 +329,7 @@ async def consume(
             telemetry.failure("kafka.process", error)
             # Rejoin from the last committed offset. Never log the record or a token.
             logger.warning("Consumer %s interrupted (%s), retrying", group, type(error).__name__)
-            await asyncio.sleep(delay)
+            await asyncio.sleep(dead_letters.jitter(delay))
             delay = min(delay * 2, 15)
 
 

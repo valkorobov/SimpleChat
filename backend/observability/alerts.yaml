@@ -1,0 +1,39 @@
+groups:
+  - name: simplechat
+    rules:
+      - alert: DeadLetterPublished
+        expr: sum(increase(kafka_partition_current_offset_ratio{topic="delivery.dlq.v1"}[5m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "В Kafka появились записи DLQ. Проверьте delivery.dlq.v1 в Kafbat."
+      - alert: DeliveryDelayed
+        expr: max by (job) (simplechat_outbox_oldest_seconds) > 60
+        labels: {severity: warning}
+        annotations:
+          summary: "Событие ждёт публикации больше минуты в {{ $labels.job }}."
+      - alert: BrokerMetricsMissing
+        expr: absent(kafka_topic_partitions{topic="chat.events.v1"})
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Нет данных о партициях Kafka. Проверьте брокер и Collector."
+      - alert: KafkaLagGrowing
+        expr: sum by (group) (kafka_consumer_group_lag_ratio) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Группа {{ $labels.group }} не успевает обработать очередь пять минут."
+      - alert: ServiceUnavailable
+        expr: (count(max by (job) (simplechat_service_up) == 1) or vector(0)) < 5
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Не все пять сервисов сообщают об успешном подключении к БД."
+      - alert: TooManyServerErrors
+        expr: |
+          (sum(rate(simplechat_http_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            / sum(rate(simplechat_http_duration_seconds_count[5m])) > 0.01)
+          and sum(increase(simplechat_http_duration_seconds_count[5m])) >= 100
+        labels: {severity: warning}
+        annotations:
+          summary: "За пять минут доля HTTP 5xx превысила 1%."

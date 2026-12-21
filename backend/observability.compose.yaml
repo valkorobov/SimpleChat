@@ -37,6 +37,7 @@ services:
     command: ["--config.file=/etc/prometheus/simplechat.yaml", "--storage.tsdb.path=/prometheus"]
     volumes:
       - ./observability/prometheus.yaml:/etc/prometheus/simplechat.yaml:ro
+      - ./observability/alerts.yaml:/etc/prometheus/alerts.yaml:ro
       - metrics:/prometheus
 
   grafana:

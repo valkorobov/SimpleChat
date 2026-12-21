@@ -106,6 +106,8 @@ Kafka и Redis запускаются вместе с бэкендом. Пане
 
 `./simplechat events-stop` останавливает только панели, `./simplechat down` — весь стенд. Топики, данные Redis и настройки Redis Insight сохраняются в именованных томах.
 
+В [инструкции по сбоям](docs/delivery-recovery.md) описаны политики повторов и зашифрованная очередь `delivery.dlq.v1`. Для проверки одной записи используйте `./simplechat dlq show GROUP PARTITION OFFSET`. После устранения причины выполните `./simplechat dlq replay GROUP PARTITION OFFSET`. Координаты относятся к записи в DLQ.
+
 ### Трейсы, метрики и логи
 
 `./simplechat observability` собирает бэкенд, подключает пять сервисов к OpenTelemetry Collector и открывает доступ к [Grafana](http://127.0.0.1:3000/d/simplechat) на loopback с правами просмотра. Если Web ещё не запускали, выполните `./simplechat up`. Сервисы могут перезапуститься. Команда `./simplechat observability-stop` отключает экспорт и останавливает панель и хранилища телеметрии. Пока Collector работает, `up` и `backend-up` сохраняют экспорт. После `down` для включения снова выполните `observability`.

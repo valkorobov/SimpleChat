@@ -55,6 +55,8 @@ class Instruments:
         self.oldest = meter.create_gauge("simplechat.outbox.oldest", unit="s")
         self.events = meter.create_counter("simplechat.events")
         self.failures = meter.create_counter("simplechat.failures")
+        self.dead_letters = meter.create_counter("simplechat.dead.letters")
+        self.retries = meter.create_counter("simplechat.retries")
         self.connections = meter.create_up_down_counter("simplechat.websockets")
         self.sent = meter.create_counter("simplechat.websocket.sent")
 

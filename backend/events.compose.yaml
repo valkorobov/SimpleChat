@@ -6,6 +6,7 @@ services:
   kafka:
     <<: *events
     image: apache/kafka:4.3.2
+    restart: unless-stopped
     environment:
       KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
       CLUSTER_ID: 9VFHT7nAR_uzi-LXPLOKLw
@@ -69,6 +70,7 @@ services:
   redis:
     <<: *events
     image: redis:8.8.6-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data

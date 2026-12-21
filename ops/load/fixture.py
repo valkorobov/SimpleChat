@@ -38,6 +38,10 @@ class Stack:
             "REALTIME_PASSWORD",
             "NOTIFICATIONS_PASSWORD",
             "S3_SECRET_KEY",
+            "CHAT_DLQ_KEY",
+            "MEDIA_DLQ_KEY",
+            "REALTIME_DLQ_KEY",
+            "NOTIFICATIONS_DLQ_KEY",
         ):
             self.env["SIMPLECHAT_" + key] = secrets.token_hex(32)
         self.env.update(

@@ -78,6 +78,7 @@ services:
     environment:
       <<: [*rpc, *objects]
       SIMPLECHAT_SERVICE: chat
+      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_CHAT_DLQ_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat:${SIMPLECHAT_CHAT_PASSWORD:-}@db/simplechat
       SIMPLECHAT_S3_PUBLIC_ENDPOINT: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
     depends_on:
@@ -89,6 +90,7 @@ services:
     environment:
       <<: *rpc
       SIMPLECHAT_SERVICE: realtime
+      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_REALTIME_DLQ_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/simplechat
       SIMPLECHAT_REDIS_URL: redis://redis:6379/0
     depends_on:
@@ -100,6 +102,7 @@ services:
     environment:
       <<: [*env, *objects]
       SIMPLECHAT_SERVICE: media
+      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_MEDIA_DLQ_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_media:${SIMPLECHAT_MEDIA_PASSWORD:-}@db/simplechat
       SIMPLECHAT_CLAMAV_HOST: clamav
       SIMPLECHAT_CLAMAV_PORT: 3310
@@ -113,6 +116,7 @@ services:
     environment:
       <<: *rpc
       SIMPLECHAT_SERVICE: notifications
+      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_NOTIFICATIONS_DLQ_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_notifications:${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}@db/simplechat
       SIMPLECHAT_PUSH_KEY: ${SIMPLECHAT_PUSH_KEY:-}
       SIMPLECHAT_APNS_ENVIRONMENT: ${SIMPLECHAT_APNS_ENVIRONMENT:-}

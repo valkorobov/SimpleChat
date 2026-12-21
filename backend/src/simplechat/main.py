@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
-from simplechat.bootstrap import directory, observability, realtime, transport
+from simplechat.bootstrap import dead_letters, directory, observability, realtime, transport
 from simplechat.bootstrap import media as media_process
 from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
@@ -101,6 +101,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise RuntimeError("Database login does not match SIMPLECHAT_SERVICE")
             if service != "media":
                 await stack.enter_async_context(transport.http_pool())
+            if service != "identity":
+                dead_letters.key_from_env()
             if service == "realtime":
                 await stack.enter_async_context(realtime_lifespan)
             if service == "notifications":
