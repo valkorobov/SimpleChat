@@ -15,9 +15,9 @@ pytestmark = pytest.mark.integration
 
 
 async def test_demo_invites_and_credential_retention(
-    engine: AsyncEngine, settings: Settings
+    identity_engine: AsyncEngine, settings: Settings
 ) -> None:
-    async with AsyncSession(engine, expire_on_commit=False) as session:
+    async with AsyncSession(identity_engine, expire_on_commit=False) as session:
         graph = Services(session, settings)
         codes = [
             item.code

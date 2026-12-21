@@ -2,8 +2,6 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from sqlalchemy import delete, select, update
@@ -17,12 +15,7 @@ from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryS
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
 from simplechat.media.infrastructure.persistence.models import AssetRow
-from simplechat.media.infrastructure.storage import Storage
-from simplechat.media.infrastructure.worker import worker
 from simplechat.messaging.infrastructure.persistence.models import MessageRow
-from simplechat.notifications.infrastructure.apns import APNs
-from simplechat.notifications.infrastructure.persistence import cleanup as push_cleanup
-from simplechat.notifications.infrastructure.worker import worker as send_push
 from simplechat.shared.runtime import SystemClock
 from simplechat.sync.application.ports.outbound import ResyncRequired
 from simplechat.sync.application.use_cases.presence import PresenceScope
@@ -54,15 +47,13 @@ async def purge_closed_group(session: AsyncSession) -> bool:
     return True
 
 
-async def _purge(database: async_sessionmaker[AsyncSession], service: str = "all") -> None:
+async def _purge(database: async_sessionmaker[AsyncSession], service: str) -> None:
     while True:
         try:
-            if service in ("identity", "all"):
+            if service == "identity":
                 async with database.begin() as session:
                     await SqlSessionStore(session).cleanup(SystemClock().now())
                     await SqlRecoveryStore(session).cleanup(SystemClock().now())
-                    if service == "all":
-                        await push_cleanup(session, SystemClock().now())
                     now = SystemClock().now()
                     await session.execute(delete(ApprovalRow).where(ApprovalRow.expires_at <= now))
                     await session.execute(
@@ -73,7 +64,7 @@ async def _purge(database: async_sessionmaker[AsyncSession], service: str = "all
                     await session.execute(
                         delete(ChallengeRow).where(ChallengeRow.expires_at <= SystemClock().now())
                     )
-            if service in ("chat", "all"):
+            if service == "chat":
                 async with database.begin() as session:
                     if await purge_closed_group(session):
                         continue
@@ -107,38 +98,3 @@ async def _expire_presence(scope: PresenceScope) -> None:
         except ResyncRequired:
             logger.warning("Presence cleanup unavailable, retrying on next interval")
         await asyncio.sleep(5)
-
-
-@asynccontextmanager
-async def maintenance(
-    database: async_sessionmaker[AsyncSession],
-    storage: Storage | None = None,
-    apns: APNs | None = None,
-    refresh_key: bytes | None = None,
-    presence: PresenceScope | None = None,
-) -> AsyncIterator[None]:
-    async with asyncio.TaskGroup() as group:
-        connections = group.create_task(_expire_presence(presence)) if presence else None
-        push = (
-            group.create_task(send_push(database, apns, refresh_key))
-            if apns and refresh_key
-            else None
-        )
-        media = group.create_task(worker(database, storage)) if storage else None
-        credentials = group.create_task(_purge(database), name="simplechat-session-cleanup")
-        journal = group.create_task(_purge_journal(database), name="simplechat-journal-cleanup")
-        security = group.create_task(
-            _purge_journal(database, SqlSecurityStore), name="simplechat-security-cleanup"
-        )
-        try:
-            yield
-        finally:
-            if connections:
-                connections.cancel()
-            if push:
-                push.cancel()
-            if media:
-                media.cancel()
-            credentials.cancel()
-            journal.cancel()
-            security.cancel()

@@ -1,9 +1,8 @@
 """Each registration has its own identity so reassignment cannot transfer queued alerts."""
 
 import hashlib
-import hmac
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -14,7 +13,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     UniqueConstraint,
-    delete,
     select,
     text,
 )
@@ -71,15 +69,6 @@ class PushJob(DeferredOperation, Base):
     last_error: Mapped[str | None]
 
 
-type TokenKey = AESGCM | bytes
-
-
-def token_cipher(key: TokenKey) -> AESGCM:
-    if isinstance(key, AESGCM):
-        return key
-    return AESGCM(hmac.digest(key, b"simplechat.apns.token.v1", "sha256"))
-
-
 async def lock_registration(session: AsyncSession, session_id: UUID) -> None:
     # Serializes in-flight registrations with async session.revoked, even when
     # the registration row doesn't exist yet. Separate namespace from token locks.
@@ -120,35 +109,16 @@ async def schedule(
 
 
 class SqlPushStore:
-    def __init__(
-        self, session: AsyncSession, key: TokenKey, access: PushAccess | None = None
-    ) -> None:
+    def __init__(self, session: AsyncSession, key: AESGCM, access: PushAccess) -> None:
         self.session = session
         self.key = key
         self.access = access
 
     async def _authorize(self, principal: Principal) -> None:
-        db = self.session
-        if self.access is not None:
-            await lock_registration(db, principal.session_id)
-            if not await self.access.allowed(
-                principal.account_id, principal.session_id, generation=principal.generation
-            ):
-                raise AppError("unauthorized", 401)
-            return
-        owner = await db.scalar(
-            text("""
-            SELECT id FROM sessions WHERE id=:sid AND account_id=:account AND client='ios'
-              AND generation=:generation AND revoked_at IS NULL
-              AND last_user_activity_at > now() - interval '2160 hours' FOR UPDATE
-        """),
-            dict(
-                sid=principal.session_id,
-                account=principal.account_id,
-                generation=principal.generation,
-            ),
-        )
-        if not owner:
+        await lock_registration(self.session, principal.session_id)
+        if not await self.access.allowed(
+            principal.account_id, principal.session_id, generation=principal.generation
+        ):
             raise AppError("unauthorized", 401)
 
     async def bind(self, principal: Principal, token: bytes | None) -> None:
@@ -180,7 +150,7 @@ class SqlPushStore:
         if token is not None:
             await db.flush()
             device_id, nonce = uuid4(), os.urandom(12)
-            ciphertext = nonce + token_cipher(self.key).encrypt(nonce, token, device_id.bytes)
+            ciphertext = nonce + self.key.encrypt(nonce, token, device_id.bytes)
             db.add(
                 PushDevice(
                     id=device_id,
@@ -190,16 +160,3 @@ class SqlPushStore:
                     ciphertext=ciphertext,
                 )
             )
-
-
-async def cleanup(session: AsyncSession, now: datetime) -> None:
-    await session.execute(delete(PushJob).where(PushJob.created_at <= now - timedelta(hours=24)))
-    await session.execute(
-        text("""
-        DELETE FROM push_devices d WHERE NOT EXISTS (
-            SELECT 1 FROM sessions s WHERE s.id = d.session_id
-            AND s.revoked_at IS NULL AND s.last_user_activity_at > :cutoff
-        )
-    """),
-        {"cutoff": now - timedelta(days=90)},
-    )

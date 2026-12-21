@@ -155,7 +155,7 @@ async def test_full_recovery_rotates_credentials_only_at_finish(
 
 
 async def test_contact_consent_votes_wait_and_owner_cancellation(
-    api: AsyncClient, users: tuple[Session, Session], admin: Session, engine: AsyncEngine
+    api: AsyncClient, users: tuple[Session, Session], admin: Session, identity_engine: AsyncEngine
 ) -> None:
     alice, boris = users
     owner = alice["profile"]["account_id"]
@@ -209,7 +209,7 @@ async def test_contact_consent_votes_wait_and_owner_cancellation(
     assert datetime.fromisoformat(
         (await request.post("status")).json()["ready_at"]
     ) > datetime.fromisoformat(first)
-    async with engine.begin() as writer:
+    async with identity_engine.begin() as writer:
         await writer.execute(
             text("UPDATE recovery_requests SET ready_at=now() WHERE request_id=:rid"),
             {"rid": UUID(request.rid)},

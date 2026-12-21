@@ -1,19 +1,13 @@
 import asyncio
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from simplechat.conversations.application.ports.inbound import ChatAccess
-from simplechat.identity.application.ports.inbound.sessions import Sessions
-from simplechat.shared.ports import UnitOfWork
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired
 
 logger = logging.getLogger(__name__)
-
-AccessScope = tuple[Sessions, ChatAccess, UnitOfWork]
 
 
 @dataclass(slots=True)
@@ -85,22 +79,3 @@ class BatchedAccess(ABC):
         for uid, waiter in batch:
             if not waiter.done():
                 waiter.set_result(uid in readers)
-
-
-@dataclass(slots=True)
-class SocketAccessAdapter(BatchedAccess):
-    # Each check borrows a new session. An idle socket must not hold a DB connection.
-    scope: Callable[[], AbstractAsyncContextManager[AccessScope]]
-
-    async def consume(self, ticket: str, web: bool) -> Grant:
-        async with self.scope() as (sessions, _, _uow):
-            session = await sessions.consume(ticket, "web" if web else "ios")
-            return Grant(session.account_id, session.session_id, session.generation)
-
-    async def _valid(self, session_ids: set[UUID]) -> set[tuple[UUID, UUID, int]]:
-        async with self.scope() as (sessions, _, _uow):
-            return await sessions.active_batch(session_ids)
-
-    async def _readers(self, chat_id: UUID) -> set[UUID]:
-        async with self.scope() as (_, chats, uow), uow.transaction():
-            return await chats.readers(chat_id)

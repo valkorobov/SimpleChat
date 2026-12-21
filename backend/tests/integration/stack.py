@@ -1,0 +1,177 @@
+"""Five service schemas and public ASGI endpoints. Only Kafka and the network are local doubles."""
+
+import asyncio
+import secrets
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from starlette.responses import Response
+
+from simplechat import main
+from simplechat.bootstrap import realtime, transport
+from simplechat.bootstrap.settings import Settings
+from simplechat.media.infrastructure.storage import Storage
+from simplechat.sync.infrastructure.persistence.redis_presence import RedisPresence
+from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
+
+ROUTES = {}
+for line in (Path(__file__).resolve().parents[2] / "Gateway.Caddyfile").read_text().splitlines():
+    if line.strip().startswith("@"):
+        name, _, *patterns = line.strip().split()
+        ROUTES[name[1:]] = patterns
+
+
+@dataclass
+class Cluster:
+    settings: Settings
+    engines: dict[str, AsyncEngine]
+
+    def config(self, owner):
+        return replace(
+            self.settings,
+            service=owner,
+            database_url=self.engines[owner].url.render_as_string(hide_password=False),
+            refresh_key=self.settings.refresh_key if owner == "identity" else b"",
+            push_key=self.settings.push_key if owner == "notifications" else b"",
+        )
+
+    def database(self, owner):
+        return async_sessionmaker(self.engines[owner], expire_on_commit=False)
+
+
+class LocalBroker:
+    """Drain committed outbox records deterministically between requests."""
+
+    def __init__(self):
+        self.consumers = {}
+        self.pending = []
+        self.lock = asyncio.Lock()
+        self.ready = asyncio.Event()
+
+    async def consume(self, group, topics, handler):
+        self.consumers.setdefault(group, (topics, handler))
+        self.ready.set()
+        await asyncio.Event().wait()
+
+    async def send(self, topic, value, *, key, headers):
+        self.pending.append(transport.decode_event(topic, key, value))
+        done = asyncio.get_running_loop().create_future()
+        done.set_result(None)
+        return done
+
+    async def drain(self, cluster):
+        async with self.lock:
+            while True:
+                for owner in ("identity", "chat", "media"):
+                    await transport.publish_batch(cluster.database(owner), self)
+                if not self.pending:
+                    return
+                events, self.pending = self.pending, []
+                for event in events:
+                    for topics, handler in self.consumers.values():
+                        if event.topic in topics:
+                            await handler(event)
+
+
+class Gateway(FastAPI):
+    def __init__(self, apps, broker, cluster):
+        super().__init__()
+        self.apps = apps
+        self.broker = broker
+        self.cluster = cluster
+
+    async def __call__(self, scope, receive, send):
+        for owner, patterns in ROUTES.items():
+            if any(fnmatchcase(scope["path"], pattern) for pattern in patterns):
+                scope["headers"] = [
+                    (k, v) for k, v in scope["headers"] if k.lower() != b"x-internal-token"
+                ]
+                await self.apps[owner](scope, receive, send)
+                if scope["type"] == "http":
+                    await self.broker.drain(self.cluster)
+                return
+        await Response(status_code=404)(scope, receive, send)
+
+
+@asynccontextmanager
+async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
+    if not cluster.settings.redis_url:
+        pytest.skip("Set SIMPLECHAT_TEST_REDIS_URL for service integration tests")
+    prefix = f"test:{{{uuid4()}}}:"
+    broker = LocalBroker()
+    apps = {}
+    token = secrets.token_hex(32)
+
+    async def internal(request):
+        return await httpx.ASGITransport(app=apps[request.url.host]).handle_async_request(request)
+
+    async def verify(database, owner):
+        async with database() as session:
+            db, role = (
+                await session.execute(
+                    text("SELECT current_database(), current_setting('simplechat.service')")
+                )
+            ).one()
+            assert db == cluster.engines[owner].url.database and role == owner
+
+    async def paused(*args):
+        await asyncio.Event().wait()
+
+    async with AsyncExitStack() as stack:
+        patch = stack.enter_context(monkeypatch.context())
+        patch.setenv("SIMPLECHAT_INTERNAL_TOKEN", token)
+        patch.setenv("SIMPLECHAT_DLQ_KEY", secrets.token_hex(32))
+        patch.setattr(main, "_verify_database", verify)
+        patch.setattr(transport, "consume", broker.consume)
+        patch.setattr(realtime, "consume", broker.consume)
+        patch.setattr(transport, "publish", paused)
+        patch.setattr(realtime, "RedisPresence", lambda r, d: RedisPresence(r, d, prefix))
+        patch.setattr(realtime, "RedisRuntime", lambda r: RedisRuntime(r, prefix + "channel"))
+        client = await stack.enter_async_context(
+            httpx.AsyncClient(
+                headers={"X-Internal-Token": token},
+                transport=httpx.MockTransport(internal),
+                trust_env=False,
+            )
+        )
+        patch.setattr(transport, "_http", client)
+
+        @asynccontextmanager
+        async def pool():
+            yield
+
+        patch.setattr(transport, "http_pool", pool)
+        redis = await stack.enter_async_context(
+            Redis.from_url(cluster.settings.redis_url, decode_responses=True)
+        )
+
+        async def cleanup():
+            keys = [key async for key in redis.scan_iter(match=prefix + "*")]
+            if keys:
+                await redis.delete(*keys)
+
+        stack.push_async_callback(cleanup)
+        for owner in cluster.engines:
+            if owner == "media" and not Storage.from_env():
+                continue
+            apps[owner] = main.create_app(cluster.config(owner))
+        for service in apps.values():
+            await stack.enter_async_context(service.router.lifespan_context(service))
+        async with asyncio.timeout(5):
+            while len(broker.consumers) != len(apps):
+                await broker.ready.wait()
+                broker.ready.clear()
+        await broker.drain(cluster)
+        gateway = Gateway(apps, broker, cluster)
+        gateway.prefix = prefix
+        gateway.redis = redis
+        yield gateway

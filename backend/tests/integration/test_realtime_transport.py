@@ -58,7 +58,7 @@ async def test_kafka_hint_reaches_every_replica_but_personal_signals_are_targete
 
 
 async def test_concurrent_leases_expiry_and_durable_last_seen(
-    engine: AsyncEngine, admin: test_api.Session
+    realtime_engine: AsyncEngine, admin: test_api.Session
 ) -> None:
     account = UUID(admin["profile"]["account_id"])
     now = datetime.now(UTC)
@@ -66,7 +66,7 @@ async def test_concurrent_leases_expiry_and_durable_last_seen(
     first, second = uuid4(), uuid4()
     prefix = f"test:{{{uuid4()}}}:"
     async with Redis.from_url(os.environ["SIMPLECHAT_TEST_REDIS_URL"], decode_responses=True) as db:
-        store = RedisPresence(db, async_sessionmaker(engine), prefix)
+        store = RedisPresence(db, async_sessionmaker(realtime_engine), prefix)
         try:
             changes = await asyncio.gather(
                 *(store.connect(account, socket, now, now - LEASE) for socket in (first, second))

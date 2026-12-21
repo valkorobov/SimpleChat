@@ -204,12 +204,13 @@ async def test_retention_before_and_after_bounded_cleanup(
     api: AsyncClient,
     users: tuple[Session, Session],
     alice_other_device: Session,
+    identity_engine: AsyncEngine,
     engine: AsyncEngine,
 ) -> None:
     alice, _ = users
     login, registration = (await events(api, alice))["items"]
     now = datetime.now(UTC)
-    async with engine.begin() as conn:
+    async with identity_engine.begin() as conn:
         await conn.execute(
             update(SecurityEventRow)
             .where(SecurityEventRow.account_id == UUID(alice["profile"]["account_id"]))
@@ -221,7 +222,7 @@ async def test_retention_before_and_after_bounded_cleanup(
     assert (await api.get("chats", headers=auth(alice))).json()["system"] is None
     assert (await read(api, alice, login["id"])).status_code == 404
     assert (await api.get(f"security/events/{login['id']}", headers=auth(alice))).status_code == 404
-    async with AsyncSession(engine) as session, session.begin():
+    async with AsyncSession(identity_engine) as session, session.begin():
         store = SqlSecurityStore(session)
         assert await store.cleanup(now - timedelta(microseconds=1)) == 0
         assert await store.cleanup(now, batch_size=1) == 1
@@ -235,18 +236,19 @@ async def test_retention_before_and_after_bounded_cleanup(
             )
             == 0
         )
-        assert await session.scalar(text("SELECT count(*) FROM messages")) == 0
+    async with AsyncSession(engine) as chat:
+        assert await chat.scalar(text("SELECT count(*) FROM messages")) == 0
 
 
 async def test_event_rollback_and_failure_source_window(
-    api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine
+    api: AsyncClient, users: tuple[Session, Session], identity_engine: AsyncEngine
 ) -> None:
     alice, _ = users
     owner = UUID(alice["profile"]["account_id"])
     now = datetime.now(UTC)
     device = DeviceInfo("iOS", None, None, "192.0.2.1")
     other = DeviceInfo("iOS", None, None, "192.0.2.2")
-    async with AsyncSession(engine) as session:
+    async with AsyncSession(identity_engine) as session:
         store = SqlSecurityStore(session)
         async with session.begin():
             await store.append(owner, "login", now, uuid4(), device)

@@ -14,16 +14,6 @@ class PresenceRow(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-class ConnectionRow(Base):
-    __tablename__ = "presence_connections"
-
-    id: Mapped[UUID] = mapped_column(primary_key=True)
-    account_id: Mapped[UUID] = mapped_column(
-        ForeignKey("account_presence.account_id", ondelete="CASCADE"), index=True
-    )
-    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-
-
 class ChatEventRow(Base):
     __tablename__ = "chat_events"
     __table_args__ = (

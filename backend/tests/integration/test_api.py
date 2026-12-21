@@ -1,4 +1,4 @@
-"""Acceptance tests for direct chats and synchronization. HTTP, WebSocket and PostgreSQL use the same application."""
+"""Acceptance tests for direct chats and synchronization. HTTP and WebSocket requests go to their owning services."""
 
 import asyncio
 import json
@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.messaging.application.ports.outbound import JournalWindow
 from simplechat.messaging.infrastructure.integrations import JournalAdapter
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
@@ -208,14 +209,14 @@ async def test_rollback_after_journal_write(
     path = f"chats/{chat['chat_id']}/messages"
     headers = {**auth(alice), "X-Membership-Id": chat["membership_id"]}
     body = {"kind": "text", "text": "Текст", "client_message_id": str(uuid4())}
-    original = PostgresChangeJournal.append
+    original = ServiceJournal.append
 
     async def fail_after_append(*args: Any, **kwargs: Any) -> None:
         await original(*args, **kwargs)
         raise RuntimeError("forced rollback")
 
     with monkeypatch.context() as patch:
-        patch.setattr(PostgresChangeJournal, "append", fail_after_append)
+        patch.setattr(ServiceJournal, "append", fail_after_append)
         with pytest.raises(RuntimeError, match="forced rollback"):
             await api.post(path, headers=headers, json=body)
     async with engine.connect() as conn:

@@ -1,7 +1,6 @@
 """Wire the public Realtime endpoints and the private checks on their owners."""
 
 import asyncio
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from typing import Literal
@@ -126,10 +125,14 @@ async def forward(runtime: RedisRuntime, event: Event) -> None:
 
 
 def install(
-    app: FastAPI, database: Database, passive: Callable[..., Awaitable[Session]], web_origin: str
+    app: FastAPI,
+    database: Database,
+    passive: Callable[..., Awaitable[Session]],
+    web_origin: str,
+    redis_url: str,
 ) -> AbstractAsyncContextManager[None]:
     redis = Redis.from_url(
-        os.environ["SIMPLECHAT_REDIS_URL"],
+        redis_url,
         socket_timeout=3,
         socket_connect_timeout=2,
         decode_responses=True,

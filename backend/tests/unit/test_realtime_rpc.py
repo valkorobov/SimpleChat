@@ -105,13 +105,12 @@ async def test_remote_outage_or_malformed_grant_requires_resync(
         await access.consume("secret", True)
 
 
-async def test_presence_preserves_authentication_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_presence_preserves_authentication_failure() -> None:
     async def passive() -> Session:
         raise AppError("unauthorized", 401)
 
-    monkeypatch.setenv("SIMPLECHAT_REDIS_URL", "redis://redis")
     app = _app()
-    realtime.install(app, async_sessionmaker(), passive, "https://chat.test")
+    realtime.install(app, async_sessionmaker(), passive, "https://chat.test", "redis://redis")
     async with AsyncClient(transport=ASGITransport(app=app)) as client:
         response = await client.get("https://chat.test/v1/presence")
         assert response.status_code == 401

@@ -44,12 +44,8 @@ from simplechat.messaging.infrastructure.integrations import (
 from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
 from simplechat.notifications.application.use_cases import NotificationService
 from simplechat.notifications.infrastructure.apns import APNs
-from simplechat.notifications.infrastructure.persistence import SqlPushStore
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
-from simplechat.sync.application.use_cases.presence import PresenceService
-from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
-from simplechat.sync.infrastructure.persistence.presence import SqlPresence
 
 
 class Services:
@@ -63,17 +59,13 @@ class Services:
         service = settings.service
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
-        journal = (
-            PostgresChangeJournal(session) if service == "all" else ServiceJournal(session, service)
-        )
-        if service in {"notifications", "all"}:
-            push = (
-                notifications.store(session, settings.push_key)
-                if service == "notifications"
-                else SqlPushStore(session, settings.refresh_key)
-            )
+        if service == "notifications":
+            push = notifications.store(session, settings.push_key)
             self.notifications = NotificationService(uow, push, enabled=apns is not None)
-        if service in {"identity", "all"}:
+        if service not in {"identity", "chat"}:
+            return
+        journal = ServiceJournal(session, service)
+        if service == "identity":
             self.security = SecurityService(
                 uow,
                 SqlSecurityStore(session, settings.failed_logins, settings.unusual_activity),
@@ -113,12 +105,10 @@ class Services:
             )
             self.approvals = ApprovalService(self.factors)
             self.recovery = RecoveryService(self.factors, recovery)
-        if service not in {"chat", "all"}:
+        if service != "chat":
             return
 
-        directory = Directory(session) if service == "chat" else None
-        profiles = directory or self.accounts
-        prepare = directory.prepare if directory else None
+        profiles = Directory(session)
         messages = SqlMessageStore(session)
         self.conversations = ConversationService(
             uow,
@@ -128,8 +118,8 @@ class Services:
             PersonalChangesAdapter(journal),
             clock,
             ids,
-            system=SecurityPreviewAdapter(RemoteSecurity() if directory else self.security),
-            prepare_profiles=prepare,
+            system=SecurityPreviewAdapter(RemoteSecurity()),
+            prepare_profiles=profiles.prepare,
         )
         self.media = MediaService(
             uow,
@@ -150,7 +140,7 @@ class Services:
             clock,
             ids,
             self.media,
-            prepare_profiles=prepare,
+            prepare_profiles=profiles.prepare,
         )
         self.messaging = MessagingService(
             uow,
@@ -161,7 +151,3 @@ class Services:
             ids,
             AttachmentAdapter(self.media),
         )
-        if service == "all":
-            self.presence = PresenceService(
-                uow, SqlPresence(session), self.conversations, journal, clock
-            )

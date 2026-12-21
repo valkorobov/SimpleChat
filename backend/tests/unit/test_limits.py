@@ -62,7 +62,9 @@ class TestAdmission(IsolatedAsyncioTestCase):
         from simplechat.main import create_app
 
         with patch.dict(os.environ, SIMPLECHAT_REGISTRATION_PER_MINUTE="1"):
-            app = create_app(Settings("postgresql+asyncpg://localhost/unused", bytes(32)))
+            app = create_app(
+                Settings("postgresql+asyncpg://localhost/unused", bytes(32), "identity")
+            )
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://chat.test") as c:
             # Failed validation avoids touching the database.
             path = "/v1/registrations"

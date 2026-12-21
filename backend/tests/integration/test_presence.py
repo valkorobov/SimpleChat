@@ -10,12 +10,14 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from simplechat.bootstrap.services import Services
-from simplechat.bootstrap.settings import Settings
+from simplechat.bootstrap.realtime import IndependentWrites, RemoteAccess
 from simplechat.main import create_app
+from simplechat.shared.runtime import SystemClock
 from simplechat.sync.application.use_cases import presence
+from simplechat.sync.infrastructure.persistence.redis_presence import RedisPresence
+from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration import test_api
 from tests.integration.test_api import Session, auth, open_direct, send_for_read
 from tests.integration.test_groups import account, group, items, join
@@ -39,6 +41,17 @@ async def online(app: FastAPI, api: AsyncClient, user: Session, *, frames=None):
 
 async def event(events):
     return json.loads((await events.get())["text"])
+
+
+@pytest.fixture
+def leases(app):
+    return presence.PresenceService(
+        IndependentWrites(),
+        RedisPresence(app.redis, app.cluster.database("realtime"), app.prefix),
+        RemoteAccess(),
+        RedisRuntime(app.redis, app.prefix + "channel"),
+        SystemClock(),
+    )
 
 
 async def test_only_direct_peers_with_history_can_see_a_visit(
@@ -77,13 +90,12 @@ async def test_first_and_last_connection_across_workers_tabs_and_sessions(
     api: AsyncClient,
     users: tuple[Session, Session],
     alice_other_device: Session,
-    settings: Settings,
     engine: AsyncEngine,
 ) -> None:
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     await send_for_read(api, alice, direct)
-    second_worker = create_app(settings)
+    second_worker = create_app(app.cluster.config("realtime"))
     async with second_worker.router.lifespan_context(second_worker), online(app, api, bob) as peer:
         async with online(second_worker, api, alice):
             assert await event(peer) == HINT
@@ -100,7 +112,7 @@ async def test_first_and_last_connection_across_workers_tabs_and_sessions(
         last = await send_for_read(api, alice, direct)
         assert (await event(peer))["last_event_seq"] == last == "2"
     async with engine.connect() as conn:
-        assert await conn.scalar(text("SELECT count(*) FROM presence_connections")) == 0
+        assert not [key async for key in app.redis.scan_iter(match=app.prefix + "socket:*")]
         assert await conn.scalar(text("SELECT count(*) FROM chat_events")) == 2
 
 
@@ -144,7 +156,7 @@ async def test_revocation_removes_presence_for_the_expired_session(
 
 
 async def test_transport_loss_keeps_the_last_confirmed_visit(
-    app: FastAPI, api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine
+    app: FastAPI, api: AsyncClient, users: tuple[Session, Session], realtime_engine: AsyncEngine
 ) -> None:
     alice, bob = users
     chat = await open_direct(api, alice, bob)
@@ -153,8 +165,8 @@ async def test_transport_loss_keeps_the_last_confirmed_visit(
     assert await items(api, bob, "presence") == []
     frames = asyncio.Queue()
     async with online(app, api, alice, frames=frames):
-        async with engine.connect() as conn:
-            pulse = await conn.scalar(text("SELECT seen_at FROM presence_connections"))
+        async with realtime_engine.connect() as conn:
+            pulse = await conn.scalar(text("SELECT last_seen_at FROM account_presence"))
         await frames.put({"type": "websocket.disconnect", "code": 1006})
     [offline] = await items(api, bob, "presence")
     assert not offline["online"] and datetime.fromisoformat(offline["last_seen_at"]) == pulse
@@ -164,8 +176,7 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
     app: FastAPI,
     api: AsyncClient,
     users: tuple[Session, Session],
-    settings: Settings,
-    engine: AsyncEngine,
+    leases,
 ) -> None:
     alice, bob = users
     chat = await open_direct(api, alice, bob)
@@ -174,12 +185,10 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
     connections = [uuid4() for _ in range(6)]
 
     async def toggle(identifier: UUID, opening: bool) -> None:
-        async with AsyncSession(engine) as session:
-            service = Services(session, settings).presence
-            if opening:
-                await service.connect(actor, identifier)
-            else:
-                await service.disconnect(actor, identifier, lost=False)
+        if opening:
+            await leases.connect(actor, identifier)
+        else:
+            await leases.disconnect(actor, identifier, lost=False)
 
     async with online(app, api, bob) as peer:
         for opening in (True, False):
@@ -192,67 +201,52 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
 
 
 async def test_renewal_across_batches_skips_expired_and_unknown_connections(
-    users: tuple[Session, Session], settings: Settings, engine: AsyncEngine
+    users: tuple[Session, Session], leases, app
 ) -> None:
     actor = UUID(account(users[0]))
     stale, missing = uuid4(), uuid4()
-    async with AsyncSession(engine) as session:
-        service = Services(session, settings).presence
-        await service.connect(actor, stale)
-        async with session.begin():
-            await session.execute(
-                text("UPDATE presence_connections SET seen_at=now()-interval '31 seconds'")
-            )
-            active = set(
-                await session.scalars(
-                    text(
-                        "INSERT INTO presence_connections (id, account_id, seen_at) "
-                        "SELECT gen_random_uuid(), :account, now() FROM generate_series(1,501) "
-                        "RETURNING id"
-                    ),
-                    {"account": actor},
-                )
-            )
-        assert len(active) == 501
-        assert await service.renew(active | {stale, missing}) == active
-        assert await service.expire()
-        assert not await service.expire()
+    await leases.connect(actor, stale)
+    await app.redis.zadd(app.prefix + "account:" + str(actor), {str(stale): 0})
+    active = {uuid4() for _ in range(501)}
+    now = datetime.now(UTC)
+    await leases.store._pulse("connect", {sid: actor for sid in active}, now, now - presence.LEASE)
+    assert await leases.renew(active | {stale, missing}) == active
+    assert not await leases.expire()
 
 
 async def test_crashed_worker_expires_at_last_pulse_even_before_cleanup(
-    api: AsyncClient, users: tuple[Session, Session], settings: Settings, engine: AsyncEngine
+    api: AsyncClient, users: tuple[Session, Session], leases
 ) -> None:
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     await send_for_read(api, alice, direct)
     identifier = uuid4()
-    async with AsyncSession(engine) as session:
-        service = Services(session, settings).presence
-        await service.connect(UUID(account(alice)), identifier)
-        assert await service.renew({identifier, uuid4()}) == {identifier}
-        [state] = await items(api, bob, "presence")
-        assert state["online"]
+    service = leases
+    await service.connect(UUID(account(alice)), identifier)
+    assert await service.renew({identifier, uuid4()}) == {identifier}
+    [state] = await items(api, bob, "presence")
+    assert state["online"]
 
-        class Clock:
-            now = staticmethod(lambda: datetime.now(UTC) + timedelta(seconds=31))
+    class Clock:
+        now = staticmethod(lambda: datetime.now(UTC) + timedelta(seconds=31))
 
-        service.clock = Clock()
-        expired = await service.visible(UUID(account(bob)))
-        last = expired.by_chat[UUID(direct["chat_id"])]
-        assert last and last <= datetime.now(UTC)
-        assert not await service.renew({identifier})
-        assert await service.expire()
-        assert not await service.expire()
-        await service.disconnect(UUID(account(alice)), identifier, lost=False)
-        [state] = await items(api, bob, "presence")
-        assert datetime.fromisoformat(state["last_seen_at"]) == last
+    service.clock = Clock()
+    expired = await service.visible(UUID(account(bob)))
+    last = expired.by_chat[UUID(direct["chat_id"])]
+    assert last and last <= datetime.now(UTC)
+    assert not await service.renew({identifier})
+    assert await service.expire()
+    assert not await service.expire()
+    await service.disconnect(UUID(account(alice)), identifier, lost=False)
+    [state] = await items(api, bob, "presence")
+    assert datetime.fromisoformat(state["last_seen_at"]) == last
 
 
 async def test_missing_pong_closes_socket_without_extending_device_activity(
     app: FastAPI,
     api: AsyncClient,
     users: tuple[Session, Session],
-    engine: AsyncEngine,
+    identity_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     alice, bob = users
@@ -261,7 +255,7 @@ async def test_missing_pong_closes_socket_without_extending_device_activity(
     now = 0.0
     monkeypatch.setattr(presence, "monotonic", lambda: now)
     updated = datetime.now(UTC) - timedelta(minutes=5)
-    async with engine.begin() as conn:
+    async with identity_engine.begin() as conn:
         await conn.execute(
             text("UPDATE sessions SET last_user_activity_at=:at WHERE id=:sid"),
             {"at": updated, "sid": UUID(alice["session_id"])},
@@ -274,7 +268,7 @@ async def test_missing_pong_closes_socket_without_extending_device_activity(
     headers = auth(alice) | {"X-User-Activity": "1"}
     assert (await api.get("presence", headers=headers)).is_success
     assert (await items(api, bob, "presence"))[0]["online"] is False
-    async with engine.connect() as conn:
+    async with identity_engine.connect() as conn:
         assert (
             await conn.scalar(
                 text("SELECT last_user_activity_at FROM sessions WHERE id=:sid"),

@@ -13,8 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.bootstrap.maintenance import purge_closed_group
-from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from tests.integration import test_api
 from tests.integration.test_api import Session, auth, open_direct, send_for_read
 from tests.integration.test_groups import Chat, account, group, items, join, membership
@@ -42,24 +42,54 @@ async def receipts(api: AsyncClient, user: Session) -> list[dict[str, str]]:
 
 
 async def test_upgrade_preserves_private_cursors_without_publishing_old_reads(
-    api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine, alembic_config: Config
+    api: AsyncClient,
+    users: tuple[Session, Session],
+    engine: AsyncEngine,
+    legacy_engine: AsyncEngine,
+    alembic_config: Config,
 ) -> None:
     alice, boris = users
     chat = await open_direct(api, alice, boris)
     peer = await open_direct(api, boris, alice)
     old = await send_for_read(api, alice, chat)
 
-    def upgrade(connection: Connection) -> None:
+    def upgrade(connection: Connection) -> int:
         alembic_config.attributes["connection"] = connection
         migrations.downgrade(alembic_config, "0012")
+        # Exercise the historical cursor migration independently from the live Chat schema.
+        actor = UUID(boris["profile"]["account_id"])
+        room = UUID(chat["chat_id"])
+        member = UUID(peer["membership_id"])
         connection.execute(
-            text("UPDATE memberships SET last_read_seq = :seq WHERE id = :member"),
-            {"seq": int(old), "member": UUID(peer["membership_id"])},
+            text("INSERT INTO accounts(id,login,created_at) VALUES (:id,'test_user',now())"),
+            {"id": actor},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO chats(id,kind,last_event_seq,created_at) VALUES (:room,'direct',:seq,now())"
+            ),
+            {"room": room, "seq": int(old)},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO memberships(id,account_id,chat_id,last_read_seq) VALUES (:member,:actor,:room,:seq)"
+            ),
+            {"member": member, "actor": actor, "room": room, "seq": int(old)},
         )
         migrations.upgrade(alembic_config, "head")
+        assert connection.scalar(text("SELECT count(*) FROM read_receipts")) == 0
+        return connection.scalar(
+            text("SELECT last_read_seq FROM memberships WHERE id=:member"), {"member": member}
+        )
 
+    async with legacy_engine.begin() as connection:
+        recovered = await connection.run_sync(upgrade)
+    assert recovered == int(old)
     async with engine.begin() as connection:
-        await connection.run_sync(upgrade)
+        await connection.execute(
+            text("UPDATE memberships SET last_read_seq=:seq WHERE id=:member"),
+            {"seq": recovered, "member": UUID(peer["membership_id"])},
+        )
     assert (await items(api, boris))[0]["last_read_seq"] == old
     assert await receipts(api, alice) == []
     new = await send_for_read(api, alice, chat)
@@ -230,14 +260,14 @@ async def test_failed_notification_rolls_back_both_cursor_and_receipt(
     chat = await open_direct(api, alice, boris)
     peer = await open_direct(api, boris, alice)
     first = await send_for_read(api, alice, chat)
-    original = PostgresChangeJournal.users_changed
+    original = ServiceJournal.users_changed
 
-    async def fail(journal: PostgresChangeJournal, ids: set[UUID]) -> None:
+    async def fail(journal: ServiceJournal, ids: set[UUID]) -> None:
         await original(journal, ids)
         raise RuntimeError("forced rollback")
 
     with monkeypatch.context() as patch:
-        patch.setattr(PostgresChangeJournal, "users_changed", fail)
+        patch.setattr(ServiceJournal, "users_changed", fail)
         with pytest.raises(RuntimeError, match="forced rollback"):
             await read(api, boris, peer, first)
     assert await receipts(api, alice) == []

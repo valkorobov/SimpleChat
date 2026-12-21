@@ -3,7 +3,7 @@
 import asyncio
 import os
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 from uuid import uuid4
@@ -13,8 +13,8 @@ from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from simplechat.bootstrap.media import reconcile
 from simplechat.media.infrastructure.storage import Storage
-from simplechat.media.infrastructure.worker import cleanup
 from tests.integration import test_api
 from tests.integration.test_api import Session, auth
 from tests.integration.test_groups import account, group, items, join, membership
@@ -81,7 +81,7 @@ async def upload(
 
 
 async def test_history_preview_revocation_rejoin_and_cleanup(
-    objects: Storage, api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine
+    objects: Storage, api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine, app
 ) -> None:
     alice, bob = users
     chat = await group(api, alice)
@@ -146,8 +146,18 @@ async def test_history_preview_revocation_rejoin_and_cleanup(
         ).status_code == 404
     assert (await publish(body)).json() == marker
     db = async_sessionmaker(engine)
-    while await cleanup(db, objects, datetime.now(UTC) + timedelta(days=2)):
-        pass
+    # Advance upload ages in Chat so SQL triggers and application time agree.
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "UPDATE media_assets SET created_at=created_at-interval '2 days', available_at=now()"
+        )
+    await reconcile(db, datetime.now(UTC))
+    async with asyncio.timeout(10):
+        while objects.size("incoming/" + stale["upload_id"]) or objects.size(
+            f"objects/{grant['asset_id']}/content"
+        ):
+            await app.broker.drain(app.cluster)
+            await asyncio.sleep(0.05)
     for variant in ("preview", "content", "source"):
         assert objects.size(f"objects/{grant['asset_id']}/{variant}") is None
     assert objects.size("incoming/" + stale["upload_id"]) is None

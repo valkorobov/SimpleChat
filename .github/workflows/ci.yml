@@ -64,13 +64,17 @@ jobs:
           ruff format --check
           ruff check
           mypy
-      - name: Migrate a clean database and compare with the ORM
+      - name: Upgrade the legacy database, split it and rerun service migrations
         run: |
+          for owner in IDENTITY CHAT MEDIA NOTIFICATIONS REALTIME; do
+            export "SIMPLECHAT_${owner}_PASSWORD=$(openssl rand -hex 32)"
+          done
           alembic upgrade head
-          alembic check
+          python -m simplechat.bootstrap.databases --split
+          python -m simplechat.bootstrap.databases
       - name: Verify the checked-in OpenAPI contract
         run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
-      - name: Run unit and PostgreSQL tests, including migration rollback
+      - name: Run unit and PostgreSQL tests, including per-service ORM checks and legacy rollback
         id: pytest
         run: |
           pytest -q --tb=no --ignore=tests/integration/test_media.py \

@@ -251,7 +251,7 @@ async def test_mentions_use_normalized_code_points_and_stable_group_member_ids(
     async with engine.begin() as writer:
         for user, username in ((boris, "new_boris"), (admin, "boris")):
             await writer.execute(
-                text("UPDATE profiles SET username=:name WHERE account_id=:user"),
+                text("UPDATE chat_profiles SET username=:name WHERE account_id=:user"),
                 {"name": username, "user": UUID(account(user))},
             )
     updated = await api.patch(

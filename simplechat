@@ -149,8 +149,8 @@ case "${1:-up}" in
     compose run --rm -T dev uv run --frozen python -m simplechat.openapi | cmp - contracts/openapi.json
     ;;
   check-media)
-    compose up -d --wait --build db minio clamav
-    compose run --rm -T -e SIMPLECHAT_TEST_S3=1 -e SIMPLECHAT_S3_ENDPOINT=http://minio:9000 \
+    compose up -d --wait --build db minio clamav redis
+    compose run --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 -e SIMPLECHAT_TEST_S3=1 -e SIMPLECHAT_S3_ENDPOINT=http://minio:9000 \
       -e SIMPLECHAT_S3_BUCKET=simplechat-test -e SIMPLECHAT_S3_ACCESS_KEY=simplechat-local \
       -e SIMPLECHAT_S3_SECRET_KEY="${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}" \
       -e SIMPLECHAT_CLAMAV_HOST=clamav dev uv run --frozen pytest -q tests/integration/test_media.py

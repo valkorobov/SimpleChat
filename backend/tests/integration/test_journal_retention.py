@@ -9,7 +9,6 @@ from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from simplechat.conversations.infrastructure.persistence.models import ChatRow
-from simplechat.identity.infrastructure.persistence.models import AccountRow
 from simplechat.messaging.infrastructure.persistence.models import MessageRow
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.sync.application.ports.inbound import JournalEvent, JournalPage
@@ -26,11 +25,6 @@ async def _seed(
     session: AsyncSession, times: dict[int, datetime]
 ) -> tuple[UUID, tuple[JournalEvent, ...]]:
     chat_id, sender = uuid4(), uuid4()
-    await session.execute(
-        insert(AccountRow).values(
-            id=sender, login=sender.hex, password_hash="unused", created_at=OLD
-        )
-    )
     await session.execute(
         insert(ChatRow).values(id=chat_id, kind="direct", created_at=OLD, last_event_seq=max(times))
     )

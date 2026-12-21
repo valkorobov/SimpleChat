@@ -25,7 +25,7 @@ ALICE = {"login": "private_alice", "password": PASSWORD}
 
 
 async def test_upgrade_preserves_existing_session_and_original_deadline(
-    engine: AsyncEngine, alembic_config: Config
+    legacy_engine: AsyncEngine, alembic_config: Config
 ) -> None:
     def upgrade(connection: Connection) -> None:
         alembic_config.attributes["connection"] = connection
@@ -55,7 +55,7 @@ async def test_upgrade_preserves_existing_session_and_original_deadline(
         assert result.generation == 3 and result.revoked_at is None
         assert result.device_name == "Браузер" and result.ip is None
 
-    async with engine.begin() as conn:
+    async with legacy_engine.begin() as conn:
         await conn.run_sync(upgrade)
 
 
@@ -82,7 +82,7 @@ async def owner(native: AsyncClient) -> Session:
 
 
 async def test_web_login_privacy_rotation_and_remote_logout(
-    app: FastAPI, native: AsyncClient, owner: Session, engine: AsyncEngine
+    app: FastAPI, native: AsyncClient, owner: Session, identity_engine: AsyncEngine
 ) -> None:
     async with AsyncClient(
         transport=ASGITransport(app=app, client=("2001:db8::1", 443)),
@@ -123,7 +123,7 @@ async def test_web_login_privacy_rotation_and_remote_logout(
             blocked = await web.delete(f"sessions/{target}")
             assert blocked.status_code == 403 and blocked.json()["code"] == "session_restricted"
 
-        async with engine.begin() as conn:
+        async with identity_engine.begin() as conn:
             await conn.execute(
                 text("UPDATE sessions SET restricted_until = now() WHERE id = :id"),
                 {"id": UUID(sid)},
@@ -168,10 +168,10 @@ async def test_revoke_others_invalidates_access_refresh_tickets_and_socket(
 
 
 async def test_mutual_revocation_has_one_winner(
-    native: AsyncClient, owner: Session, engine: AsyncEngine
+    native: AsyncClient, owner: Session, identity_engine: AsyncEngine
 ) -> None:
     second = (await native.post("sessions", json=ALICE)).raise_for_status().json()
-    async with engine.begin() as conn:
+    async with identity_engine.begin() as conn:
         await conn.execute(
             text("UPDATE sessions SET restricted_until = now() WHERE id = :id"),
             {"id": UUID(second["session_id"])},
@@ -187,12 +187,12 @@ async def test_mutual_revocation_has_one_winner(
 
 
 async def test_inactive_session_and_network_expire_together(
-    native: AsyncClient, owner: Session, engine: AsyncEngine
+    native: AsyncClient, owner: Session, identity_engine: AsyncEngine
 ) -> None:
     target = (await native.post("sessions", json=ALICE)).raise_for_status().json()
     sid = UUID(target["session_id"])
     now = SystemClock().now()
-    async with AsyncSession(engine) as db, db.begin():
+    async with AsyncSession(identity_engine) as db, db.begin():
         await db.execute(
             text("UPDATE sessions SET last_user_activity_at=:at, region='Test' WHERE id=:id"),
             {"at": now - timedelta(days=90), "id": sid},
@@ -210,11 +210,11 @@ async def test_inactive_session_and_network_expire_together(
 
 
 async def test_only_explicit_activity_advances_last_seen(
-    native: AsyncClient, owner: Session, engine: AsyncEngine
+    native: AsyncClient, owner: Session, identity_engine: AsyncEngine
 ) -> None:
     headers = auth(owner)
     previous = SystemClock().now() - timedelta(minutes=5)
-    async with engine.begin() as conn:
+    async with identity_engine.begin() as conn:
         await conn.execute(
             text("UPDATE sessions SET last_user_activity_at=:at, ip=NULL WHERE id=:sid"),
             {"at": previous, "sid": UUID(owner["session_id"])},

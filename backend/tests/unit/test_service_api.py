@@ -1,12 +1,17 @@
 from dataclasses import replace
+from fnmatch import fnmatchcase
 
 import httpx
 import pytest
 
-from simplechat.bootstrap.settings import Settings
-from simplechat.main import create_app
+from simplechat import openapi
+from simplechat.bootstrap.settings import ROLES, Settings
+from simplechat.main import create_app, create_service
+from tests.integration.stack import ROUTES
 
-CONFIG = Settings("postgresql+asyncpg://localhost/schema", bytes(32))
+CONFIG = Settings(
+    "postgresql+asyncpg://localhost/schema", bytes(32), "identity", redis_url="redis://localhost"
+)
 
 
 def _operations(spec):
@@ -25,15 +30,23 @@ def _operations(spec):
     return expand(spec["paths"])
 
 
-def test_each_operation_is_exposed_by_exactly_one_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SIMPLECHAT_REDIS_URL", "redis://localhost")
-    contract = create_app(CONFIG).openapi()
+def test_each_operation_is_exposed_by_exactly_one_service() -> None:
+    contract = openapi.contract()
     combined = {}
-    for role in ("identity", "chat", "media", "notifications", "realtime"):
+    owners = {"/.well-known/apple-app-site-association": "identity", "/v1/events": "realtime"}
+    for role in ROLES:
         spec = create_app(replace(CONFIG, service=role, push_key=bytes(32))).openapi()
         assert combined.keys().isdisjoint(spec["paths"])
         combined.update(_operations(spec))
+        owners.update(dict.fromkeys(spec["paths"], role))
     assert combined == _operations(contract)
+    for path, owner in owners.items():
+        matches = [
+            role
+            for role, patterns in ROUTES.items()
+            if any(fnmatchcase(path, pattern) for pattern in patterns)
+        ]
+        assert matches == [owner], path
 
 
 @pytest.mark.parametrize(
@@ -49,3 +62,37 @@ async def test_private_endpoints_require_internal_credentials(
     ) as client:
         for headers in ([], [("X-Internal-Token", "wrong")], [("X-Internal-Token", "s" * 64)] * 2):
             assert (await client.post(path, json={}, headers=headers)).status_code == 403
+
+
+@pytest.mark.parametrize("role", ["all", "api", "", "unknown"])
+def test_invalid_role_never_exposes_a_combined_api(role: str) -> None:
+    with pytest.raises(ValueError, match="Invalid SIMPLECHAT_SERVICE"):
+        replace(CONFIG, service=role)
+
+
+def test_entry_point_requires_an_explicit_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SIMPLECHAT_SERVICE", raising=False)
+    with pytest.raises(KeyError, match="SIMPLECHAT_SERVICE"):
+        create_service()
+
+
+@pytest.mark.parametrize(
+    ("owner", "key"),
+    [("identity", "SIMPLECHAT_REFRESH_KEY"), ("notifications", "SIMPLECHAT_PUSH_KEY")],
+)
+def test_keys_are_required_only_by_their_owner(
+    monkeypatch: pytest.MonkeyPatch, owner: str, key: str
+) -> None:
+    monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
+    monkeypatch.setenv("SIMPLECHAT_REDIS_URL", CONFIG.redis_url)
+    monkeypatch.setenv("SIMPLECHAT_PUSH_KEY", "01" * 32)
+    monkeypatch.setenv("SIMPLECHAT_REFRESH_KEY", "02" * 32)
+    monkeypatch.delenv(key)
+    with pytest.raises(ValueError, match=key):
+        Settings.from_env(owner)
+    monkeypatch.setenv(key, "03" * 32)
+    for role in ROLES:
+        config = Settings.from_env(role)
+        assert bool(config.refresh_key) == (role == "identity")
+        assert bool(config.push_key) == (role == "notifications")
+        assert bool(config.redis_url) == (role == "realtime")

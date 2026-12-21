@@ -1,8 +1,9 @@
-"""A separate PostgreSQL database per test, including under pytest-xdist."""
+"""Isolate every service per test. Only legacy migration tests share one schema."""
 
 import os
 import secrets
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,9 +15,10 @@ from fastapi import FastAPI
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from simplechat.bootstrap import databases
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import Settings
-from simplechat.main import create_app
+from tests.integration.stack import Cluster, gateway
 
 
 @pytest.fixture
@@ -40,6 +42,9 @@ async def settings() -> AsyncIterator[Settings]:
             yield Settings(
                 database_url=server.set(database=name).render_as_string(hide_password=False),
                 refresh_key=secrets.token_bytes(32),
+                service="identity",
+                push_key=secrets.token_bytes(32),
+                redis_url=os.getenv("SIMPLECHAT_TEST_REDIS_URL", ""),
                 web_origin="https://chat.test",
             )
         finally:
@@ -55,7 +60,7 @@ def alembic_config() -> Config:
 
 
 @pytest.fixture
-async def engine(settings: Settings, alembic_config: Config) -> AsyncIterator[AsyncEngine]:
+async def legacy_engine(settings: Settings, alembic_config: Config) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(settings.database_url)
 
     def upgrade(connection: Connection) -> None:
@@ -71,11 +76,60 @@ async def engine(settings: Settings, alembic_config: Config) -> AsyncIterator[As
 
 
 @pytest.fixture
-async def app(engine: AsyncEngine, settings: Settings) -> AsyncIterator[FastAPI]:
-    async with AsyncSession(engine) as session:
-        await Services(session, settings).accounts.bootstrap_admin(
+async def cluster(settings: Settings):
+    server = make_url(settings.database_url)
+    name = server.database
+    admin = await asyncpg.connect(
+        server.set(drivername="postgresql").render_as_string(hide_password=False)
+    )
+    instances = {}
+    try:
+        async with AsyncExitStack() as stack:
+            for owner in databases.TABLES:
+                db = f"{name}_{owner}"
+                await admin.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
+                stack.push_async_callback(admin.execute, f'DROP DATABASE "{db}" WITH (FORCE)')
+                await admin.execute(f'REVOKE ALL ON DATABASE "{db}" FROM PUBLIC')
+                address = server.set(database=db)
+                conn = await asyncpg.connect(
+                    address.set(drivername="postgresql").render_as_string(hide_password=False)
+                )
+                try:
+                    async with conn.transaction():
+                        await databases._schema(conn, owner, False)
+                finally:
+                    await conn.close()
+                await admin.execute(
+                    f"""ALTER DATABASE "{db}" SET simplechat.service TO '{owner}'"""
+                )
+                engine = create_async_engine(address, hide_parameters=True)
+                stack.push_async_callback(engine.dispose)
+                instances[owner] = engine
+            yield Cluster(settings, instances)
+    finally:
+        await admin.close()
+
+
+@pytest.fixture
+def engine(cluster: Cluster) -> AsyncEngine:
+    return cluster.engines["chat"]
+
+
+@pytest.fixture
+def identity_engine(cluster: Cluster) -> AsyncEngine:
+    return cluster.engines["identity"]
+
+
+@pytest.fixture
+def realtime_engine(cluster: Cluster) -> AsyncEngine:
+    return cluster.engines["realtime"]
+
+
+@pytest.fixture
+async def app(cluster: Cluster, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FastAPI]:
+    async with AsyncSession(cluster.engines["identity"]) as session:
+        await Services(session, cluster.config("identity")).accounts.bootstrap_admin(
             "private_admin", "password-for-test", "admin", "Администратор"
         )
-    application = create_app(settings)
-    async with application.router.lifespan_context(application):
+    async with gateway(cluster, monkeypatch) as application:
         yield application

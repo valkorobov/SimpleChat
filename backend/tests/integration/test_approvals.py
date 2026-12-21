@@ -28,7 +28,7 @@ async def require_device(api: AsyncClient, alice: Session) -> Authenticator:
 
 
 async def test_device_approval_binds_grant_to_original_login_and_expires(
-    api: AsyncClient, users: tuple, engine: AsyncEngine
+    api: AsyncClient, users: tuple, identity_engine: AsyncEngine
 ) -> None:
     alice, boris = users
     device = await require_device(api, alice)
@@ -58,7 +58,7 @@ async def test_device_approval_binds_grant_to_original_login_and_expires(
     issued = next(r.json() for r in results if r.status_code == 200)
     assert (await api.get("factors", headers=auth(issued))).json()["restricted_until"] is None
     again = (await api.post("sessions", json=LOGIN)).json()
-    async with engine.begin() as conn:
+    async with identity_engine.begin() as conn:
         await conn.execute(text("UPDATE approval_requests SET expires_at=now()"))
     assert (await api.post(f"approvals/{again['request_id']}/options")).status_code == 403
 

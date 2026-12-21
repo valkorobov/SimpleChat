@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import secrets
+import socket
 import subprocess as sp
 import sys
 import time
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @contextmanager
-def temporary_cluster():
+def temporary_cluster(api=False):
     containers = []
 
     def start(port, *args):
@@ -109,10 +110,41 @@ def temporary_cluster():
             time.sleep(1)
         else:
             raise TimeoutError("Temporary services not ready")
+        if api:
+            _, redis_port = start(6379, "redis:8.8.6-alpine")
+            _, scan_port = start(
+                3310,
+                "--platform",
+                "linux/amd64",
+                "clamav/clamav:stable",
+            )
+            os.environ.update(
+                SIMPLECHAT_TEST_DATABASE_URL=os.environ["SIMPLECHAT_DATABASE_URL"],
+                SIMPLECHAT_TEST_REDIS_URL=f"redis://127.0.0.1:{redis_port}/15",
+                SIMPLECHAT_TEST_RESTORE="1",
+                SIMPLECHAT_CLAMAV_HOST="127.0.0.1",
+                SIMPLECHAT_CLAMAV_PORT=str(scan_port),
+            )
+            wait_ready(redis_port, b"PING\r\n", b"+PONG")
+            wait_ready(scan_port, b"zPING\0", b"PONG")
         yield port
     finally:
         if containers:
             sp.run(["docker", "stop", *containers], check=True, stdout=sp.DEVNULL)
+
+
+def wait_ready(port: int, ping: bytes, pong: bytes) -> None:
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                sock.sendall(ping)
+                if sock.recv(32).startswith(pong):
+                    return
+        except OSError:
+            pass
+        time.sleep(2)
+    raise TimeoutError(f"Temporary service on port {port} did not respond")
 
 
 async def expect_failure(coroutine, reason: str) -> None:
@@ -264,8 +296,29 @@ async def run(port: int, root: Path, load: bool):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--load", action="store_true", help="Include 100,199 messages")
+    parser.add_argument(
+        "--api",
+        action="store_true",
+        help="Verify sign-in and file access after restore",
+    )
     args = parser.parse_args()
     os.chdir(ROOT / "backend")
-    with temporary_cluster() as port, TemporaryDirectory() as root:
+    # Neither the drill nor its API processes should load an operator's credentials.
+    for key in list(os.environ):
+        if key.startswith(("SIMPLECHAT_", "OTEL_")):
+            del os.environ[key]
+    with temporary_cluster(args.api) as port, TemporaryDirectory() as root:
         sp.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
         asyncio.run(run(port, Path(root), args.load))
+        if args.api:
+            sp.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "-s",
+                    "tests/integration/test_disaster_recovery.py",
+                ],
+                check=True,
+            )

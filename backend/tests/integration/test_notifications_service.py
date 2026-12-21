@@ -1,16 +1,14 @@
 """Split notification commands, isolated HTTP read models and a fake APNs provider."""
 
 import json
-from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import FastAPI
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.services import Services
@@ -31,19 +29,8 @@ users = test_api.users
 
 
 @pytest.fixture
-async def database(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Database]:
-    db = async_sessionmaker(engine, expire_on_commit=False)
-    identity, chat = FastAPI(), FastAPI()
-    identity.include_router(push.identity_router(db))
-    chat.include_router(push.chat_router(db))
-
-    async def post(service: str, path: str, body: dict[str, object]) -> object:
-        transport = httpx.ASGITransport(app={"identity": identity, "chat": chat}[service])
-        async with httpx.AsyncClient(transport=transport, base_url="http://local") as client:
-            return (await client.post(path, json=body)).raise_for_status().json()
-
-    monkeypatch.setattr(push, "post", post)
-    yield db
+def database(cluster) -> Database:
+    return cluster.database("notifications")
 
 
 async def register(db: Database, user: Session, settings: Settings, token: str = TOKEN) -> None:
@@ -54,13 +41,16 @@ async def register(db: Database, user: Session, settings: Settings, token: str =
         generation=1,
     )
     async with db.begin() as session:
-        await push.store(session, settings.refresh_key).bind(principal, bytes.fromhex(token))
+        await push.store(session, settings.push_key).bind(principal, bytes.fromhex(token))
+
+
+async def session_count(db: Database) -> int:
+    async with db() as session:
+        return await session.scalar(text("SELECT count(*) FROM push_devices"))
 
 
 async def command(db: Database, kind: str) -> Event:
     async with db.begin() as session:
-        # A split producer must never invoke the 0011 scheduling path as well.
-        assert await session.scalar(text("SELECT count(*) FROM push_jobs")) == 0
         [row] = await session.scalars(select(Outbox).where(Outbox.kind == kind))
         return Event(row.event_id, row.topic, row.key, row.kind, row.payload, row.created_at)
 
@@ -69,6 +59,7 @@ async def command(db: Database, kind: str) -> Event:
     "change", ["none", "reassign", "mute", "outage", "expire", "rejoin", "revoked"]
 )
 async def test_chat_command(
+    cluster,
     engine: AsyncEngine,
     database: Database,
     api: httpx.AsyncClient,
@@ -88,7 +79,7 @@ async def test_chat_command(
     async with engine.begin() as conn:
         await conn.execute(text("SET LOCAL simplechat.service='chat'"))
         async with AsyncSession(conn) as session:
-            await Services(session, settings).messaging.send(
+            await Services(session, cluster.config("chat")).messaging.send(
                 SendMessage(
                     UUID(alice["profile"]["account_id"]),
                     UUID(chat["chat_id"]),
@@ -97,7 +88,9 @@ async def test_chat_command(
                     "private message",
                 )
             )
-    event = await command(database, "push.message")
+    event = await command(cluster.database("chat"), "push.message")
+    async with database() as session:
+        assert await session.scalar(text("SELECT count(*) FROM push_jobs")) == 0
     assert set(event.payload) == {"membership_id", "message_id"}
     assert event.payload["membership_id"] == peer["membership_id"]
     # A refresh preserves the original binding. A different token does not.
@@ -108,7 +101,7 @@ async def test_chat_command(
         return
     lease = await take(database)
     if change == "mute":
-        async with database.begin() as session:
+        async with engine.begin() as session:
             await session.execute(text("UPDATE memberships SET muted=true"))
     elif change == "rejoin":
         path = f"chats/{chat['chat_id']}/members/{account(boris)}"
@@ -117,15 +110,14 @@ async def test_chat_command(
         assert current["membership_id"] != event.payload["membership_id"]
     elif change == "revoked":
         # Revocation must prevent a send even if its Kafka event is delayed.
-        async with database.begin() as db:
-            await db.execute(text("SET LOCAL simplechat.service='identity'"))
+        async with cluster.engines["identity"].begin() as db:
             await db.execute(
                 text("UPDATE sessions SET revoked_at=now() WHERE id=:sid"),
                 {"sid": boris["session_id"]},
             )
-            assert await db.scalar(text("SELECT count(*) FROM push_devices")) == 1
+            assert await session_count(database) == 1
     elif change == "expire":
-        async with database.begin() as session:
+        async with cluster.engines["identity"].begin() as session:
             await session.execute(
                 text("UPDATE sessions SET last_user_activity_at=now()-interval '2160 hours'")
             )
@@ -141,7 +133,7 @@ async def test_chat_command(
     provider = Provider()
     try:
         await deliver(
-            database, provider.apns, AESGCM(settings.refresh_key), lease, push.RemoteAccess()
+            database, provider.apns, AESGCM(settings.push_key), lease, push.RemoteAccess()
         )
     finally:
         await provider.apns.close()
@@ -164,12 +156,11 @@ async def test_chat_command(
 
 
 async def test_security_command_and_revocation(
-    database: Database, users: tuple[Session, Session], settings: Settings
+    cluster, database: Database, users: tuple[Session, Session], settings: Settings
 ) -> None:
     _, boris = users
     await register(database, boris, settings)
-    async with database.begin() as db:
-        await db.execute(text("SET LOCAL simplechat.service='identity'"))
+    async with cluster.engines["identity"].begin() as db:
         await db.execute(
             text("""
                 INSERT INTO security_events(account_id, kind, created_at, device_name, count, important)
@@ -177,14 +168,14 @@ async def test_security_command_and_revocation(
             """),
             {"account": boris["profile"]["account_id"]},
         )
-    event = await command(database, "push.security")
+    event = await command(cluster.database("identity"), "push.security")
     await apply_once(database, "notifications.v1", push.handle, event)
     provider = Provider()
     try:
         await deliver(
             database,
             provider.apns,
-            AESGCM(settings.refresh_key),
+            AESGCM(settings.push_key),
             await take(database),
             push.RemoteAccess(),
         )
@@ -192,14 +183,13 @@ async def test_security_command_and_revocation(
         await provider.apns.close()
     [request] = provider.requests
     assert json.loads(request.content)["event_id"] == event.payload["security_event_id"]
-    async with database.begin() as db:
-        await db.execute(text("SET LOCAL simplechat.service='identity'"))
+    async with cluster.engines["identity"].begin() as db:
         await db.execute(
             text("UPDATE sessions SET revoked_at=now() WHERE id=:sid"),
             {"sid": boris["session_id"]},
         )
-        assert await db.scalar(text("SELECT count(*) FROM push_devices")) == 1
-    revoke = await command(database, "session.revoked")
+        assert await session_count(database) == 1
+    revoke = await command(cluster.database("identity"), "session.revoked")
     await apply_once(database, "notifications.v1", push.handle, revoke)
     async with database.begin() as db:
         assert await db.scalar(text("SELECT count(*) FROM push_devices")) == 0

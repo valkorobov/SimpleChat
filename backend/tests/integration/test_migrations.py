@@ -14,14 +14,16 @@ from simplechat.shared.database import Base
 pytestmark = pytest.mark.integration
 
 
-async def test_offline_upgrade_and_reverse(engine: AsyncEngine, alembic_config: Config) -> None:
+async def test_offline_upgrade_and_reverse(
+    legacy_engine: AsyncEngine, alembic_config: Config
+) -> None:
     def round_trip(connection: Connection) -> None:
         alembic_config.attributes["connection"] = connection
         command.downgrade(alembic_config, "base")
         assert set(inspect(connection).get_table_names()) <= {"alembic_version"}
         command.upgrade(alembic_config, "head")
 
-    async with engine.begin() as connection:
+    async with legacy_engine.begin() as connection:
         await connection.run_sync(round_trip)
 
 

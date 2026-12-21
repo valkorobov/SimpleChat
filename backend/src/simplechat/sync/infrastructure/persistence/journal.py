@@ -1,13 +1,11 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text, true
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.sync.application.ports.inbound import JournalEvent, JournalPage
-from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
-from simplechat.sync.infrastructure.notifications import CHANNEL, encode
 from simplechat.sync.infrastructure.persistence.models import ChatEventFloorRow, ChatEventRow
 
 RETENTION = timedelta(days=30)
@@ -21,35 +19,6 @@ class PostgresChangeJournal:
     def _require_transaction(self) -> None:
         if not self._session.in_transaction():
             raise RuntimeError("The calling use case must open a transaction")
-
-    async def append(self, chat_id: UUID, seq: int, kind: str, entity_id: UUID) -> None:
-        self._require_transaction()
-        change = ChatChange(chat_id, seq)
-        self._session.add(ChatEventRow(chat_id=chat_id, seq=seq, kind=kind, entity_id=entity_id))
-        await self._session.flush()
-        await self._notify(change)
-
-    async def user_changed(self, account_id: UUID) -> None:
-        self._require_transaction()
-        await self._notify(UserChange(account_id))
-
-    async def users_changed(self, account_ids: set[UUID]) -> None:
-        await self._batch([encode(UserChange(uid)) for uid in account_ids])
-
-    async def presence_changed(self, account_ids: set[UUID]) -> None:
-        await self._batch([encode(PresenceChange(uid)) for uid in account_ids])
-
-    async def _batch(self, payloads: list[str]) -> None:
-        self._require_transaction()
-        if not payloads:
-            return
-        # Send ordinary per-user invalidations in a single transaction round trip.
-        await self._session.execute(
-            text(
-                "SELECT pg_notify(:channel, payload) FROM unnest(CAST(:batch AS text[])) AS t(payload)"
-            ),
-            {"channel": CHANNEL, "batch": payloads},
-        )
 
     async def page(self, chat_id: UUID, after: int, limit: int) -> JournalPage:
         self._require_transaction()
@@ -134,10 +103,3 @@ class PostgresChangeJournal:
             .on_conflict_do_update(index_elements=[ChatEventFloorRow.chat_id], set_={"floor": last})
         )
         return last - first_seq + 1
-
-    async def _notify(self, change: Change) -> None:
-        # PostgreSQL delivers this signal only if the caller commits the same transaction.
-        await self._session.execute(
-            text("SELECT pg_notify(:channel, :payload)"),
-            {"channel": CHANNEL, "payload": encode(change)},
-        )

@@ -1,21 +1,23 @@
+import asyncio
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from unittest.mock import AsyncMock, Mock, call, create_autospec, patch
+from unittest.mock import AsyncMock, Mock, call, create_autospec
 from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.shared.errors import AppError
 from simplechat.sync.api.http import make_router
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired, SocketAccess
 from simplechat.sync.application.use_cases import WatchChanges
 from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
-from simplechat.sync.infrastructure.notifications import CHANNEL, decode, encode
-from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
-from simplechat.sync.infrastructure.runtime import ChangeBuffer, SyncRuntime
+from simplechat.sync.infrastructure.notifications import CHANNEL, encode
+from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
+from simplechat.sync.infrastructure.runtime import ChangeBuffer
 from tests.socket_client import web_socket
 
 CHAT = UUID(int=1)
@@ -39,9 +41,9 @@ class Source:
             self.connected = False
 
 
-async def test_append_uses_callers_transaction_and_notifies_only_chat_and_seq() -> None:
+async def test_append_uses_callers_transaction_to_queue_the_change() -> None:
     session = create_autospec(AsyncSession, instance=True)
-    journal = PostgresChangeJournal(session)
+    journal = ServiceJournal(session, "chat")
     session.in_transaction.return_value = False
     with pytest.raises(RuntimeError):
         await journal.append(CHAT, 7, "message.created", OTHER)
@@ -51,17 +53,21 @@ async def test_append_uses_callers_transaction_and_notifies_only_chat_and_seq() 
     row = session.add.call_args.args[0]
     assert (row.chat_id, row.seq, row.kind, row.entity_id) == (CHAT, 7, "message.created", OTHER)
     session.flush.assert_awaited_once()
-    statement, params = session.execute.await_args.args
-    assert "pg_notify" in str(statement)
-    assert params == {"channel": CHANNEL, "payload": encode(ChatChange(CHAT, 7))}
-    assert decode(params["payload"]) == ChatChange(CHAT, 7)
+    (statement,) = session.execute.await_args.args
+    assert statement.table.name == "service_outbox"
+    assert statement.compile().params == {
+        "topic": "chat.events.v1",
+        "key": CHAT,
+        "kind": "chat.changed",
+        "payload": {"seq": 7, "kind": "message.created", "entity_id": str(OTHER)},
+    }
     session.commit.assert_not_called()
     session.rollback.assert_not_called()
 
 
 async def test_user_change_requires_transaction_and_never_appends_a_chat_event() -> None:
     session = create_autospec(AsyncSession, instance=True)
-    journal = PostgresChangeJournal(session)
+    journal = ServiceJournal(session, "chat")
     session.in_transaction.return_value = False
     with pytest.raises(RuntimeError):
         await journal.user_changed(GRANT.account_id)
@@ -71,9 +77,10 @@ async def test_user_change_requires_transaction_and_never_appends_a_chat_event()
     await journal.user_changed(GRANT.account_id)
     session.execute.assert_awaited_once()
     statement, params = session.execute.await_args.args
-    assert "pg_notify" in str(statement)
-    assert params == {"channel": CHANNEL, "payload": f"user:{GRANT.account_id}"}
-    assert decode(params["payload"]) == UserChange(GRANT.account_id)
+    assert statement.table.name == "service_outbox"
+    assert params == [
+        {"topic": "chat.events.v1", "key": GRANT.account_id, "kind": "user.changed", "payload": {}}
+    ]
     session.add.assert_not_called()
     session.commit.assert_not_called()
     session.rollback.assert_not_called()
@@ -207,37 +214,48 @@ async def test_rejects_bad_origin_oversized_frame_and_invalid_ticket() -> None:
 
 
 async def test_runtime_shares_one_listener_and_releases_it_on_shutdown() -> None:
-    connection = Mock()
-    connection.add_listener = AsyncMock()
-    runtime = SyncRuntime("postgresql+asyncpg://localhost/test")
-    with patch("asyncpg.connect", new=AsyncMock(return_value=connection)) as connect:
-        await runtime.start()
-        await runtime.start()
+    redis = Mock()
+    frames = asyncio.Queue()
+    bus = AsyncMock()
+    bus.__aenter__.return_value = bus
+    redis.pubsub.return_value = bus
+
+    async def receive(**kwargs):
+        return await frames.get()
+
+    bus.get_message.side_effect = receive
+    frames.put_nowait({"type": "subscribe"})
+    runtime = RedisRuntime(redis)
+    await runtime.start()
+    await runtime.start()
+    redis.pubsub.assert_called_once()
+    bus.subscribe.assert_awaited_once_with(CHANNEL)
+
+    def notify(payload):
+        frames.put_nowait({"type": "message", "data": payload})
+
+    async with asyncio.timeout(3):
         try:
-            connect.assert_awaited_once()
-            assert connect.await_args.args[0] == "postgresql://localhost/test"
-            channel, notify = connection.add_listener.await_args.args
-            assert channel == CHANNEL
             with (
                 runtime.subscribe(GRANT.account_id) as first,
                 runtime.subscribe(GRANT.account_id) as second,
                 runtime.subscribe(OTHER) as peer,
             ):
-                notify(connection, 1, channel, "not-a-change")
-                notify(connection, 1, channel, "user:invalid")
-                notify(connection, 1, channel, "presence:invalid")
+                notify("not-a-change")
+                notify("user:invalid")
+                notify("presence:invalid")
                 # Traffic for other accounts must not overflow any of these queues.
                 for i in range(1000, 1300):
-                    notify(connection, 1, channel, encode(UserChange(UUID(int=i))))
-                    notify(connection, 1, channel, encode(PresenceChange(UUID(int=i))))
+                    notify(encode(UserChange(UUID(int=i))))
+                    notify(encode(PresenceChange(UUID(int=i))))
                 private = UserChange(GRANT.account_id)
-                notify(connection, 1, channel, encode(private))
-                notify(connection, 1, channel, encode(private))
+                notify(encode(private))
+                notify(encode(private))
                 presence = PresenceChange(GRANT.account_id)
-                notify(connection, 1, channel, encode(presence))
-                notify(connection, 1, channel, encode(presence))
+                notify(encode(presence))
+                notify(encode(presence))
                 change = ChatChange(CHAT, 123)
-                notify(connection, 1, channel, encode(change))
+                notify(encode(change))
                 assert await first.get() == private
                 assert await second.get() == private
                 assert await first.get() == presence
@@ -250,34 +268,22 @@ async def test_runtime_shares_one_listener_and_releases_it_on_shutdown() -> None
                     await first.get()
         finally:
             await runtime.stop()
-        connection.terminate.assert_called_once()
+        bus.__aexit__.assert_awaited_once()
         with pytest.raises(ResyncRequired), runtime.subscribe(GRANT.account_id):
             pytest.fail("subscribed to a stopped runtime")
 
 
 async def test_socket_batch_failures_trigger_resync_without_caching_permissions() -> None:
-    import asyncio
-    from contextlib import asynccontextmanager
+    from simplechat.bootstrap.realtime import RemoteAccess
 
-    from simplechat.sync.infrastructure.integrations import SocketAccessAdapter
-
-    sessions = AsyncMock()
-    sessions.active_batch.return_value = {(GRANT.account_id, GRANT.session_id, GRANT.generation)}
-    chats = AsyncMock()
-    chats.readers.return_value = {GRANT.account_id}
-
-    @asynccontextmanager
-    async def transaction():
-        yield
-
-    @asynccontextmanager
-    async def scope():
-        yield sessions, chats, Mock(transaction=transaction)
-
-    adapter = SocketAccessAdapter(scope)
+    adapter = RemoteAccess()
+    adapter._valid = AsyncMock(
+        return_value={(GRANT.account_id, GRANT.session_id, GRANT.generation)}
+    )
+    adapter._readers = AsyncMock(return_value={GRANT.account_id})
     for check, mock in (
-        (lambda: adapter.active(GRANT), sessions.active_batch),
-        (lambda: adapter.member(GRANT, CHAT), chats.readers),
+        (lambda: adapter.active(GRANT), adapter._valid),
+        (lambda: adapter.member(GRANT, CHAT), adapter._readers),
     ):
         assert all(await asyncio.gather(*(check() for _ in range(10))))
         assert mock.await_count == 1

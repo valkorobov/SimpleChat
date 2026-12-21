@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from cryptography.exceptions import InvalidTag
-from sqlalchemy import delete, exists, func, select, text, update
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -22,8 +23,6 @@ from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import (
     PushDevice,
     PushJob,
-    TokenKey,
-    token_cipher,
 )
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
@@ -63,38 +62,6 @@ async def claim(database: Database) -> Lease | None:
         job.available_at = now + timedelta(seconds=60)
         job.attempts += 1
         return Lease(job.id, job.lease, job.device_id, job.attempts, job.traceparent)
-
-
-# Read only the fields needed to route a neutral alert. A fresh membership for
-# the same account, even in the same group, cannot satisfy this join.
-_VISIBLE = text("""
-    SELECT d.ciphertext,d.registered_at,m.chat_id,j.membership_id,j.event_id
-    FROM push_jobs j JOIN push_devices d ON d.id=j.device_id
-    JOIN sessions s ON s.id=d.session_id AND s.account_id=d.account_id
-    LEFT JOIN messages msg ON msg.id=j.message_id
-    LEFT JOIN memberships m ON m.id=j.membership_id AND m.chat_id=msg.chat_id
-        AND m.account_id=d.account_id
-    LEFT JOIN chats c ON c.id=m.chat_id
-    LEFT JOIN security_events e ON e.id=j.event_id AND e.account_id=d.account_id
-    LEFT JOIN security_preferences pref ON pref.account_id=e.account_id
-    WHERE j.id=:id AND j.lease=:lease AND j.available_at>now()
-      AND j.created_at>now()-interval '24 hours'
-      AND s.client='ios' AND s.revoked_at IS NULL
-      AND s.last_user_activity_at>now()-interval '2160 hours'
-      AND (
-        (e.important AND NOT e.superseded AND e.id>coalesce(pref.last_read_id,0)
-         AND e.created_at>now()-interval '2160 hours')
-        OR
-        (c.closed_at IS NULL AND NOT m.muted AND NOT m.hidden
-         AND msg.deleted_at IS NULL AND msg.created_seq>m.last_read_seq
-         AND msg.sender_id<>d.account_id
-         AND (c.kind='group' OR NOT EXISTS (
-            SELECT 1 FROM user_blocks b WHERE
-              (b.blocker_id=d.account_id AND b.blocked_id=msg.sender_id)
-              OR (b.blocker_id=msg.sender_id AND b.blocked_id=d.account_id)
-         )))
-      )
-""")
 
 
 async def finish(
@@ -147,16 +114,7 @@ class Destination:
     event_id: int | None
 
 
-async def _destination(
-    database: Database, lease: Lease, access: PushAccess | None
-) -> Destination | None:
-    if access is None:
-        async with database.begin() as session:
-            row = (
-                await session.execute(_VISIBLE, {"id": lease.job_id, "lease": lease.lease_id})
-            ).one_or_none()
-            return Destination(*row) if row is not None else None
-
+async def _destination(database: Database, lease: Lease, access: PushAccess) -> Destination | None:
     owned = (
         PushJob.id == lease.job_id,
         PushJob.lease == lease.lease_id,
@@ -203,9 +161,9 @@ async def _destination(
 async def deliver(
     database: Database,
     sender: Sender,
-    key: TokenKey,
+    key: AESGCM,
     lease: Lease,
-    access: PushAccess | None = None,
+    access: PushAccess,
 ) -> None:
     try:
         row = await _destination(database, lease, access)
@@ -218,7 +176,7 @@ async def deliver(
         return
     encrypted = row.ciphertext
     try:
-        token = token_cipher(key).decrypt(encrypted[:12], encrypted[12:], lease.device_id.bytes)
+        token = key.decrypt(encrypted[:12], encrypted[12:], lease.device_id.bytes)
     except (ValueError, InvalidTag):
         await finish(database, lease, Outcome("invalid_ciphertext"))
         return
@@ -232,9 +190,7 @@ async def deliver(
     await finish(database, lease, outcome, row.registered_at)
 
 
-async def _run(
-    database: Database, sender: Sender, key: TokenKey, access: PushAccess | None
-) -> None:
+async def _run(database: Database, sender: Sender, key: AESGCM, access: PushAccess) -> None:
     while True:
         try:
             lease = await claim(database)
@@ -247,9 +203,7 @@ async def _run(
         await asyncio.sleep(1)
 
 
-async def worker(
-    database: Database, apns: APNs, key: TokenKey, access: PushAccess | None = None
-) -> None:
+async def worker(database: Database, apns: APNs, key: AESGCM, access: PushAccess) -> None:
     try:
         async with asyncio.TaskGroup() as group:
             for _ in range(4):

@@ -12,9 +12,9 @@ from httpx import AsyncClient, Response
 from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from simplechat.bootstrap.directory import ChatProfile
 from simplechat.bootstrap.maintenance import purge_closed_group
 from simplechat.conversations.infrastructure.persistence.models import MembershipRow
-from simplechat.identity.infrastructure.persistence.models import AccountRow, ProfileRow
 from tests.integration import test_api
 from tests.integration.test_api import Session, auth, open_direct, send_for_read
 from tests.socket_client import web_socket
@@ -311,15 +311,11 @@ async def test_final_group_slot_is_atomic_and_full_group_does_not_consume_invite
     now = datetime.now(UTC)
     async with engine.begin() as conn:
         await conn.execute(
-            insert(AccountRow),
+            insert(ChatProfile),
             [
-                {"id": uid, "login": uid.hex, "password_hash": "unused", "created_at": now}
+                {"account_id": uid, "username": uid.hex, "display_name": uid.hex, "updated_at": now}
                 for uid in ids
             ],
-        )
-        await conn.execute(
-            insert(ProfileRow),
-            [{"account_id": uid, "username": uid.hex, "display_name": uid.hex} for uid in ids],
         )
         await conn.execute(
             insert(MembershipRow),

@@ -7,10 +7,12 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1, generate_private_key
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import FastAPI
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from simplechat.bootstrap.notifications import RemoteAccess
 from simplechat.bootstrap.settings import Settings
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.worker import Database, Lease, claim, deliver
@@ -59,7 +61,7 @@ async def provider(
     async def paused(*args: object) -> None:
         await asyncio.Event().wait()
 
-    monkeypatch.setattr("simplechat.bootstrap.maintenance.send_push", paused)
+    monkeypatch.setattr("simplechat.bootstrap.notifications.worker", paused)
     disabled = request.node.name == "test_disabled_provider"
     monkeypatch.setattr(APNs, "from_env", staticmethod(lambda: None if disabled else provider.apns))
     try:
@@ -69,8 +71,8 @@ async def provider(
 
 
 @pytest.fixture
-def database(engine: AsyncEngine) -> Database:
-    return async_sessionmaker(engine, expire_on_commit=False)
+def database(cluster) -> Database:
+    return cluster.database("notifications")
 
 
 async def put(api: httpx.AsyncClient, user: Session, token: str = TOKEN) -> None:
@@ -142,7 +144,7 @@ async def test_one_neutral_push_per_recipient_not_author_replay_or_edit(
     (await api.put(path + "/reactions/heart", headers=membership(boris, peer))).raise_for_status()
     lease = await take(database)
     assert await claim(database) is None
-    await deliver(database, provider.apns, settings.refresh_key, lease)
+    await deliver(database, provider.apns, AESGCM(settings.push_key), lease, RemoteAccess())
     [request] = provider.requests
     assert request.url.path == f"/3/device/{TOKEN}"
     assert json.loads(request.content) == {
@@ -158,6 +160,7 @@ async def test_one_neutral_push_per_recipient_not_author_replay_or_edit(
     "change", ["mute", "delete", "read", "logout", "expire", "block", "rebind", "detach", "rotate"]
 )
 async def test_last_moment_recheck(
+    identity_engine: AsyncEngine,
     change: str,
     api: httpx.AsyncClient,
     users: tuple[Session, Session],
@@ -198,7 +201,7 @@ async def test_last_moment_recheck(
             await api.delete(f"sessions/{boris['session_id']}", headers=auth(boris))
         ).raise_for_status()
     elif change == "expire":
-        async with database.begin() as db:
+        async with identity_engine.begin() as db:
             await db.execute(
                 text(
                     "UPDATE sessions SET last_user_activity_at=now()-interval '2160 hours' WHERE id=:sid"
@@ -214,7 +217,7 @@ async def test_last_moment_recheck(
     elif change == "rebind":
         await put(api, alice)
         (await api.delete(DEVICE, headers=auth(boris))).raise_for_status()
-    await deliver(database, provider.apns, settings.refresh_key, lease)
+    await deliver(database, provider.apns, AESGCM(settings.push_key), lease, RemoteAccess())
     assert not provider.requests
     async with database.begin() as db:
         assert await db.scalar(text("SELECT count(*) FROM push_jobs")) == 0
@@ -222,7 +225,9 @@ async def test_last_moment_recheck(
             assert await db.scalar(text("SELECT count(*) FROM push_devices")) == 0
     if change == "rebind":
         await send_for_read(api, boris, peer)
-        await deliver(database, provider.apns, settings.refresh_key, await take(database))
+        await deliver(
+            database, provider.apns, AESGCM(settings.push_key), await take(database), RemoteAccess()
+        )
         [request] = provider.requests
         assert json.loads(request.content)["membership_id"] == chat["membership_id"]
 
@@ -247,10 +252,12 @@ async def test_rejoined_member_does_not_get_old_push(
     ).raise_for_status()
     second = await join(api, alice, chat, boris)
     assert second["membership_id"] != first["membership_id"]
-    await deliver(database, provider.apns, settings.refresh_key, lease)
+    await deliver(database, provider.apns, AESGCM(settings.push_key), lease, RemoteAccess())
     assert not provider.requests
     await send_for_read(api, alice, chat)
-    await deliver(database, provider.apns, settings.refresh_key, await take(database))
+    await deliver(
+        database, provider.apns, AESGCM(settings.push_key), await take(database), RemoteAccess()
+    )
     [request] = provider.requests
     assert json.loads(request.content)["membership_id"] == second["membership_id"]
 
@@ -284,7 +291,9 @@ async def test_security_push_for_new_session_even_when_muted(
         .json()["items"][0]
     )
     assert event["kind"] == "login" and event["important"]
-    await deliver(database, provider.apns, settings.refresh_key, await take(database))
+    await deliver(
+        database, provider.apns, AESGCM(settings.push_key), await take(database), RemoteAccess()
+    )
     [request] = provider.requests
     assert json.loads(request.content) == {
         "aps": {"alert": {"body": "Событие безопасности"}, "sound": "default"},
@@ -310,10 +319,10 @@ async def test_crash_reclaim_delayed_retry_and_inactive_token_cleanup(
         await db.execute(text("UPDATE push_jobs SET available_at=now()"))
     lease = await take(database)
     assert lease.job_id == crashed.job_id and lease.lease_id != crashed.lease_id
-    await deliver(database, provider.apns, settings.refresh_key, crashed)
+    await deliver(database, provider.apns, AESGCM(settings.push_key), crashed, RemoteAccess())
     assert not provider.requests
     provider.status = 503
-    await deliver(database, provider.apns, settings.refresh_key, lease)
+    await deliver(database, provider.apns, AESGCM(settings.push_key), lease, RemoteAccess())
     assert await claim(database) is None
     async with database.begin() as db:
         assert await db.scalar(
@@ -323,12 +332,16 @@ async def test_crash_reclaim_delayed_retry_and_inactive_token_cleanup(
         )
         await db.execute(text("UPDATE push_jobs SET available_at=now()"))
     provider.status = 200
-    await deliver(database, provider.apns, settings.refresh_key, await take(database))
+    await deliver(
+        database, provider.apns, AESGCM(settings.push_key), await take(database), RemoteAccess()
+    )
     assert [r.headers["apns-id"] for r in provider.requests] == [str(lease.job_id)] * 2
     await send_for_read(api, alice, chat)
     await send_for_read(api, alice, chat)
     provider.status = 410
-    await deliver(database, provider.apns, settings.refresh_key, await take(database))
+    await deliver(
+        database, provider.apns, AESGCM(settings.push_key), await take(database), RemoteAccess()
+    )
     async with database.begin() as db:
         assert await db.scalar(text("SELECT count(*) FROM push_devices")) == 0
         assert await db.scalar(text("SELECT count(*) FROM push_jobs")) == 0
@@ -349,7 +362,7 @@ async def test_retry_budget_and_operator_requeue(
     for attempt in range(1, 6):
         lease = await take(database)
         assert lease.attempt == attempt
-        await deliver(database, provider.apns, settings.refresh_key, lease)
+        await deliver(database, provider.apns, AESGCM(settings.push_key), lease, RemoteAccess())
         async with database.begin() as db:
             if attempt < 5:
                 assert await db.scalar(
@@ -370,17 +383,20 @@ async def test_retry_budget_and_operator_requeue(
             {"id": lease.job_id},
         )
     provider.status = 200
-    await deliver(database, provider.apns, settings.refresh_key, await take(database))
+    await deliver(
+        database, provider.apns, AESGCM(settings.push_key), await take(database), RemoteAccess()
+    )
     assert len(provider.requests) == 6 and await claim(database) is None
 
 
 async def test_outbox_rolls_back_with_message(
+    engine: AsyncEngine,
     api: httpx.AsyncClient,
     users: tuple[Session, Session],
     monkeypatch: pytest.MonkeyPatch,
     database: Database,
 ) -> None:
-    from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
+    from simplechat.bootstrap.journal import ServiceJournal
 
     alice, boris = users
     chat = await open_direct(api, alice, boris)
@@ -389,9 +405,11 @@ async def test_outbox_rolls_back_with_message(
     async def fail(*args: object, **kwargs: object) -> None:
         raise RuntimeError("forced rollback")
 
-    monkeypatch.setattr(PostgresChangeJournal, "append", fail)
+    monkeypatch.setattr(ServiceJournal, "append", fail)
     with pytest.raises(RuntimeError, match="forced rollback"):
         await send_for_read(api, alice, chat)
     async with database.begin() as db:
         assert await db.scalar(text("SELECT count(*) FROM push_jobs")) == 0
-        assert await db.scalar(text("SELECT count(*) FROM messages")) == 0
+    async with engine.connect() as chat:
+        assert await chat.scalar(text("SELECT count(*) FROM messages")) == 0
+        assert await chat.scalar(text("SELECT count(*) FROM service_outbox")) == 0

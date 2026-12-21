@@ -1,6 +1,7 @@
-"""Opt-in restore drill. Both database names and both S3 buckets are disposable."""
+"""Opt-in restore drill. All service databases and both S3 buckets are disposable."""
 
 import os
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
@@ -11,11 +12,12 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from simplechat.bootstrap.settings import Settings
-from simplechat.main import create_app
 from simplechat.media.infrastructure.storage import Storage
 from tests.integration import test_api, test_media
+from tests.integration.stack import Cluster, gateway
 from tests.integration.test_api import PASSWORD, Session, auth
 from tests.integration.test_groups import account, group, join, membership
 from tests.socket_client import web_socket
@@ -52,7 +54,59 @@ def stores(monkeypatch: pytest.MonkeyPatch):
                 client.delete_bucket(Bucket=store.bucket)
 
 
+@pytest.fixture
+async def registry(cluster, monkeypatch):
+    monkeypatch.syspath_prepend(str(ARCHIVE_DIR))
+    import archive
+
+    # Synthetic source clusters also have unique database names in a shared test server.
+    addresses = {owner + "_db": cluster.config(owner).database_url for owner in cluster.engines}
+    original = archive.database_url
+
+    def resolve(url, name):
+        if url == cluster.settings.database_url:
+            assert name in addresses
+            return addresses[name]
+        return original(url, name)
+
+    monkeypatch.setattr(archive, "database_url", resolve)
+    control = await archive.connect(cluster.settings.database_url)
+    try:
+        await control.execute(
+            "CREATE TABLE simplechat_databases(service text PRIMARY KEY, created_at timestamptz DEFAULT now())"
+        )
+        await control.executemany(
+            "INSERT INTO simplechat_databases(service) VALUES ($1)",
+            [(owner,) for owner in cluster.engines],
+        )
+        yield control
+    finally:
+        await control.close()
+
+
+@asynccontextmanager
+async def targets(registry, settings):
+    import archive
+
+    prefix = "simplechat_restore_" + uuid4().hex[:16]
+    url = make_url(settings.database_url).set(database=prefix).render_as_string(hide_password=False)
+    engines = {}
+    async with AsyncExitStack() as stack:
+        for owner in archive.TABLES:
+            db = prefix + "_" + owner
+            await registry.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
+            stack.push_async_callback(registry.execute, f'DROP DATABASE "{db}" WITH (FORCE)')
+            await registry.execute(f'REVOKE ALL ON DATABASE "{db}" FROM PUBLIC')
+            await registry.execute(f"""ALTER DATABASE "{db}" SET simplechat.service TO '{owner}'""")
+            engine = create_async_engine(archive.database_url(url, db), hide_parameters=True)
+            stack.push_async_callback(engine.dispose)
+            engines[owner] = engine
+        yield url, Cluster(settings, engines)
+
+
 async def test_restore_with_live_revocations(
+    cluster,
+    registry,
     stores: tuple[Storage, Storage],
     app: FastAPI,
     api: AsyncClient,
@@ -94,27 +148,32 @@ async def test_restore_with_live_revocations(
         (await api.get(retained + "/attachment", headers=auth(alice))).raise_for_status().content
     )
 
-    db = await archive.connect(settings.database_url)
-    try:
-        # A restore purges session-specific work, preserving pending media tasks
-        # and a consumer's record of already processed commands.
-        await db.execute("""
-            INSERT INTO service_outbox(owner, topic, key, kind, payload) VALUES
-                ('sc_chat', 'notification.commands.v1', gen_random_uuid(), 'push.message',
-                 jsonb_build_object('message_id', gen_random_uuid(), 'membership_id', gen_random_uuid())),
-                ('sc_identity', 'identity.events.v1', gen_random_uuid(), 'session.revoked',
-                 jsonb_build_object('session_id', gen_random_uuid())),
-                ('sc_chat', 'media.commands.v1', gen_random_uuid(), 'media.delete',
-                 jsonb_build_object('upload_id', gen_random_uuid(), 'private', true, 'incoming', true));
-            INSERT INTO service_inbox(owner, consumer, event_id)
-            VALUES ('sc_media', 'media', gen_random_uuid());
-            INSERT INTO media_jobs(id, kind, payload, available_at)
-            VALUES (gen_random_uuid(), 'media.delete',
-                    jsonb_build_object('upload_id', gen_random_uuid(), 'private', true, 'incoming', true),
-                    now());
+    async with cluster.engines["chat"].begin() as db:
+        await db.exec_driver_sql("""
+            INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES
+                ('sc_chat','notification.commands.v1',gen_random_uuid(),'push.message','{}'),
+                ('sc_chat','media.commands.v1',gen_random_uuid(),'media.delete',
+                 jsonb_build_object('upload_id',gen_random_uuid(),'private',true,'incoming',true))
         """)
-    finally:
-        await db.close()
+    async with cluster.engines["identity"].begin() as db:
+        await db.exec_driver_sql("""
+            INSERT INTO service_outbox(owner,topic,key,kind,payload)
+            VALUES ('sc_identity','identity.events.v1',gen_random_uuid(),'session.revoked','{}')
+        """)
+    inbox_id = uuid4()
+    job_id = uuid4()
+    async with cluster.engines["media"].begin() as db:
+        await db.exec_driver_sql(
+            "INSERT INTO service_inbox(owner,consumer,event_id) VALUES ('sc_media','media',$1)",
+            (inbox_id,),
+        )
+        await db.exec_driver_sql(
+            """
+            INSERT INTO media_jobs(id,kind,payload,available_at)
+            VALUES ($1,'media.delete',jsonb_build_object('upload_id',gen_random_uuid(),'private',true,'incoming',true),now()+interval '1 day')
+        """,
+            (job_id,),
+        )
 
     vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
     start = monotonic()
@@ -126,15 +185,7 @@ async def test_restore_with_live_revocations(
     assert (await api.delete(erased, headers=owner)).status_code == 200
     assert (await api.delete(chat + "/members/" + account(bob), headers=owner)).status_code == 204
     receipt = await archive.checkpoint(vault, settings.database_url, sid)
-    target_name = "simplechat_restore_" + uuid4().hex
-    url = (
-        make_url(settings.database_url)
-        .set(database=target_name)
-        .render_as_string(hide_password=False)
-    )
-    admin_db = await archive.connect(settings.database_url)
-    await admin_db.execute(f'CREATE DATABASE "{target_name}" TEMPLATE template0')
-    try:
+    async with targets(registry, settings) as (url, recovered):
         with pytest.raises(ValueError, match="stale"):
             await archive.restore(vault, url, target, sid, first)
         started = monotonic()
@@ -142,46 +193,52 @@ async def test_restore_with_live_revocations(
         assert result["assets"] == 1 and result["objects"] == 2 and result["messages"] == 1
         assert target.size("objects/" + removed_id + "/content") is None
         assert target.size("objects/" + removed_id + "/preview") is None
-        db = await archive.connect(url)
-        try:
+        async with recovered.engines["identity"].connect() as db:
             for table in [
                 "sessions",
                 "ws_tickets",
                 "refresh_tokens",
                 "approval_requests",
-                "presence_connections",
-                "push_jobs",
-                "push_devices",
                 "auth_challenges",
                 "recovery_requests",
             ]:
-                assert await db.fetchval(f"SELECT count(*) FROM {table}") == 0
-            assert not await db.fetchval("""
-                SELECT EXISTS(SELECT FROM service_outbox
-                    WHERE topic='notification.commands.v1' OR kind='session.revoked')
-            """)
+                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
+            assert not (
+                await db.exec_driver_sql(
+                    "SELECT EXISTS(SELECT FROM service_outbox WHERE kind='session.revoked')"
+                )
+            ).scalar()
+        async with recovered.engines["notifications"].connect() as db:
+            for table in ["push_jobs", "push_devices"]:
+                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
+        async with recovered.engines["chat"].connect() as db:
+            assert not (
+                await db.exec_driver_sql(
+                    "SELECT EXISTS(SELECT FROM service_outbox WHERE topic='notification.commands.v1')"
+                )
+            ).scalar()
             assert (
-                await db.fetchval("""
-                SELECT count(*) FROM service_outbox WHERE owner='sc_chat' AND kind='media.delete'
-            """)
-                == 1
-            )
+                await db.exec_driver_sql(
+                    "SELECT count(*) FROM service_outbox WHERE owner='sc_chat' AND kind='media.delete'"
+                )
+            ).scalar() == 1
             assert (
-                await db.fetchval("SELECT count(*) FROM service_inbox WHERE owner='sc_media'") == 1
-            )
-            assert await db.fetchval("SELECT count(*) FROM media_jobs") == 1
-            assert (
-                await db.fetchval(
+                await db.exec_driver_sql(
                     "SELECT count(*) FROM messages WHERE text='removed after snapshot'"
                 )
-                == 0
-            )
-        finally:
-            await db.close()
+            ).scalar() == 0
+        async with recovered.engines["media"].connect() as db:
+            assert (
+                await db.exec_driver_sql(
+                    "SELECT count(*) FROM service_inbox WHERE event_id=$1", (inbox_id,)
+                )
+            ).scalar() == 1
+            assert (
+                await db.exec_driver_sql("SELECT count(*) FROM media_jobs WHERE id=$1", (job_id,))
+            ).scalar() == 1
         monkeypatch.setenv("SIMPLECHAT_S3_BUCKET", target.bucket)
-        app = create_app(replace(settings, database_url=url))
         async with (
-            app.router.lifespan_context(app),
+            gateway(recovered, monkeypatch) as app,
             AsyncClient(
                 transport=ASGITransport(app=app),
                 base_url="https://chat.test/v1/",
@@ -214,12 +271,10 @@ async def test_restore_with_live_revocations(
         print(
             f"Snapshot to recovery point {started - start:.2f}s. Isolated restore and API verification {monotonic() - started:.2f}s."
         )
-    finally:
-        await admin_db.execute(f'DROP DATABASE "{target_name}" WITH (FORCE)')
-        await admin_db.close()
 
 
 async def test_credentials_changed_since_backup_roll_back_import(
+    registry,
     stores: tuple[Storage, Storage],
     api: AsyncClient,
     users: tuple[Session, Session],
@@ -240,22 +295,13 @@ async def test_credentials_changed_since_backup_roll_back_import(
         await change(api, users[0], "password_change", new_password="a-replacement-test-secret")
     ).raise_for_status()
     receipt = await archive.checkpoint(vault, settings.database_url, sid)
-    name = "simplechat_restore_" + uuid4().hex
-    target_url = (
-        make_url(settings.database_url).set(database=name).render_as_string(hide_password=False)
-    )
-    admin_db = await archive.connect(settings.database_url)
-    await admin_db.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
-    try:
+    async with targets(registry, settings) as (target_url, recovered):
         with pytest.raises(ValueError, match="restore rejected"):
             await archive.restore(vault, target_url, target, sid, receipt)
-        db = await archive.connect(target_url)
-        try:
-            assert not await db.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')"
-            )
-        finally:
-            await db.close()
-    finally:
-        await admin_db.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
-        await admin_db.close()
+        for engine in recovered.engines.values():
+            async with engine.connect() as db:
+                assert not (
+                    await db.exec_driver_sql(
+                        "SELECT EXISTS(SELECT FROM pg_tables WHERE schemaname='public')"
+                    )
+                ).scalar()
