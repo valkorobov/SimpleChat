@@ -1,139 +1,202 @@
-"""Loopback-only test server, disposable database and synthetic identities."""
+"""A disposable, loopback-only Compose project with real service boundaries."""
 
 import asyncio
 import hashlib
-import ipaddress
+import json
 import os
 import secrets
-import socket
 import ssl
-import sys
+import subprocess
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from time import monotonic
 from uuid import uuid4
 
 import asyncpg
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from sqlalchemy.engine import URL
 
-LOOPBACK = "127.0.0.1"
-BACKEND = Path(os.getenv("LOAD_BACKEND", Path(__file__).resolve().parents[2] / "backend"))
+HERE = Path(__file__).resolve().parent
+BACKEND = HERE.parents[1] / "backend"
+GROUPS = {"realtime.v1", "notifications.v1", "media", "chat-media", "chat.profiles.v1"}
 
 
-def certificate(directory):
-    private = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, LOOPBACK)])
-    now = datetime.now(UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(private.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(minutes=1))
-        .not_valid_after(now + timedelta(hours=2))
-        .add_extension(
-            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(LOOPBACK))]),
-            critical=False,
+class Stack:
+    def __init__(self, ratio):
+        self.name = "sc-load-" + secrets.token_hex(8)
+        self.ratio = ratio
+        self.env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("COMPOSE_", "SIMPLECHAT_", "LOAD_"))
+        }
+        for key in (
+            "REFRESH_KEY",
+            "PUSH_KEY",
+            "INTERNAL_TOKEN",
+            "IDENTITY_PASSWORD",
+            "MEDIA_PASSWORD",
+            "CHAT_PASSWORD",
+            "REALTIME_PASSWORD",
+            "NOTIFICATIONS_PASSWORD",
+            "S3_SECRET_KEY",
+        ):
+            self.env["SIMPLECHAT_" + key] = secrets.token_hex(32)
+        self.env.update(
+            COMPOSE_PROJECT_NAME=self.name,
+            SIMPLECHAT_PORT="0",
+            SIMPLECHAT_WEB_PORT="0",
+            SIMPLECHAT_WEB_ORIGIN="https://localhost:8443",
+            LOAD_DB_PASSWORD=secrets.token_hex(32),
         )
-        .sign(private, hashes.SHA256())
-    )
-    keypath = Path(directory) / "key.pem"
-    certpath = Path(directory) / "cert.pem"
-    keypath.write_bytes(
-        private.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
+        if ratio is not None:
+            self.env.update(
+                SIMPLECHAT_OTLP_ENDPOINT="http://collector:4318", SIMPLECHAT_TRACE_RATIO=str(ratio)
+            )
+        self.command = [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(BACKEND),
+            "--env-file",
+            os.devnull,
+            "-p",
+            self.name,
+            "-f",
+            str(BACKEND / "compose.yaml"),
+            "-f",
+            str(HERE / "compose.yaml"),
+            "--profile",
+            "observability",
+        ]
+        source = hashlib.sha256()
+        for path in sorted((BACKEND / "src").rglob("*.py")):
+            source.update(
+                path.relative_to(BACKEND).as_posix().encode() + b"\x00" + path.read_bytes()
+            )
+        self.source = source.hexdigest()
+
+    async def compose(self, *args):
+        process = await asyncio.to_thread(
+            subprocess.run,
+            [*self.command, *args],
+            cwd=BACKEND,
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
         )
-    )
-    certpath.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    return keypath, certpath
+        if process.returncode:
+            # Never include environment values or the rendered Compose config.
+            detail = process.stderr.decode(errors="replace")[-1200:]
+            for key, value in self.env.items():
+                if key.startswith(("LOAD_", "SIMPLECHAT_")) and len(value) >= 32:
+                    detail = detail.replace(value, "[redacted]")
+            raise RuntimeError(f"Compose {args[0]} failed: {detail}")
+        return process.stdout.decode().strip()
+
+    async def port(self, name, number):
+        address = await self.compose("port", name, str(number))
+        host, port = address.rsplit(":", 1)
+        if host != "127.0.0.1" or not port.isdecimal():
+            raise RuntimeError("Only ephemeral loopback ports are allowed")
+        return int(port)
+
+    async def drain(self, db):
+        started = monotonic()
+        while True:
+            pending = await db.fetchval("SELECT count(*) FROM service_outbox")
+            if pending:
+                await asyncio.sleep(1)
+                continue
+            description = await self.compose(
+                "exec",
+                "-T",
+                "kafka",
+                "/opt/kafka/bin/kafka-consumer-groups.sh",
+                "--bootstrap-server",
+                "kafka:9092",
+                "--all-groups",
+                "--describe",
+            )
+            groups = {}
+            missing = False
+            for line in description.splitlines():
+                parts = line.split()
+                if len(parts) < 7 or parts[0] not in GROUPS:
+                    continue
+                group, _, _, offset, end, lag, member = parts[:7]
+                missing |= member == "-" or not end.isdecimal() or (offset == "-" and end != "0")
+                groups[group] = groups.get(group, 0) + (0 if lag == "-" else int(lag))
+            if not missing and groups.keys() == GROUPS and not any(groups.values()):
+                return {
+                    "outbox": pending,
+                    "lag": groups,
+                    "seconds": round(monotonic() - started, 2),
+                    "inbox": await db.fetchval(
+                        "SELECT count(*) FROM service_inbox WHERE consumer='notifications.v1'"
+                    ),
+                }
+            await asyncio.sleep(2)
+
+    async def peaks(self):
+        if self.ratio is None:
+            return None
+        # This Prometheus instance only contains this run. Include warmup and drain.
+        values = await self.compose(
+            "exec",
+            "-T",
+            "identity",
+            "python",
+            "-c",
+            """
+import httpx, json
+queries = {
+    'outbox': 'max(max_over_time(simplechat_outbox_pending[1h]))',
+    'oldest_seconds': 'max(max_over_time(simplechat_outbox_oldest_seconds[1h]))',
+    'notifications_lag': 'max_over_time((sum(kafka_consumer_group_lag_ratio{group="notifications.v1"}))[1h:10s])',
+    'realtime_lag': 'max_over_time((sum(kafka_consumer_group_lag_ratio{group="realtime.v1"}))[1h:10s])',
+    'websockets': 'max(max_over_time(simplechat_websockets[1h]))'
+}
+with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
+    peaks = {}
+    for key,query in queries.items():
+        rows = http.get('/api/v1/query',params={'query':query}).raise_for_status().json()['data']['result']
+        peaks[key] = float(rows[0]['value'][1]) if rows else None
+    print(json.dumps(peaks))
+""",
+        )
+        return json.loads(values)
 
 
 @asynccontextmanager
-async def environment():
-    # Never select an existing application database or an external endpoint.
-    pg = dict(
-        host=LOOPBACK,
-        port=int(os.environ["PGPORT"]),
-        user=os.environ["PGUSER"],
-        password=os.environ.get("PGPASSWORD"),
-    )
-    name = "simplechat_load_" + secrets.token_hex(8)
-    admin = await asyncpg.connect(**pg, database="postgres")
+async def environment(ratio):
+    stack = Stack(ratio)
+    print("Creating", stack.name, flush=True)
     try:
-        await admin.execute(f"CREATE DATABASE {name} TEMPLATE template0")
-    except BaseException:
-        await admin.close()
-        raise
-    try:
-        url = URL.create(
-            "postgresql+asyncpg",
-            database=name,
-            username=pg["user"],
-            password=pg["password"],
-            host=LOOPBACK,
-            port=pg["port"],
+        extra = ["collector", "prometheus"] if ratio is not None else []
+        await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
+        certificate = await stack.compose(
+            "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
         )
-        env = {k: v for k, v in os.environ.items() if not k.startswith("SIMPLECHAT_")}
-        env.update(
-            PYTHONPATH=str(BACKEND / "src"),
-            SIMPLECHAT_REFRESH_KEY=secrets.token_hex(32),
-            SIMPLECHAT_DATABASE_URL=url.render_as_string(hide_password=False),
+        tls = ssl.create_default_context(cadata=certificate + "\n")
+        endpoint = f"localhost:{await stack.port('web', 8443)}"
+        db = await asyncpg.connect(
+            host="127.0.0.1",
+            port=await stack.port("db", 5432),
+            user="simplechat",
+            password=stack.env["LOAD_DB_PASSWORD"],
+            database="simplechat",
         )
-
-        async def launch(*args):
-            return await asyncio.create_subprocess_exec(
-                sys.executable, "-m", *args, cwd=BACKEND, env=env
-            )
-
-        if await (await launch("alembic", "upgrade", "head")).wait():
-            raise RuntimeError("migrations failed")
-        db = await asyncpg.connect(**pg, database=name)
         try:
-            fixture = await seed(db)
-            with TemporaryDirectory() as directory:
-                key, cert = certificate(directory)
-                tls = ssl.create_default_context(cafile=str(cert))
-                with socket.socket() as sock:
-                    sock.bind((LOOPBACK, 0))
-                    port = sock.getsockname()[1]
-                server = await launch(
-                    "uvicorn",
-                    "simplechat.main:create_app",
-                    "--factory",
-                    "--host",
-                    LOOPBACK,
-                    "--port",
-                    str(port),
-                    "--no-access-log",
-                    "--log-level",
-                    "warning",
-                    "--ssl-keyfile",
-                    str(key),
-                    "--ssl-certfile",
-                    str(cert),
-                    "--timeout-graceful-shutdown",
-                    "4",
-                )
-                try:
-                    yield db, fixture, tls, f"{LOOPBACK}:{port}", server
-                finally:
-                    if server.returncode is None:
-                        server.terminate()
-                    await server.wait()
+            if await db.fetchval("SELECT EXISTS(SELECT FROM accounts)"):
+                raise RuntimeError("Expected an empty, disposable load database")
+            print("Seeding isolated project", flush=True)
+            data = await seed(db)
+            yield db, data, tls, endpoint, stack
         finally:
             await db.close()
     finally:
-        try:
-            await admin.execute(f"DROP DATABASE {name}")
-        finally:
-            await admin.close()
+        # Never pass caller-selected project names, credentials or volume names to down.
+        await stack.compose("down", "--volumes", "--rmi", "local")
 
 
 async def seed(db):
@@ -161,6 +224,10 @@ async def seed(db):
         await db.execute(
             "INSERT INTO profiles(account_id,username,display_name) SELECT id,login,login FROM accounts"
         )
+        await db.execute("""
+          INSERT INTO chat_profiles(account_id,username,display_name,updated_at)
+          SELECT account_id,username,display_name,now() FROM profiles
+        """)
         await db.executemany(
             """
           INSERT INTO sessions(id,account_id,client,device_name,created_at,last_user_activity_at,

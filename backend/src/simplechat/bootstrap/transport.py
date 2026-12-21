@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from hmac import compare_digest
@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
+from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from opentelemetry.trace import SpanKind, StatusCode
@@ -151,24 +151,45 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
         ).all()
         if not rows:
             return 0
+        # Enqueue in outbox order so records for a key stay ordered. The producer
+        # can now batch by partition. Delete nothing until every delivery succeeds.
+        deliveries: list[asyncio.Future[Any]] = []
+        async with asyncio.timeout(10):
+            with ExitStack() as spans:
+                try:
+                    for row in rows:
+                        event = Event(
+                            row.event_id, row.topic, row.key, row.kind, row.payload, row.created_at
+                        )
+                        spans.enter_context(
+                            telemetry.span(
+                                "kafka.publish",
+                                SpanKind.PRODUCER,
+                                source=row.traceparent or "",
+                                linked=True,
+                                attributes={
+                                    "messaging.system": "kafka",
+                                    "messaging.destination.name": row.topic,
+                                },
+                            )
+                        )
+                        deliveries.append(
+                            await producer.send(
+                                row.topic,
+                                _codec.dump_json(event),
+                                key=str(row.key).encode(),
+                                headers=[(k, v.encode()) for k, v in telemetry.headers().items()],
+                            )
+                        )
+                    await asyncio.gather(*deliveries)
+                except BaseException:
+                    # Even a synchronous enqueue failure may leave earlier sends in flight.
+                    for future in deliveries:
+                        if not future.cancel() and not future.cancelled():
+                            future.exception()
+                    raise
         for row in rows:
-            event = Event(row.event_id, row.topic, row.key, row.kind, row.payload, row.created_at)
-            labels = {"messaging.system": "kafka", "messaging.destination.name": row.topic}
-            with telemetry.span(
-                "kafka.publish",
-                SpanKind.PRODUCER,
-                source=row.traceparent,
-                linked=True,
-                attributes=labels,
-            ):
-                async with asyncio.timeout(10):
-                    await producer.send_and_wait(
-                        row.topic,
-                        _codec.dump_json(event),
-                        key=str(row.key).encode(),
-                        headers=[(k, v.encode()) for k, v in telemetry.headers().items()],
-                    )
-                telemetry.metrics.events.add(1, {"operation": "publish", "topic": row.topic})
+            telemetry.metrics.events.add(1, {"operation": "publish", "topic": row.topic})
         await session.execute(delete(Outbox).where(Outbox.id.in_([r.id for r in rows])))
         return len(rows)
 
@@ -216,31 +237,45 @@ async def consume(
             async with AsyncExitStack() as stack:
                 stack.push_async_callback(consumer.stop)
                 await consumer.start()
-                async for message in consumer:
-                    event = _codec.validate_json(message.value)
-                    if event.topic != message.topic or str(event.key).encode() != message.key:
-                        raise ValueError("Event routing mismatch")
-                    raw = dict(message.headers).get("traceparent") or b""
-                    source = raw.decode("ascii", errors="replace") if len(raw) == 55 else None
-                    with telemetry.span(
-                        "kafka.process",
-                        SpanKind.CONSUMER,
-                        source=source,
-                        linked=True,
-                        attributes={
-                            "messaging.system": "kafka",
-                            "messaging.destination.name": message.topic,
-                            "messaging.consumer.group.name": group,
-                        },
-                    ):
-                        await handler(event)
-                        telemetry.metrics.events.add(
-                            1, {"operation": "consume", "topic": message.topic, "group": group}
-                        )
-                    await consumer.commit(
-                        {TopicPartition(message.topic, message.partition): message.offset + 1}
-                    )
-                    delay = 1
+                while True:
+                    batches = await consumer.getmany(timeout_ms=1000, max_records=100)
+                    for partition, records in batches.items():
+                        if not records:
+                            continue
+                        for message in records:
+                            event = _codec.validate_json(message.value)
+                            if (
+                                event.topic != message.topic
+                                or str(event.key).encode() != message.key
+                            ):
+                                raise ValueError("Event routing mismatch")
+                            raw = dict(message.headers).get("traceparent") or b""
+                            source = (
+                                raw.decode("ascii", errors="replace") if len(raw) == 55 else None
+                            )
+                            with telemetry.span(
+                                "kafka.process",
+                                SpanKind.CONSUMER,
+                                source=source,
+                                linked=True,
+                                attributes={
+                                    "messaging.system": "kafka",
+                                    "messaging.destination.name": message.topic,
+                                    "messaging.consumer.group.name": group,
+                                },
+                            ):
+                                await handler(event)
+                                telemetry.metrics.events.add(
+                                    1,
+                                    {
+                                        "operation": "consume",
+                                        "topic": message.topic,
+                                        "group": group,
+                                    },
+                                )
+                        # Only acknowledge a contiguous, fully applied partition batch.
+                        await consumer.commit({partition: records[-1].offset + 1})
+                        delay = 1
         except Exception as error:
             telemetry.failure("kafka.process", error)
             # Rejoin from the last committed offset. Never log the record or a token.

@@ -8,6 +8,15 @@ from pathlib import Path
 def violations(report):
     smoke = report["smoke"]
     expected = 380 if smoke else 21700
+    if report.get("architecture") == "compose":
+        queues = report.get("queues", {})
+        groups = {"chat-media", "media", "chat.profiles.v1", "realtime.v1", "notifications.v1"}
+        if queues.get("lag") != dict.fromkeys(groups, 0) or queues.get("outbox") != 0:
+            yield "Не все группы Kafka и outbox завершили доставку"
+        # All 100 warmup sends and every twentieth later send have 199 recipients.
+        group_sends = 100 + (expected - 100) // 20
+        if queues.get("inbox") != expected + 198 * group_sends:
+            yield "Число обработанных команд push не совпадает с числом получателей"
     if report["errors"]:
         yield f"Ошибки сценария: {report['errors']}"
     if not (report["accepted"] == report["delivered"] == report["rows"] - 100199 == expected):

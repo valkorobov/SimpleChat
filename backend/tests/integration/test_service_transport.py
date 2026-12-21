@@ -1,5 +1,6 @@
 """Crash windows between commit, broker acknowledgement and offset commit."""
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -19,12 +20,16 @@ class Broker:
         self.records = []
         self.fail_at = 2
 
-    async def send_and_wait(self, topic, record, *, key, headers):
+    async def send(self, topic, record, *, key, headers):
         data = json.loads(record)
         assert data["topic"] == topic and data["key"].encode() == key
         self.records.append(data)
+        ack = asyncio.get_running_loop().create_future()
         if len(self.records) == self.fail_at:
-            raise TimeoutError
+            ack.set_exception(TimeoutError())
+        else:
+            ack.set_result(None)
+        return ack
 
 
 async def test_outbox_rollback_and_unacknowledged_batch_replay(engine: AsyncEngine) -> None:
@@ -50,6 +55,38 @@ async def test_outbox_rollback_and_unacknowledged_batch_replay(engine: AsyncEngi
     assert [r["payload"]["seq"] for r in broker.records] == [1, 2, 1, 2]
     assert broker.records[:2] == broker.records[2:]
     assert broker.records[0]["event_id"] != broker.records[1]["event_id"]
+
+
+async def test_batch_waits_for_every_ack_before_deleting(engine: AsyncEngine) -> None:
+    db = async_sessionmaker(engine, expire_on_commit=False)
+    chat = uuid4()
+    async with db.begin() as session:
+        for seq in range(3):
+            await emit(session, "chat.events.v1", chat, "chat.changed", {"seq": seq})
+    acks = []
+    sent = asyncio.Event()
+
+    class DelayedBroker:
+        async def send(self, topic, record, *, key, headers):
+            assert json.loads(record)["payload"]["seq"] == len(acks)
+            ack = asyncio.get_running_loop().create_future()
+            acks.append(ack)
+            if len(acks) == 3:
+                sent.set()
+            return ack
+
+    async with asyncio.timeout(5):
+        publication = asyncio.create_task(publish_batch(db, DelayedBroker()))
+        await sent.wait()
+        acks[2].set_result(None)
+        acks[0].set_result(None)
+        async with db.begin() as session:
+            assert await session.scalar(select(func.count()).select_from(Outbox)) == 3
+        assert not publication.done()
+        acks[1].set_result(None)
+        assert await publication == 3
+        async with db.begin() as session:
+            assert not await session.scalar(select(func.count()).select_from(Outbox))
 
 
 async def test_inbox_atomic_with_projection_and_stale_event(engine: AsyncEngine) -> None:

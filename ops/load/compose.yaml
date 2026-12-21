@@ -1,0 +1,21 @@
+# Only used with the randomly named local project created by fixture.py.
+services:
+  db:
+    ports: ["127.0.0.1::5432"]
+    environment:
+      POSTGRES_PASSWORD: ${LOAD_DB_PASSWORD:?run ops/load/run.py}
+  migrate:
+    environment:
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:${LOAD_DB_PASSWORD}@db/simplechat
+  # Text-only profile. Keep the Media worker and its fail-closed scanner settings,
+  # without a second copy of the signature database in the Docker VM.
+  media:
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+      minio: {condition: service_healthy}
+  web:
+    image: caddy:2-alpine
+    build: !reset null
+    volumes:
+      - ../client/Caddyfile:/etc/caddy/Caddyfile:ro

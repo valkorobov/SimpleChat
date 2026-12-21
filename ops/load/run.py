@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import hashlib
 import json
 import math
 import platform
@@ -15,7 +14,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import websockets
-from fixture import BACKEND, environment
+from fixture import environment
 
 
 def summary(values, scale=1000):
@@ -274,7 +273,7 @@ class Load:
         await asyncio.gather(*(ws.close() for ws in self.sockets), return_exceptions=True)
         await asyncio.gather(*self.tasks)
 
-    async def report(self, db, smoke):
+    async def report(self, db, smoke, stack):
         stored = await db.fetch(
             """
           SELECT id,text FROM messages WHERE id=ANY($1::uuid[])
@@ -294,15 +293,16 @@ class Load:
             self.errors["unexpected_row_count"] += 1
         if len(self.accepted) != (380 if smoke else 21700):
             self.errors["incomplete_workload"] += 1
-        source = hashlib.sha256()
-        for path in sorted((BACKEND / "src").rglob("*.py")):
-            source.update(
-                path.relative_to(BACKEND).as_posix().encode() + b"\x00" + path.read_bytes()
-            )
+        async with asyncio.timeout(240):
+            queues = await stack.drain(db)
         return {
+            "architecture": "compose",
+            "queues": queues,
+            "sampled_peaks": await stack.peaks(),
+            "trace_ratio": stack.ratio,
             "finished_utc": datetime.now(UTC).isoformat(),
             "smoke": smoke,
-            "backend_sha256": source.hexdigest(),
+            "backend_sha256": stack.source,
             "python": sys.version.split()[0],
             "os": platform.platform(),
             "postgres": await db.fetchval("SHOW server_version"),
@@ -329,29 +329,30 @@ async def main():
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--presence", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--trace-ratio", type=float, help="Enable the OTLP pipeline and sample 0..1 of root traces"
+    )
     options = parser.parse_args()
-    async with environment() as (db, data, tls, endpoint, server):
+    if options.trace_ratio is not None and not 0 <= options.trace_ratio <= 1:
+        parser.error("--trace-ratio must be between 0 and 1")
+    async with environment(options.trace_ratio) as (db, data, tls, endpoint, stack):
         async with httpx.AsyncClient(
             base_url="https://" + endpoint, verify=tls, trust_env=False, timeout=10
         ) as http:
-            for _ in range(100):
-                try:
-                    await http.get("/")
-                    break
-                except httpx.ConnectError:
-                    if server.returncode is not None:
-                        raise RuntimeError("API failed to start") from None
-                    await asyncio.sleep(0.1)
             load = Load(http, data, tls, endpoint, options.presence)
             try:
                 for _ in range(30):
                     started = clock()
-                    await http.get("/")
+                    response = await http.get(
+                        "/v1/sessions/current", headers={"X-SimpleChat-Client": "ios"}
+                    )
+                    if response.status_code != 401:
+                        raise RuntimeError("Unexpected gateway response")
                     load.metrics["loopback_http"].append(clock() - started)
                 await load.run(options.smoke)
             finally:
                 await load.close()
-            report = await load.report(db, options.smoke)
+            report = await load.report(db, options.smoke, stack)
             output = json.dumps(report, indent=2, ensure_ascii=False)
             options.output.write_text(output + "\n")
             print(output)
