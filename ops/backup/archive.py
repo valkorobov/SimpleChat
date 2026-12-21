@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +23,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from botocore.exceptions import ClientError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from simplechat.bootstrap.databases import TABLES, tables
 from simplechat.media.infrastructure.storage import Storage
 from sqlalchemy.engine import make_url
 
@@ -145,28 +147,118 @@ QUERIES = {
 }
 
 
+def database_url(url: str, name: str) -> str:
+    return make_url(url).set(database=name).render_as_string(hide_password=False)
+
+
+@asynccontextmanager
+async def consistent(url: str):
+    """Export one read snapshot per owner behind a short, bounded write barrier."""
+    async with AsyncExitStack() as snapshots:
+
+        async def open_db(address: str) -> asyncpg.Connection:
+            db = await connect(address)
+            snapshots.push_async_callback(db.close)
+            return db
+
+        control = await open_db(url)
+        source = await control.fetchval("SELECT current_database()")
+        registry = await control.fetchval(
+            "SELECT to_regclass('public.simplechat_databases') IS NOT NULL"
+        )
+        owners = (
+            await control.fetch(
+                "SELECT service,created_at FROM simplechat_databases ORDER BY service"
+            )
+            if registry
+            else []
+        )
+        if not owners:
+            require(
+                await control.fetchval(
+                    "SELECT to_regclass('public.alembic_version') IS NOT NULL"
+                ),
+                "Use the maintenance database, not an individual service login",
+            )
+            async with control.transaction(isolation="repeatable_read", readonly=True):
+                version = await control.fetchval(
+                    "SELECT version_num FROM alembic_version"
+                )
+                yield (
+                    source,
+                    version,
+                    {
+                        "legacy": (
+                            control,
+                            url,
+                            await control.fetchval("SELECT pg_export_snapshot()"),
+                        )
+                    },
+                )
+            return
+
+        require(
+            {row["service"] for row in owners} == set(TABLES),
+            "Incomplete database registry",
+        )
+        source += "/" + digest(encode([dict(row) for row in owners]))
+        addresses = {owner: database_url(url, owner + "_db") for owner in TABLES}
+        readers = {
+            owner: await open_db(address) for owner, address in addresses.items()
+        }
+        guards = {owner: await open_db(address) for owner, address in addresses.items()}
+        databases = {}
+        # Release SHARE as soon as every RR snapshot is pinned. Database dumps and
+        # object transfer do not hold the barrier. A failed lock aborts the set.
+        async with asyncio.timeout(10), AsyncExitStack() as barrier:
+            for owner, guard in guards.items():
+                await barrier.enter_async_context(guard.transaction())
+                await guard.execute("SET LOCAL lock_timeout='3s'")
+                await guard.execute(
+                    "LOCK TABLE simplechat_schema, "
+                    + ", ".join(sorted(tables(owner)))
+                    + " IN SHARE MODE"
+                )
+            for owner, db in readers.items():
+                await snapshots.enter_async_context(
+                    db.transaction(isolation="repeatable_read", readonly=True)
+                )
+                databases[owner] = (
+                    db,
+                    addresses[owner],
+                    await db.fetchval("SELECT pg_export_snapshot()"),
+                )
+        schema = {}
+        for owner, db in readers.items():
+            revisions = await db.fetch(
+                "SELECT service,version,sha256 FROM simplechat_schema ORDER BY version"
+            )
+            require(
+                revisions and all(r["service"] == owner for r in revisions),
+                "Invalid migration history",
+            )
+            schema[owner] = [dict(r) for r in revisions]
+        yield source, schema, databases
+
+
+def owner_connection(databases, owner):
+    return databases["legacy" if "legacy" in databases else owner][0]
+
+
 async def checkpoint(archive: Archive, url: str, sid: str) -> str:
     manifest = json.loads(archive.read(sid + "/manifest"))
-    connection = await connect(url)
-    try:
-        async with connection.transaction(isolation="repeatable_read", readonly=True):
-            require(
-                await connection.fetchval("SELECT version_num FROM alembic_version")
-                == manifest["schema"],
-                "Incompatible schema",
+    async with consistent(url) as (source, schema, databases):
+        require(source == manifest["source"], "Wrong source database")
+        require(schema == manifest["schema"], "Incompatible schema")
+        state = {}
+        for name, query in QUERIES.items():
+            db = owner_connection(
+                databases, "identity" if name in {"accounts", "keys"} else "chat"
             )
-            require(
-                await connection.fetchval("SELECT current_database()")
-                == manifest["source"],
-                "Wrong source database",
-            )
-            state = {
-                name: [dict(row) for row in await connection.fetch(query)]
-                for name, query in QUERIES.items()
-            }
-            at = await connection.fetchval("SELECT transaction_timestamp()")
-    finally:
-        await connection.close()
+            state[name] = [dict(row) for row in await db.fetch(query)]
+        at = await owner_connection(databases, "chat").fetchval(
+            "SELECT transaction_timestamp()"
+        )
     records = sorted(archive.path("access/" + sid).glob("*.sealed"))
     previous = digest(records[-1].read_bytes()) if records else manifest["snapshot"]
     number = len(records) + 1
@@ -231,63 +323,76 @@ def dump(archive: Archive, sid: str, url: str, snapshot: str) -> list[str]:
 
 async def capture(archive: Archive, url: str, objects: Storage) -> str:
     sid = uuid4().hex
-    connection = await connect(url)
-    try:
-        async with connection.transaction(isolation="repeatable_read", readonly=True):
-            snap = await connection.fetchval("SELECT pg_export_snapshot()")
-            at = await connection.fetchval("SELECT transaction_timestamp()")
-            schema = await connection.fetchval(
-                "SELECT version_num FROM alembic_version"
+    async with consistent(url) as (database, schema, databases):
+        db = owner_connection(databases, "chat")
+        at = await db.fetchval("SELECT transaction_timestamp()")
+        rows = await db.fetch(
+            "SELECT id,content_type,content_size,has_preview FROM media_assets WHERE status='attached'"
+        )
+        parts = {}
+        for owner, (_, address, snap) in databases.items():
+            prefix = sid if owner == "legacy" else sid + "/" + owner
+            parts[owner] = await asyncio.to_thread(dump, archive, prefix, address, snap)
+        chunks = parts.get("legacy", parts)
+    files = []
+    for row in rows:
+        for variant in ["content", "preview"] if row["has_preview"] else ["content"]:
+            name = f"objects/{row['id']}/{variant}"
+            data = await asyncio.to_thread(objects.get, name, 104857600)
+            if variant == "content":
+                require(len(data) == row["content_size"], "Attachment size mismatch")
+            checksum = archive.write(sid + "/" + name, data)
+            files.append(
+                {
+                    "name": name,
+                    "type": row["content_type"]
+                    if variant == "content"
+                    else "image/jpeg",
+                    "sealed": checksum,
+                    "sha256": digest(data),
+                }
             )
-            database = await connection.fetchval("SELECT current_database()")
-            rows = await connection.fetch(
-                "SELECT id,content_type,content_size,has_preview FROM media_assets WHERE status='attached'"
-            )
-            chunks = await asyncio.to_thread(dump, archive, sid, url, snap)
-        files = []
-        for row in rows:
-            for variant in (
-                ["content", "preview"] if row["has_preview"] else ["content"]
-            ):
-                name = f"objects/{row['id']}/{variant}"
-                data = await asyncio.to_thread(objects.get, name, 104857600)
-                if variant == "content":
-                    require(
-                        len(data) == row["content_size"], "Attachment size mismatch"
-                    )
-                checksum = archive.write(sid + "/" + name, data)
-                files.append(
-                    {
-                        "name": name,
-                        "type": row["content_type"]
-                        if variant == "content"
-                        else "image/jpeg",
-                        "sealed": checksum,
-                        "sha256": digest(data),
-                    }
-                )
-        manifest = {
-            "schema": schema,
-            "source": database,
-            "bucket": objects.bucket,
-            "created": at.isoformat(),
-            "chunks": chunks,
-            "files": files,
-            "snapshot": digest(encode([chunks, files])),
-        }
-        archive.write(sid + "/manifest", encode(manifest))
-        return sid
-    finally:
-        await connection.close()
+    manifest = {
+        "schema": schema,
+        "source": database,
+        "bucket": objects.bucket,
+        "created": at.isoformat(),
+        "chunks": chunks,
+        "files": files,
+        "snapshot": digest(encode([chunks, files])),
+    }
+    archive.write(sid + "/manifest", encode(manifest))
+    return sid
+
+
+def reconciliation(owner: str) -> bytes:
+    sql = Path(__file__).with_name("reconcile.sql").read_text()
+    if owner == "legacy":
+        return sql.replace("__ACCOUNT_TABLE__", "accounts").encode()
+    require(owner in TABLES, "Unknown database owner")
+    sql = sql.replace("__ACCOUNT_TABLE__", "current_accounts")
+    chunks = []
+    enabled = False
+    for line in sql.splitlines():
+        if line.startswith("-- @"):
+            enabled = owner in line[4:].split()
+        elif enabled:
+            chunks.append(line)
+    return "\n".join(chunks).encode()
 
 
 def import_sql(
-    archive: Archive, url: str, sid: str, chunks: list[str], state: dict[str, Any]
+    archive: Archive,
+    url: str,
+    sid: str,
+    chunks: list[str],
+    state: dict[str, Any],
+    owner: str = "legacy",
 ) -> None:
     # Let psql commit schema, rows, revocations and purge as one transaction.
     # An interrupted stream closes the session without the final COMMIT.
     cmd, env = postgres("psql", url, "-X", "--quiet", "--set=ON_ERROR_STOP=1")
-    sql = Path(__file__).with_name("reconcile.sql").read_bytes()
+    sql = reconciliation(owner)
     access = base64.b64encode(encode(state))
     with subprocess.Popen(
         cmd,
@@ -316,7 +421,7 @@ $guard$;
             raise
         require(
             p.wait() == 0,
-            "Database restore rejected. Check permissions and access checkpoint, including credential changes.",
+            f"Database restore rejected for {owner}. Check permissions and access checkpoint, including credential changes.",
         )
 
 
@@ -340,14 +445,31 @@ async def restore(
         "Specify an isolated restore bucket",
     )
     state = latest(archive, sid, receipt, manifest)
-    connection = await connect(url)
-    try:
-        require(
-            not await connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')"
-            ),
-            "Target database must be empty",
-        )
+    split = isinstance(manifest["chunks"], dict)
+    require(
+        re.fullmatch("simplechat_restore_[a-zA-Z0-9_]+", target) is not None,
+        "Invalid target name",
+    )
+    targets = {"legacy": url}
+    if split:
+        require(set(manifest["chunks"]) == set(TABLES), "Incomplete service archive")
+        targets = {owner: database_url(url, target + "_" + owner) for owner in TABLES}
+    require(
+        all(len(make_url(address).database) <= 63 for address in targets.values()),
+        "Restore name too long",
+    )
+    async with AsyncExitStack() as stack:
+        connections = {}
+        for owner, address in targets.items():
+            connection = await connect(address)
+            stack.push_async_callback(connection.close)
+            connections[owner] = connection
+            require(
+                not await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')"
+                ),
+                "Target database must be empty",
+            )
         client = objects._objects
         try:
             client.head_bucket(Bucket=objects.bucket)
@@ -363,9 +485,13 @@ async def restore(
             ),
             "Target bucket must be empty",
         )
-        await asyncio.to_thread(
-            import_sql, archive, url, sid, manifest["chunks"], state
-        )
+        for owner, address in targets.items():
+            prefix = sid + "/" + owner if split else sid
+            chunks = manifest["chunks"][owner] if split else manifest["chunks"]
+            await asyncio.to_thread(
+                import_sql, archive, address, prefix, chunks, state, owner
+            )
+        connection = connections["chat" if split else "legacy"]
         attached = {
             str(row["id"]): row["has_preview"]
             for row in await connection.fetch(
@@ -400,8 +526,6 @@ async def restore(
                 "SELECT count(*) FROM messages WHERE deleted_at IS NULL"
             ),
         }
-    finally:
-        await connection.close()
 
 
 async def main() -> None:

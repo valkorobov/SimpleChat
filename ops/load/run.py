@@ -294,7 +294,7 @@ class Load:
         if len(self.accepted) != (380 if smoke else 21700):
             self.errors["incomplete_workload"] += 1
         async with asyncio.timeout(240):
-            queues = await stack.drain(db)
+            queues = await stack.drain()
         return {
             "architecture": "compose",
             "queues": queues,
@@ -306,8 +306,16 @@ class Load:
             "python": sys.version.split()[0],
             "os": platform.platform(),
             "postgres": await db.fetchval("SHOW server_version"),
-            "revision": await db.fetchval("SELECT version_num FROM alembic_version"),
-            "database_bytes": await db.fetchval("SELECT pg_database_size(current_database())"),
+            "revision": {
+                name: await conn.fetchval("SELECT max(version) FROM simplechat_schema")
+                for name, conn in stack.databases.items()
+            },
+            "database_bytes": sum(
+                [
+                    await conn.fetchval("SELECT pg_database_size(current_database())")
+                    for conn in stack.databases.values()
+                ]
+            ),
             "wss": len(self.sockets),
             "presence": self.presence,
             "pongs": sum(self.pulses.values()),

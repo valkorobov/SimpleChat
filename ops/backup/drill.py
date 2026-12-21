@@ -1,0 +1,271 @@
+"""Exercise an offline upgrade and a logical restore. Only disposable Docker volumes."""
+
+import argparse
+import asyncio
+import os
+import secrets
+import subprocess as sp
+import sys
+import time
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+import asyncpg
+from archive import AESGCM, Archive, capture, checkpoint, database_url, require, restore
+from simplechat.bootstrap.databases import TABLES, connect, migrate, tables
+from simplechat.media.infrastructure.storage import Storage
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@contextmanager
+def temporary_cluster():
+    containers = []
+
+    def start(port, *args):
+        container = sp.check_output(
+            ["docker", "run", "--rm", "-d", "-p", f"127.0.0.1::{port}", *args],
+            text=True,
+        ).strip()
+        containers.append(container)
+        address = sp.check_output(
+            ["docker", "port", container, f"{port}/tcp"], text=True
+        ).strip()
+        require(address.startswith("127.0.0.1:"), "Unexpected published port")
+        return container, int(address.split(":")[-1])
+
+    try:
+        for service in TABLES:
+            os.environ["SIMPLECHAT_" + service.upper() + "_PASSWORD"] = (
+                secrets.token_hex(32)
+            )
+        os.environ["POSTGRES_PASSWORD"] = password = secrets.token_hex(32)
+        os.environ["MINIO_ROOT_PASSWORD"] = secret = secrets.token_hex(32)
+        pg, port = start(
+            5432,
+            "--tmpfs",
+            "/var/lib/postgresql",
+            "-e",
+            "POSTGRES_USER=simplechat",
+            "-e",
+            "POSTGRES_PASSWORD",
+            "postgres:18-alpine",
+        )
+        s3, objects = start(
+            9000,
+            "--tmpfs",
+            "/data:uid=10001,gid=10001",
+            "-e",
+            "MINIO_ROOT_USER=drill",
+            "-e",
+            "MINIO_ROOT_PASSWORD",
+            "simplechat-minio",
+            "server",
+            "/data",
+        )
+        endpoint = f"http://127.0.0.1:{objects}"
+        os.environ.update(
+            SIMPLECHAT_DATABASE_URL=f"postgresql+asyncpg://simplechat:{password}@127.0.0.1:{port}/simplechat",
+            SIMPLECHAT_PG_CONTAINER=pg,
+            SIMPLECHAT_S3_ENDPOINT=endpoint,
+            SIMPLECHAT_S3_PUBLIC_ENDPOINT=endpoint,
+            SIMPLECHAT_S3_ACCESS_KEY="drill",
+            SIMPLECHAT_S3_SECRET_KEY=secret,
+            SIMPLECHAT_S3_BUCKET="simplechat-drill",
+        )
+        for _ in range(60):
+            if (
+                sp.call(
+                    [
+                        "docker",
+                        "exec",
+                        pg,
+                        "pg_isready",
+                        "-U",
+                        "simplechat",
+                        "-h",
+                        "127.0.0.1",
+                    ],
+                    stdout=sp.DEVNULL,
+                )
+                == 0
+                and sp.call(
+                    [
+                        "docker",
+                        "exec",
+                        s3,
+                        "wget",
+                        "--spider",
+                        "-q",
+                        "http://127.0.0.1:9000/minio/health/ready",
+                    ]
+                )
+                == 0
+            ):
+                break
+            time.sleep(1)
+        else:
+            raise TimeoutError("Temporary services not ready")
+        yield port
+    finally:
+        if containers:
+            sp.run(["docker", "stop", *containers], check=True, stdout=sp.DEVNULL)
+
+
+async def expect_failure(coroutine, reason: str) -> None:
+    try:
+        await coroutine
+    except ValueError as exc:
+        require(reason in str(exc), f"Unexpected error: {exc}")
+    else:
+        raise RuntimeError(f"Missing guard: {reason}")
+
+
+async def verify_role(owner: str, port: int):
+    async def login(db):
+        return await asyncpg.connect(
+            user="sc_" + owner,
+            password=os.environ[f"SIMPLECHAT_{owner.upper()}_PASSWORD"],
+            host="127.0.0.1",
+            port=port,
+            database=db,
+        )
+
+    db = await login(owner + "_db")
+    try:
+        require(
+            await db.fetchval("SELECT current_setting('simplechat.service')") == owner,
+            "Invalid role binding",
+        )
+        for table in tables(owner):
+            await db.fetchval("SELECT 1 FROM " + table + " LIMIT 1")
+        for other in ["simplechat", *(s + "_db" for s in TABLES if s != owner)]:
+            try:
+                wrong = await login(other)
+            except asyncpg.InsufficientPrivilegeError:
+                continue
+            await wrong.close()
+            raise RuntimeError(f"{owner} incorrectly connected to {other}")
+        if owner == "chat":
+            require(
+                await db.fetchval("SELECT count(*) FROM service_outbox") == 1,
+                "Missing pending event",
+            )
+            require(
+                await db.fetchval("SELECT count(*) FROM service_inbox") == 1,
+                "Missing deduplication marker",
+            )
+            try:
+                await db.execute(
+                    "INSERT INTO service_inbox(consumer,event_id,owner) VALUES ('media',gen_random_uuid(),'sc_media')"
+                )
+            except asyncpg.InsufficientPrivilegeError:
+                pass
+            else:
+                raise RuntimeError("Cross-owner inbox write")
+    finally:
+        await db.close()
+
+
+async def run(port: int, root: Path, load: bool):
+    async with connect() as db:
+        if load:
+            sys.path.insert(0, str(ROOT / "ops" / "load"))
+            from fixture import seed
+
+            await seed(db, db)
+        else:
+            await db.execute("""
+            INSERT INTO accounts(id,login,created_at) VALUES(gen_random_uuid(),'test_login',now());
+            INSERT INTO profiles(account_id,username,display_name) SELECT id,login,login FROM accounts;
+            INSERT INTO chat_profiles(account_id,username,display_name,updated_at) SELECT id,login,login,now() FROM accounts;
+            """)
+        await db.execute("""
+        INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES ('sc_chat','chat.events.v1',gen_random_uuid(),'user.changed','{}');
+        INSERT INTO service_inbox(consumer,event_id,owner) VALUES ('chat-media',gen_random_uuid(),'sc_chat');
+        """)
+        await expect_failure(migrate(), "Existing data")
+        await expect_failure(migrate(split=True), "Stop writers")
+    await migrate(split=True)
+    await expect_failure(migrate(split=True), "unsplit")
+    await migrate()
+    await migrate("chat")
+    for owner in TABLES:
+        await verify_role(owner, port)
+    print("All role bindings, 25 denied connections, mailboxes and restart verified")
+
+    assets = [uuid4(), uuid4()]
+    source = Storage.from_env()
+    require(source is not None, "Missing object storage")
+    source.init()
+    async with connect("chat_db") as chat:
+        require(
+            await chat.fetchval("SELECT count(*) FROM messages")
+            == (100199 if load else 0),
+            "Missing history",
+        )
+        for asset in assets:
+            await chat.execute(
+                """
+                INSERT INTO media_assets(id,upload_id,owner_id,name,kind,size,mime,status,created_at,available_at,
+                                        content_type,content_size,has_preview,input_removed,removed)
+                SELECT $1,gen_random_uuid(),account_id,'item','file',4,'text/plain','attached',now(),now(),
+                       'text/plain',4,false,true,false FROM chat_profiles LIMIT 1
+            """,
+                asset,
+            )
+            source.put(f"objects/{asset}/content", b"data", "text/plain")
+    archive = Archive(
+        root / "backups", root / "ledger", AESGCM(AESGCM.generate_key(bit_length=256))
+    )
+    url = os.environ["SIMPLECHAT_DATABASE_URL"]
+    sid = await capture(archive, url, source)
+    stale = await checkpoint(archive, url, sid)
+    async with connect("chat_db") as chat:
+        await chat.execute(
+            "UPDATE media_assets SET status='expired' WHERE id=$1", assets[1]
+        )
+    receipt = await checkpoint(archive, url, sid)
+    prefix = "simplechat_restore_" + uuid4().hex[:16]
+    target = replace(source, bucket="simplechat-restore-" + uuid4().hex)
+    async with connect() as admin:
+        for owner in TABLES:
+            await admin.execute(f"CREATE DATABASE {prefix}_{owner} TEMPLATE template0")
+    address = database_url(url, prefix)
+    await expect_failure(restore(archive, address, target, sid, stale), "stale")
+    report = await restore(archive, address, target, sid, receipt)
+    require(
+        report["assets"] == 1
+        and report["objects"] == 1
+        and report["messages"] == (100199 if load else 0),
+        "Restore mismatch",
+    )
+    require(target.size(f"objects/{assets[1]}/content") is None, "Removed asset leaked")
+    require(target.get(f"objects/{assets[0]}/content", 4) == b"data", "Object mismatch")
+    async with connect(prefix + "_identity") as db:
+        require(
+            not await db.fetchval("SELECT EXISTS(SELECT FROM sessions)"),
+            "Live sessions restored",
+        )
+    async with connect(prefix + "_chat") as db:
+        require(
+            await db.fetchval("SELECT count(*) FROM service_inbox") == 1,
+            "Missing restored inbox",
+        )
+    await expect_failure(restore(archive, address, target, sid, receipt), "empty")
+    print(
+        "Five logical dumps, access ledger, object revocation and empty-target guards verified"
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--load", action="store_true", help="Include 100,199 messages")
+    args = parser.parse_args()
+    os.chdir(ROOT / "backend")
+    with temporary_cluster() as port, TemporaryDirectory() as root:
+        sp.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
+        asyncio.run(run(port, Path(root), args.load))

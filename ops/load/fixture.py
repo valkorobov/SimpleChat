@@ -7,7 +7,7 @@ import os
 import secrets
 import ssl
 import subprocess
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -104,10 +104,15 @@ class Stack:
             raise RuntimeError("Only ephemeral loopback ports are allowed")
         return int(port)
 
-    async def drain(self, db):
+    async def drain(self):
         started = monotonic()
         while True:
-            pending = await db.fetchval("SELECT count(*) FROM service_outbox")
+            pending = sum(
+                [
+                    await self.databases[service].fetchval("SELECT count(*) FROM service_outbox")
+                    for service in ("identity", "chat", "media")
+                ]
+            )
             if pending:
                 await asyncio.sleep(1)
                 continue
@@ -135,7 +140,7 @@ class Stack:
                     "outbox": pending,
                     "lag": groups,
                     "seconds": round(monotonic() - started, 2),
-                    "inbox": await db.fetchval(
+                    "inbox": await self.databases["notifications"].fetchval(
                         "SELECT count(*) FROM service_inbox WHERE consumer='notifications.v1'"
                     ),
                 }
@@ -183,27 +188,32 @@ async def environment(ratio):
         )
         tls = ssl.create_default_context(cadata=certificate + "\n")
         endpoint = f"localhost:{await stack.port('web', 8443)}"
-        db = await asyncpg.connect(
-            host="127.0.0.1",
-            port=await stack.port("db", 5432),
-            user="simplechat",
-            password=stack.env["LOAD_DB_PASSWORD"],
-            database="simplechat",
-        )
-        try:
-            if await db.fetchval("SELECT EXISTS(SELECT FROM accounts)"):
+        async with AsyncExitStack() as stack_db:
+            port = await stack.port("db", 5432)
+            stack.databases = {}
+            for owner in ("identity", "chat", "media", "notifications", "realtime"):
+                conn = await asyncpg.connect(
+                    host="127.0.0.1",
+                    port=port,
+                    user="simplechat",
+                    password=stack.env["LOAD_DB_PASSWORD"],
+                    database=owner + "_db",
+                )
+                stack_db.push_async_callback(conn.close)
+                stack.databases[owner] = conn
+            identity = stack.databases["identity"]
+            chat = stack.databases["chat"]
+            if await identity.fetchval("SELECT EXISTS(SELECT FROM accounts)"):
                 raise RuntimeError("Expected an empty, disposable load database")
             print("Seeding isolated project", flush=True)
-            data = await seed(db)
-            yield db, data, tls, endpoint, stack
-        finally:
-            await db.close()
+            data = await seed(identity, chat)
+            yield chat, data, tls, endpoint, stack
     finally:
         # Never pass caller-selected project names, credentials or volume names to down.
         await stack.compose("down", "--volumes", "--rmi", "local")
 
 
-async def seed(db):
+async def seed(identity, db):
     accounts = [uuid4() for _ in range(1000)]
     sessions = [uuid4() for _ in range(300)]
     tokens = [secrets.token_urlsafe(32) for _ in sessions]
@@ -220,19 +230,15 @@ async def seed(db):
     participants = [list(range(200))] + [[i, i + 1] for i in range(200, 300, 2)]
     participants.extend([200, i] for i in range(300, 499))
     members = {(i, user): uuid4() for i, people in enumerate(participants) for user in people}
-    async with db.transaction():
-        await db.executemany(
+    async with identity.transaction():
+        await identity.executemany(
             """INSERT INTO accounts(id,login,created_at) VALUES($1,$2,now())""",
             [(uid, f"load{i:04}") for i, uid in enumerate(accounts)],
         )
-        await db.execute(
+        await identity.execute(
             "INSERT INTO profiles(account_id,username,display_name) SELECT id,login,login FROM accounts"
         )
-        await db.execute("""
-          INSERT INTO chat_profiles(account_id,username,display_name,updated_at)
-          SELECT account_id,username,display_name,now() FROM profiles
-        """)
-        await db.executemany(
+        await identity.executemany(
             """
           INSERT INTO sessions(id,account_id,client,device_name,created_at,last_user_activity_at,
             generation,access_hash,access_expires_at)
@@ -242,6 +248,14 @@ async def seed(db):
                 (sid, accounts[i], hashlib.sha256(tokens[i].encode()).digest())
                 for i, sid in enumerate(sessions)
             ],
+        )
+    async with db.transaction():
+        await db.executemany(
+            """
+          INSERT INTO chat_profiles(account_id,username,display_name,updated_at)
+          VALUES ($1,$2,$2,now())
+        """,
+            [(uid, f"load{i:04}") for i, uid in enumerate(accounts)],
         )
         await db.executemany(
             """

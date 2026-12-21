@@ -63,6 +63,19 @@ case "${1:-up}" in
     use_telemetry
     compose up -d --wait --build api
     ;;
+  prepare-env)
+    prepare_env
+    ;;
+  split-databases)
+    if [ -n "$(compose ps --status running -q web api identity chat realtime media notifications migrate dev)" ]; then
+      echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
+      exit 1
+    fi
+    prepare_env
+    compose up -d --wait db
+    compose build migrate
+    compose run --rm -T --no-deps migrate python -m simplechat.bootstrap.databases --split
+    ;;
   check-services)
     shift
     compose exec -T identity python - "$@" < ops/check-services.py
@@ -153,7 +166,7 @@ case "${1:-up}" in
     compose --profile events --profile observability down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|check-services [--media] [--traces]|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|prepare-env|split-databases|check-services [--media] [--traces]|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

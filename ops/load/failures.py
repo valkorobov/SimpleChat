@@ -162,7 +162,7 @@ async def poison(stack, db):
     ids = []
     for name in ("private-dlq-marker", "newer"):
         ids.append(
-            await db.fetchval(
+            await stack.databases["identity"].fetchval(
                 """
             INSERT INTO service_outbox(owner,topic,key,kind,payload)
             VALUES('sc_identity','identity.events.v1',$1,'profile.changed',
@@ -252,7 +252,7 @@ async def main():
         await alert(stack)
         print("Prometheus DeadLetterPublished firing", flush=True)
         async with asyncio.timeout(120):
-            await stack.drain(db)
+            await stack.drain()
         print("All groups caught up")
 
 

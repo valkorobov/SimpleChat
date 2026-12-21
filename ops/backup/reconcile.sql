@@ -1,5 +1,7 @@
+-- Sections marked with @ are selected by archive.py for each database owner.
 -- Executed after the dump, before COMMIT. No application may use the isolated
 -- target until both this transaction and the subsequent object readback succeed.
+-- @identity chat
 SET LOCAL search_path = pg_catalog, public;
 CREATE TEMP TABLE restore_policy ON COMMIT DROP AS
 SELECT convert_from(decode('__ACCESS__', 'base64'), 'UTF8')::jsonb AS data;
@@ -9,6 +11,7 @@ SELECT x.* FROM restore_policy,
 jsonb_to_recordset(data->'accounts') AS x(id uuid, version integer, totp_step integer, is_admin boolean, codes integer);
 CREATE UNIQUE INDEX ON current_accounts(id);
 
+-- @identity
 -- Do not restore a previous password, lost key, admin privilege or spent code.
 -- A newer PITR point is required if the authentication state has diverged.
 DO $guard$
@@ -27,12 +30,15 @@ UPDATE auth_keys k SET counter=greatest(k.counter,n.counter)
 FROM restore_policy,jsonb_to_recordset(data->'keys') AS n(id uuid,counter bigint)
 WHERE n.id=k.id;
 
-TRUNCATE push_jobs, push_devices;
+-- @notifications
+TRUNCATE public.push_jobs, public.push_devices;
+-- @identity
 DELETE FROM recovery_requests;
 DELETE FROM recovery_codes WHERE session_id IS NOT NULL;
 DELETE FROM auth_challenges;
 DELETE FROM approval_requests;
 DELETE FROM sessions;
+-- @identity chat
 -- Discard pending fanout to the sessions and installations just purged. Keep
 -- other producers' pending work and the consumer deduplication history intact.
 -- Older logical snapshots predate the service mailboxes (revision 0015).
@@ -45,10 +51,12 @@ BEGIN
     END IF;
 END
 $queue$;
+-- @identity
 UPDATE invites SET revoked_at=now() WHERE revoked_at IS NULL;
-UPDATE group_invites SET resolved_at=now() WHERE resolved_at IS NULL;
 DELETE FROM security_events WHERE created_at<now()-interval '90 days';
 
+-- @chat
+UPDATE group_invites SET resolved_at=now() WHERE resolved_at IS NULL;
 CREATE TEMP TABLE current_members ON COMMIT DROP AS
 SELECT m.* FROM restore_policy,
 jsonb_to_recordset(data->'members') AS m(id uuid,chat_id uuid,account_id uuid,role text,muted boolean,hidden boolean,archived boolean);
@@ -73,7 +81,7 @@ FROM current_members n WHERE m.id=n.id AND
 INSERT INTO user_blocks (blocker_id,blocked_id,created_at)
 SELECT n.blocker_id,n.blocked_id,now() FROM restore_policy,
 jsonb_to_recordset(data->'blocks') AS n(blocker_id uuid,blocked_id uuid)
-JOIN accounts a ON n.blocker_id=a.id JOIN accounts b ON n.blocked_id=b.id
+JOIN __ACCOUNT_TABLE__ a ON n.blocker_id=a.id JOIN __ACCOUNT_TABLE__ b ON n.blocked_id=b.id
 ON CONFLICT DO NOTHING;
 
 CREATE TEMP TABLE current_messages ON COMMIT DROP AS

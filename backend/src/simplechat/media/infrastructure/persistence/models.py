@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import CheckConstraint, DateTime, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -51,7 +51,7 @@ class AssetRow(Base):
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     upload_id: Mapped[UUID] = mapped_column(unique=True)
-    owner_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    owner_id: Mapped[UUID] = mapped_column()
     # Retain deletion jobs after the chat or message itself has been purged.
     chat_id: Mapped[UUID | None] = mapped_column(index=True)
     membership_id: Mapped[UUID | None]

@@ -94,10 +94,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return
 
             async with database() as session:
-                role = await session.scalar(
-                    text("SELECT current_setting('simplechat.service', true)")
-                )
-                if role != service:
+                binding = (
+                    await session.execute(
+                        text(
+                            "SELECT current_user,current_database(),current_setting('simplechat.service', true)"
+                        )
+                    )
+                ).one()
+                if tuple(binding) != ("sc_" + service, service + "_db", service):
                     raise RuntimeError("Database login does not match SIMPLECHAT_SERVICE")
             if service != "media":
                 await stack.enter_async_context(transport.http_pool())

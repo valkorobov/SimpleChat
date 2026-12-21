@@ -50,7 +50,7 @@ services:
   migrate:
     image: *backend
     build: .
-    command: ["sh", "-ec", "alembic upgrade head && python -m simplechat.bootstrap.provision"]
+    command: ["python", "-m", "simplechat.bootstrap.databases"]
     depends_on:
       db: {condition: service_healthy}
     environment:
@@ -66,7 +66,7 @@ services:
     environment:
       <<: *rpc
       SIMPLECHAT_SERVICE: identity
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_identity:${SIMPLECHAT_IDENTITY_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_identity:${SIMPLECHAT_IDENTITY_PASSWORD:-}@db/identity_db
       SIMPLECHAT_FAILED_LOGINS: ${SIMPLECHAT_FAILED_LOGINS:-5}
       SIMPLECHAT_ACTIVITY_LIMIT: ${SIMPLECHAT_ACTIVITY_LIMIT:-3}
       SIMPLECHAT_SOCIAL_LIMIT: ${SIMPLECHAT_SOCIAL_LIMIT:-3}
@@ -79,7 +79,7 @@ services:
       <<: [*rpc, *objects]
       SIMPLECHAT_SERVICE: chat
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_CHAT_DLQ_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat:${SIMPLECHAT_CHAT_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat:${SIMPLECHAT_CHAT_PASSWORD:-}@db/chat_db
       SIMPLECHAT_S3_PUBLIC_ENDPOINT: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
     depends_on:
       <<: *required
@@ -91,7 +91,7 @@ services:
       <<: *rpc
       SIMPLECHAT_SERVICE: realtime
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_REALTIME_DLQ_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/realtime_db
       SIMPLECHAT_REDIS_URL: redis://redis:6379/0
     depends_on:
       <<: *required
@@ -103,7 +103,7 @@ services:
       <<: [*env, *objects]
       SIMPLECHAT_SERVICE: media
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_MEDIA_DLQ_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_media:${SIMPLECHAT_MEDIA_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_media:${SIMPLECHAT_MEDIA_PASSWORD:-}@db/media_db
       SIMPLECHAT_CLAMAV_HOST: clamav
       SIMPLECHAT_CLAMAV_PORT: 3310
     depends_on:
@@ -117,7 +117,7 @@ services:
       <<: *rpc
       SIMPLECHAT_SERVICE: notifications
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_NOTIFICATIONS_DLQ_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_notifications:${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}@db/simplechat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_notifications:${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}@db/notifications_db
       SIMPLECHAT_PUSH_KEY: ${SIMPLECHAT_PUSH_KEY:-}
       SIMPLECHAT_APNS_ENVIRONMENT: ${SIMPLECHAT_APNS_ENVIRONMENT:-}
       SIMPLECHAT_APNS_TEAM_ID: ${SIMPLECHAT_APNS_TEAM_ID:-}

@@ -40,7 +40,7 @@ class MessageRow(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id"))
-    sender_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    sender_id: Mapped[UUID] = mapped_column()
     client_message_id: Mapped[UUID]
     submission_digest: Mapped[bytes] = mapped_column(LargeBinary)
     kind: Mapped[MessageKind] = mapped_column(String(16))
@@ -68,5 +68,5 @@ class ReactionRow(Base):
     message_id: Mapped[UUID] = mapped_column(
         ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
     )
-    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(primary_key=True)
     emoji_id: Mapped[str] = mapped_column(String(12), primary_key=True)

@@ -36,6 +36,7 @@ async def settings() -> AsyncIterator[Settings]:
     try:
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         try:
+            await admin.execute(f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC')
             yield Settings(
                 database_url=server.set(database=name).render_as_string(hide_password=False),
                 refresh_key=secrets.token_bytes(32),

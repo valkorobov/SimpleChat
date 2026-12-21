@@ -10,6 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from archive import AESGCM, CHUNK, Archive, digest, encode, require
+from simplechat.bootstrap.databases import TABLES as OWNERS
+from simplechat.bootstrap.databases import tables
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 COMPOSE = [
@@ -23,16 +25,34 @@ COMPOSE = [
 OBJECTS = ["python", "-c", Path(__file__).with_name("objects.py").read_text()]
 SOURCE = [*COMPOSE, "exec", "-T", "db"]
 S3 = [*COMPOSE, "run", "--rm", "-T", "--no-deps", "chat"]
-TABLES = """accounts profiles sessions refresh_tokens auth_keys invites chats direct_chats
-             memberships membership_history messages message_reactions read_receipts
-             media_assets chat_events push_devices push_jobs account_presence user_blocks""".split()
+TABLES = [
+    "accounts",
+    "profiles",
+    "sessions",
+    "refresh_tokens",
+    "auth_keys",
+    "invites",
+    "chats",
+    "direct_chats",
+    "memberships",
+    "membership_history",
+    "messages",
+    "message_reactions",
+    "read_receipts",
+    "media_assets",
+    "chat_events",
+    "push_devices",
+    "push_jobs",
+    "account_presence",
+    "user_blocks",
+]
 
 
 def read(*cmd):
     return sp.check_output(cmd).decode().strip()
 
 
-def sql(db, query):
+def sql(db, query, database="simplechat"):
     return read(
         *db,
         "psql",
@@ -42,33 +62,57 @@ def sql(db, query):
         "-U",
         "simplechat",
         "-d",
-        "simplechat",
+        database,
         "-c",
         query,
     )
 
 
-def fingerprint(db, s3):
-    tables = sql(
-        db,
-        " UNION ALL ".join(
-            f"""SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(
-        string_agg(to_jsonb(t)::text,E'\\n' ORDER BY to_jsonb(t)::text),''),'UTF8')),'hex')
-        FROM {name} t"""
-            for name in TABLES
-        ),
-    )
+def is_split(db):
+    if sql(db, "SELECT to_regclass('public.simplechat_databases') IS NOT NULL") != "t":
+        return False
+    registered = set(sql(db, "SELECT service FROM simplechat_databases").splitlines())
+    require(not registered or registered == set(OWNERS), "Partial database registry")
+    return bool(registered)
+
+
+def fingerprint(db, s3, *, split=None, complete=True):
+    if split is None:
+        split = is_split(db)
+    checks = []
+    for owner in OWNERS:
+        database = owner + "_db" if split else "simplechat"
+        queries = []
+        for name in tables(owner):
+            if complete:
+                predicate = (
+                    f" WHERE owner='sc_{owner}'" if name.startswith("service_") else ""
+                )
+                queries.append(f"""
+                    SELECT '{owner}/{name}',count(*),encode(sha256(coalesce(
+                        string_agg(h,''::bytea ORDER BY h),''::bytea)),'hex')
+                    FROM (SELECT sha256(convert_to(to_jsonb(t)::text,'UTF8')) h FROM {name} t{predicate}) s
+                """)
+            elif name in TABLES:
+                # Match archives made before service migrations were introduced.
+                queries.append(f"""SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(
+                string_agg(to_jsonb(t)::text,E'\\n' ORDER BY to_jsonb(t)::text),''),'UTF8')),'hex')
+                FROM {name} t""")
+        if queries:
+            checks.extend(sql(db, " UNION ALL ".join(queries), database).splitlines())
     objects = json.loads(read(*s3, *OBJECTS, "audit"))
     for row in sql(
-        db, "SELECT id,content_size,has_preview FROM media_assets WHERE status='attached'"
+        db,
+        "SELECT id,content_size,has_preview FROM media_assets WHERE status='attached'",
+        "chat_db" if split else "simplechat",
     ).splitlines():
         identifier, size, preview = row.split("|")
         base = f"objects/{identifier}/"
         require(objects[base + "content"][0] == int(size), "Attachment size mismatch")
         if preview == "t":
             require(objects[base + "preview"][0] > 0, "Missing preview")
-    print("Verified", len(TABLES), "tables and", len(objects), "S3 objects", flush=True)
-    return {"tables": sorted(tables.splitlines()), "objects": digest(encode(objects))}
+    print("Verified", len(checks), "tables and", len(objects), "S3 objects", flush=True)
+    return {"tables": sorted(checks), "objects": digest(encode(objects))}
 
 
 def store(archive, name, cmd):
@@ -92,7 +136,9 @@ def load(archive, name, checksums, cmd):
 def scratch():
     network = "sc-restore-" + uuid4().hex
     containers = []
-    sp.check_call(["docker", "network", "create", "--internal", network], stdout=sp.DEVNULL)
+    sp.check_call(
+        ["docker", "network", "create", "--internal", network], stdout=sp.DEVNULL
+    )
     try:
 
         def start(alias, mount, *args):
@@ -136,11 +182,18 @@ def scratch():
         for _ in range(60):
             if (
                 sp.call(
-                    [*db, "pg_isready", "-h", "127.0.0.1", "-U", "simplechat"], stdout=sp.DEVNULL
+                    [*db, "pg_isready", "-h", "127.0.0.1", "-U", "simplechat"],
+                    stdout=sp.DEVNULL,
                 )
                 == 0
                 and sp.call(
-                    [*minio, "wget", "-q", "--spider", "http://127.0.0.1:9000/minio/health/ready"]
+                    [
+                        *minio,
+                        "wget",
+                        "-q",
+                        "--spider",
+                        "http://127.0.0.1:9000/minio/health/ready",
+                    ]
                 )
                 == 0
             ):
@@ -165,15 +218,25 @@ def scratch():
             "-e",
             "SIMPLECHAT_DATABASE_URL=postgresql+asyncpg://simplechat:scratch-only@db/simplechat",
             image,
-            "alembic",
-            "upgrade",
-            "head",
+            "python",
+            "-c",
+            """
+import asyncio, os, secrets, subprocess, sys
+from simplechat.bootstrap.databases import TABLES, migrate
+for service in TABLES:
+    os.environ['SIMPLECHAT_' + service.upper() + '_PASSWORD'] = secrets.token_hex(32)
+restore = sys.argv[1] == 'restore'
+if not restore:
+    subprocess.check_call(['alembic', 'upgrade', 'head'])
+asyncio.run(migrate(restore=restore, split=not restore))
+asyncio.run(migrate())
+""",
         ]
         yield db, s3, upgrade
     finally:
         if containers:
-            sp.run(["docker", "stop", *containers], stdout=sp.DEVNULL)
-        sp.run(["docker", "network", "rm", network], stdout=sp.DEVNULL)
+            sp.run(["docker", "stop", *containers], stdout=sp.DEVNULL, check=False)
+        sp.run(["docker", "network", "rm", network], stdout=sp.DEVNULL, check=False)
 
 
 def capture(archive):
@@ -195,18 +258,43 @@ def capture(archive):
         ),
         "Stop writers and the web upload proxy first",
     )
+    split = is_split(SOURCE)
+    if not split:
+        require(
+            sql(SOURCE, "SELECT version_num FROM alembic_version") == "0018",
+            "Upgrade to the final shared schema before capture",
+        )
     require(
-        sql(SOURCE, "SELECT count(*) FROM media_assets WHERE status='processing'") == "0",
+        sql(
+            SOURCE,
+            "SELECT count(*) FROM media_assets WHERE status='processing'",
+            "chat_db" if split else "simplechat",
+        )
+        == "0",
         "Drain media processing first",
     )
+    databases = [name + "_db" for name in OWNERS] if split else ["simplechat"]
     snapshot = {
-        "fingerprint": fingerprint(SOURCE, S3),
+        "version": 2,
+        "fingerprint": fingerprint(SOURCE, S3, split=split),
         "env": archive.write("env", (BACKEND / ".env").read_bytes()),
-        "postgres": store(
-            archive,
-            "postgres",
-            [*SOURCE, "pg_dump", "-Fc", "--no-owner", "--no-acl", "-U", "simplechat", "simplechat"],
-        ),
+        "postgres": {
+            database: store(
+                archive,
+                database,
+                [
+                    *SOURCE,
+                    "pg_dump",
+                    "-Fc",
+                    "--no-owner",
+                    "--no-acl",
+                    "-U",
+                    "simplechat",
+                    database,
+                ],
+            )
+            for database in databases
+        },
         "objects": store(archive, "objects", [*S3, *OBJECTS, "capture"]),
     }
     archive.write("manifest", encode(snapshot))
@@ -236,34 +324,68 @@ def main():
     if args.action == "capture":
         capture(archive)
     snapshot = json.loads(archive.read("manifest"))
-    require(
-        archive.read("env", snapshot["env"]) == (BACKEND / ".env").read_bytes(),
-        "Local configuration changed",
-    )
+    saved = archive.read("env", snapshot["env"])
+    if args.action != "rehearse":
+        require(saved == (BACKEND / ".env").read_bytes(), "Local configuration changed")
+    complete = snapshot.get("version") == 2
     if args.action == "compare":
-        require(fingerprint(SOURCE, S3) == snapshot["fingerprint"], "Data changed during cutover")
+        require(
+            fingerprint(SOURCE, S3, complete=complete) == snapshot["fingerprint"],
+            "Data changed during cutover",
+        )
     else:
         with scratch() as (db, s3, upgrade):
-            load(
-                archive,
-                "postgres",
-                snapshot["postgres"],
-                [
-                    *db,
-                    "pg_restore",
-                    "-U",
-                    "simplechat",
-                    "-d",
-                    "simplechat",
-                    "--exit-on-error",
-                    "--no-owner",
-                    "--no-acl",
-                ],
+            dumps = (
+                snapshot["postgres"]
+                if complete
+                else {"simplechat": snapshot["postgres"]}
             )
+            split = "simplechat" not in dumps
+            require(
+                set(dumps)
+                == ({owner + "_db" for owner in OWNERS} if split else {"simplechat"}),
+                "Incomplete database archive",
+            )
+            for database, checksums in dumps.items():
+                if split:
+                    sp.check_call(
+                        [
+                            *db,
+                            "createdb",
+                            "-U",
+                            "simplechat",
+                            "-T",
+                            "template0",
+                            database,
+                        ]
+                    )
+                load(
+                    archive,
+                    database if complete else "postgres",
+                    checksums,
+                    [
+                        *db,
+                        "pg_restore",
+                        "-U",
+                        "simplechat",
+                        "-d",
+                        database,
+                        "--exit-on-error",
+                        "--no-owner",
+                        "--no-acl",
+                    ],
+                )
             load(archive, "objects", snapshot["objects"], [*s3, *OBJECTS, "restore"])
-            require(fingerprint(db, s3) == snapshot["fingerprint"], "Restore mismatch")
-            sp.check_call(upgrade)
-            require(fingerprint(db, s3) == snapshot["fingerprint"], "Upgrade changed business data")
+            require(
+                fingerprint(db, s3, split=split, complete=complete)
+                == snapshot["fingerprint"],
+                "Restore mismatch",
+            )
+            sp.check_call([*upgrade, "restore" if split else "split"])
+            require(
+                fingerprint(db, s3, complete=complete) == snapshot["fingerprint"],
+                "Upgrade changed business data",
+            )
     print(f"{args.action} OK")
 
 

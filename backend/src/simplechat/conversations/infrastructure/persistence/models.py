@@ -42,8 +42,8 @@ class DirectChatRow(Base):
     chat_id: Mapped[UUID] = mapped_column(
         ForeignKey("chats.id", deferrable=True, initially="DEFERRED"), primary_key=True
     )
-    first_account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
-    second_account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    first_account_id: Mapped[UUID] = mapped_column()
+    second_account_id: Mapped[UUID] = mapped_column()
 
 
 class MembershipRow(Base):
@@ -61,7 +61,7 @@ class MembershipRow(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id"), index=True)
-    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    account_id: Mapped[UUID] = mapped_column()
     last_read_seq: Mapped[int] = mapped_column(BigInteger, server_default="0")
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     role: Mapped[Role] = mapped_column(String(8), server_default="member")
@@ -79,7 +79,7 @@ class ReadReceiptRow(Base):
     chat_id: Mapped[UUID] = mapped_column(
         ForeignKey("chats.id", ondelete="CASCADE"), primary_key=True
     )
-    sender_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    sender_id: Mapped[UUID] = mapped_column(primary_key=True)
     spans: Mapped[list[Range[int]]] = mapped_column(INT8MULTIRANGE)
 
 
@@ -90,7 +90,7 @@ class MembershipHistoryRow(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), index=True)
-    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    account_id: Mapped[UUID] = mapped_column()
     role: Mapped[Role] = mapped_column(String(8))
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     left_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -100,8 +100,8 @@ class BlockRow(Base):
     __tablename__ = "user_blocks"
     __table_args__ = (CheckConstraint("blocker_id <> blocked_id", name="distinct_users"),)
 
-    blocker_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
-    blocked_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    blocker_id: Mapped[UUID] = mapped_column(primary_key=True)
+    blocked_id: Mapped[UUID] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -122,8 +122,8 @@ class GroupInviteRow(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     chat_id: Mapped[UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
-    inviter_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
-    recipient_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    inviter_id: Mapped[UUID] = mapped_column()
+    recipient_id: Mapped[UUID] = mapped_column()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accepted_membership_id: Mapped[UUID | None]

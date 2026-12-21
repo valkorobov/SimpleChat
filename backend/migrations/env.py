@@ -1,46 +1,21 @@
 import asyncio
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import MetaData, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from simplechat.bootstrap import directory, transport
 from simplechat.bootstrap.settings import database_url
-from simplechat.conversations.infrastructure.persistence import models as conversations
-from simplechat.identity.infrastructure.persistence import (
-    approvals,
-    factors,
-    recovery,
-    security,
-    sessions,
-)
-from simplechat.identity.infrastructure.persistence import models as identity
-from simplechat.media.infrastructure.persistence import models as media
-from simplechat.messaging.infrastructure.persistence import models as messaging
-from simplechat.notifications.infrastructure import persistence as notifications
 from simplechat.shared.database import Base
-from simplechat.sync.infrastructure.persistence import models as sync
 
-model_registry = (
-    directory,
-    transport,
-    conversations,
-    identity,
-    sessions,
-    factors,
-    approvals,
-    recovery,
-    security,
-    notifications,
-    messaging,
-    sync,
-    media,
-)
+# Frozen offline bridge for databases created before the service cutover.
+# New revisions belong in migrations/services/<owner>.
+# Retain the constraint names referenced by the historical downgrade/upgrade steps.
+legacy = MetaData(naming_convention=Base.metadata.naming_convention)
 
 
 def migrate(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata, compare_type=True)
+    context.configure(connection=connection, target_metadata=legacy, compare_type=True)
     with context.begin_transaction():
         context.run_migrations()
 
@@ -55,7 +30,7 @@ async def run_online() -> None:
 
 
 if context.is_offline_mode():
-    context.configure(url=database_url(), target_metadata=Base.metadata, literal_binds=True)
+    context.configure(url=database_url(), target_metadata=legacy, literal_binds=True)
     with context.begin_transaction():
         context.run_migrations()
 elif context.config.attributes.get("connection") is not None:
