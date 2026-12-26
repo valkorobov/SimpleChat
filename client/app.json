@@ -11,7 +11,11 @@
       "supportsTablet": true,
       "icon": "./assets/icon-ios.png"
     },
-    "web": { "bundler": "metro", "output": "single" },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon-ios.png"
+    },
     "plugins": [
       "expo-router", "expo-secure-store", "expo-video",
       ["expo-image-picker", {
