@@ -163,22 +163,8 @@ async def test_history_preview_revocation_rejoin_and_cleanup(
     assert objects.size("incoming/" + stale["upload_id"]) is None
 
 
-async def test_range_download_cancel_avatar_and_original_document(
-    objects: Storage, api: AsyncClient, users: tuple[Session, Session]
-) -> None:
-    alice, bob = users
-    chat = await group(api, alice)
-    base = f"chats/{chat['chat_id']}"
-    owner = membership(alice, chat)
-    avatar = await upload(api, owner, chat, picture(), "avatar")
-    assert (
-        await api.put(base + "/avatar", headers=owner, json={"asset_id": avatar["asset_id"]})
-    ).status_code == 204
-    assert (await items(api, alice))[0]["avatar_id"] == avatar["asset_id"]
-    assert (await api.get(base + "/avatar", headers=auth(bob))).status_code == 404
-    image = (await api.get(base + "/avatar", headers=auth(alice))).raise_for_status()
-    assert Image.open(BytesIO(image.content)).size == (512, 512)
-    video = await asyncio.to_thread(
+async def video_clip() -> bytes:
+    return await asyncio.to_thread(
         subprocess.check_output,
         [
             "ffmpeg",
@@ -199,12 +185,29 @@ async def test_range_download_cancel_avatar_and_original_document(
             "pipe:1",
         ],
     )
+
+
+async def test_range_download_cancel_avatar_and_original_document(
+    objects: Storage, api: AsyncClient, users: tuple[Session, Session]
+) -> None:
+    alice, bob = users
+    chat = await group(api, alice)
+    base = f"chats/{chat['chat_id']}"
+    owner = membership(alice, chat)
+    avatar = await upload(api, owner, chat, picture(), "avatar")
+    assert (
+        await api.put(base + "/avatar", headers=owner, json={"asset_id": avatar["asset_id"]})
+    ).status_code == 204
+    assert (await items(api, alice))[0]["avatar_id"] == avatar["asset_id"]
+    assert (await api.get(base + "/avatar", headers=auth(bob))).status_code == 404
+    image = (await api.get(base + "/avatar", headers=auth(alice))).raise_for_status()
+    assert Image.open(BytesIO(image.content)).size == (512, 512)
     for kind, name, mime, data in (
         ("file", "текст.txt", "text/plain", "Летнее море".encode()),
         ("file", "данные", "application/octet-stream", b"\x00\xffraw"),
         ("file", "чертёж.svg", "image/svg+xml", b"<svg/>"),
         ("file", "index.html", "text/html", b"<h1>download only</h1>"),
-        ("video", "clip.mp4", "video/mp4", video),
+        ("video", "clip.mp4", "video/mp4", await video_clip()),
     ):
         grant = await upload(api, owner, chat, data, kind, name, mime)
         body = {"kind": kind, "client_message_id": str(uuid4()), "asset_id": grant["asset_id"]}
@@ -279,3 +282,109 @@ async def test_catalogue_and_sticker_actions(
     assert (await api.put(path + "/reactions/fire", headers=owner)).status_code == 200
     assert "sticker_id" not in (await api.delete(path, headers=owner)).raise_for_status().json()
     assert (await api.post(url, headers=owner, json=body)).json()["deleted_at"]
+
+
+@pytest.mark.parametrize("kind", ["photo", "video", "file"])
+async def test_attachment_reply_keeps_ready_upload_on_rejected_target(
+    objects: Storage, api: AsyncClient, users: tuple[Session, Session], kind: str
+) -> None:
+    alice, _ = users
+    chat = await group(api, alice)
+    owner = membership(alice, chat)
+    if kind == "video":
+        grant = await upload(api, owner, chat, await video_clip(), kind, "clip.mp4", "video/mp4")
+    elif kind == "file":
+        grant = await upload(api, owner, chat, b"notes", kind, "notes.txt", "text/plain")
+    else:
+        grant = await upload(api, owner, chat, picture())
+    payload = {"kind": kind, "asset_id": grant["asset_id"]}
+    if kind == "photo":
+        payload["caption"] = "🌊" * 160 + " за пределами цитаты"
+    await check_media_reply(api, users, chat, payload)
+
+
+async def test_sticker_reply(api: AsyncClient, users: tuple[Session, Session]) -> None:
+    alice, _ = users
+    chat = await group(api, alice)
+    stickers = (await items(api, alice, "sticker-packs"))[0]["stickers"]
+    payload = {"kind": "sticker", "sticker_id": stickers[0]["sticker_id"]}
+    await check_media_reply(api, users, chat, payload)
+
+
+async def check_media_reply(
+    api: AsyncClient, users: tuple[Session, Session], chat: dict[str, Any], payload: dict[str, str]
+) -> None:
+    alice, bob = users
+    owner = membership(alice, chat)
+    peer = membership(bob, await join(api, alice, chat, bob))
+    url = f"chats/{chat['chat_id']}/messages"
+
+    async def question(text: str) -> dict[str, Any]:
+        body = {"kind": "text", "text": text, "client_message_id": str(uuid4())}
+        return (await api.post(url, headers=peer, json=body)).raise_for_status().json()
+
+    obsolete = await question("Где?")
+    original = await question("Покажешь?")
+    deleted = await api.delete("messages/" + obsolete["message_id"], headers=peer)
+    marker = deleted.raise_for_status().json()
+    for target, status, code in (
+        (str(uuid4()), 404, "message_not_found"),
+        (obsolete["message_id"], 409, "reply_target_deleted"),
+    ):
+        rejected = dict(payload, client_message_id=str(uuid4()), reply_to_message_id=target)
+        error = await api.post(url, headers=owner, json=rejected)
+        assert error.status_code == status and error.json()["code"] == code
+
+    # Neither rejection should consume an upload or advance the conversation sequence.
+    command = dict(
+        payload, client_message_id=str(uuid4()), reply_to_message_id=original["message_id"]
+    )
+    sent = await api.post(url, headers=owner, json=command)
+    assert sent.status_code == 201
+    media = sent.json()
+    assert int(media["created_seq"]) == int(marker["updated_seq"]) + 1
+    if "asset_id" in payload:
+        assert media["attachment"]["asset_id"] == payload["asset_id"]
+    else:
+        assert media["sticker_id"] == payload["sticker_id"]
+    fields = ("message_id", "created_seq", "updated_seq", "sender_id", "kind", "author", "text")
+    assert media["reply_to"] == {key: original[key] for key in fields}
+    replay = await api.post(url, headers=owner, json=command)
+    assert replay.status_code == 200 and replay.json() == media
+    for target_id in (media["message_id"], None):
+        changed = dict(command, reply_to_message_id=target_id)
+        conflict = await api.post(url, headers=owner, json=changed)
+        assert conflict.status_code == 409 and conflict.json()["code"] == "idempotency_conflict"
+
+    # A reply to a reply quotes only the immediate parent, never the asset or sticker ID.
+    followup = {
+        "kind": "text",
+        "text": "Спасибо!",
+        "client_message_id": str(uuid4()),
+        "reply_to_message_id": media["message_id"],
+    }
+    response = (await api.post(url, headers=peer, json=followup)).raise_for_status().json()
+    quote = {key: media[key] for key in fields}
+    quote["text"] = payload.get("caption", "")[:160]
+    assert response["reply_to"] == quote
+    path = "messages/" + media["message_id"]
+    if "asset_id" in payload:
+        edit = {"expected_version": 1, "caption": "Обновлённая подпись"}
+        updated = (await api.patch(path, headers=owner, json=edit)).raise_for_status().json()
+        assert updated["reply_to"] == media["reply_to"]
+        quote.update(text=edit["caption"], updated_seq=updated["updated_seq"])
+        [latest] = await items(api, bob, url + "?limit=1")
+        assert latest["reply_to"] == quote
+
+    deleted = await api.delete("messages/" + original["message_id"], headers=peer)
+    marker = deleted.raise_for_status().json()
+    tombstone = ("message_id", "created_seq", "updated_seq", "deleted_at")
+    replay = await api.post(url, headers=owner, json=command)
+    assert replay.status_code == 200 and replay.json()["message_id"] == media["message_id"]
+    assert replay.json()["reply_to"] == {key: marker[key] for key in tombstone}
+
+    removed = (await api.delete(path, headers=owner)).raise_for_status().json()
+    assert "reply_to" not in removed
+    replay = await api.post(url, headers=peer, json=followup)
+    assert replay.status_code == 200 and replay.json()["message_id"] == response["message_id"]
+    assert replay.json()["reply_to"] == {key: removed[key] for key in tombstone}

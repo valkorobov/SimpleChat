@@ -102,6 +102,11 @@ def submission_digest(
     return digest.digest()
 
 
+def reply_digest(content_digest: bytes, reply_to_message_id: UUID) -> bytes:
+    """Bind the original command to its target, independent of later edits or deletion."""
+    return sha256(b"reply\x00" + reply_to_message_id.bytes + content_digest).digest()
+
+
 @dataclass(frozen=True, slots=True)
 class TextMessage:
     message_id: UUID
@@ -119,3 +124,4 @@ class TextMessage:
     kind: MessageKind = "text"
     asset_id: UUID | None = None
     sticker_id: str | None = None
+    reply_to_message_id: UUID | None = None

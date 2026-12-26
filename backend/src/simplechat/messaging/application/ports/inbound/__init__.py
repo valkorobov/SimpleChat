@@ -46,6 +46,7 @@ class SendMessage:
     kind: MessageKind = "text"
     asset_id: UUID | None = None
     sticker_id: str | None = None
+    reply_to_message_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,25 @@ class Author:
     account_id: UUID
     username: str
     display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyPreview:
+    message_id: UUID
+    created_seq: int
+    updated_seq: int
+    sender_id: UUID
+    kind: MessageKind
+    text: str
+    author: Author | None
+
+
+@dataclass(frozen=True, slots=True)
+class DeletedReplyTarget:
+    message_id: UUID
+    created_seq: int
+    updated_seq: int
+    deleted_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +108,7 @@ class MessageView:
     kind: MessageKind = "text"
     attachment: Attachment | None = None
     sticker_id: str | None = None
+    reply_to: ReplyPreview | DeletedReplyTarget | None = None
 
 
 class VersionConflict(Exception):
@@ -107,6 +128,15 @@ class HistoryPage:
     snapshot_seq: int
     items: tuple[MessageView, ...]
     has_more: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MessageContext:
+    membership_id: UUID
+    snapshot_seq: int
+    items: tuple[MessageView, ...]
+    has_before: bool
+    has_after: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +177,10 @@ class Messaging(Protocol):
     async def history(
         self, account_id: UUID, chat_id: UUID, *, before: int | None, limit: int
     ) -> HistoryPage: ...
+
+    async def context(
+        self, account_id: UUID, chat_id: UUID, message_id: UUID
+    ) -> MessageContext: ...
 
     async def events(
         self, account_id: UUID, chat_id: UUID, *, after: int, limit: int

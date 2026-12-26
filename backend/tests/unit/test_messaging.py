@@ -6,7 +6,12 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import call, create_autospec
 from uuid import UUID
 
-from simplechat.messaging.application.ports.inbound import ChatEvent, SendMessage
+from simplechat.messaging.application.ports.inbound import (
+    Author,
+    ChatEvent,
+    ReplyPreview,
+    SendMessage,
+)
 from simplechat.messaging.application.ports.outbound import (
     ChatState,
     Conversations,
@@ -157,6 +162,52 @@ class TestMessaging(IsolatedAsyncioTestCase):
         self.assertEqual(older.items[0].client_message_id, CLIENT_ID)
         self.assertFalse(older.has_more)
         self.assertEqual(self.uow.events, ["snapshot", "commit", "snapshot", "commit"])
+
+    async def test_history_batches_only_off_page_targets_and_their_authors(self) -> None:
+        self.chats.authorize.return_value = ChatState(MEMBERSHIP, 10, group=True)
+        first_id, second_id = UUID(int=11), UUID(int=12)
+        first = replace(MESSAGE, message_id=first_id, sender_id=PEER, created_seq=1, updated_seq=1)
+        second = replace(first, message_id=second_id, created_seq=2, updated_seq=2)
+        self.messages.by_ids.return_value = {first_id: first, second_id: second}
+        author = Author(PEER, "peer", "Друг")
+        self.chats.authors.return_value = {PEER: author}
+        self.messages.latest.return_value = [
+            replace(
+                MESSAGE,
+                message_id=UUID(int=seq),
+                created_seq=seq,
+                updated_seq=seq,
+                reply_to_message_id=target,
+            )
+            for seq, target in [(10, UUID(int=7)), (9, first_id), (8, second_id), (7, first_id)]
+        ]
+        page = await self.service.history(SENDER, CHAT)
+        self.messages.by_ids.assert_awaited_once_with(CHAT, {first_id, second_id})
+        self.chats.authors.assert_awaited_once_with({SENDER, PEER})
+        self.assertEqual(
+            [row.reply_to.message_id for row in page.items if row.reply_to],
+            [first_id, second_id, first_id, UUID(int=7)],
+        )
+        self.assertEqual(
+            page.items[0].reply_to, ReplyPreview(first_id, 1, 1, PEER, "text", first.text, author)
+        )
+        self.assertEqual(self.uow.events, ["snapshot", "commit"])
+
+    async def test_history_omits_inaccessible_targets_and_quotes_on_tombstones(self) -> None:
+        live = replace(MESSAGE, reply_to_message_id=UUID(int=2))
+        deleted = replace(
+            live, message_id=UUID(int=8), created_seq=8, updated_seq=9, deleted_at=NOW, text=""
+        )
+        self.messages.latest.return_value = [deleted, live]
+        original = replace(MESSAGE, message_id=UUID(int=2), created_seq=2, updated_seq=2)
+        for sources in ({}, {original.message_id: replace(original, chat_id=UUID(int=55))}):
+            self.messages.by_ids.return_value = sources
+            page = await self.service.history(PEER, CHAT)
+            self.assertTrue(all(item.reply_to is None for item in page.items))
+        self.messages.by_ids.return_value = {original.message_id: original}
+        page = await self.service.history(PEER, CHAT)
+        self.assertIsNotNone(page.items[0].reply_to)
+        self.assertIsNone(page.items[1].reply_to)
 
     async def test_invalid_input_never_reaches_storage(self) -> None:
         with self.assertRaisesRegex(AppError, "invalid_message_text"):

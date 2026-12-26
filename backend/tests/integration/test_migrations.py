@@ -1,14 +1,21 @@
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import MetaData, inspect
+from sqlalchemy import MetaData, inspect, text
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from simplechat.bootstrap import databases
+from simplechat.bootstrap.maintenance import purge_closed_group
 from simplechat.bootstrap.settings import Settings
+from simplechat.messaging.application.ports.outbound import Submission
+from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
 from simplechat.shared.database import Base
 
 pytestmark = pytest.mark.integration
@@ -56,5 +63,100 @@ async def test_service_schema_matches_models_and_is_repeatable(
             await conn.exec_driver_sql("UPDATE simplechat_schema SET sha256='changed'")
             with pytest.raises(ValueError, match="Migration changed"):
                 await databases._schema(raw, service, True)
+    finally:
+        await engine.dispose()
+
+
+async def test_split_preserves_legacy_message_fingerprints(
+    legacy_engine: AsyncEngine, engine: AsyncEngine
+) -> None:
+    async with legacy_engine.begin() as old, engine.begin() as new:
+        source = (await old.get_raw_connection()).driver_connection
+        target = (await new.get_raw_connection()).driver_connection
+        await source.execute("""
+            INSERT INTO accounts (id, login, created_at) VALUES (gen_random_uuid(), 'alice', now());
+            INSERT INTO chats (id, kind, created_at, last_event_seq)
+            VALUES (gen_random_uuid(), 'group', now(), 2);
+            INSERT INTO messages (id, chat_id, sender_id, client_message_id, submission_digest,
+                                  kind, text, created_seq, updated_seq, content_version, created_at)
+            SELECT gen_random_uuid(), c.id, a.id, gen_random_uuid(), sha256('legacy'::bytea),
+                   'text', 'before split', n, n, 1, now()
+            FROM chats c CROSS JOIN accounts a CROSS JOIN generate_series(1, 2) n;
+        """)
+        for table in ("chats", "messages"):
+            await databases._transfer(source, target, "chat", table, resume=False)
+            await databases._transfer(source, target, "chat", table, resume=True)
+
+        before = await source.fetch("SELECT to_jsonb(t)::text FROM messages t ORDER BY created_seq")
+        row = databases.fingerprint_row_sql("messages")
+        query = f"SELECT {row}::text FROM messages t ORDER BY created_seq"
+        assert len(before) == 2
+        assert await source.fetch(query) == before
+        assert await target.fetch(query) == before
+        assert await target.fetchval("SELECT count(reply_to_message_id) FROM messages") == 0
+        await target.execute("""
+            UPDATE messages SET reply_to_message_id = (SELECT id FROM messages WHERE created_seq=1)
+            WHERE created_seq=2
+        """)
+        assert await target.fetch(query) != before
+
+
+async def test_chat_upgrade_keeps_old_messages_and_allows_purging_reply_chains(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    initial = databases.SCHEMAS / "chat" / "0001_initial.sql"
+    (tmp_path / "chat").mkdir()
+    (tmp_path / "chat" / initial.name).symlink_to(initial.resolve())
+    engine = create_async_engine(settings.database_url)
+    chat_id = uuid4()
+    try:
+        async with engine.begin() as conn:
+            raw = (await conn.get_raw_connection()).driver_connection
+            with monkeypatch.context() as patch:
+                patch.setattr(databases, "SCHEMAS", tmp_path)
+                await databases._schema(raw, "chat", False)
+            await raw.execute(
+                "INSERT INTO chats (id, kind, created_at) VALUES ($1, 'group', now())", chat_id
+            )
+            await raw.execute(
+                """
+                INSERT INTO messages (id, chat_id, sender_id, client_message_id, submission_digest,
+                                      kind, text, created_seq, updated_seq, content_version, created_at)
+                VALUES (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), $2,
+                        'text', 'original', 1, 1, 1, now())
+                """,
+                chat_id,
+                bytes(32),
+            )
+            await databases._schema(raw, "chat", True)
+
+        async with AsyncSession(engine) as session, session.begin():
+            store = SqlMessageStore(session)
+            [original] = await store.latest(chat_id, None, 1)
+            assert original.text == "original" and original.reply_to_message_id is None
+            parent = original
+            for seq in (3, 5):
+                reply = replace(
+                    original,
+                    message_id=uuid4(),
+                    client_message_id=uuid4(),
+                    reply_to_message_id=parent.message_id,
+                    text="reply",
+                    created_seq=seq,
+                    updated_seq=seq,
+                )
+                await store.add(Submission(reply, bytes(32)))
+                parent = reply
+            first, second = await store.following(chat_id, 1, 2)
+            assert first.reply_to_message_id == original.message_id
+            assert second.reply_to_message_id == first.message_id
+            assert await store.following(chat_id, 1, 1) == [first]
+            assert await store.following(chat_id, 5, 1) == []
+
+            await session.execute(
+                text("UPDATE chats SET closed_at = now() WHERE id=:id"), {"id": chat_id}
+            )
+            assert await purge_closed_group(session)
+            assert await store.latest(chat_id, None, 1) == []
     finally:
         await engine.dispose()

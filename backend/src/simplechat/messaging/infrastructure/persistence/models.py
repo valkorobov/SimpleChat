@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,6 +26,11 @@ class MessageRow(Base):
         UniqueConstraint("sender_id", "client_message_id"),
         UniqueConstraint("chat_id", "created_seq"),
         Index("ix_messages_chat_sender_seq", "chat_id", "sender_id", "created_seq"),
+        Index(
+            "ix_messages_reply_to_message_id",
+            "reply_to_message_id",
+            postgresql_where=text("reply_to_message_id IS NOT NULL"),
+        ),
         CheckConstraint("created_seq > 0 AND updated_seq >= created_seq", name="sequence"),
         CheckConstraint("content_version >= 1", name="version"),
         CheckConstraint("octet_length(submission_digest) = 32", name="digest_length"),
@@ -43,6 +49,7 @@ class MessageRow(Base):
     sender_id: Mapped[UUID] = mapped_column()
     client_message_id: Mapped[UUID]
     submission_digest: Mapped[bytes] = mapped_column(LargeBinary)
+    reply_to_message_id: Mapped[UUID | None] = mapped_column(ForeignKey("messages.id"))
     kind: Mapped[MessageKind] = mapped_column(String(16))
     asset_id: Mapped[UUID | None] = mapped_column(ForeignKey("media_assets.id"), unique=True)
     sticker_id: Mapped[str | None] = mapped_column(String(40))

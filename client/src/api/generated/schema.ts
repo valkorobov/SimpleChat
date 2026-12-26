@@ -417,6 +417,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chats/{chat_id}/messages/{message_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Message Context */
+        get: operations["get_message_context_v1_chats__chat_id__messages__message_id__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chats/{chat_id}/preferences": {
         parameters: {
             query?: never;
@@ -1375,8 +1392,14 @@ export interface components {
             secret?: string | null;
             session?: components["schemas"]["IssuedSession"] | null;
         };
+        /** ChatCapabilities */
+        ChatCapabilities: {
+            /** Replies */
+            replies: boolean;
+        };
         /** ChatListResponse */
         ChatListResponse: {
+            capabilities?: components["schemas"]["ChatCapabilities"] | null;
             /** Items */
             items: components["schemas"]["ChatResponse"][];
             /** Own Avatar Id */
@@ -1475,6 +1498,23 @@ export interface components {
              * Format: uuid
              */
             session_id: string;
+        };
+        /** DeletedReplyTargetResponse */
+        DeletedReplyTargetResponse: {
+            /** Created Seq */
+            created_seq: string;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Updated Seq */
+            updated_seq: string;
         };
         /** DeviceRegistration */
         DeviceRegistration: {
@@ -1805,6 +1845,25 @@ export interface components {
             /** Start */
             start: number;
         };
+        /**
+         * MessageContextResponse
+         * @description A bounded window around a message. Its snapshot does not advance the sync cursor.
+         */
+        MessageContextResponse: {
+            /** Has After */
+            has_after: boolean;
+            /** Has Before */
+            has_before: boolean;
+            /** Items */
+            items: components["schemas"]["MessageResponse"][];
+            /**
+             * Membership Id
+             * Format: uuid
+             */
+            membership_id: string;
+            /** Snapshot Seq */
+            snapshot_seq: string;
+        };
         /** @enum {string} */
         MessageKind: "text" | "photo" | "video" | "file" | "sticker";
         /** MessageResponse */
@@ -1853,6 +1912,8 @@ export interface components {
             message_id: string;
             /** Reactions */
             reactions?: components["schemas"]["Reaction"][];
+            /** Reply To */
+            reply_to?: components["schemas"]["ReplyPreviewResponse"] | components["schemas"]["DeletedReplyTargetResponse"] | null;
             /**
              * Sender Id
              * Format: uuid
@@ -2087,6 +2148,27 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ReplyPreviewResponse */
+        ReplyPreviewResponse: {
+            author?: components["schemas"]["Author"] | null;
+            /** Created Seq */
+            created_seq: string;
+            kind: components["schemas"]["MessageKind"];
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Sender Id
+             * Format: uuid
+             */
+            sender_id: string;
+            /** Text */
+            text: string;
+            /** Updated Seq */
+            updated_seq: string;
+        };
         /** RequestInfo */
         RequestInfo: {
             /**
@@ -2262,6 +2344,8 @@ export interface components {
              * @enum {string}
              */
             kind: "file" | "photo" | "video";
+            /** Reply To Message Id */
+            reply_to_message_id?: string | null;
         };
         /** SendStickerBody */
         SendStickerBody: {
@@ -2275,6 +2359,8 @@ export interface components {
              * @enum {string}
              */
             kind: "sticker";
+            /** Reply To Message Id */
+            reply_to_message_id?: string | null;
             /** Sticker Id */
             sticker_id: string;
         };
@@ -2292,6 +2378,8 @@ export interface components {
             kind: "text";
             /** Mentions */
             mentions?: components["schemas"]["Mention-Input"][];
+            /** Reply To Message Id */
+            reply_to_message_id?: string | null;
             /** Text */
             text: string;
         };
@@ -3478,6 +3566,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_message_context_v1_chats__chat_id__messages__message_id__context_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                chat_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageContextResponse"];
                 };
             };
             /** @description Validation Error */

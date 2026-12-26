@@ -85,6 +85,7 @@ async def test_private_events_and_restricted_network_details(
         "items": [],
         "system": preview,
         "own_avatar_id": None,
+        "capabilities": {"replies": True},
     }
     assert (await api.get("chats", headers=auth(boris))).json()["system"] is None
     direct = await open_direct(api, alice, boris)
@@ -93,6 +94,7 @@ async def test_private_events_and_restricted_network_details(
         "items": [direct],
         "system": {**preview, "unread_count": 0},
         "own_avatar_id": None,
+        "capabilities": {"replies": True},
     }
 
 

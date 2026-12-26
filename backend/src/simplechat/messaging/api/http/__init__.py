@@ -10,10 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from simplechat.messaging.application.ports.inbound import (
     MAX_EVENT_PAGE_SIZE,
     MAX_PAGE_SIZE,
+    PREVIEW_LENGTH,
     Attachment,
     Author,
+    DeletedReplyTarget,
     MessageView,
     Messaging,
+    ReplyPreview,
     SendMessage,
     VersionConflict,
 )
@@ -31,6 +34,7 @@ class SendTextBody(BaseModel):
 
     client_message_id: UUID
     kind: Literal["text"]
+    reply_to_message_id: UUID | None = None
     mentions: list[Mention] = Field(default_factory=list, max_length=820)
     text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH, strict=True)
 
@@ -45,6 +49,7 @@ class SendMediaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client_message_id: UUID
     kind: Literal["photo", "video", "file"]
+    reply_to_message_id: UUID | None = None
     asset_id: UUID
     caption: str | None = Field(default=None, max_length=2048)
 
@@ -53,6 +58,7 @@ class SendStickerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client_message_id: UUID
     kind: Literal["sticker"]
+    reply_to_message_id: UUID | None = None
     sticker_id: str = Field(max_length=40, pattern=r"^[a-z0-9_-]+$")
 
 
@@ -69,6 +75,46 @@ class EditBody(BaseModel):
     mentions: list[Mention] = Field(default_factory=list, max_length=820)
 
 
+class ReplyPreviewResponse(BaseModel):
+    message_id: UUID
+    created_seq: str
+    updated_seq: str
+    sender_id: UUID
+    kind: MessageKind
+    text: str = Field(max_length=PREVIEW_LENGTH)
+    author: Author | None = None
+
+
+class DeletedReplyTargetResponse(BaseModel):
+    message_id: UUID
+    created_seq: str
+    updated_seq: str
+    deleted_at: datetime
+
+
+def _reply_response(
+    target: ReplyPreview | DeletedReplyTarget | None,
+) -> ReplyPreviewResponse | DeletedReplyTargetResponse | None:
+    if target is None:
+        return None
+    if isinstance(target, DeletedReplyTarget):
+        return DeletedReplyTargetResponse(
+            message_id=target.message_id,
+            created_seq=str(target.created_seq),
+            updated_seq=str(target.updated_seq),
+            deleted_at=target.deleted_at,
+        )
+    return ReplyPreviewResponse(
+        message_id=target.message_id,
+        created_seq=str(target.created_seq),
+        updated_seq=str(target.updated_seq),
+        sender_id=target.sender_id,
+        kind=target.kind,
+        text=target.text,
+        author=target.author,
+    )
+
+
 class MessageResponse(BaseModel):
     message_id: UUID
     chat_id: UUID
@@ -78,6 +124,7 @@ class MessageResponse(BaseModel):
     caption: str | None = None
     attachment: Attachment | None = None
     sticker_id: str | None = None
+    reply_to: ReplyPreviewResponse | DeletedReplyTargetResponse | None = None
     text: str
     created_seq: str
     updated_seq: str
@@ -102,6 +149,7 @@ class MessageResponse(BaseModel):
             caption=view.text or None if view.attachment else None,
             attachment=view.attachment,
             sticker_id=view.sticker_id,
+            reply_to=_reply_response(view.reply_to),
             text=view.text,
             created_seq=str(view.created_seq),
             updated_seq=str(view.updated_seq),
@@ -122,6 +170,16 @@ class HistoryResponse(BaseModel):
     snapshot_seq: str
     items: list[MessageResponse]
     has_more: bool
+
+
+class MessageContextResponse(BaseModel):
+    """A bounded window around a message. Its snapshot does not advance the sync cursor."""
+
+    membership_id: UUID
+    snapshot_seq: str
+    items: list[MessageResponse]
+    has_before: bool
+    has_after: bool
 
 
 class EventResponse(BaseModel):
@@ -173,6 +231,7 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
                 kind=body.kind,
                 asset_id=body.asset_id if isinstance(body, SendMediaBody) else None,
                 sticker_id=body.sticker_id if isinstance(body, SendStickerBody) else None,
+                reply_to_message_id=body.reply_to_message_id,
             )
         )
         if not result.created:
@@ -195,6 +254,22 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
             snapshot_seq=str(page.snapshot_seq),
             items=[MessageResponse.from_view(item) for item in page.items],
             has_more=page.has_more,
+        )
+
+    @router.get("/messages/{message_id}/context", response_model_exclude_none=True)
+    async def get_message_context(
+        chat_id: UUID,
+        message_id: UUID,
+        actor: Annotated[UUID, Depends(get_actor)],
+        service: Annotated[Messaging, Depends(get_service)],
+    ) -> MessageContextResponse:
+        page = await service.context(actor, chat_id, message_id)
+        return MessageContextResponse(
+            membership_id=page.membership_id,
+            snapshot_seq=str(page.snapshot_seq),
+            items=[MessageResponse.from_view(item) for item in page.items],
+            has_before=page.has_before,
+            has_after=page.has_after,
         )
 
     @router.get(

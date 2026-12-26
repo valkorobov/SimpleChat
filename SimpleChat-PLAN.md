@@ -176,7 +176,8 @@ sequenceDiagram
 | Состав группы | `PATCH /chats/{id}/members/{account_id}`, `DELETE /chats/{id}/members/{account_id}`, `POST /chats/{id}/transfer-ownership` |
 | Жизненный цикл и настройки | `POST /chats/{id}/leave`, `POST /chats/{id}/close`, `PATCH /chats/{id}/preferences`, `PUT` и `DELETE /blocks/{account_id}` |
 | Последняя или более старая страница | `GET /chats/{id}/messages?before={created_seq}` с необязательным курсором |
-| Отправка | `POST /chats/{id}/messages` с `client_message_id` |
+| Отправка | `POST /chats/{id}/messages` с `client_message_id` и необязательным `reply_to_message_id` |
+| Контекст оригинала | `GET /chats/{id}/messages/{message_id}/context` после проверки `capabilities.replies` в списке чатов |
 | Правка и удаление | `PATCH /messages/{id}` с `expected_version`, `DELETE /messages/{id}` |
 | Реакции текущего пользователя | `PUT` и `DELETE /messages/{id}/reactions/{emoji_id}` |
 | Прочтение и синхронизация | `PUT /chats/{id}/read`, `GET /chats/{id}/events?after={seq}`, `WS /events` |
@@ -243,7 +244,7 @@ sequenceDiagram
 
 **Для публикации в App Store** отдельно планируем фильтрацию нежелательных материалов, жалобы и их обработку, блокировку нарушителей, контакты поддержки и удаление аккаунта из приложения. Проверяем актуальные требования Apple перед подачей.
 
-**После первой версии** можно рассмотреть Android, голосовые сообщения, ответы и пересылку, поиск по истории, наборы стикеров пользователей, медиагруппы, Web Push и звонки.
+**После первой версии** можно рассмотреть Android, голосовые сообщения, пересылку, поиск по истории, наборы стикеров пользователей, медиагруппы, Web Push и звонки.
 
 ## 9. С чего начать разработку
 

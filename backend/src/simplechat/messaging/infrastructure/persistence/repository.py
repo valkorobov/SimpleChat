@@ -24,6 +24,7 @@ def _message(row: MessageRow) -> TextMessage:
         chat_id=row.chat_id,
         sender_id=row.sender_id,
         client_message_id=row.client_message_id,
+        reply_to_message_id=row.reply_to_message_id,
         text=row.text,
         kind=row.kind,
         asset_id=row.asset_id,
@@ -103,6 +104,7 @@ class SqlMessageStore:
                 deleted_at=message.deleted_at,
                 deleted_by=actor,
                 deleted_membership_id=mid,
+                reply_to_message_id=None,
                 asset_id=None,
                 sticker_id=None,
             )
@@ -130,6 +132,7 @@ class SqlMessageStore:
                 sender_id=message.sender_id,
                 client_message_id=message.client_message_id,
                 submission_digest=submission.digest,
+                reply_to_message_id=message.reply_to_message_id,
                 kind=message.kind,
                 asset_id=message.asset_id,
                 sticker_id=message.sticker_id,
@@ -154,6 +157,15 @@ class SqlMessageStore:
             statement = statement.where(MessageRow.created_seq < before)
         rows = await self.session.scalars(
             statement.order_by(MessageRow.created_seq.desc()).limit(count)
+        )
+        return [_message(row) for row in rows]
+
+    async def following(self, chat_id: UUID, after: int, limit: int) -> list[TextMessage]:
+        rows = await self.session.scalars(
+            select(MessageRow)
+            .where(MessageRow.chat_id == chat_id, MessageRow.created_seq > after)
+            .order_by(MessageRow.created_seq)
+            .limit(limit)
         )
         return [_message(row) for row in rows]
 

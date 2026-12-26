@@ -75,6 +75,10 @@ class MessageStore(Protocol):
         """Return at most count messages, newest first, excluding the boundary."""
         ...
 
+    async def following(self, chat_id: UUID, after: int, limit: int) -> list[TextMessage]:
+        """Return at most limit messages, oldest first, excluding the boundary."""
+        ...
+
     async def by_ids(self, chat_id: UUID, message_ids: set[UUID]) -> dict[UUID, TextMessage]:
         """Resolve only messages belonging to the authorized chat in the caller's snapshot."""
         ...

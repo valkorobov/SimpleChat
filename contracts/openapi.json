@@ -299,8 +299,31 @@
         "title": "Changed",
         "type": "object"
       },
+      "ChatCapabilities": {
+        "properties": {
+          "replies": {
+            "title": "Replies",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "replies"
+        ],
+        "title": "ChatCapabilities",
+        "type": "object"
+      },
       "ChatListResponse": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ChatResponse"
@@ -582,6 +605,36 @@
           "profile"
         ],
         "title": "CurrentSession",
+        "type": "object"
+      },
+      "DeletedReplyTargetResponse": {
+        "properties": {
+          "created_seq": {
+            "title": "Created Seq",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "updated_seq": {
+            "title": "Updated Seq",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "created_seq",
+          "updated_seq",
+          "deleted_at"
+        ],
+        "title": "DeletedReplyTargetResponse",
         "type": "object"
       },
       "DeviceRegistration": {
@@ -1378,6 +1431,44 @@
         "title": "Mention",
         "type": "object"
       },
+      "MessageContextResponse": {
+        "description": "A bounded window around a message. Its snapshot does not advance the sync cursor.",
+        "properties": {
+          "has_after": {
+            "title": "Has After",
+            "type": "boolean"
+          },
+          "has_before": {
+            "title": "Has Before",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MessageResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "membership_id": {
+            "format": "uuid",
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "snapshot_seq": {
+            "title": "Snapshot Seq",
+            "type": "string"
+          }
+        },
+        "required": [
+          "membership_id",
+          "snapshot_seq",
+          "items",
+          "has_before",
+          "has_after"
+        ],
+        "title": "MessageContextResponse",
+        "type": "object"
+      },
       "MessageKind": {
         "enum": [
           "text",
@@ -1506,6 +1597,20 @@
             },
             "title": "Reactions",
             "type": "array"
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyPreviewResponse"
+              },
+              {
+                "$ref": "#/components/schemas/DeletedReplyTargetResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply To"
           },
           "sender_id": {
             "format": "uuid",
@@ -2131,6 +2236,56 @@
         "title": "Registration",
         "type": "object"
       },
+      "ReplyPreviewResponse": {
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Author"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_seq": {
+            "title": "Created Seq",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "sender_id": {
+            "format": "uuid",
+            "title": "Sender Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 160,
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_seq": {
+            "title": "Updated Seq",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "created_seq",
+          "updated_seq",
+          "sender_id",
+          "kind",
+          "text"
+        ],
+        "title": "ReplyPreviewResponse",
+        "type": "object"
+      },
       "RequestInfo": {
         "properties": {
           "created_at": {
@@ -2596,6 +2751,18 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "reply_to_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply To Message Id"
           }
         },
         "required": [
@@ -2618,6 +2785,18 @@
             "const": "sticker",
             "title": "Kind",
             "type": "string"
+          },
+          "reply_to_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply To Message Id"
           },
           "sticker_id": {
             "maxLength": 40,
@@ -2654,6 +2833,18 @@
             "maxItems": 820,
             "title": "Mentions",
             "type": "array"
+          },
+          "reply_to_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply To Message Id"
           },
           "text": {
             "maxLength": 4096,
@@ -5348,6 +5539,89 @@
           }
         },
         "summary": "Send Message",
+        "tags": [
+          "messaging"
+        ]
+      }
+    },
+    "/v1/chats/{chat_id}/messages/{message_id}/context": {
+      "get": {
+        "operationId": "get_message_context_v1_chats__chat_id__messages__message_id__context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageContextResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Message Context",
         "tags": [
           "messaging"
         ]

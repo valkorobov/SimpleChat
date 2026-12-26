@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from archive import AESGCM, CHUNK, Archive, digest, encode, require
 from simplechat.bootstrap.databases import TABLES as OWNERS
-from simplechat.bootstrap.databases import tables
+from simplechat.bootstrap.databases import fingerprint_row_sql, tables
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 COMPOSE = [
@@ -84,6 +84,7 @@ def fingerprint(db, s3, *, split=None, complete=True):
         database = owner + "_db" if split else "simplechat"
         queries = []
         for name in tables(owner):
+            row = fingerprint_row_sql(name)
             if complete:
                 predicate = (
                     f" WHERE owner='sc_{owner}'" if name.startswith("service_") else ""
@@ -91,12 +92,12 @@ def fingerprint(db, s3, *, split=None, complete=True):
                 queries.append(f"""
                     SELECT '{owner}/{name}',count(*),encode(sha256(coalesce(
                         string_agg(h,''::bytea ORDER BY h),''::bytea)),'hex')
-                    FROM (SELECT sha256(convert_to(to_jsonb(t)::text,'UTF8')) h FROM {name} t{predicate}) s
+                    FROM (SELECT sha256(convert_to({row}::text,'UTF8')) h FROM {name} t{predicate}) s
                 """)
             elif name in TABLES:
                 # Match archives made before service migrations were introduced.
                 queries.append(f"""SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(
-                string_agg(to_jsonb(t)::text,E'\\n' ORDER BY to_jsonb(t)::text),''),'UTF8')),'hex')
+                string_agg({row}::text,E'\\n' ORDER BY {row}::text),''),'UTF8')),'hex')
                 FROM {name} t""")
         if queries:
             checks.extend(sql(db, " UNION ALL ".join(queries), database).splitlines())

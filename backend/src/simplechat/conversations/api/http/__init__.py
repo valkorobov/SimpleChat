@@ -144,10 +144,15 @@ class SecurityChatPreviewResponse(BaseModel):
     unread_count: int
 
 
+class ChatCapabilities(BaseModel):
+    replies: bool
+
+
 class ChatListResponse(BaseModel):
     items: list[ChatResponse]
     system: SecurityChatPreviewResponse | None = None
     own_avatar_id: UUID | None = None
+    capabilities: ChatCapabilities | None = None
 
 
 def make_router(get_service: Callable[..., object], get_actor: Callable[..., object]) -> APIRouter:
@@ -199,6 +204,7 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
             items=[ChatResponse.from_item(item) for item in page.items],
             system=system,
             own_avatar_id=page.own_avatar_id,
+            capabilities=ChatCapabilities(replies=True),
         )
 
     return router

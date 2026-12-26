@@ -4,9 +4,14 @@ from uuid import UUID
 from simplechat.messaging.application.ports.inbound import (
     MAX_EVENT_PAGE_SIZE,
     MAX_PAGE_SIZE,
+    PREVIEW_LENGTH,
+    Author,
+    DeletedReplyTarget,
     EventPage,
     HistoryPage,
+    MessageContext,
     MessageView,
+    ReplyPreview,
     SendMessage,
     SendResult,
     VersionConflict,
@@ -29,6 +34,7 @@ from simplechat.messaging.domain import (
     caption,
     media_digest,
     normalize_text,
+    reply_digest,
     submission_digest,
     validate_mentions,
 )
@@ -36,6 +42,25 @@ from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
 
 MAX_SEQUENCE = 2**63 - 1
+CONTEXT_RADIUS = 20
+
+
+def _reply_preview(
+    target: TextMessage, authors: dict[UUID, Author]
+) -> ReplyPreview | DeletedReplyTarget:
+    if target.deleted_at is not None:
+        return DeletedReplyTarget(
+            target.message_id, target.created_seq, target.updated_seq, target.deleted_at
+        )
+    return ReplyPreview(
+        message_id=target.message_id,
+        created_seq=target.created_seq,
+        updated_seq=target.updated_seq,
+        sender_id=target.sender_id,
+        kind=target.kind,
+        text=target.text[:PREVIEW_LENGTH],
+        author=authors.get(target.sender_id),
+    )
 
 
 def _may_delete(actor: UUID, access: ChatState, sender: UUID, roles: dict[UUID, str]) -> bool:
@@ -59,11 +84,39 @@ class MessagingService:
     assets: Attachments | None = None
 
     async def _views(
-        self, actor: UUID, access: ChatState, rows: list[TextMessage]
+        self,
+        actor: UUID,
+        access: ChatState,
+        rows: list[TextMessage],
+        *,
+        target: TextMessage | None = None,
     ) -> tuple[MessageView, ...]:
         if not rows:
             return ()
-        authors = await self.chats.authors({row.sender_id for row in rows}) if access.group else {}
+        # Resolve one level only. Reuse rows from this page or the validated send
+        # target, and keep extra rows out of event pages and attachment lookups.
+        reply_ids = {
+            row.reply_to_message_id
+            for row in rows
+            if row.reply_to_message_id is not None and not row.deleted_at
+        }
+        sources = {row.message_id: row for row in rows}
+        if target is not None:
+            sources[target.message_id] = target
+        if missing := reply_ids - sources.keys():
+            sources.update(await self.messages.by_ids(rows[0].chat_id, missing))
+        authors = (
+            await self.chats.authors(
+                {row.sender_id for row in sources.values() if not row.deleted_at}
+            )
+            if access.group
+            else {}
+        )
+        previews = {
+            source.message_id: _reply_preview(source, authors)
+            for source in sources.values()
+            if source.message_id in reply_ids and source.chat_id == rows[0].chat_id
+        }
         roles = (
             await self.chats.roles(rows[0].chat_id)
             if access.group and access.role == "admin"
@@ -91,6 +144,9 @@ class MessagingService:
                 kind=row.kind,
                 attachment=files.get(row.asset_id) if row.asset_id else None,
                 sticker_id=row.sticker_id,
+                reply_to=previews.get(row.reply_to_message_id)
+                if row.reply_to_message_id and not row.deleted_at
+                else None,
                 mentions=row.mentions,
                 author=authors.get(row.sender_id) if not row.deleted_at else None,
                 edited_at=row.edited_at,
@@ -140,10 +196,13 @@ class MessagingService:
         if chat is None:
             raise AppError("message_not_found", 404)
         access = await self.chats.authorize(actor, chat, mid, write=True)
+        return access, await self._in_chat(chat, identifier)
+
+    async def _in_chat(self, chat: UUID, identifier: UUID) -> TextMessage:
         row = (await self.messages.by_ids(chat, {identifier})).get(identifier)
-        if not row:
+        if not row or row.chat_id != chat or row.message_id != identifier:
             raise AppError("message_not_found", 404)
-        return access, row
+        return row
 
     async def _save(
         self, actor: UUID, access: ChatState, row: TextMessage, event: str
@@ -209,6 +268,7 @@ class MessagingService:
                 row,
                 asset_id=None,
                 sticker_id=None,
+                reply_to_message_id=None,
                 text="",
                 mentions=(),
                 edited_at=None,
@@ -247,11 +307,19 @@ class MessagingService:
             )
         except InvalidText as e:
             raise AppError("invalid_mentions", 422) from e
+        if command.reply_to_message_id is not None:
+            digest = reply_digest(digest, command.reply_to_message_id)
         try:
             async with self.uow.transaction(snapshot=False):
                 result, access = await self._find_authorized(command, digest)
                 if result is not None:
                     return result
+                # An accepted reply remains replayable even if its target was deleted.
+                target = None
+                if command.reply_to_message_id is not None:
+                    target = await self._in_chat(command.chat_id, command.reply_to_message_id)
+                    if target.deleted_at is not None:
+                        raise AppError("reply_target_deleted", 409)
                 await self._mentions(access, command.chat_id, text, command.mentions)
                 identifier = self.ids.new()
                 if command.kind == "sticker":
@@ -278,6 +346,7 @@ class MessagingService:
                     kind=command.kind,
                     asset_id=command.asset_id,
                     sticker_id=command.sticker_id,
+                    reply_to_message_id=command.reply_to_message_id,
                     chat_id=command.chat_id,
                     sender_id=command.account_id,
                     client_message_id=command.client_message_id,
@@ -290,9 +359,8 @@ class MessagingService:
                 )
                 await self.messages.add(Submission(message, digest))
                 await self.journal.message_created(message)
-                return SendResult(
-                    (await self._views(command.account_id, access, [message]))[0], created=True
-                )
+                views = await self._views(command.account_id, access, [message], target=target)
+                return SendResult(views[0], created=True)
         except SubmissionCollision:
             # A different chat can use the same client UUID while we hold our chat lock.
             # Roll back the sequence increment before checking the winning submission.
@@ -334,6 +402,24 @@ class MessagingService:
                 snapshot_seq=access.last_event_seq,
                 items=await self._views(account_id, access, list(reversed(rows[:limit]))),
                 has_more=len(rows) > limit,
+            )
+
+    async def context(self, account_id: UUID, chat_id: UUID, message_id: UUID) -> MessageContext:
+        async with self.uow.transaction(snapshot=True):
+            access = await self.chats.authorize(account_id, chat_id, None, write=False)
+            center = await self._in_chat(chat_id, message_id)
+            # Sequence numbers also include edits, reactions and membership changes.
+            # Find neighbors by row count, with one extra row to detect each boundary.
+            size = CONTEXT_RADIUS
+            before = await self.messages.latest(chat_id, center.created_seq, size + 1)
+            after = await self.messages.following(chat_id, center.created_seq, size + 1)
+            rows = [*reversed(before[:size]), center, *after[:size]]
+            return MessageContext(
+                membership_id=access.membership_id,
+                snapshot_seq=access.last_event_seq,
+                items=await self._views(account_id, access, rows),
+                has_before=len(before) > size,
+                has_after=len(after) > size,
             )
 
     async def events(
