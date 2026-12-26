@@ -1,6 +1,6 @@
 import { Download, PlayCircle } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, View, type ViewInstance } from 'react-native'
+import { ActivityIndicator, Pressable, View, type ViewInstance, type ViewProps } from 'react-native'
 import type { Message } from '../../api/chat'
 import { isIOS, isIPad } from '../../platform/apple'
 import { download } from '../../platform/files'
@@ -8,14 +8,14 @@ import { AppText } from '../../ui/controls'
 import { SymbolIcon } from '../../ui/platform'
 import { nativeActions } from '../../ui/interactions'
 import { useTheme } from '../../ui/theme'
-import { strings } from '../thread/strings'
 import { useChats } from '../chatContext'
 import { PrivateImage } from './PrivateImage'
 import { bytes, media } from './strings'
 
-export function Attachment({ row, sessionId, open, onLongPress, details }: {
+export function Attachment({ row, sessionId, open, onLongPress, details, menu }: {
   row: Message; sessionId: string; open: (id: string) => void; onLongPress?: () => void
   details?: string
+  menu?: Pick<ViewProps, 'accessibilityActions' | 'onAccessibilityAction'>
 }) {
   const { colors } = useTheme()
   const request = useRef<AbortController | null>(null)
@@ -34,8 +34,7 @@ export function Attachment({ row, sessionId, open, onLongPress, details }: {
   const subtitle = bytes(file.size) + (time ? ' · ' + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : '')
   return <Pressable ref={button} accessibilityRole="button" onLongPress={nativeActions ? undefined : onLongPress} disabled={busy}
     style={{ maxWidth: '100%', gap: 6, paddingVertical: 6 }}
-    accessibilityActions={onLongPress ? [{ name: 'menu', label: strings.menu }] : undefined}
-    onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') onLongPress?.() }}
+    {...menu}
     accessibilityLabel={document ? media.download(file.name) : media.open(file.name)}
     accessibilityValue={details ? { text: details + ', ' + (error ? media.downloadFailed : subtitle) } : undefined}
     onPress={async () => {
@@ -45,17 +44,17 @@ export function Attachment({ row, sessionId, open, onLongPress, details }: {
       setError(false)
       const controller = new AbortController()
       request.current = controller
-      const menu = 'share:' + row.message_id
+      const shareId = 'share:' + row.message_id
       try {
         await download(sessionId, row.message_id, file.name, controller.signal,
           isIPad ? () => {
-            onMenuVisible(menu, true)
+            onMenuVisible(shareId, true)
             return button.current?.getBoundingClientRect()
           } : undefined)
       } catch {
         if (!controller.signal.aborted) setError(true)
       } finally {
-        if (isIPad) onMenuVisible(menu, false)
+        if (isIPad) onMenuVisible(shareId, false)
         request.current = null
         if (!controller.signal.aborted) setBusy(false)
       }

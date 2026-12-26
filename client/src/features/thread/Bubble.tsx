@@ -1,6 +1,7 @@
 import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react-native'
-import { memo, useCallback, useRef, useState, type RefObject } from 'react'
-import { Platform, Pressable, StyleSheet, Text, View, type TextInstance, type ViewInstance } from 'react-native'
+import { memo, useCallback, useMemo, useRef, useState, type RefObject } from 'react'
+import { Platform, Pressable, StyleSheet, Text, View, type AccessibilityActionEvent, type TextInstance,
+  type ViewInstance } from 'react-native'
 import type { Pending } from '../../sync/outbox'
 import type { OutgoingStatus } from '../../sync/read'
 import { useTheme } from '../../ui/theme'
@@ -17,7 +18,8 @@ import { messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
 import { StickerBubble } from '../media/Picker'
 import { media } from '../media/strings'
-import { LinkedText } from './Mentions'
+import { LinkedText } from './LinkedText'
+import { messageParts } from './links'
 import { dayLabel, emoji, strings, timeLabel } from './strings'
 import { rowKey, sentAt, type Row } from './timeline'
 
@@ -72,11 +74,20 @@ export const Bubble = memo(function Bubble({
   const openActions = useBrowserMenu(bubble, canAct, anchor => onMenu(key, undefined, anchor))
   const retryable = pending?.status === 'failed' || pending?.status === 'offline'
   const status = pending ? strings[pending.status] : receipt && strings[receipt]
-  // VoiceOver should land on the action for the whole attachment, including its
-  // caption and time, instead of treating the timestamp as a tiny separate target.
-  const fileButton = Platform.OS === 'ios' && !!message?.attachment && !deleted
-  const description = [author, fileButton ? row.text : label, edited && strings.edited, time, status]
+  const parts = useMemo(() => deleted || !row.text ? [] : messageParts(row.text, row.mentions),
+    [deleted, row.text, row.mentions])
+  // Only an ungrouped paragraph exposes each inline link to VoiceOver. Keep
+  // the author, time and menu together on the file button or the metadata.
+  const linked = isIOS && parts.some(part => part.kind === 'link')
+  const fileButton = isIOS && !!message?.attachment && !deleted
+  const description = [author, !linked && (fileButton ? row.text : label), edited && strings.edited, time, status]
     .filter(Boolean).join(', ')
+  const menu = canAct ? {
+    accessibilityActions: [{ name: 'menu', label: strings.menu }],
+    onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
+      if (nativeEvent.actionName === 'menu') open()
+    },
+  } : undefined
   const seq = deleted ? undefined : message?.created_seq
   const contentRef = useCallback((node: TextInstance | ViewInstance | null) => {
     if (seq) track(seq, node)
@@ -124,11 +135,10 @@ export const Bubble = memo(function Bubble({
           <Pressable
             ref={bubble}
             collapsable={false}
-            accessible={!message?.attachment}
-            accessibilityLabel={fileButton ? undefined : description}
+            accessible={!linked && !message?.attachment}
+            accessibilityLabel={fileButton || linked ? undefined : description}
             onLongPress={nativeActions ? undefined : action}
-            accessibilityActions={canAct ? [{ name: 'menu', label: strings.menu }] : undefined}
-            onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') open() }}
+            {...(!linked && menu)}
             tabIndex={canAct ? 0 : -1}
             style={({ pressed }) => [styles.bubble, shape, {
               backgroundColor: pressed && action ? colors.pressed : mine ? colors.sent : colors.surface,
@@ -136,22 +146,23 @@ export const Bubble = memo(function Bubble({
           >
             {!!commands.length && <ContextActions items={commands} copy={row.text}
               onVisible={visible => onMenuVisible(key, visible)} />}
-            {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton} numberOfLines={1} variant="callout" tone="accent"
+            {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton || linked} numberOfLines={1} variant="callout" tone="accent"
               style={styles.author}>{author}</AppText>}
             {!deleted && !!(sticker || message?.attachment) && (
               <View ref={!row.text ? contentRef : undefined} collapsable={false} style={styles.media}>
                 {sticker ? <StickerBubble id={sticker} sessionId={sessionId} /> :
                   message && <Attachment row={message} sessionId={sessionId} open={onView} onLongPress={action}
-                    details={fileButton ? description : undefined} />}
+                    details={fileButton ? description : undefined} menu={isIOS ? menu : undefined} />}
               </View>
             )}
-            <View style={styles.line} aria-hidden={fileButton}>
+            <View style={styles.line} aria-hidden={fileButton && !linked}>
               {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
                 <Text ref={contentRef} selectable={!nativeActions} dynamicTypeRamp="body"
                   style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
-                  {deleted ? strings.deleted : <LinkedText text={label} mentions={row.mentions} />}
+                  {parts.length ? <LinkedText parts={parts} onLongPress={nativeActions ? undefined : action} /> : label}
                 </Text>}
-              <View style={styles.meta}>
+              <View style={styles.meta} aria-hidden={fileButton}
+                {...(linked && !fileButton && { accessible: true, accessibilityLabel: description, ...menu })}>
                 {pending && <View style={styles.status}>
                   {retryable
                     ? <SymbolIcon icon={TriangleAlert} symbol="exclamationmark.circle" color={colors.danger} size={15} />

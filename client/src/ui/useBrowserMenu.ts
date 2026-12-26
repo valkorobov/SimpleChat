@@ -11,6 +11,7 @@ export function useBrowserMenu(ref: RefObject<ViewInstance | null>, enabled: boo
     if (Platform.OS !== 'web' || !enabled || !ref.current) return
     const element = ref.current as unknown as HTMLElement
     function context(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest('a[href]')) return
       event.preventDefault()
       const rect = element.getBoundingClientRect()
       const point = event.clientX || event.clientY
@@ -19,6 +20,7 @@ export function useBrowserMenu(ref: RefObject<ViewInstance | null>, enabled: boo
     }
     function keyboard(event: KeyboardEvent) {
       if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+      if (event.target instanceof Element && event.target.closest('a[href]')) return
       event.preventDefault()
       if (!event.repeat) action.current({ element: event.target instanceof HTMLElement ? event.target : element })
     }

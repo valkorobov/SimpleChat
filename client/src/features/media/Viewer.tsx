@@ -13,6 +13,8 @@ import { Panel } from '../../ui/platform'
 import { ru } from '../../ui/strings'
 import { DarkSurface, useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
+import { LinkedText } from '../thread/LinkedText'
+import { messageParts } from '../thread/links'
 import { dayLabel, strings, timeLabel } from '../thread/strings'
 import { Player } from './Player'
 import { PrivateImage } from './PrivateImage'
@@ -137,7 +139,7 @@ function Caption({ row }: { row: Visual }) {
     </View>
     {!!row.text && <ScrollView style={{ flexGrow: 0, maxHeight: expanded ? height * .38 : limit }}
       onContentSizeChange={(_, h) => setLength(h)}>
-      <AppText selectable>{row.text}</AppText>
+      <AppText selectable><LinkedText parts={messageParts(row.text, row.mentions)} /></AppText>
     </ScrollView>}
   </View>
 }

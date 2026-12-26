@@ -25,6 +25,72 @@ extension DesignUI {
         sleep(1)
     }
 
+    // Use a fresh --links fixture. Both pages are served by the loopback HTTPS server.
+    func testMessageLinks() {
+        openThread()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        let text = app.links["https://localhost:18443/m"]
+        let caption = app.links["https://localhost:18443/c"]
+        let image = app.buttons["Открыть example.png"]
+
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        let start = text.coordinate(withNormalizedOffset: .init(dx: 0.8, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(.init(dx: -70, dy: 0)))
+        XCTAssertEqual(app.state, .runningForeground)
+        for link in [text, caption] {
+            XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            link.press(forDuration: 0.8)
+            let copy = option("Скопировать")
+            XCTAssertTrue(copy.waitForExistence(timeout: 5))
+            XCTAssertTrue(option("Поставить реакцию 👍").exists)
+            app.coordinate(withNormalizedOffset: .init(dx: 0.06, dy: 0.14)).tap()
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(app.state, .runningForeground)
+            XCTAssertFalse(photo.exists)
+        }
+        fixture("links-unopened")
+        capture("message-links")
+
+        func follow(_ link: XCUIElement, page: String) {
+            XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            link.tap()
+            XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 8))
+            XCTAssertTrue(safari.webViews.staticTexts[page].waitForExistence(timeout: 10), page)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        }
+
+        // Alternate destinations so a previous Safari page cannot satisfy the next check.
+        follow(caption, page: "SimpleChat caption")
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertFalse(photo.exists)
+        follow(text, page: "SimpleChat message")
+        XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        image.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        // Metro's debug-only warning banner can cover the bottom two lines.
+        let banner = message("Open debugger to view warnings.")
+        if banner.exists { banner.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)).tap() }
+        capture("viewer-link")
+        follow(caption, page: "SimpleChat caption")
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        tapButton("Закрыть")
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+
+        composer.tap()
+        composer.typeText("Unsaved")
+        fixture("edit-link")
+        let updated = app.links["https://localhost:18443/m?v=2"]
+        let second = app.links["https://localhost:18443/c?v=2"]
+        XCTAssertTrue(updated.waitForExistence(timeout: 6))
+        XCTAssertFalse(text.exists)
+        XCTAssertTrue(second.exists)
+        follow(updated, page: "SimpleChat message")
+        XCTAssertEqual(composer.value as? String, "Unsaved")
+        follow(second, page: "SimpleChat caption")
+        XCTAssertEqual(composer.value as? String, "Unsaved")
+    }
+
     func testMessageCommands() {
         openThread()
         let mine = message("Красиво! Особенно сочетание цветов.")

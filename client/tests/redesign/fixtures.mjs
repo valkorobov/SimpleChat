@@ -1,4 +1,4 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--settings]
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--links|--settings]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
@@ -72,7 +72,8 @@ const profile = { account_id: id(1), display_name: 'Алексей Мироно�
 const session = { session_id: id(2), profile, access_token: 'fixture-access', refresh_token: 'fixture-refresh' }
 const iso = ms => new Date(ms).toISOString()
 
-export function createFixture(tls, list = false, threadTests = false, mediaTests = false, settingsTests = false) {
+export function createFixture(tls, list = false, threadTests = false, mediaTests = false, settingsTests = false,
+  linkTests = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -110,9 +111,9 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       const back = length - j - 1
       const when = iso(start - (2 + i * (i + 8) + back * 3) * 60000)
       if (!i && back === 3) append('Как тебе новая обложка?', false, when)
-      else if (!i && back === 2) append('', false, when, null, photo)
+      else if (!i && back === 2) append(linkTests ? 'Снимок\nhttps://localhost:18443/c.' : '', false, when, null, photo)
       else if (!i && back === 1) append('Красиво! Особенно сочетание цветов.', true, when)
-      else if (!i && !back) append('Тогда оставляем этот вариант?', false, when)
+      else if (!i && !back) append(linkTests ? '📍 Карта\n(https://localhost:18443/m).' : 'Тогда оставляем этот вариант?', false, when)
       else if (list && !back && i === 2) append('Встречаемся у вокзала в восемь?', false, when)
       else if (list && !back && i === 5) append('Фото с открытия уже в альбоме', false, when)
       else append(lines[(j + i) % lines.length], !manyUnread && j % 4 < 2, when)
@@ -151,6 +152,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   }
 
   const transfer = { active: false, ready: false, puts: 0 }
+  let linkRequested = false
   let lastSeen
   const group = threads[2]
   const studio = threads[5]
@@ -203,6 +205,26 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     const send = (data, status = 200) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(status === 204 ? undefined : JSON.stringify(data))
+    }
+    // Safari must reach the exact local path. Trailing punctuation gives a 404.
+    if (linkTests && req.method === 'GET' && ['/m', '/c'].includes(url.pathname)) {
+      linkRequested = true
+      const label = url.pathname === '/m' ? 'SimpleChat message' : 'SimpleChat caption'
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+      return res.end('<!doctype html><meta name="viewport" content="width=device-width"><p>' + label + '</p>')
+    }
+    if (linkTests && req.method === 'POST' && path === '/fixture/links-unopened') {
+      return send(null, linkRequested ? 409 : 204)
+    }
+    if (linkTests && req.method === 'POST' && path === '/fixture/edit-link') {
+      const { chat, messages } = threads[0]
+      const last = messages.at(-1)
+      chat.last_event_seq = String(messages.length + 1)
+      chat.last_message.text = '📍 Карта и фото\nhttps://localhost:18443/m?v=2\nhttps://localhost:18443/c?v=2'
+      Object.assign(last, { text: chat.last_message.text, content_version: 2, edited_at: iso(Date.now()),
+        updated_seq: chat.last_event_seq })
+      notify({ type: 'chat.changed', chat_id: chat.chat_id, last_event_seq: chat.last_event_seq })
+      return send(null, 204)
     }
     // Discard the test photo without reading or storing its contents.
     if (threadTests && path === '/fixture/bytes' && req.method === 'PUT') {
@@ -400,6 +422,12 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       return
     }
     if (action === 'events') {
+      if (linkTests && thread === threads[0] && Number(url.searchParams.get('after')) === messages.length
+        && Number(last_event_seq) > messages.length) {
+        const last = messages.at(-1)
+        return send({ membership_id, last_event_seq, next_after: last_event_seq, has_more: false, messages: [last],
+          events: [{ seq: last_event_seq, entity_id: last.message_id, kind: 'message.edited' }] })
+      }
       const delta = messages.slice(Number(url.searchParams.get('after')))
       return send({ membership_id, last_event_seq, next_after: last_event_seq, has_more: false, messages: delta,
         events: delta.map(m => ({ seq: m.created_seq, entity_id: m.message_id, kind: 'message.created' })) })
@@ -441,9 +469,10 @@ if (import.meta.main) {
   const [, , key, cert] = process.argv
   if (!key || !cert) throw new Error('Usage: node fixtures.mjs <key.pem> <cert.pem>')
   const settingsTests = process.argv.includes('--settings')
-  const mediaTests = settingsTests || process.argv.includes('--media')
+  const linkTests = process.argv.includes('--links')
+  const mediaTests = settingsTests || linkTests || process.argv.includes('--media')
   const threadTests = mediaTests || process.argv.includes('--thread')
   createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'),
-    threadTests, mediaTests, settingsTests)
+    threadTests, mediaTests, settingsTests, linkTests)
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

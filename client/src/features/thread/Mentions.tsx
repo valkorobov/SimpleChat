@@ -54,18 +54,3 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
     },
   }
 }
-
-export function LinkedText({ text, mentions }: Draft) {
-  const { colors } = useTheme()
-  if (!mentions?.length) return text
-  const points = [...text]
-  let end = 0
-  const nodes = mentions.map(mention => {
-    const plain = points.slice(end, mention.start).join('')
-    end = mention.end
-    return <Text key={mention.start}>{plain}
-      <Text style={{ color: colors.accent, fontWeight: '600' }}>{points.slice(mention.start, end).join('')}</Text>
-    </Text>
-  })
-  return <>{nodes}{points.slice(end).join('')}</>
-}
