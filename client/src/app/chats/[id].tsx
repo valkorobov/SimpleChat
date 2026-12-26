@@ -25,7 +25,7 @@ export default function Detail() {
   if (Platform.OS === 'web' && !focused) return null
   if (id === 'security') return <SecurityThread back={back} />
   if (!chat) {
-    return loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
+    return loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} accessibilityLabel={ru.loadingChats} />
       : <Center text={chatsError ?? ru.noAccess} action={{ label: ru.back, onPress: back }} />
   }
   return <Thread key={chat.membership_id} {...thread} chat={chat} accountId={session.profile.account_id}

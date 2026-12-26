@@ -34,7 +34,8 @@ export function Viewer({ id, hidden }: { id: string; hidden: boolean }) {
   return <Modal visible presentationStyle="fullScreen" onRequestClose={close}
     supportedOrientations={['portrait', 'landscape']} animationType={reduceMotion || Platform.OS === 'web' ? 'none' : 'fade'}>
     <StatusBar style="light" />
-    <SafeAreaView style={styles.backdrop} accessibilityViewIsModal onAccessibilityEscape={close}>
+    <SafeAreaView style={styles.backdrop} accessibilityViewIsModal onAccessibilityEscape={close}
+      {...(Platform.OS === 'web' && { dataSet: { sc: 'viewer' } })}>
       {!hidden && <DarkSurface><Content key={id} row={row} close={close} /></DarkSurface>}
     </SafeAreaView>
   </Modal>

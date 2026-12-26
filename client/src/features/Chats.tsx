@@ -1,6 +1,6 @@
 import { useIsFocused } from 'expo-router'
 import { Archive, CircleX, MessageCircle, Search } from 'lucide-react-native'
-import { useMemo, useRef, useState, type ComponentRef } from 'react'
+import { createContext, useContext, useMemo, useRef, useState, type ComponentRef, type PropsWithChildren } from 'react'
 import { ActivityIndicator, FlatList, Platform, Pressable, View, type TextInput } from 'react-native'
 import { isIOS } from '../platform/apple'
 import { AppText, Center, Field, IconButton } from '../ui/controls'
@@ -15,13 +15,28 @@ import { ListHeader, ListNotices, Sidebar } from './conversations/Header'
 import { groups } from './groups/strings'
 import { useSecurityPreview } from './security/queries'
 
+function useListFilters() {
+  const [archive, setArchive] = useState(false)
+  const [query, setQuery] = useState('')
+  return { archive, setArchive, query, setQuery }
+}
+
+// Only iPad swaps list instances on resize. Keep these filters above both
+// routes, separate from the thread so typing doesn't update the whole chat.
+const TabletFilters = createContext<ReturnType<typeof useListFilters> | null>(null)
+
+export function TabletListProvider({ children }: PropsWithChildren) {
+  const filters = useListFilters()
+  return <TabletFilters.Provider value={filters}>{children}</TabletFilters.Provider>
+}
+
 export function Chats({ searchTab = false }: { searchTab?: boolean }) {
   const { colors } = useTheme()
   const focused = useIsFocused()
   const { chats, chat, session, loadingChats, chatsError, reloadChats, show, securitySelected, wide } = useChats()
   const keyboardInset = useKeyboardInset()
-  const [archive, setArchive] = useState(false)
-  const [query, setQuery] = useState('')
+  const local = useListFilters()
+  const { archive, setArchive, query, setQuery } = useContext(TabletFilters) ?? local
   const search = useRef<ComponentRef<typeof TextInput>>(null)
   const { latest, unreadCount } = useSecurityPreview()
   const select = useSelectChat()
@@ -35,15 +50,15 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
   const searching = !!query.trim()
   const findPerson = () => {
     const name = query.trim()
-    show(searchTab && /^@?\w{1,32}$/.test(name) ? { lookup: name } : 'write')
+    show(name ? { lookup: name } : 'write')
   }
   const actions = { archive, back: () => setArchive(false), onSearch: setQuery }
-  const header = <ListHeader {...actions} searchTab={searchTab} />
+  const header = <ListHeader {...actions} searchTab={searchTab} query={query} />
   const notices = <ListNotices showLinks={!searchTab && !archive && !searching} openArchive={() => setArchive(true)} />
   const web = Platform.OS === 'web'
   const searchField = (sidebar || web) && <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
-    <Field ref={search} inset icon={Search} symbol="magnifyingglass" testID="sidebar-search"
-      nativeID={web ? 'chat-search' : undefined} accessibilityRole="search"
+    <Field ref={search} inset search icon={Search} symbol="magnifyingglass" testID="sidebar-search"
+      nativeID={web ? 'chat-search' : undefined}
       accessibilityLabel={ru.chatSearch} placeholder={ru.chatSearch} returnKeyType="search"
       autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery}
       onKeyPress={web ? event => {
@@ -80,10 +95,13 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
         <AppText style={{ padding: space.lg }} tone="danger">{chatsError} · {ru.tryAgain}</AppText>
       </Pressable>}
     </>}
-    ListEmptyComponent={loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
+    ListEmptyComponent={loadingChats ? <View style={{ alignItems: 'center', padding: space.xxl, gap: space.sm }}>
+        <ActivityIndicator aria-hidden color={colors.accent} />
+        <AppText role="status" accessibilityLiveRegion="polite" tone="secondary">{ru.loadingChats}</AppText>
+      </View>
       : chatsError ? <Center text={chatsError} action={{ label: ru.tryAgain, onPress: reloadChats }} />
       : searching ? <Center icon={Search} symbol="magnifyingglass" text={ru.noMatches} subtitle={ru.searchHint}
-          action={searchTab ? { label: ru.findPerson, onPress: findPerson } : undefined} />
+          action={{ label: ru.findPerson, onPress: findPerson }} />
       : archive ? <Center icon={Archive} symbol="archivebox" text={groups.archiveEmpty} />
       : <Center icon={MessageCircle} symbol="bubble.left.and.bubble.right" text={ru.noChats} subtitle={ru.start}
           action={{ label: ru.findPerson, icon: Search, symbol: 'magnifyingglass', onPress: findPerson }} />} />

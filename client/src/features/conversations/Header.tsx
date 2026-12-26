@@ -1,8 +1,8 @@
 import { Stack } from 'expo-router'
 import { Archive, ChevronLeft, ChevronRight, Mail, SquarePen, X } from 'lucide-react-native'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
-import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem } from 'react-native-screens'
+import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem, type SearchBarCommands } from 'react-native-screens'
 import { isIOS, isIPad } from '../../platform/apple'
 import { AppText, IconButton } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
@@ -44,15 +44,24 @@ export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch
   </ScreenStack>
 }
 
-export function ListHeader({ archive, back, onSearch, searchTab }: ListActions & { searchTab: boolean }) {
+export function ListHeader({ archive, back, onSearch, searchTab, query }: ListActions & { searchTab: boolean; query: string }) {
   const { colors } = useTheme()
-  const { show } = useChats()
+  const { show, chat, securitySelected } = useChats()
+  const searchBar = useRef<SearchBarCommands>(null)
+  const initialQuery = useRef(query)
+  useEffect(() => {
+    if (!isIPad || !initialQuery.current) return
+    // Expo installs the native header after the screen mounts. Seed it once
+    // so subsequent keystrokes and cursor placement stay under UIKit's control.
+    const frame = requestAnimationFrame(() => searchBar.current?.setText(initialQuery.current))
+    return () => cancelAnimationFrame(frame)
+  }, [])
   const title = archive ? groups.archive : ru.chats
   const write = () => show('write')
-  const search = isIOS && (isIPad || searchTab) && <Stack.SearchBar placement={searchTab ? 'automatic' : 'stacked'}
+  const search = isIOS && (isIPad || searchTab) && <Stack.SearchBar ref={searchBar} placement={searchTab ? 'automatic' : 'stacked'}
     placeholder={searchTab ? ru.searchPlaceholder : ru.chatSearch} autoCapitalize="none"
     tintColor={colors.accent} textColor={colors.text} cancelButtonText={groups.cancel}
-    hideWhenScrolling={!searchTab} obscureBackground={false} onChangeText={event => onSearch(event.nativeEvent.text)}
+    hideWhenScrolling={!searchTab && !query} obscureBackground={false} onChangeText={event => onSearch(event.nativeEvent.text)}
     onCancelButtonPress={() => onSearch('')} />
   if (searchTab) return search
   if (isIOS) return <>
@@ -70,7 +79,8 @@ export function ListHeader({ archive, back, onSearch, searchTab }: ListActions &
   </>
   return <View style={styles.header}>
     {archive ? <IconButton icon={ChevronLeft} onPress={back} label={ru.back} /> : <ProfileButton />}
-    <AppText accessibilityRole="header" variant="title" style={styles.title}>{title}</AppText>
+    <AppText accessibilityRole={chat || securitySelected ? undefined : 'header'} headingLevel={1}
+      variant="title" style={styles.title}>{title}</AppText>
     <Pressable onPress={write} accessibilityRole="button" accessibilityLabel={ru.write}
       style={({ pressed }) => [layout.icon, { backgroundColor: colors.accent, opacity: pressed ? .82 : 1 }]}>
       <SymbolIcon icon={SquarePen} color={colors.onAccent} size={21} />

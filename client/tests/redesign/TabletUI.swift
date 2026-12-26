@@ -234,6 +234,39 @@ extension DesignUI {
     }
 
     // On iPad mini the portrait and landscape scenes straddle the split threshold.
+    func testTabletArchiveResize() {
+        let device = XCUIDevice.shared
+        device.orientation = .landscapeLeft
+        defer { device.orientation = .portrait }
+        let sidebar = app.descendants(matching: .any)["sidebar-search"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 30))
+        app.buttons["Архив"].tap()
+        XCTAssertTrue(row(229).waitForExistence(timeout: 5))
+        sidebar.tap()
+        sidebar.typeText("friend3")
+        XCTAssertEqual(sidebar.value as? String, "friend3")
+
+        device.orientation = .portrait
+        XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "value == 'friend3'"), evaluatedWith: search)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(row(229).isHittable)
+        search.tap()
+        search.typeText("0")
+        XCTAssertEqual(search.value as? String, "friend30")
+
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertEqual(sidebar.value as? String, "friend30")
+        XCTAssertTrue(row(229).isHittable)
+        app.buttons["Очистить поиск"].tap()
+        XCTAssertTrue(row(229).isHittable)
+        app.buttons["К чатам"].tap()
+        XCTAssertTrue(row(200).waitForExistence(timeout: 5))
+    }
+
     func testTabletCollapse() throws {
         let device = XCUIDevice.shared
         device.orientation = .portrait

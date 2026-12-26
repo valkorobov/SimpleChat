@@ -131,7 +131,7 @@ async function tabTo(page: Page, target: Locator) {
 
 async function tabThroughCommands(page: Page) {
   const actions = page.getByRole('dialog').locator(
-    'button, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], input, textarea, a[href]')
+    'button, [role="button"], [role="radio"][aria-checked="true"], [role="checkbox"], [role="switch"], input, textarea, a[href]')
   for (const action of await actions.all()) {
     if (await action.isVisible() && await action.isEnabled()) await tabTo(page, action)
   }

@@ -68,7 +68,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const mentions = useMentions(draft, onDraft, input)
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
   const hasTray = !!(replyId || stickers || attempt || upload.error || upload.replacement || suggestions)
-  const choosing = !!(picking || stickers || suggestions || upload.replacement)
+  const choosing = !!(picking || stickers || (suggestions && mentions.hasMatches) || upload.replacement)
   const canSendWithKeyboard = active && !choosing && !disabled
   useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
   const composing = useRef(false)
@@ -120,11 +120,11 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
     } else if (replyId && !picking) cancelReply()
   })
   useEffect(() => {
-    if (!web || !active || (!choosing && !replyId)) return
+    if (!web || !active || !hasTray) return
     const escape = (event: KeyboardEvent) => dismissTray(event)
     window.addEventListener('keydown', escape, true)
     return () => window.removeEventListener('keydown', escape, true)
-  }, [active, choosing, replyId])
+  }, [active, hasTray])
 
   function measure() {
     if (inline || !input.current || !footer.current) return

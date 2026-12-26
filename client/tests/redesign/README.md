@@ -290,7 +290,7 @@ bash "$qa/run.sh" "$device" ipad-input testInputHeight testTabletReadGuards test
 
 ```bash
 xcrun simctl ui "$device" appearance dark
-bash "$qa/run.sh" "$device" mini-widths testTabletCollapse testTabletUpload
+bash "$qa/run.sh" "$device" mini-widths testTabletCollapse testTabletArchiveResize testTabletUpload
 xcrun simctl ui "$device" content_size accessibility-large
 bash "$qa/run.sh" "$device" mini-large testTabletLargeText
 xcrun simctl ui "$device" content_size large

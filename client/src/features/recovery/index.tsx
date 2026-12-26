@@ -158,7 +158,7 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
         disabled={task.busy} onPress={() => setPurpose('full')} />
       <ListRow label={purposes.totp} icon={Smartphone} symbol="number.square" checked={purpose === 'totp'}
         disabled={task.busy} onPress={() => setPurpose('totp')} />
-    </SettingsGroup> : <Label>{purposes[purpose]}</Label>}
+    </SettingsGroup> : purpose === 'totp' && <Label>{purposes.totp}</Label>}
     {purpose === 'full'
       ? <Note>Прежние способы входа и ключи доверенных устройств перестанут действовать.
         Обязательное подтверждение входа отключится. После нового входа настройки безопасности будут ограничены на 24 часа.</Note>

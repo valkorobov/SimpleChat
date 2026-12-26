@@ -111,7 +111,9 @@ function ServerForm({ origin, done }: { origin?: string; done: (value: string) =
 
 export function Access() {
   const { colors } = useTheme()
-  const wide = useWindowDimensions().width >= 520
+  const { width, height } = useWindowDimensions()
+  const wide = width >= 520
+  const short = height < 660
   const [page, setPage] = useState<'join' | 'recover' | 'server'>()
   const [origin, setOrigin] = useState(() => server?.current())
   const register = page === 'join'
@@ -158,33 +160,36 @@ export function Access() {
       style={{ flex: 1, backgroundColor: wide ? colors.canvas : colors.surface }}
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[styles.page, !wide && { paddingBottom: space.xxl }]}
+      contentContainerStyle={[styles.page, !wide && { paddingBottom: space.xxl },
+        short && { paddingTop: 56, paddingBottom: space.lg }]}
     >
-      <View style={[
+      <View role={Platform.OS === 'web' ? 'main' : undefined} style={[
         styles.panel,
-        wide && { padding: 32, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider },
+        wide && { padding: short ? space.lg : 32, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider },
       ]}>
         <View style={styles.brand}>
           <View style={[styles.logo, { backgroundColor: colors.accent }]}>
-            <MessagesSquare color={colors.onAccent} size={27} strokeWidth={2} />
+            <MessagesSquare aria-hidden color={colors.onAccent} size={27} strokeWidth={2} />
           </View>
           <AppText dynamicTypeRamp="title1" style={styles.wordmark}>{s.brand}</AppText>
         </View>
-        <AppText accessibilityRole="header" tone="secondary" style={styles.heading}>
+        <AppText accessibilityRole="header" headingLevel={1} tone="secondary"
+          style={[styles.heading, short && { marginTop: space.xs, marginBottom: space.lg }]}>
           {recover ? s.recover : register ? s.join : s.signIn}
         </AppText>
         {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
           recover ? <RecoveryAccess onBack={() => setPage(undefined)} /> :
-          <AccessForm key={register ? 'join' : 'login'} register={register}
+          <AccessForm key={register ? 'join' : 'login'} register={register} short={short}
             pending={setApproval} recover={() => setPage('recover')} toggle={() => setPage(register ? undefined : 'join')} />}
       </View>
-      <View style={styles.theme}><ThemeSwitch /></View>
+      <View style={[styles.theme, short && { top: space.xs }]}><ThemeSwitch /></View>
     </ScrollView>
   )
 }
 
-function AccessForm({ register, toggle, recover, pending, serverRow }: {
+function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
   register: boolean; toggle: () => void; recover: () => void; pending: (approval: LoginApproval) => void
+  short?: boolean
   serverRow?: { host: string; edit: () => void }
 }) {
   const passkeyNotice = getPasskeyNotice()
@@ -262,6 +267,7 @@ function AccessForm({ register, toggle, recover, pending, serverRow }: {
 
   const fields = visible.map((field, index) => {
     const next = visible[index + 1]
+    const id = (isIOS && register ? 'join-' : 'access-') + field
     const password = field === 'password'
     const invalid = issue?.field === field
     const hint = register && (field === 'login' ? s.privateLogin : field === 'username' ? s.publicName : undefined)
@@ -269,18 +275,19 @@ function AccessForm({ register, toggle, recover, pending, serverRow }: {
       register && field === 'login' ? s.createLogin : s.placeholders[field]
     return (
       <View key={field} style={styles.group}>
-        {(!isIOS || register) && <AppText variant="callout" style={styles.label} onPress={() => inputs.current[field]?.focus()}>
-          {s.labels[field]}
+        {(!isIOS || register) && <AppText variant="callout" style={styles.label}
+          onPress={Platform.OS === 'web' ? undefined : () => inputs.current[field]?.focus()}>
+          {Platform.OS === 'web' ? <label htmlFor={id}>{s.labels[field]}</label> : s.labels[field]}
         </AppText>}
         <FormField
           ref={node => { inputs.current[field] = node }}
-          nativeID={(isIOS && register ? 'join-' : 'access-') + field}
+          nativeID={id}
           inset={isIOS && !register}
           confirmation={!next}
           icon={icons[field]}
           symbol={symbols[field]}
           invalid={invalid}
-          accessibilityLabel={s.labels[field]}
+          accessibilityLabel={Platform.OS === 'web' ? undefined : s.labels[field]}
           accessibilityHint={invalid ? issue.message : hint || undefined}
           autoComplete={autofill(field, register)}
           autoCapitalize={field === 'display_name' ? 'words' : 'none'}
@@ -350,7 +357,7 @@ function AccessForm({ register, toggle, recover, pending, serverRow }: {
     </View>
   }
   const body = (
-    <View style={[styles.form, { gap: register ? space.md : space.lg }]}>
+    <View style={[styles.form, { gap: short ? space.sm : register ? space.md : space.lg }]}>
       {fields}
       {totp !== undefined && <>
         <AppText variant="callout" tone="secondary">{s.totp}</AppText>
@@ -361,7 +368,7 @@ function AccessForm({ register, toggle, recover, pending, serverRow }: {
         <Action label={register ? s.register : s.login} onPress={submit} busy={busy && !usingKey}
           disabled={usingKey || (totp !== undefined && totp.length !== 6)} />
       </View>
-      {!register && <Action label={s.passkeyLogin} onPress={loginKey} busy={usingKey} disabled={busy}
+      {!register && <Action secondary label={s.passkeyLogin} onPress={loginKey} busy={usingKey} disabled={busy}
         icon={Fingerprint} symbol="person.badge.key" />}
       {!register && <Pressable accessibilityRole="button" disabled={busy} onPress={recover} style={styles.switch}>
         <AppText tone={busy ? 'onDisabled' : 'accent'} style={styles.link}>{s.recover}</AppText>

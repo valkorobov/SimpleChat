@@ -17,8 +17,7 @@ import type { MessageMode } from '../chatContext'
 import { ReadMark } from '../ReadMark'
 import { canReplyTo, messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
-import { StickerBubble } from '../media/Picker'
-import { media } from '../media/strings'
+import { StickerImage, useSticker } from '../media/Picker'
 import { LinkedText } from './LinkedText'
 import { messageParts } from './links'
 import { Quote } from './Quote'
@@ -31,11 +30,7 @@ export type Actions = {
   onDiscard: (id: string) => void
 }
 
-export const Bubble = memo(function Bubble({
-  row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
-  onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
-  canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted,
-}: Actions & {
+type BubbleProps = Actions & {
   row: Row
   canReply: boolean
   quote?: Reply
@@ -61,7 +56,27 @@ export const Bubble = memo(function Bubble({
   onView: (id: string) => void
   sessionId: string
   onReaction: (id: string, emoji: string, add: boolean) => Promise<void>
-}) {
+}
+
+export const Bubble = memo(function Bubble(props: BubbleProps) {
+  const { row } = props
+  const pending = 'status' in row && row.media?.kind === 'sticker' ? row.media : undefined
+  const id = 'message_id' in row ? row.sticker_id : pending?.sticker_id
+  return id ? <StickerBubble {...props} id={id} pendingLabel={pending?.label} /> : <BubbleContent {...props} />
+})
+
+// Only sticker messages subscribe to the pack. The accessible message and
+// the visible image fallback use the same name throughout delivery.
+function StickerBubble({ id, pendingLabel, ...props }: BubbleProps & { id: string; pendingLabel?: string }) {
+  const sticker = useSticker(props.sessionId, id, pendingLabel)
+  return <BubbleContent {...props} sticker={sticker} />
+}
+
+function BubbleContent({
+  row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
+  onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
+  canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted, sticker,
+}: BubbleProps & { sticker?: ReturnType<typeof useSticker> }) {
   const { colors } = useTheme()
   const timestamp = sentAt(row)
   const key = rowKey(row)
@@ -70,9 +85,8 @@ export const Bubble = memo(function Bubble({
   const pending: Pending | null = 'status' in row ? row : null
   const message = 'message_id' in row ? row : undefined
   const deleted = !!message?.deleted_at
-  const sticker = message?.sticker_id || (pending?.media?.kind === 'sticker' && pending.media.sticker_id)
-  const label = deleted ? strings.deleted : row.text || (sticker ? media.sticker : message?.attachment?.name ||
-    (pending?.media && pending.media.kind !== 'sticker' ? pending.media.name : ''))
+  const label = deleted ? strings.deleted : row.text || sticker?.label || message?.attachment?.name ||
+    (pending?.media && pending.media.kind !== 'sticker' ? pending.media.name : '')
   const edited = !deleted && !!message?.edited_at
   const [failed, setFailed] = useState(false)
   const rights = message && messageRights(message, mine, blocked, moderate)
@@ -170,7 +184,7 @@ export const Bubble = memo(function Bubble({
                 jump={onJump} onLongPress={nativeActions ? undefined : action} />}
               {!deleted && !!(sticker || message?.attachment) && (
                 <View ref={!row.text ? contentRef : undefined} collapsable={false} style={styles.media}>
-                  {sticker ? <StickerBubble id={sticker} sessionId={sessionId} /> :
+                  {sticker ? <StickerImage {...sticker} size={128} /> :
                     message && <Attachment row={message} sessionId={sessionId} open={onView} onLongPress={action}
                       details={fileButton ? description : undefined} menu={isIOS ? menu : undefined} />}
                 </View>
@@ -250,7 +264,7 @@ export const Bubble = memo(function Bubble({
       </View>
     </View>
   )
-})
+}
 
 const styles = StyleSheet.create({
   item: { width: '100%', maxWidth: 840, alignSelf: 'center' },

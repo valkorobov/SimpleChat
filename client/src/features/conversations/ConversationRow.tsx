@@ -24,7 +24,7 @@ import { strings } from '../thread/strings'
 
 type Selection = { selected: boolean; select: (chat: Conversation) => void }
 type Row = {
-  title: string; author?: string; text: string; time?: string; receipt?: OutgoingStatus
+  title: string; selected: boolean; author?: string; text: string; time?: string; receipt?: OutgoingStatus
   pinned?: boolean; muted?: boolean; unread: number
 }
 const web = Platform.OS === 'web'
@@ -42,7 +42,7 @@ export const ConversationRow = memo(function ConversationRow({ item, accountId, 
     item.pinned_at && groups.pinned, item.muted && groups.muted, item.unread_count > 0 && ru.unread(item.unread_count),
     time, author, text, receipt && strings[receipt]].filter(Boolean).join(', ')
   return <ChatRowButton item={item} selected={selected} select={select} label={label}>
-    <RowContent title={item.title} author={author} text={text} time={time} receipt={receipt}
+    <RowContent title={item.title} selected={selected} author={author} text={text} time={time} receipt={receipt}
       pinned={!!item.pinned_at} muted={item.muted} unread={item.unread_count}>
       <View>
         <Avatar name={item.title} size={avatarSize} chat={item} />
@@ -68,13 +68,13 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
     nativeID={web ? 'chat-security' : undefined} aria-current={web && selected ? 'page' : undefined}
     style={({ pressed }) => [(!isIOS || wide) && styles.inset, isIPad && { cursor: 'pointer' },
       { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.surface }]}>
-    <RowContent title={security.title} time={time} text={text} unread={unread}>
+    <RowContent title={security.title} selected={selected} time={time} text={text} unread={unread}>
       <Shield size={avatarSize} />
     </RowContent>
   </Pressable>
 }
 
-function RowContent({ title, author, text, time, receipt, pinned, muted, unread, children }: Row & { children: ReactNode }) {
+function RowContent({ title, selected, author, text, time, receipt, pinned, muted, unread, children }: Row & { children: ReactNode }) {
   const { colors, highContrast } = useTheme()
   const { fontScale } = useWindowDimensions()
   const { listWidth, wide } = useChats()
@@ -98,7 +98,8 @@ function RowContent({ title, author, text, time, receipt, pinned, muted, unread,
     {children}
     <View style={styles.content}>
       <View style={styles.line}>
-        <AppText numberOfLines={expanded ? 2 : 1} variant="headline" style={styles.grow}>{title}</AppText>
+        <AppText numberOfLines={expanded ? 2 : 1} variant="headline"
+          style={[styles.grow, wide && { fontWeight: selected ? '700' : '500' }]}>{title}</AppText>
         {!expanded && quiet}
         {!expanded && date}
       </View>

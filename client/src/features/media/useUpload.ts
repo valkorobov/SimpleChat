@@ -151,13 +151,16 @@ export function useUpload(chat?: Chat, avatar = false, active = true) {
 
   useEffect(() => {
     if (Platform.OS !== 'web' || dialog || avatar || !active) return
+    const inThread = (event: Event) => event.target instanceof Element && !!event.target.closest('main,[role="main"]')
     function take(event: ClipboardEvent | DragEvent) {
       setDragging(false)
       // Pasting into the sidebar search must never start a transfer.
       if (event.type === 'paste' && event.target instanceof Element && event.target.closest('nav,[role="navigation"]')) return
       const files = 'clipboardData' in event ? event.clipboardData?.files : event.dataTransfer?.files
       if (!files?.length) return
+      // Suppress browser file navigation everywhere, but only attach inside the open thread.
       event.preventDefault()
+      if (event.type === 'drop' && !inThread(event)) return
       if (files.length !== 1) return setError(media.one)
       const file = files[0]
       select({ name: file.name, size: file.size, mime: file.type, file, uri: URL.createObjectURL(file) })
@@ -165,8 +168,9 @@ export function useUpload(chat?: Chat, avatar = false, active = true) {
     function over(event: DragEvent) {
       if (!event.dataTransfer?.types.includes('Files')) return
       event.preventDefault()
-      event.dataTransfer.dropEffect = 'copy'
-      setDragging(true)
+      const allowed = inThread(event)
+      event.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
+      setDragging(allowed)
     }
     function leave(event: DragEvent) { if (!event.relatedTarget) setDragging(false) }
     window.addEventListener('paste', take)

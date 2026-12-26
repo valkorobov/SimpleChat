@@ -78,14 +78,16 @@ export function Thread(props: ThreadProps) {
       {isIOS ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { borderColor: colors.divider,
         backgroundColor: colors.surface }]}>
         {onBack ? <IconButton icon={ChevronLeft} label={strings.back} onPress={onBack} /> : <View style={layout.icon} />}
-        <Pressable nativeID="thread-title" style={[styles.peer, compactTitle && styles.compactPeer]} accessibilityRole="button"
-          accessibilityLabel={chat.title} aria-describedby="thread-subtitle" onPress={() => show('chatInfo')}>
-          <Avatar name={chat.title} size={38} chat={chat} />
-          <View style={{ minWidth: 0, flexShrink: 1 }}>
-            <AppText accessibilityRole="header" variant="headline" numberOfLines={1}>{chat.title}</AppText>
-            <WebSubtitle chat={chat} compact={compactTitle} />
-          </View>
-        </Pressable>
+        <View accessibilityRole="header" accessibilityLabel={chat.title} style={{ minWidth: 0, flexShrink: 1 }}>
+          <Pressable nativeID="thread-title" style={[styles.peer, compactTitle && styles.compactPeer]} accessibilityRole="button"
+            accessibilityLabel={chat.title} aria-describedby="thread-subtitle" onPress={() => show('chatInfo')}>
+            <Avatar name={chat.title} size={38} chat={chat} />
+            <View style={{ minWidth: 0, flexShrink: 1 }}>
+              <AppText variant="headline" numberOfLines={1}>{chat.title}</AppText>
+              <WebSubtitle chat={chat} compact={compactTitle} />
+            </View>
+          </Pressable>
+        </View>
         <IconButton label={groups.chatInfo} icon={Info} onPress={() => show('chatInfo')} />
       </View>}
       {error && (

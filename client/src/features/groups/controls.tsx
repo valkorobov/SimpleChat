@@ -1,6 +1,6 @@
 import { ChevronRight, type LucideIcon } from 'lucide-react-native'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Pressable, View } from 'react-native'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { ActivityIndicator, Platform, Pressable, View, type ViewInstance } from 'react-native'
 import type { Profile } from '../../api/chat'
 import { isIOS } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
@@ -89,8 +89,9 @@ export function Person({ person, subtitle, onPress, actions }: {
   </Pressable> : <View style={[layout.row, padding]}>{row}</View>
 }
 
-export function Confirmation({ label, detail, onPress, cancel, danger, disabled }: {
+export function Confirmation({ label, detail, onPress, cancel, danger, disabled, cancelRef }: {
   label: string; detail: string; onPress: () => void; cancel: () => void; danger?: boolean; disabled?: boolean
+  cancelRef?: Ref<ViewInstance>
 }) {
   const { colors } = useTheme()
   return <View style={{
@@ -98,7 +99,7 @@ export function Confirmation({ label, detail, onPress, cancel, danger, disabled 
   }}>
     <Note>{detail}</Note>
     <Action label={label} disabled={disabled} danger={danger} onPress={onPress} />
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={cancel}
+    <Pressable ref={cancelRef} accessibilityRole="button" disabled={disabled} onPress={cancel}
       style={{ minHeight: target, justifyContent: 'center', alignItems: 'center' }}>
       <AppText tone="accent">{groups.cancel}</AppText>
     </Pressable>
@@ -110,9 +111,15 @@ export function Option({ icon, symbol, label, onPress, danger, disabled, confirm
   confirmation?: string; confirmLabel?: string
 }) {
   const [confirm, setConfirm] = useState(false)
+  const focusTarget = useRef<ViewInstance>(null)
+  const restoring = useRef(false)
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web' && (confirm || restoring.current)) focusTarget.current?.focus()
+    restoring.current = false
+  }, [confirm])
   if (confirm && confirmation) return <Confirmation label={confirmLabel ?? label} detail={confirmation}
-    disabled={disabled} danger={danger} cancel={() => setConfirm(false)}
+    disabled={disabled} danger={danger} cancelRef={focusTarget} cancel={() => { restoring.current = true; setConfirm(false) }}
     onPress={() => { setConfirm(false); onPress() }} />
-  return <ListRow action icon={icon} symbol={symbol} label={label} disabled={disabled} danger={danger}
+  return <ListRow ref={focusTarget} action icon={icon} symbol={symbol} label={label} disabled={disabled} danger={danger}
     onPress={confirmation ? () => setConfirm(true) : onPress} />
 }

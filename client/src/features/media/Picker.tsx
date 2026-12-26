@@ -16,9 +16,17 @@ import { Player } from './Player'
 import { bytes, media } from './strings'
 import { useUpload } from './useUpload'
 
-function StickerImage({ id, size, version }: { id: string; size: number; version?: number }) {
+export function StickerImage({ id, size, version, label }: {
+  id: string; size: number; version?: number; label: string
+}) {
   const uri = credentials.origin() + '/v1/stickers/' + encodeURIComponent(id) + (version ? '?v=' + version : '')
-  return <Image source={{ uri }} resizeMode="contain" style={{ width: size, height: size, maxWidth: '100%' }} />
+  const [failed, setFailed] = useState<string>()
+  if (failed === uri) return <View aria-hidden
+    style={{ width: size, maxWidth: '100%', minHeight: size, justifyContent: 'center' }}>
+    <AppText variant="callout" style={{ textAlign: 'center' }}>{label}</AppText>
+  </View>
+  return <Image aria-hidden source={{ uri }} resizeMode="contain" onError={() => setFailed(uri)}
+    style={{ width: size, height: size, maxWidth: '100%' }} />
 }
 
 function useStickerPacks(sessionId: string) {
@@ -28,10 +36,14 @@ function useStickerPacks(sessionId: string) {
   })
 }
 
-export function StickerBubble({ id, sessionId }: { id: string; sessionId: string }) {
+export function useSticker(sessionId: string, id: string, pendingLabel?: string) {
   const { data } = useStickerPacks(sessionId)
-  const pack = data?.items.find(item => item.stickers.some(value => value.sticker_id === id))
-  return <StickerImage id={id} size={128} version={pack?.version} />
+  for (const pack of data?.items ?? []) {
+    const sticker = pack.stickers.find(item => item.sticker_id === id)
+    if (sticker) return { id, label: media.stickerName(sticker.label), version: pack.version }
+  }
+  // Retired stickers remain addressable even after leaving the active pack.
+  return { id, label: pendingLabel ? media.stickerName(pendingLabel) : media.sticker }
 }
 
 export function StickerPicker({ send, disabled = false }: { send: (media: Media) => void; disabled?: boolean }) {
@@ -49,7 +61,7 @@ export function StickerPicker({ send, disabled = false }: { send: (media: Media)
           onPress={() => send({ kind: 'sticker', sticker_id: sticker.sticker_id, label: sticker.label })}
           style={({ pressed }) => ({ padding: 6, borderRadius: 16, opacity: disabled ? .5 : 1,
             backgroundColor: pressed ? colors.sent : colors.surface })}>
-          <StickerImage id={sticker.sticker_id} size={64} version={pack.version} />
+          <StickerImage id={sticker.sticker_id} size={64} version={pack.version} label={sticker.label} />
         </Pressable>)}
       </View>
     </View>)}
@@ -113,8 +125,10 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
 }
 
 function Original({ onPress }: { onPress: () => void }) {
+  const { colors } = useTheme()
   return <Pressable accessibilityRole="button" onPress={onPress}
-    style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: pressed ? .7 : 1 })}>
+    style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', borderRadius: radius.field,
+      backgroundColor: pressed ? colors.pressed : 'transparent' })}>
     <AppText tone="accent" variant="callout" style={{ fontWeight: '600' }}>{media.original}</AppText>
   </Pressable>
 }

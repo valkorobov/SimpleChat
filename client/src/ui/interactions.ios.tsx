@@ -12,6 +12,9 @@ type NativeProps = ViewProps & {
 const bridge = requireOptionalNativeModule<Bridge>('ChatInteractions')
 const Anchor = bridge && requireNativeView<NativeProps>('ChatInteractions', 'ContextActionsView')
 export const nativeActions = !!Anchor
+export function getCopyText() {
+  return bridge?.copyText.bind(bridge)
+}
 
 export function ContextActions({ items, onVisible, copy }: ContextActionsProps) {
   const visible = useRef(false)

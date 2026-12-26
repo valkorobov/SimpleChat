@@ -5,6 +5,7 @@ import type { Chat, Message, MessageAction } from '../../api/chat'
 import { ApiError } from '../../api/transport'
 import type { Draft } from '../../sync/mentions'
 import { Action, AppText, Field, Notice, Separator } from '../../ui/controls'
+import { getCopyText } from '../../ui/interactions'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { useSheetForm } from '../../ui/Sheet'
@@ -114,6 +115,7 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
       {(!sheet || conflict) && <Action label={save} busy={busy} disabled={disabled} onPress={saveEdit} />}
     </View>
   }
+  const copyText = row.text ? getCopyText() : undefined
   return <View style={{ gap: web ? space.xs : space.md }}>
     <AppText numberOfLines={web ? 1 : 3} tone="secondary"
       style={web && { paddingHorizontal: space.sm, paddingBottom: space.sm }}>
@@ -142,8 +144,8 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
     {canReplyTo(row, chat.blocked, thread.canReply) &&
       <Option label={strings.reply} icon={Reply} symbol="arrowshape.turn.up.left" disabled={busy}
         onPress={() => { thread.onReply(row.message_id); close() }} />}
-    {web && !!row.text && !!navigator.clipboard?.writeText && <Option label={strings.copy} icon={Copy} disabled={busy}
-      onPress={() => { void navigator.clipboard.writeText(row.text).then(close, () => setError(strings.copyFailed)) }} />}
+    {copyText && <Option label={strings.copy} icon={Copy} symbol="doc.on.doc" disabled={busy}
+      onPress={() => { void copyText(row.text).then(close, () => setError(web ? strings.copyFailed : strings.nativeCopyFailed)) }} />}
     {canEdit && <Option label={strings.edit} icon={Pencil} symbol="pencil" disabled={busy} onPress={() => {
       if (web) return show({ messageId: row.message_id, mode: 'edit' })
       setVersion(row.content_version)

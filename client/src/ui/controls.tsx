@@ -13,11 +13,12 @@ import { useTheme } from './theme'
 type TextRole = keyof typeof typography
 type Tone = keyof Pick<Palette, 'text' | 'accent' | 'secondary' | 'danger' | 'onAccent' | 'onDisabled' | 'onDanger'>
 
-export function AppText({ variant = 'body', tone = 'text', style, ...props }: TextProps & {
-  variant?: TextRole; tone?: Tone
+export function AppText({ variant = 'body', tone = 'text', style, headingLevel = 2, ...props }: TextProps & {
+  variant?: TextRole; tone?: Tone; headingLevel?: 1 | 2 | 3
 }) {
   const { colors } = useTheme()
   return <Text dynamicTypeRamp={textRamp[variant]} {...props}
+    {...(Platform.OS === 'web' && props.accessibilityRole === 'header' && { 'aria-level': headingLevel })}
     style={[typography[variant], { color: colors[tone] }, style]} />
 }
 
@@ -40,15 +41,18 @@ type ButtonProps = {
   danger?: boolean
 }
 
-export function Action({ label, onPress, disabled = false, busy = false, icon, symbol, danger, confirmation }:
-  ButtonProps & { confirmation?: boolean }) {
+export function Action({ label, onPress, disabled = false, busy = false, icon, symbol, danger, confirmation, secondary }:
+  ButtonProps & { confirmation?: boolean; secondary?: boolean }) {
   const submit = useFormScroll()?.submit
   const { colors } = useTheme()
-  const tone = disabled && !busy ? 'onDisabled' : danger ? 'onDanger' : 'onAccent'
-  const backgroundColor = disabled && !busy ? colors.disabled : danger ? colors.danger : colors.accent
+  const tone = disabled && !busy ? 'onDisabled' : danger ? 'onDanger' : secondary ? 'accent' : 'onAccent'
+  const backgroundColor = disabled && !busy ? colors.disabled : danger ? colors.danger : secondary ? colors.surface : colors.accent
   return <Pressable ref={confirmation ? submit : undefined} accessibilityLabel={label} accessibilityRole="button"
+    {...(Platform.OS === 'web' && secondary && { dataSet: { sc: 'row' } })}
     aria-busy={busy} disabled={disabled || busy} onPress={onPress}
-    style={({ pressed }) => [styles.action, { backgroundColor }, pressed && { opacity: 0.86 }]}>
+    style={({ pressed }) => [styles.action, { backgroundColor },
+      secondary && { borderWidth: 1, borderColor: colors.outline },
+      pressed && (secondary ? { backgroundColor: colors.pressed } : { opacity: 0.86 })]}>
     {busy ? <ActivityIndicator color={colors[tone]} /> : <>
       {icon && <SymbolIcon icon={icon} symbol={symbol} size={20} color={colors[tone]} />}
       <AppText variant="headline" tone={tone} style={styles.centered}>{label}</AppText>
@@ -72,13 +76,15 @@ export function IconButton({ label, icon, symbol, onPress, selected, disabled = 
 }
 
 export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, danger, busy = false, disabled = false,
-  disclosure, checked, action }: ButtonProps & {
+  disclosure, checked, action, ref }: ButtonProps & {
   subtitle?: string; value?: string; hint?: string; disclosure?: boolean; checked?: boolean; action?: boolean
+  ref?: Ref<ViewInstance>
 }) {
   const { colors } = useTheme()
   const tone = disabled ? 'onDisabled' : danger ? 'danger' : action ? 'accent' : 'text'
   const iconColor = disabled || danger ? colors[tone] : colors.accent
-  return <Pressable accessibilityLabel={label} accessibilityHint={hint ?? subtitle}
+  return <Pressable ref={ref} accessibilityLabel={label} accessibilityHint={hint ?? subtitle}
+    tabIndex={Platform.OS === 'web' && checked === false ? -1 : undefined}
     {...(Platform.OS === 'web' && { dataSet: { sc: 'row' } })}
     accessibilityValue={value ? { text: value } : undefined}
     accessibilityRole={checked === undefined ? 'button' : 'radio'}
@@ -107,10 +113,10 @@ export function multilinePrompt(label: string, value: string) {
 }
 
 // Keep the same native input while editing, including when a theme, error or busy state changes.
-export function Field({ ref, icon, symbol, invalid, trailing, style, onFocus, onBlur, confirmation, inset, ...props }:
+export function Field({ ref, icon, symbol, invalid, trailing, style, onFocus, onBlur, confirmation, inset, search, ...props }:
   ComponentPropsWithRef<typeof TextInput> & {
     icon?: LucideIcon; symbol?: SymbolProps['symbol']; invalid?: boolean; trailing?: React.ReactNode
-    confirmation?: boolean; inset?: boolean
+    confirmation?: boolean; inset?: boolean; search?: boolean
   }) {
   const { colors, highContrast } = useTheme()
   const reveal = useFormScroll()?.request
@@ -124,10 +130,12 @@ export function Field({ ref, icon, symbol, invalid, trailing, style, onFocus, on
   return <View {...(Platform.OS === 'web' && { dataSet: { sc: 'field' } })} style={[styles.field, {
     backgroundColor: disabled ? colors.disabled : colors.surface,
     borderColor: invalid ? colors.danger : colors.outline, borderWidth: highContrast ? 2 : inset && !invalid ? 0 : 1,
-  }, props.accessibilityRole === 'search' && { borderRadius: radius.round, backgroundColor: colors.reaction },
+  }, search && { borderRadius: radius.round, backgroundColor: colors.reaction },
     focused && layout.focus, focused && { outlineColor: colors.focus }]}>
     {icon && <SymbolIcon icon={icon} symbol={symbol} size={19} color={colors.secondary} />}
-    <TextInput ref={native} placeholderTextColor={colors.placeholder} selectionColor={colors.accent} {...props}
+    <TextInput ref={native} placeholderTextColor={colors.placeholder} selectionColor={colors.accent}
+      {...(search && (Platform.OS === 'web' ? { role: 'searchbox' as const } : { accessibilityRole: 'search' as const }))}
+      {...props}
       autoComplete={skipSuggestion ? 'off' : props.autoComplete}
       aria-invalid={Platform.OS === 'web' ? invalid : undefined}
       onFocus={event => {

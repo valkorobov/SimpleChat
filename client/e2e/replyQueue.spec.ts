@@ -88,12 +88,13 @@ test('Потеря подтверждения ответа стикером со
   })
   await input.fill('Допишу позже')
   await button(page, 'Стикеры').click()
+  const sticker = 'Стикер Спокойной ночи'
   await Promise.all([
     page.waitForEvent('requestfailed', r => r.method() === 'POST' && new URL(r.url()).pathname === path),
-    page.getByRole('button', { name: /^Стикер / }).first().click(),
+    button(page, sticker).click(),
   ])
   expect(committedStatus).toBe(201)
-  await expectOneBubble(page, 'Вы', 'Стикер')
+  await expectOneBubble(page, 'Вы', sticker)
   await expect(input).toHaveValue('Допишу позже')
   await expect(page.getByTestId('reply-preview')).toHaveCount(0)
   const quote = button(page, 'Перейти к сообщению, Вы, Идём в кино')
@@ -109,6 +110,6 @@ test('Потеря подтверждения ответа стикером со
     { kind: 'sticker', sticker_id: attempts[0].sticker_id, client_message_id: attempts[0].client_message_id,
       reply_to: { message_id: id } },
   ])
-  await expectOneBubble(page, 'Вы', 'Стикер')
+  await expectOneBubble(page, 'Вы', sticker)
   await expect(quote).toBeVisible()
 })

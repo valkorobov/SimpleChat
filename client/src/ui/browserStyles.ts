@@ -1,4 +1,4 @@
-import type { Palette } from './colors'
+import { dark, darkHighContrast, type Palette } from './colors.ts'
 
 export const panelOpacityPercent = 94
 
@@ -6,14 +6,30 @@ export const panelOpacityPercent = 94
 // preferences doesn't remount a single input or add a listener to every row.
 export function browserStyles(c: Palette) {
   return `
-    :root { accent-color: ${c.accent}; scrollbar-color: ${c.outline} transparent }
+    :root {
+      accent-color: ${c.accent};
+      scrollbar-color: ${c.outline} transparent;
+      --sc-focus: ${c.focus};
+      --sc-pressed: ${c.pressed};
+    }
+    [data-sc="viewer"] { --sc-focus: ${dark.focus}; --sc-pressed: ${dark.pressed} }
+    html[data-high-contrast="true"] [data-sc="viewer"] {
+      --sc-focus: ${darkHighContrast.focus};
+      --sc-pressed: ${darkHighContrast.pressed};
+    }
+    :where(a[href],button,summary,select,label[for],label:has(input:is([type="checkbox"],[type="radio"])),
+      input[type="checkbox"],input[type="radio"],[role="button"],[role="radio"],[role="checkbox"],
+      [role="tab"],[role="switch"]) { cursor: pointer }
+    :disabled, [aria-disabled="true"] { cursor: not-allowed }
+    /* Pressable disables pointer hit testing on its padding. Keep the whole disabled target under one cursor. */
+    [role="button"][aria-disabled="true"] { pointer-events: auto !important }
     ::selection { background: ${c.selected}; color: ${c.text} }
     input, textarea { caret-color: ${c.accent} }
     /* Field and the composer draw a single focus ring around the entire control. */
     [data-sc="field"] :is(input,textarea):focus, #message-input:focus { outline: none !important }
     a { text-underline-offset: .15em }
     :not(input):not(textarea):focus-visible {
-      outline: 2px solid ${c.focus} !important;
+      outline: 2px solid var(--sc-focus) !important;
       outline-offset: 2px;
       scroll-margin-block: 6px;
     }
@@ -66,7 +82,7 @@ export function browserStyles(c: Palette) {
       [data-sc="icon"]:not([aria-disabled="true"]):hover,
       [data-sc="row"]:not([aria-disabled="true"]):hover,
       :is(nav,[role="navigation"]) [role="button"][id^="chat-"]:not([aria-current]):hover,
-      #thread-title[role="button"]:hover { background-color: ${c.pressed} !important }
+      #thread-title[role="button"]:hover { background-color: var(--sc-pressed) !important }
       [data-sc="message"]:not(:hover):not(:focus-within) > [data-sc="icon"] { opacity: 0 }
       [data-sc="reactions"] > [role="button"]:hover { background-color: ${c.selected} !important }
     }

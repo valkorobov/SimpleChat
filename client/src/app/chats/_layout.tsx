@@ -11,7 +11,7 @@ import { ChatNavigation } from '../../features/conversations/ChatNavigation'
 import { ru } from '../../ui/strings'
 import { api, type Session } from '../../api/transport'
 import { ChatContext, type ChatDialog } from '../../features/chatContext'
-import { Chats } from '../../features/Chats'
+import { Chats, TabletListProvider } from '../../features/Chats'
 import { ChatDialogHost } from '../../features/conversations/ChatDialogs'
 import { NotificationProvider } from '../../features/notifications'
 import { useChat } from '../../sync/useChat'
@@ -128,5 +128,7 @@ function ChatNavigator({ session }: { session: Session }) {
 
 export default function Layout() {
   const session = useSyncExternalStore(api.subscribe, api.current, () => null)
-  return session ? <ChatNavigator key={session.session_id} session={session} /> : null
+  if (!session) return null
+  const navigator = <ChatNavigator key={session.session_id} session={session} />
+  return isIPad ? <TabletListProvider key={session.session_id}>{navigator}</TabletListProvider> : navigator
 }

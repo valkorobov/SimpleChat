@@ -1,6 +1,7 @@
 // node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--links|--replies|--settings]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:https'
 import { crc32, deflateSync } from 'node:zlib'
 import WebSocket from 'ws'
@@ -483,9 +484,10 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     return send({ code: 'not_found' }, 404)
   }
 
-  const server = createServer(tls, (req, res) => {
+  const handle = (req, res) => {
     route(req, res).catch(() => { res.writeHead(400); res.end() })
-  })
+  }
+  const server = tls ? createServer(tls, handle) : createHttpServer(handle)
   const sockets = new WebSocket.Server({ server, path: '/v1/events', maxPayload: 4096 })
   sockets.on('connection', socket => {
     socket.on('error', () => socket.terminate())

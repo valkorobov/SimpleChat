@@ -86,11 +86,12 @@ test('Загрузка документа, правка подписи, скач
     const draft = 'Ещё допишу'
     await field(reader, 'Сообщение').fill(draft)
     await button(reader, 'Стикеры').click()
-    await reader.getByRole('button', { name: /^Стикер / }).first().click()
-    await expectOneBubble(sender, 'Ян', 'Стикер')
+    const sticker = 'Стикер Солнечного дня'
+    await button(reader, sticker).click()
+    await expectOneBubble(sender, 'Ян', sticker)
     await expect(field(reader, 'Сообщение')).toHaveValue(draft)
     await sender.bringToFront()
-    await expect(reader.getByTestId('message-history').getByLabel(/^Вы, Стикер,/))
+    await expect(reader.getByTestId('message-history').getByLabel(/^Вы, Стикер Солнечного дня,/))
       .toHaveAttribute('aria-label', /, Прочитано$/)
     await button(sender, 'Меню сообщения').click()
     await button(sender, 'Поставить реакцию 👍').click()
@@ -98,7 +99,7 @@ test('Загрузка документа, правка подписи, скач
     await remove(reader)
     await expect(reader.getByLabel(/^(Вы|Ева), Сообщение удалено, /)).toHaveCount(2)
     await expect(sender.getByLabel('👍 1', { exact: true })).toHaveCount(0)
-    await expect(sender.getByLabel(/^Ян, Стикер,/)).toHaveCount(0)
+    await expect(sender.getByLabel(/^Ян, Стикер/)).toHaveCount(0)
   } finally {
     await Promise.all([desktop.close(), mobile.close()])
   }
