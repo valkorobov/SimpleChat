@@ -1,9 +1,10 @@
 import { MessageCircle, Search, UserPlus, Users } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { View } from 'react-native'
+import { Keyboard, View, useWindowDimensions } from 'react-native'
 import { findProfile, type Chat, type Profile } from '../../api/chat'
 import { chatCommands } from '../../api/groups'
 import { ApiError } from '../../api/transport'
+import { isIPhone } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
 import { Action, AppText, Field, Notice } from '../../ui/controls'
 import { ru } from '../../ui/strings'
@@ -19,6 +20,8 @@ export function Lookup({ select, inviteTo, initialName = '' }: {
   const [peer, setPeer] = useState<Profile>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { width, height, fontScale } = useWindowDimensions()
+  const inlineSearch = isIPhone && !inviteTo && !peer && width > height && height < 540 && fontScale <= 1.35
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   async function submit(selected?: Profile) {
@@ -59,6 +62,8 @@ export function Lookup({ select, inviteTo, initialName = '' }: {
     <AppText tone="secondary">{ru.searchInfo}</AppText>
     <Field icon={Search} symbol="magnifyingglass" invalid={!!error} autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
       placeholder={ru.username} accessibilityLabel={ru.search}
+      trailing={inlineSearch && <Action label={ru.find} disabled={!name.trim()} busy={busy}
+        onPress={() => { Keyboard.dismiss(); void submit() }} />}
       value={name} editable={!busy || !peer} onChangeText={value => {
         request.current?.abort()
         setBusy(false)
@@ -76,9 +81,9 @@ export function Lookup({ select, inviteTo, initialName = '' }: {
     </View>}
     {!!peer && !!inviteTo && <Note>{groups.history}</Note>}
     {!!error && <Notice text={error} />}
-    <Action label={!peer ? ru.find : inviteTo ? groups.inviteAction : ru.open}
+    {!inlineSearch && <Action label={!peer ? ru.find : inviteTo ? groups.inviteAction : ru.open}
       icon={!peer ? Search : inviteTo ? UserPlus : MessageCircle} onPress={() => submit(peer)}
       symbol={!peer ? 'magnifyingglass' : inviteTo ? 'person.badge.plus' : 'bubble.left'}
-      busy={busy} disabled={!name.trim()} />
+      busy={busy} disabled={!name.trim()} />}
   </View>
 }

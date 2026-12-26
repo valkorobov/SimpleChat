@@ -135,6 +135,18 @@ bash "$qa/run.sh" "$device" history testFirstUnreadPage testGroupComposer testRe
 bash "$qa/run.sh" "$device" receipts testReadGuards
 ```
 
+Для iPhone SE с iOS 26.5 и `--thread` проверьте пустую выдачу в обеих ориентациях, а затем выбор участника и чтение сообщения об отсутствии стикеров с максимальным размером текста.
+
+```bash
+xcrun simctl ui "$device" content_size large
+bash "$qa/run.sh" "$device" phone-search testSearchLookup testSearchLookupLandscape
+xcrun simctl ui "$device" content_size accessibility-extra-extra-extra-large
+bash "$qa/run.sh" "$device" phone-large testSearchLookupLargeText testLargeComposerPickers
+xcrun simctl ui "$device" content_size large
+```
+
+На снимке `landscape-lookup` статус и кнопка должны полностью помещаться над полем поиска при открытой клавиатуре. На снимках `large-mention-list` и `large-mention-second` проверьте имена `@friend3` и `@friend33`. У участников совпадают имя и фамилия. После выбора второго участника и закрытия списка стикеров текст с упоминанием остаётся в поле ввода.
+
 В `testLandscapeInput` поле и кнопка отправки должны быть видны и после открытия стикеров. При повороте с шестью строками в фокусе остаётся последняя строка. Проверьте снимки `landscape` и `landscape-stickers`. Повторите на iPhone SE с `large`, `accessibility-large` и `accessibility-extra-extra-extra-large` через `xcrun simctl ui "$device" content_size`. Для проверки прокрутки к курсору пересоберите нативное приложение с актуальной версией [модуля ввода](../../modules/chat-interactions/ios/TabletWindowView.swift).
 
 Для системного выбора фото нужен симулятор с английским интерфейсом. Тест выбирает первый снимок во временной медиатеке. Сервер отбрасывает содержимое файла, оставляет загрузку в состоянии проверки и по команде `/fixture/finish` проверяет, что после отмены жеста назад сохранилась ровно одна передача. Команды `/fixture/unread` и `/fixture/read` проверяют состояние на сервере. Во время жеста назад сервер отдельно фиксирует преждевременный запрос прочтения. Эти маршруты доступны только на локальном тестовом стенде.

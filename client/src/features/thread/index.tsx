@@ -62,10 +62,11 @@ export function Thread(props: ThreadProps) {
   const [available, setAvailable] = useState(0)
   const [choosing, setChoosing] = useState(false)
   const navigation = useReplyNavigation()
+  const { visit, close, open } = navigation
   const send: ComposerProps['onSend'] = media => {
     if (!props.onSend(media)) return false
     // Return to the live feed so the outgoing message and any retry are visible.
-    if (navigation.visit && navigation.visit.mode !== 'local') navigation.dismiss()
+    if (visit && visit.mode !== 'local') navigation.dismiss()
     return true
   }
   return (
@@ -99,13 +100,17 @@ export function Thread(props: ThreadProps) {
         </View>
       )}
       {Platform.OS === 'web' && !chat.blocked && <SkipToComposer />}
-      <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
-        <History {...props} navigation={navigation} footer={footer} active={props.active && (!choosing || chat.blocked)} />
-        <View ref={footer} collapsable={false} testID="thread-footer">
-          {chat.blocked ? <AppText tone="secondary" style={[styles.text, { backgroundColor: colors.surface,
-            padding: space.lg }]}>{groups.noSending}</AppText> :
-            <Composer active={props.active} available={available} onChoosing={setChoosing} getDraft={props.getDraft}
-              subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={send} />}
+      <View style={styles.root}>
+        {visit && <ReplyNavigation visit={visit} close={close} retry={() => open(visit.target, visit.source)} />}
+        {/* Reserve reading space below the return bar, including when its label wraps. */}
+        <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
+          <History {...props} navigation={navigation} footer={footer} active={props.active && (!choosing || chat.blocked)} />
+          <View ref={footer} collapsable={false} testID="thread-footer">
+            {chat.blocked ? <AppText tone="secondary" style={[styles.text, { backgroundColor: colors.surface,
+              padding: space.lg }]}>{groups.noSending}</AppText> :
+              <Composer active={props.active} available={available} onChoosing={setChoosing} getDraft={props.getDraft}
+                subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={send} />}
+          </View>
         </View>
       </View>
     </KeyboardAvoidingView>
@@ -120,7 +125,7 @@ function History({
 }: ThreadProps & { footer: RefObject<ViewInstance | null>; navigation: ReturnType<typeof useReplyNavigation> }) {
   const { show, thread, session, onMenuVisible } = useChats()
   const { onChangeMessage, onReply, onSendWithoutReply, canReply, getReply } = thread
-  const { visit, destination, highlighted, context, open, close } = navigation
+  const { visit, destination, highlighted, context, open } = navigation
   const roster = useMembers(chat, nativeActions && chat.role === 'admin')
   const { colors } = useTheme()
   const rows = useMemo(() => timeline(messages, pending, accountId), [messages, pending, accountId])
@@ -194,7 +199,7 @@ function History({
     setUnseenSince(value => value ?? before)
   }, [messages, away, pinned])
 
-  function bubble(item: Row, index: number, contextRows?: Message[]) {
+  function bubble(item: Row, index: number, contextRows?: Message[], attachCell = attach) {
     const sequence = contextRows ?? rows
     const mine = !('sender_id' in item) || item.sender_id === accountId
     const original = 'message_id' in item ? item.reply_to?.message_id : item.replyToId
@@ -206,7 +211,7 @@ function History({
       day={newDay(item, sequence[index - 1])}
       joinedAbove={joins(sequence[index - 1], item, accountId, index === unread)}
       joinedBelow={joins(item, sequence[index + 1], accountId, index + 1 === unread)}
-      attach={contextRows ? ignore : attach}
+      attach={attachCell}
       mine={mine}
       highlighted={rowKey(item) === (contextRows ? visit?.target : highlighted)}
       canReply={canReply}
@@ -225,23 +230,8 @@ function History({
     />
   }
 
-  if (!rows.length) {
+  if (rows.length) {
     return (
-      <View style={styles.empty}>
-        {loading ? <ActivityIndicator accessibilityLabel={strings.loading} color={colors.accent} /> :
-          !error && <>
-            <View style={[styles.badge, { backgroundColor: colors.sent }]}>
-              <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.accent} />
-            </View>
-            <AppText tone="secondary" style={styles.text}>{strings.firstMessage}</AppText>
-          </>}
-      </View>
-    )
-  }
-
-  return (
-    <View style={styles.root}>
-      {visit && <ReplyNavigation visit={visit} close={close} retry={() => open(visit.target, visit.source)} />}
       <View style={styles.root}>
         <View ref={continuous} style={[styles.root, context && { opacity: 0 }]} aria-hidden={!!context}
           pointerEvents={context ? 'none' : 'auto'}>
@@ -304,9 +294,21 @@ function History({
             </Pressable>
           )}
         </View>
-        {context && visit && <ReplyContext rows={context} targetId={visit.target}
-          renderRow={(item, index) => bubble(item, index, context)} />}
+        {context && visit && <ReplyContext key={visit.target} rows={context} targetId={visit.target}
+          renderRow={(item, index, attachCell) => bubble(item, index, context, attachCell)} />}
       </View>
+    )
+  }
+
+  return (
+    <View style={styles.empty}>
+      {loading ? <ActivityIndicator accessibilityLabel={strings.loading} color={colors.accent} /> :
+        !error && <>
+          <View style={[styles.badge, { backgroundColor: colors.sent }]}>
+            <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.accent} />
+          </View>
+          <AppText tone="secondary" style={styles.text}>{strings.firstMessage}</AppText>
+        </>}
     </View>
   )
 }

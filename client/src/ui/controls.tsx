@@ -1,6 +1,6 @@
 import { isDevice } from 'expo-device'
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react-native'
-import { useImperativeHandle, useRef, useState, type ComponentPropsWithRef, type Ref } from 'react'
+import { useImperativeHandle, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react'
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextProps, type ViewInstance } from 'react-native'
 import { isIOS, isIPad } from '../platform/apple'
 import type { Palette } from './colors'
@@ -29,6 +29,21 @@ export function Notice({ text }: { text: string }) {
 export function Separator() {
   const { colors, highContrast } = useTheme()
   return <View style={{ backgroundColor: colors.divider, height: highContrast ? 1 : StyleSheet.hairlineWidth }} />
+}
+
+export function ActionGroup({ children, inline = false }: { children: ReactNode; inline?: boolean }) {
+  if (Platform.OS !== 'web') return <>{children}</>
+  const Group = inline ? 'span' : 'div'
+  return <Group style={{
+    display: inline ? 'inline-flex' : 'flex', flexDirection: 'column', gap: space.sm, maxWidth: '100%',
+    ...(inline && { verticalAlign: 'middle', whiteSpace: 'normal' }),
+  }} onTouchEndCapture={event => {
+    // Touch browsers can redirect a gap tap to the nearest button or link.
+    // Only cancel that click if the finger actually landed on the empty group background.
+    const touch = event.changedTouches[0]
+    if (!touch || event.touches.length || !event.cancelable) return
+    if (document.elementFromPoint(touch.clientX, touch.clientY) === event.currentTarget) event.preventDefault()
+  }}>{children}</Group>
 }
 
 type ButtonProps = {

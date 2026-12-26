@@ -96,7 +96,10 @@ test('Ссылки рядом с упоминанием, меню браузер
   for (const width of [320, 839, 840, 1440]) {
     await page.setViewportSize({ width, height: 640 })
     await expect.poll(() => link.evaluate(node => {
-      const lines = [...node.getClientRects()]
+      // The touch target is a single box. Measure the text lines inside it.
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const lines = [...range.getClientRects()]
       return lines.length > 1 && lines.every(rect => rect.left >= 0 && rect.right <= innerWidth + 1)
     })).toBe(true)
   }

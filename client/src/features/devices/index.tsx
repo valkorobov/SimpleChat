@@ -43,7 +43,7 @@ function Details({ device, hideNetwork = false }: { device: Device; hideNetwork?
     {rows.map(([key, value]) => <View key={key} style={{ flexDirection: 'row', flexWrap: 'wrap',
       columnGap: 10, justifyContent: 'space-between' }}>
       <AppText variant="callout" tone="secondary">{key}</AppText>
-      <AppText selectable variant="callout" style={{ flexShrink: 1 }}>{value}</AppText>
+      <AppText selectable variant="callout" style={{ flexShrink: 1, maxWidth: isIOS ? undefined : '100%' }}>{value}</AppText>
     </View>)}
   </View>
 }

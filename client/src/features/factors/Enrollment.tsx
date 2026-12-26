@@ -28,6 +28,6 @@ export function Enrollment({ uri, secret }: { uri: string; secret: string }) {
     {native && <Option label={manual ? 'Скрыть секрет' : 'Показать секрет'} onPress={() => setManual(!manual)}
       icon={manual ? EyeOff : Eye} symbol={manual ? 'eye.slash' : 'eye'} />}
     {manual && <AppText selectable style={{ backgroundColor: colors.surface, padding: space.sm, textAlign: 'center',
-      fontFamily: native ? 'Menlo' : 'monospace' }}>{secret}</AppText>}
+      maxWidth: native ? undefined : '100%', fontFamily: native ? 'Menlo' : 'monospace' }}>{secret}</AppText>}
   </View>
 }

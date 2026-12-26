@@ -419,6 +419,57 @@ extension DesignUI {
         XCTAssertTrue(keyboard.exists)
     }
 
+    // Run on iPhone SE at the largest Dynamic Type size with --thread.
+    func testLargeComposerPickers() {
+        XCUIDevice.shared.orientation = .portrait
+        let group = row(202)
+        XCTAssertTrue(group.waitForExistence(timeout: 30))
+        if !group.isHittable { app.swipeUp(velocity: .slow) }
+        group.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        composer.tap()
+        for letter in "Hey @fri" { composer.typeText(String(letter)) }
+        let expand = app.buttons["Развернуть список участников"]
+        XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThanOrEqual(expand.frame.maxY, composer.frame.minY)
+        capture("large-mention")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertGreaterThanOrEqual(expand.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(expand.frame.height, 44)
+        XCTAssertLessThanOrEqual(expand.frame.maxX, composer.frame.minX)
+        capture("large-mention-side")
+        expand.tap()
+        let close = app.buttons["Закрыть"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let first = app.buttons["Упомянуть @friend3"]
+        let second = app.buttons["Упомянуть @friend33"]
+        XCTAssertEqual(first.value as? String, "Полина Морозова")
+        XCTAssertEqual(second.value as? String, "Полина Морозова")
+        capture("large-mention-list")
+        if !second.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(second.isHittable)
+        capture("large-mention-second")
+        second.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "Hey @friend33 ")
+        app.buttons["Стикеры"].tap()
+        let openStickers = app.buttons["Развернуть стикеры"]
+        XCTAssertTrue(openStickers.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        openStickers.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let empty = option("Нет доступных стикеров.")
+        XCTAssertTrue(empty.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThanOrEqual(empty.frame.maxY, app.frame.height)
+        capture("large-empty-stickers")
+        close.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "Hey @friend33 ")
+    }
+
     func testFirstUnreadPage() throws {
         let chat = row(207)
         XCTAssertTrue(chat.waitForExistence(timeout: 30))

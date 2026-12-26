@@ -1,6 +1,6 @@
 import { Download, PlayCircle } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, View, type ViewInstance, type ViewProps } from 'react-native'
+import { ActivityIndicator, Platform, Pressable, View, type ViewInstance, type ViewProps } from 'react-native'
 import type { Message } from '../../api/chat'
 import { isIOS, isIPad } from '../../platform/apple'
 import { download } from '../../platform/files'
@@ -27,6 +27,8 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
   const file = row.attachment
   if (!file) return null
   const document = row.kind === 'file'
+  // Web line clamping truncates the end even with ellipsizeMode="middle".
+  const extension = document && Platform.OS === 'web' ? file.name.lastIndexOf('.') : -1
   const size = isIOS ? Math.min(320, Math.floor((width - 24) * .82) - 26)
     : Math.max(100, Math.min(280, Math.floor(width * .65) - 48))
   const ratio = file.height && file.width ? Math.max(.5, Math.min(1.25, file.height / file.width)) : .72
@@ -67,9 +69,19 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
       </View>}
     </View>}
     <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: document ? 44 : undefined }}>
-      {busy ? <ActivityIndicator color={colors.accent} /> : document && <SymbolIcon icon={Download} symbol="arrow.down.circle" color={colors.accent} size={24} />}
-      <View style={{ flexShrink: 1 }}>
-        <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline" tone="accent">{file.name}</AppText>
+      {document && <View style={{ width: 24, height: 24, flexShrink: 0, justifyContent: 'center', alignItems: 'center' }}>
+        {busy ? <ActivityIndicator color={colors.accent} /> :
+          <SymbolIcon icon={Download} symbol="arrow.down.circle" color={colors.accent} size={24} />}
+      </View>}
+      <View style={{ flexShrink: 1, minWidth: 0 }}>
+        {extension > 0 ? <View style={{ flexDirection: 'row' }}>
+          <AppText numberOfLines={1} variant="headline" tone="accent" style={{ flexShrink: 1, minWidth: 0 }}>
+            {file.name.slice(0, extension)}
+          </AppText>
+          <AppText numberOfLines={1} variant="headline" tone="accent" style={{ flexShrink: 0, maxWidth: 96 }}>
+            {file.name.slice(extension)}
+          </AppText>
+        </View> : <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline" tone="accent">{file.name}</AppText>}
         <AppText variant="caption" tone={error ? 'danger' : 'secondary'}>{error ? media.downloadFailed : subtitle}</AppText>
       </View>
     </View>

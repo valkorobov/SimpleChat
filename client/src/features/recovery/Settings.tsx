@@ -7,7 +7,7 @@ import type { Proof } from '../../api/factors'
 import { recoverySettings, type Codes, type RequestInfo } from '../../api/recovery'
 import { isIOS } from '../../platform/apple'
 import { getPasskeyNotice } from '../../platform/passkeys'
-import { Action, ListRow } from '../../ui/controls'
+import { Action, ActionGroup, ListRow } from '../../ui/controls'
 import { SheetDetail } from '../../ui/Sheet'
 import { space } from '../../ui/metrics'
 import { SettingsGroup } from '../settings/Group'
@@ -192,10 +192,12 @@ export function RecoverySettings() {
     {data.trusted_for.length > 0 && <Label>Вы в доверенных контактах</Label>}
     {data.trusted_for.map(person => <View key={person.account_id}>
       <Person person={person} subtitle={person.accepted ? 'Подтверждено' : 'Приглашение'} />
-      {!person.accepted && <Option disabled={restricted} label="Принять приглашение" icon={Check}
-        onPress={() => contact(person, 'accept', 'Принять приглашение')} />}
-      <Option disabled={restricted} label={person.accepted ? 'Отказаться от роли' : 'Отклонить'} icon={X} danger
-        onPress={() => contact(person, 'decline', 'Отказаться от роли')} />
+      <ActionGroup>
+        {!person.accepted && <Option disabled={restricted} label="Принять приглашение" icon={Check}
+          onPress={() => contact(person, 'accept', 'Принять приглашение')} />}
+        <Option disabled={restricted} label={person.accepted ? 'Отказаться от роли' : 'Отклонить'} icon={X} danger
+          onPress={() => contact(person, 'decline', 'Отказаться от роли')} />
+      </ActionGroup>
     </View>)}
     <Section><Option icon={RefreshCw} symbol="arrow.clockwise" label="Обновить заявки" disabled={task.busy}
       onPress={() => { void refetch(); void factors.refetch() }} /></Section>

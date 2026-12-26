@@ -6,7 +6,7 @@ import type { Chat } from '../../api/chat'
 import { chatCommands, type Member } from '../../api/groups'
 import { isIOS } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
-import { AppText, Separator } from '../../ui/controls'
+import { ActionGroup, AppText, Separator } from '../../ui/controls'
 import { nativeActions } from '../../ui/interactions'
 import { radius, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -184,7 +184,7 @@ function MemberActions({ chat, role, person, mode }: {
       detail={groups.transferHint(person.username)} cancel={done} onPress={transfer} />
       : mode === 'remove' && remove ? <Confirmation label={groups.removeAction} disabled={busy} danger
         detail={groups.removeHint(person.username)} cancel={done} onPress={exclude} />
-      : <Section>
+      : <Section><ActionGroup>
         {manage && <>
           <Option label={admin ? groups.demote : groups.assign} icon={admin ? ShieldMinus : ShieldCheck}
             symbol={admin ? 'shield.slash' : 'checkmark.shield'} disabled={busy}
@@ -194,6 +194,6 @@ function MemberActions({ chat, role, person, mode }: {
         </>}
         {remove && <Option label={groups.remove} icon={UserMinus} symbol="person.badge.minus" disabled={busy} danger
           confirmation={groups.removeHint(person.username)} confirmLabel={groups.removeAction} onPress={exclude} />}
-      </Section>}
+      </ActionGroup></Section>}
   </View>
 }

@@ -1,11 +1,12 @@
-import { ArrowUp, FileUp, Smile } from 'lucide-react-native'
+import { ArrowUp, FileUp, Maximize2, Smile } from 'lucide-react-native'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ScrollViewInstance, type ViewInstance } from 'react-native'
 import { AppText, IconButton, multilinePrompt } from '../../ui/controls'
 import { layout, radius, space, typography } from '../../ui/metrics'
 import { Panel, SymbolIcon } from '../../ui/platform'
 import { ComposerField } from '../../ui/tablet'
+import { PhoneSheet } from '../../ui/Sheet'
 import { useTheme } from '../../ui/theme'
 import { isIOS, isIPad } from '../../platform/apple'
 import type { Media } from '../../sync/media'
@@ -17,6 +18,7 @@ import { media } from '../media/strings'
 import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
 import { ReplyPreview, replyAuthor } from './Quote'
+import { revealCaret } from './revealCaret'
 import { inlineInput, inputLimits } from './geometry'
 import { strings } from './strings'
 
@@ -47,6 +49,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const [picking, setPicking] = useState(false)
   const [focused, setFocused] = useState(false)
   const [stickers, setStickers] = useState(false)
+  const [trayHeight, setTrayHeight] = useState(0)
+  const [expanded, setExpanded] = useState(false)
+  const restoreFocus = useRef(false)
   const { chat, detailWidth, session, thread } = useChats()
   const { reply, replyId, replyFocus, canReply, onCancelReply } = thread
   const lastFocus = useRef(replyFocus)
@@ -68,7 +73,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const mentions = useMentions(draft, onDraft, input)
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
   const hasTray = !!(replyId || stickers || attempt || upload.error || upload.replacement || suggestions)
-  const choosing = !!(picking || stickers || (suggestions && mentions.hasMatches) || upload.replacement)
+  const choosing = !!(picking || expanded || stickers || (suggestions && mentions.hasMatches) || upload.replacement)
   const canSendWithKeyboard = active && !choosing && !disabled
   useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
   const composing = useRef(false)
@@ -139,11 +144,12 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   }
 
   // scrollHeight includes the current box height. Reset it before measuring deletions.
-  function resizeWeb() {
+  function resizeWeb(reflow = false) {
     if (Platform.OS !== 'web' || !input.current) return
     const node = input.current as unknown as HTMLTextAreaElement
     node.style.height = 'auto'
     node.style.height = Math.min(maxHeight, Math.max(minHeight, node.scrollHeight)) + 'px'
+    if (reflow && !composing.current) revealCaret(node)
   }
 
   useLayoutEffect(resizeWeb, [draft.text, minHeight, maxHeight])
@@ -157,24 +163,42 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
     input.current?.focus()
   }
 
+  const stickerPicker = stickers && <StickerPicker disabled={unavailable} send={value => {
+    if (onSend(value)) setStickers(false)
+  }} />
+  const trayLimit = suggestions && !replyId ? Math.min(144, maxTray) : maxTray
+  const canExpand = isIOS && !!(suggestions || stickers)
+  // Give a large handle up to half the row, leaving the editor its usual
+  // 320 pt minimum after the outer margins and gap. The counter needs its own space.
+  const wideHandle = inline && suggestions && !counter && fontScale > 1.15
+
   return (
     <View ref={footer} collapsable={false} onLayout={measure} style={web ? styles.webFooter : [styles.phoneFooter, inset]}>
       <View style={[styles.content, inline && styles.horizontal]}>
-        {hasTray && <View ref={tray} collapsable={false} onLayout={measure}
-          style={[styles.tray, inline && styles.sideTray, { maxHeight: maxTray, backgroundColor: colors.surface }]}>
+        {hasTray && <View ref={tray} collapsable={false} onLayout={measure} accessibilityElementsHidden={expanded}
+          style={[styles.tray, inline && styles.sideTray,
+            wideHandle && { width: '50%', maxWidth: detailWidth - 320 - 20 - space.sm }, canExpand && styles.expandable,
+            { maxHeight: maxTray, backgroundColor: colors.surface }]}>
           <ScrollView ref={trayScroll} keyboardShouldPersistTaps="handled"
-            style={{ maxHeight: suggestions && !replyId ? Math.min(144, maxTray) : maxTray }}
+            onContentSizeChange={canExpand ? (_, height) => setTrayHeight(height) : undefined}
+            style={{ maxHeight: trayLimit }}
             contentContainerStyle={[!suggestions && styles.trayContent, !!replyId && styles.withReply, inset]}>
             {replyId && chat && <ReplyPreview quote={reply}
               author={replyAuthor(reply, session.profile.account_id, chat)} cancel={cancelReply} />}
-            {suggestions || <>
-              <UploadCard upload={upload} />
-              {stickers && <StickerPicker disabled={unavailable} send={value => {
-                if (onSend(value)) setStickers(false)
-              }} />}
-            </>}
+            {suggestions || <><UploadCard upload={upload} />{stickerPicker}</>}
           </ScrollView>
+          {canExpand && trayHeight > trayLimit && <IconButton icon={Maximize2} symbol="arrow.up.left.and.arrow.down.right"
+            label={stickers ? strings.expandStickers : strings.expandMentions} onPress={() => {
+              restoreFocus.current = !!input.current?.isFocused()
+              input.current?.blur()
+              setExpanded(true)
+            }} />}
         </View>}
+        {expanded && <ExpandedTray title={stickers ? media.stickers : strings.mentionPicker}
+          onDismiss={() => {
+            setExpanded(false)
+            if (restoreFocus.current && active && AppState.currentState === 'active') input.current?.focus()
+          }}>{active && (suggestions || stickerPicker)}</ExpandedTray>}
         {counter && (
           <AppText accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
             {...(inline && { adjustsFontSizeToFit: true, numberOfLines: 1 })}
@@ -215,7 +239,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 numberOfLines={Platform.OS === 'web' ? 1 : undefined}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
-                onLayout={() => { resizeWeb(); measure() }}
+                onLayout={() => { resizeWeb(true); measure() }}
                 onKeyPress={event => {
                   if (Platform.OS !== 'web') return
                   const key: Partial<WebKey> = event.nativeEvent
@@ -259,12 +283,29 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   )
 }
 
+// Keep the sheet mounted through dismissal, including when choosing a person
+// or sending a sticker removes the inline picker. Only then restore the keyboard.
+function ExpandedTray({ title, children, onDismiss }: {
+  title: string; children: React.ReactNode; onDismiss: () => void
+}) {
+  const [visible, setVisible] = useState(true)
+  const [hidden, setHidden] = useState(AppState.currentState !== 'active')
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => setHidden(state !== 'active'))
+    return () => subscription.remove()
+  }, [])
+  const close = () => setVisible(false)
+  return <PhoneSheet size="large" visible={visible && !!children} hidden={hidden} close={close} back={close}
+    onDismiss={onDismiss} pages={[{ key: 'picker', title, content: children }]} />
+}
+
 const styles = StyleSheet.create({
   phoneFooter: { paddingVertical: space.sm, paddingHorizontal: 10 },
   webFooter: { padding: space.md },
   content: { width: '100%', maxWidth: 840, alignSelf: 'center', gap: space.sm },
   horizontal: { flexDirection: 'row', alignItems: 'center' },
   sideTray: { width: '36%' },
+  expandable: { flexDirection: 'row', alignItems: 'center' },
   sideCounter: { maxWidth: '20%', paddingRight: 0 },
   row: { flexDirection: 'row', alignItems: 'flex-end', padding: 5, gap: 2 },
   field: { flex: 1, minWidth: 0, borderRadius: radius.round, paddingHorizontal: 2 },

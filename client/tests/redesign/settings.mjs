@@ -32,7 +32,7 @@ export function settingsFixture({ session, event, id, iso }) {
         device_name: 'iPhone', created_at: event.created_at, last_user_activity_at: iso(Date.now()), restricted_until: restricted }
       const browser = { ...current, session_id: other, client: 'web', is_current: false, device_name: 'Safari',
         // Simulate network details still present in the cache after a restriction arrives.
-        os: 'macOS', created_at: started, restricted_until: null, ip: '192.0.2.7', region: null }
+        os: 'macOS', created_at: started, restricted_until: null, ip: '2001:db8:1234:abcd:9876:fedc:face:5678', region: null }
       return [{ server_time: iso(Date.now()), items: second ? [current, browser] : [current] }]
     }
     if (path === '/sessions/' + other && method === 'DELETE' && !restricted) {
@@ -51,7 +51,7 @@ export function settingsFixture({ session, event, id, iso }) {
         return [{}]
       }
       if (body.proof?.password !== password) return [{ code: 'invalid_credentials' }, 400]
-      if (body.action === 'totp_start') return [{ challenge_id: id(502), secret: 'EXAMPLEONLY' }]
+      if (body.action === 'totp_start') return [{ challenge_id: id(502), secret: 'EXAMPLE2EXAMPLE3EXAMPLE4EXAMPLE5' }]
       if (body.action === 'emergency') {
         second = false
         review = { id: body.target, done: [] }

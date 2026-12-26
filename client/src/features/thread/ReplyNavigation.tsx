@@ -1,5 +1,5 @@
 import { ArrowDown, RotateCw, X } from 'lucide-react-native'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View,
   type ScrollViewInstance, type ViewInstance } from 'react-native'
 import type { Message } from '../../api/chat'
@@ -124,12 +124,18 @@ export function ReplyNavigation({ visit, close, retry }: {
   </View>
 }
 
-// A bounded snapshot contains at most 41 rows. Measure the actual original
-// instead of estimating an index from rows of very different heights.
+// The day label can fill a short viewport. Anchor to the bubble itself, as
+// in the live history, without registering snapshot cells for read receipts.
 export function ReplyContext({ rows, targetId, renderRow }: {
-  rows: Message[]; targetId: string; renderRow: (item: Message, index: number) => ReactNode
+  rows: Message[]
+  targetId: string
+  renderRow: (item: Message, index: number, attach: (id: string, node: ViewInstance | null) => void) => ReactNode
 }) {
   const view = useRef<ScrollViewInstance>(null)
+  const target = useRef<ViewInstance>(null)
+  const attach = useCallback((id: string, node: ViewInstance | null) => {
+    if (id === targetId) target.current = node
+  }, [targetId])
   const placed = useRef(false)
   const { colors } = useTheme()
   return <ScrollView ref={view} testID="reply-context" keyboardShouldPersistTaps="handled"
@@ -137,9 +143,13 @@ export function ReplyContext({ rows, targetId, renderRow }: {
     {rows.map((row, index) => <View key={row.message_id} onLayout={row.message_id === targetId ? event => {
       if (placed.current) return
       placed.current = true
-      view.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - space.lg), animated: false })
+      const scroll = view.current?.getNativeScrollRef()
+      const y = scroll && target.current
+        ? scroll.scrollTop + target.current.getBoundingClientRect().top - scroll.getBoundingClientRect().top - space.sm
+        : event.nativeEvent.layout.y - space.lg
+      view.current?.scrollTo({ y: Math.max(0, y), animated: false })
     } : undefined}>
-      {renderRow(row, index)}
+      {renderRow(row, index, attach)}
     </View>)}
   </ScrollView>
 }

@@ -41,9 +41,11 @@ test('На маленьком экране видны все варианты в
 test('Загрузка чатов сменяется ошибкой и повторной попыткой, у поиска есть роль поля', async ({ page }) => {
   await prepareFixture(page)
   const pending = Promise.withResolvers<void>()
+  let failures = 0
   await page.route('**/v1/chats', async route => {
     await pending.promise
     await route.fulfill({ status: 503, json: { code: 'unavailable' } })
+    failures++
   })
   await field(page, 'Логин').fill('usermobile')
   await field(page, 'Пароль').fill('local-qa-test-only')
@@ -54,6 +56,9 @@ test('Загрузка чатов сменяется ошибкой и повт�
   } finally {
     pending.resolve()
   }
+  // The socket's ready event refreshes the initial snapshot. Keep both
+  // requests offline so that only the user's retry can restore the list.
+  await expect.poll(() => failures).toBeGreaterThanOrEqual(2)
   const retry = button(page, 'Попробовать снова')
   await expect(retry).toBeVisible()
   await expect(loading).toHaveCount(0)

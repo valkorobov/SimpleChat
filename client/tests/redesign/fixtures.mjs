@@ -424,7 +424,10 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     const { membership_id, last_event_seq } = chat
     if (action === 'members' && chat.kind === 'group') {
       if (mediaTests && thread === group) return send({ items: roster, invites: [] })
-      return send({ items: [{ ...profile, role: 'member' }, { ...chat.last_message.author, role: 'owner' }], invites: [] })
+      const items = [{ ...profile, role: 'member' }, { ...chat.last_message.author, role: 'owner' }]
+      // Similar handles and identical names must remain distinguishable in the composer.
+      if (threadTests && thread === group) items.push({ ...items[1], account_id: id(132), username: 'friend33', role: 'member' })
+      return send({ items, invites: [] })
     }
     if (list && ['read', 'messages', 'preferences'].includes(action)) {
       console.log(method, chatId, action, body.last_read_seq ?? '')

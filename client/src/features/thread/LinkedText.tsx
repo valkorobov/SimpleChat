@@ -1,23 +1,57 @@
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Alert, Linking, Platform, Text } from 'react-native'
+import { ActionGroup } from '../../ui/controls'
+import { target, typography } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
 import type { MessagePart } from './links'
 import { strings } from './strings'
 
+type Link = Extract<MessagePart, { kind: 'link' }>
+
+function standalone(parts: MessagePart[], index: number) {
+  const before = parts[index - 1]
+  const after = parts[index + 1]
+  return parts[index]?.kind === 'link' &&
+    (!before || /\n[ \t]*$/.test(before.text) || (index === 1 && !before.text.trim())) &&
+    (!after || /^[ \t]*\r?\n/.test(after.text) || (index === parts.length - 2 && !after.text.trim()))
+}
+
+function webLink(part: Link, index: number, color: string, separate: boolean) {
+  return <a key={index} href={part.href} tabIndex={0} target="_blank" rel="noopener noreferrer"
+    style={{ color, textDecoration: 'underline', overflowWrap: 'anywhere',
+      ...(separate && {
+        minHeight: target, minWidth: target, boxSizing: 'border-box',
+        paddingBlock: (target - typography.body.lineHeight) / 2,
+      }) }}>{part.text}</a>
+}
+
 export function LinkedText({ parts, onLongPress }: { parts: MessagePart[]; onLongPress?: () => void }) {
   const { colors: { accent } } = useTheme()
-  return <>{parts.map((part, index) => {
-    if (part.kind === 'text') return part.text
-    if (part.kind === 'mention') {
-      return <Text key={index} style={{ color: accent, fontWeight: '600' }}>{part.text}</Text>
+  const content: ReactNode[] = []
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]
+    if (part.kind === 'text') content.push(part.text)
+    else if (part.kind === 'mention') {
+      content.push(<Text key={index} style={{ color: accent, fontWeight: '600' }}>{part.text}</Text>)
+    } else if (Platform.OS !== 'web') {
+      content.push(<NativeLink key={index + ':' + part.href} href={part.href} text={part.text} color={accent}
+        onLongPress={onLongPress} />)
+    } else if (!standalone(parts, index)) {
+      content.push(webLink(part, index, accent, false))
+    } else {
+      // Preserve the actual line breaks for selection and copying. Only group
+      // adjacent links on their own lines, leaving prose and blank lines alone.
+      const start = index
+      const links: ReactNode[] = [webLink(part, index, accent, true)]
+      while (standalone(parts, index + 2) && /^[ \t]*\r?\n[ \t]*$/.test(parts[index + 1].text)) {
+        links.push(parts[index + 1].text)
+        index += 2
+        links.push(webLink(parts[index] as Link, index, accent, true))
+      }
+      content.push(<ActionGroup key={start} inline>{links}</ActionGroup>)
     }
-    if (Platform.OS === 'web') {
-      return <a key={index} href={part.href} tabIndex={0} target="_blank" rel="noopener noreferrer"
-        style={{ color: accent, textDecoration: 'underline', overflowWrap: 'anywhere' }}>{part.text}</a>
-    }
-    return <NativeLink key={index + ':' + part.href} href={part.href} text={part.text} color={accent}
-      onLongPress={onLongPress} />
-  })}</>
+  }
+  return <>{content}</>
 }
 
 function NativeLink({ href, text, color, onLongPress }: {

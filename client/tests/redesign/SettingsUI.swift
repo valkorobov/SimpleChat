@@ -5,6 +5,7 @@ import XCTest
 // attachments from a real account, especially when working with recovery codes.
 extension DesignUI {
     private var samplePassword: String { "local-qa-test-only" }
+    private var sampleSecret: String { "EXAMPLE2EXAMPLE3EXAMPLE4EXAMPLE5" }
 
     private func tapSetting(_ label: String) {
         let button = app.buttons[label]
@@ -83,7 +84,7 @@ extension DesignUI {
         tapSetting("Подключить TOTP")
         verifyIdentity()
         tapSetting("Показать секрет")
-        XCTAssertTrue(app.staticTexts["EXAMPLEONLY"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[sampleSecret].waitForExistence(timeout: 5))
         let start = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.999))
         let end = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.47))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 1)
@@ -103,7 +104,7 @@ extension DesignUI {
         XCTAssertLessThan(different.count, 200)
         app.activate()
         XCTAssertTrue(app.buttons["Показать секрет"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["EXAMPLEONLY"].exists)
+        XCTAssertFalse(app.staticTexts[sampleSecret].exists)
     }
 
     // Start signed out. Exercise the new-password field across a focus change.
@@ -277,7 +278,7 @@ extension DesignUI {
         verifyIdentity()
         let reveal = app.buttons["Показать секрет"]
         XCTAssertTrue(reveal.waitForExistence(timeout: 8))
-        let secret = app.staticTexts["EXAMPLEONLY"]
+        let secret = app.staticTexts[sampleSecret]
         XCTAssertFalse(secret.exists)
         reveal.tap()
         XCTAssertTrue(secret.waitForExistence(timeout: 5))
@@ -316,7 +317,7 @@ extension DesignUI {
         defer { fixture("settings-reset") }
         openPreferences("Устройства")
         XCTAssertTrue(app.buttons["Подтверждение устройства"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["192.0.2.7"].exists)
+        XCTAssertFalse(app.staticTexts["2001:db8:1234:abcd:9876:fedc:face:5678"].exists)
         XCTAssertFalse(app.buttons["Завершить сессию"].isEnabled)
         tapSetting("Подтверждение устройства")
         XCTAssertTrue(app.buttons["Добавить доверенное устройство"].waitForExistence(timeout: 8))

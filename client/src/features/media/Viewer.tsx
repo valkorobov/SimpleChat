@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar'
 import { ChevronDown, ChevronUp, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react-native'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Modal, Platform, ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance,
   type ViewInstance } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -72,7 +72,7 @@ function Content({ row, close }: { row: Visual; close: () => void }) {
       animated: !reduceMotion,
     })
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (Platform.OS !== 'web' || !browser.current) return
     const node = browser.current as unknown as HTMLElement
     node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2
@@ -80,10 +80,13 @@ function Content({ row, close }: { row: Visual; close: () => void }) {
   }, [zoomed, area])
 
   const scale = Platform.OS === 'web' && zoomed ? 2 : 1
+  const scaled = { width: dimensions.width * scale, height: dimensions.height * scale }
   const image = photo && !!area.width && <PrivateImage sessionId={session.session_id} label={media.photo}
-    path={`/messages/${id}/attachment?variant=content`} onFailure={onFailure}
-    style={{ width: dimensions.width * scale, height: dimensions.height * scale }} />
-  return <>
+    path={`/messages/${id}/attachment?variant=content`} onFailure={onFailure} style={scaled} />
+  // Give the retry panel its intrinsic height first. The caption scrolls in the
+  // remaining space, with an outer scroll fallback for very short windows.
+  const webError = Platform.OS === 'web' && error
+  return <View style={[styles.stage, webError && { overflow: 'scroll' }]}>
     <View style={[layout.row, styles.toolbar]}>
       <Panel floating><IconButton icon={X} symbol="xmark" label={ru.close} onPress={close} /></Panel>
       <View style={styles.group}>
@@ -97,7 +100,7 @@ function Content({ row, close }: { row: Visual; close: () => void }) {
           label={zoomed ? media.zoomOut : media.zoom} onPress={zoom} />
       </Panel> : <View style={{ width: target }} />}
     </View>
-    <View style={styles.stage} testID="media-viewer" onLayout={({ nativeEvent: { layout } }) => {
+    <View style={webError ? { flexGrow: 1 } : styles.stage} testID="media-viewer" onLayout={({ nativeEvent: { layout } }) => {
       setArea(previous => previous.height === layout.height && previous.width === layout.width
         ? previous : { width: layout.width, height: layout.height })
     }}>
@@ -106,8 +109,8 @@ function Content({ row, close }: { row: Visual; close: () => void }) {
         <Action icon={RotateCw} symbol="arrow.clockwise" label={media.retryOpen}
           onPress={() => { setZoomed(false); setError(false) }} />
       </View> : !photo ? <Player source={api.mediaSource(session.session_id, id)} onFailure={onFailure} />
-        : Platform.OS === 'web' ? <View ref={browser} style={styles.pan}>
-          <View style={{ minWidth: '100%', minHeight: '100%', alignItems: 'center', justifyContent: 'center' }}>
+        : Platform.OS === 'web' ? <View ref={browser} testID="photo-pan" style={styles.pan}>
+          <View style={[styles.canvas, scaled]}>
             {image}
           </View>
         </View> : <ScrollView ref={scroll} style={styles.stage} minimumZoomScale={1} maximumZoomScale={4}
@@ -117,17 +120,17 @@ function Content({ row, close }: { row: Visual; close: () => void }) {
           {image}
         </ScrollView>}
     </View>
-    <Caption row={row} />
-  </>
+    <Caption row={row} constrained={webError} />
+  </View>
 }
 
-function Caption({ row }: { row: Visual }) {
+function Caption({ row, constrained }: { row: Visual; constrained: boolean }) {
   const { height, fontScale } = useWindowDimensions()
   const [expanded, setExpanded] = useState(false)
   const [length, setLength] = useState(0)
   const limit = Math.min(height * .15, Math.ceil(45 * fontScale))
   const long = length > limit + 1
-  return <View style={styles.details}>
+  return <View style={[styles.details, constrained && { flexShrink: 1 }]}>
     <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
       <AppText accessibilityLabel={media.file + ' ' + row.attachment.name}
         style={{ flexShrink: 1 }} tone="secondary" numberOfLines={1} ellipsizeMode="middle" variant="caption">
@@ -138,7 +141,8 @@ function Caption({ row }: { row: Visual }) {
         symbol={expanded ? 'chevron.down' : 'chevron.up'}
         label={expanded ? media.collapse : media.expand} onPress={() => setExpanded(!expanded)} /></Panel>}
     </View>
-    {!!row.text && <ScrollView style={{ flexGrow: 0, maxHeight: expanded ? height * .38 : limit }}
+    {!!row.text && <ScrollView style={[{ flexGrow: 0, maxHeight: expanded ? height * .38 : limit },
+      constrained && { minHeight: Math.min(limit, target) }]}
       onContentSizeChange={(_, h) => setLength(h)}>
       <AppText selectable><LinkedText parts={messageParts(row.text, row.mentions)} /></AppText>
     </ScrollView>}
@@ -151,6 +155,7 @@ const styles = StyleSheet.create({
   group: { flex: 1, minWidth: 0, alignItems: 'center' },
   stage: { flex: 1, minHeight: 0 },
   pan: { flex: 1, overflow: 'scroll' },
+  canvas: { minWidth: '100%', minHeight: '100%', alignItems: 'center', justifyContent: 'center' },
   details: { gap: space.xs, paddingVertical: space.md, paddingHorizontal: space.xl },
-  error: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg, padding: space.md },
+  error: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg, padding: space.md },
 })

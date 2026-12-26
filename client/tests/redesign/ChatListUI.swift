@@ -112,6 +112,55 @@ extension DesignUI {
         XCTAssertTrue(app.buttons["Найти"].isEnabled)
     }
 
+    func testSearchLookupLandscape() {
+        XCTAssertTrue(row(200).waitForExistence(timeout: 30))
+        let search = openSearch()
+        search.typeText("friend42")
+        let find = app.buttons["Найти собеседника"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        let empty = option("Чатов не найдено")
+        capture("landscape-lookup")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(find.isHittable)
+        XCTAssertLessThanOrEqual(max(find.frame.maxY, empty.frame.maxY), search.frame.minY)
+        print("landscape lookup", empty.frame, find.frame, search.frame)
+        find.tap()
+        let field = app.textFields["Поиск по имени"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "friend42")
+        let submit = app.buttons["Найти"]
+        XCTAssertTrue(submit.isHittable)
+        XCTAssertLessThanOrEqual(field.frame.maxX, submit.frame.minX)
+        XCTAssertLessThanOrEqual(submit.frame.maxY, field.frame.maxY + 1)
+        capture("landscape-lookup-field")
+    }
+
+    // At the largest Dynamic Type size both labels can wrap to several lines.
+    func testSearchLookupLargeText() {
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(row(200).waitForExistence(timeout: 30))
+        let search = openSearch()
+        search.typeText("friend42")
+        let find = app.buttons["Найти собеседника"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        let empty = option("Чатов не найдено")
+        XCTAssertLessThanOrEqual(empty.frame.maxY, search.frame.minY)
+        capture("large-lookup")
+        if find.frame.maxY > search.frame.minY {
+            let start = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.4))
+            let end = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.06))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        XCTAssertTrue(find.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThanOrEqual(find.frame.maxY, search.frame.minY)
+        capture("large-lookup-action")
+        print("large lookup", empty.frame, find.frame, search.frame)
+    }
+
     func testRowActions() {
         let second = row(201)
         XCTAssertTrue(second.waitForExistence(timeout: 30))

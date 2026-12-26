@@ -1,9 +1,9 @@
 import { useIsFocused } from 'expo-router'
 import { Archive, CircleX, MessageCircle, Search } from 'lucide-react-native'
 import { createContext, useContext, useMemo, useRef, useState, type ComponentRef, type PropsWithChildren } from 'react'
-import { ActivityIndicator, FlatList, Platform, Pressable, View, type TextInput } from 'react-native'
+import { ActivityIndicator, FlatList, Platform, Pressable, View, useWindowDimensions, type TextInput } from 'react-native'
 import { isIOS } from '../platform/apple'
-import { AppText, Center, Field, IconButton } from '../ui/controls'
+import { Action, AppText, Center, Field, IconButton } from '../ui/controls'
 import { space } from '../ui/metrics'
 import { ru } from '../ui/strings'
 import { useKeyboardInset } from '../ui/tablet'
@@ -28,6 +28,21 @@ const TabletFilters = createContext<ReturnType<typeof useListFilters> | null>(nu
 export function TabletListProvider({ children }: PropsWithChildren) {
   const filters = useListFilters()
   return <TabletFilters.Provider value={filters}>{children}</TabletFilters.Provider>
+}
+
+function EmptySearch({ searchTab, findPerson }: { searchTab: boolean; findPerson: () => void }) {
+  const { width, height, fontScale } = useWindowDimensions()
+  const action = { label: ru.findPerson, onPress: findPerson }
+  // The iPhone search field sits immediately above the keyboard. In landscape
+  // only one row fits. Allow the same row to wrap and scroll at large text sizes.
+  if (searchTab && (width > height || fontScale > 1.15)) {
+    return <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center',
+      padding: space.sm, columnGap: space.lg, rowGap: space.sm }}>
+      <AppText role="status" variant="headline" style={{ textAlign: 'center' }}>{ru.noMatches}</AppText>
+      <View style={{ maxWidth: '100%' }}><Action {...action} /></View>
+    </View>
+  }
+  return <Center icon={Search} symbol="magnifyingglass" text={ru.noMatches} subtitle={ru.searchHint} action={action} />
 }
 
 export function Chats({ searchTab = false }: { searchTab?: boolean }) {
@@ -100,8 +115,7 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
         <AppText role="status" accessibilityLiveRegion="polite" tone="secondary">{ru.loadingChats}</AppText>
       </View>
       : chatsError ? <Center text={chatsError} action={{ label: ru.tryAgain, onPress: reloadChats }} />
-      : searching ? <Center icon={Search} symbol="magnifyingglass" text={ru.noMatches} subtitle={ru.searchHint}
-          action={{ label: ru.findPerson, onPress: findPerson }} />
+      : searching ? <EmptySearch searchTab={searchTab} findPerson={findPerson} />
       : archive ? <Center icon={Archive} symbol="archivebox" text={groups.archiveEmpty} />
       : <Center icon={MessageCircle} symbol="bubble.left.and.bubble.right" text={ru.noChats} subtitle={ru.start}
           action={{ label: ru.findPerson, icon: Search, symbol: 'magnifyingglass', onPress: findPerson }} />} />

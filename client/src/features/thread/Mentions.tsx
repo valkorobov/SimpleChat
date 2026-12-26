@@ -24,6 +24,7 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
   const suggestions = range && options?.length ?
     options.map(person => <Pressable key={person.account_id} accessibilityRole="button"
       accessibilityLabel={strings.mention(person.username)}
+      accessibilityValue={Platform.OS === 'ios' ? { text: person.display_name } : undefined}
       onPress={() => {
         const next = insertMention(draft, range, person)
         setDraft(next.draft)
@@ -38,8 +39,10 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
       }}
       style={({ pressed }) => ({ minHeight: 44, padding: 10, borderRadius: 12,
         backgroundColor: pressed ? colors.sent : colors.surface })}>
-      <Text style={{ color: colors.text, fontSize: 16 }}>{person.display_name}
-        <Text style={{ color: colors.accent }}> @{person.username}</Text>
+      <Text style={{ color: colors.text, fontSize: 16 }}>
+        {Platform.OS === 'ios'
+          ? <><Text style={{ color: colors.accent }}>@{person.username}</Text> {person.display_name}</>
+          : <>{person.display_name} <Text style={{ color: colors.accent }}>@{person.username}</Text></>}
       </Text>
     </Pressable>) : range ? <View style={{ padding: space.sm }}>
       {isError ? <>
