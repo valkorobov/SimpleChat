@@ -134,7 +134,9 @@ test.describe('Вложения на узком экране', () => {
     await page.setViewportSize({ width: 320, height: 568 })
     try {
       await file.tap()
-      const slot = file.getByRole('progressbar').locator('..')
+      await expect(file).toHaveAttribute('aria-busy', 'true')
+      await expect(file.getByText('Скачиваем файл…')).toBeVisible()
+      const slot = file.getByTestId('download-icon')
       await expect(slot).toHaveCSS('width', '24px')
       await expect(slot).toHaveCSS('height', '24px')
     } finally { loading.resolve() }

@@ -1,10 +1,10 @@
 import { Download, PlayCircle } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Platform, Pressable, View, type ViewInstance, type ViewProps } from 'react-native'
+import { Platform, Pressable, View, type ViewInstance, type ViewProps } from 'react-native'
 import type { Message } from '../../api/chat'
 import { isIOS, isIPad } from '../../platform/apple'
 import { download } from '../../platform/files'
-import { AppText } from '../../ui/controls'
+import { AppText, Spinner } from '../../ui/controls'
 import { SymbolIcon } from '../../ui/platform'
 import { nativeActions } from '../../ui/interactions'
 import { useTheme } from '../../ui/theme'
@@ -33,12 +33,14 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
     : Math.max(100, Math.min(280, Math.floor(width * .65) - 48))
   const ratio = file.height && file.width ? Math.max(.5, Math.min(1.25, file.height / file.width)) : .72
   const time = Math.round(file.duration ?? 0)
-  const subtitle = bytes(file.size) + (time ? ' · ' + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : '')
+  const subtitle = busy ? media.downloading : error ? media.downloadFailed :
+    bytes(file.size) + (time ? ' · ' + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : '')
   return <Pressable ref={button} accessibilityRole="button" onLongPress={nativeActions ? undefined : onLongPress} disabled={busy}
+    aria-busy={busy}
     style={{ maxWidth: '100%', gap: 6, paddingVertical: 6 }}
     {...menu}
     accessibilityLabel={document ? media.download(file.name) : media.open(file.name)}
-    accessibilityValue={details ? { text: details + ', ' + (error ? media.downloadFailed : subtitle) } : undefined}
+    accessibilityValue={details ? { text: details + ', ' + subtitle } : undefined}
     onPress={async () => {
       if (!document) return open(row.message_id)
       if (request.current) return
@@ -69,8 +71,9 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
       </View>}
     </View>}
     <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: document ? 44 : undefined }}>
-      {document && <View style={{ width: 24, height: 24, flexShrink: 0, justifyContent: 'center', alignItems: 'center' }}>
-        {busy ? <ActivityIndicator color={colors.accent} /> :
+      {document && <View testID="download-icon"
+        style={{ width: 24, height: 24, flexShrink: 0, justifyContent: 'center', alignItems: 'center' }}>
+        {busy ? <Spinner color={colors.accent} /> :
           <SymbolIcon icon={Download} symbol="arrow.down.circle" color={colors.accent} size={24} />}
       </View>}
       <View style={{ flexShrink: 1, minWidth: 0 }}>
@@ -82,7 +85,7 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
             {file.name.slice(extension)}
           </AppText>
         </View> : <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline" tone="accent">{file.name}</AppText>}
-        <AppText variant="caption" tone={error ? 'danger' : 'secondary'}>{error ? media.downloadFailed : subtitle}</AppText>
+        <AppText variant="caption" tone={error ? 'danger' : 'secondary'}>{subtitle}</AppText>
       </View>
     </View>
   </Pressable>

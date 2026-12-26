@@ -2,14 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Slot } from 'expo-router'
 import { WifiOff } from 'lucide-react-native'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { ActivityIndicator, Alert, AppState, Platform, View } from 'react-native'
+import { Alert, AppState, Platform, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { api, ApiError } from '../api/transport'
 import { isIOS } from '../platform/apple'
 import { server } from '../platform/credentials'
 import { Access } from '../features/Access'
 import { ThemeProvider, useTheme } from '../ui/theme'
-import { Center, ListRow } from '../ui/controls'
+import { Center, ListRow, Loading } from '../ui/controls'
 import { browserStyles } from '../ui/browserStyles'
 import { ru } from '../ui/strings'
 
@@ -66,7 +66,6 @@ function SessionGate() {
   }, [])
   useEffect(() => {
     if (Platform.OS !== 'web') return
-    document.title = ru.title
     const style = document.createElement('style')
     style.textContent = browserStyles(colors)
     document.head.appendChild(style)
@@ -78,7 +77,7 @@ function SessionGate() {
   return <SafeAreaView edges={nativeStack ? ['left', 'right'] : undefined}
     style={{ flex: 1, backgroundColor: isIOS && !session ? colors.canvas : colors.surface }}>
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
-      {checking ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
+      {checking ? <Loading text="Проверяем сессию" fill />
         : error ? <>
           <Center icon={WifiOff} text={ru[error]} subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: check }} />
           {!session && error === 'iosConnection' && <View style={{ alignItems: 'center' }}>

@@ -23,6 +23,7 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
   const options = range && !isError ? data?.items.filter(member => member.username.toLowerCase().startsWith(range.query)) : undefined
   const suggestions = range && options?.length ?
     options.map(person => <Pressable key={person.account_id} accessibilityRole="button"
+      {...(Platform.OS === 'web' && { dataSet: { sc: 'mention' } })}
       accessibilityLabel={strings.mention(person.username)}
       accessibilityValue={Platform.OS === 'ios' ? { text: person.display_name } : undefined}
       onPress={() => {

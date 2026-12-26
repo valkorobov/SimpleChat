@@ -17,6 +17,7 @@ import { PhoneSheet, useSheetForm } from '../ui/Sheet'
 import { ru } from '../ui/strings'
 import { useTheme } from '../ui/theme'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
+import { usePageTitle } from '../ui/usePageTitle'
 import { access as s } from './accessStrings'
 import { errors as keyErrors, factors, factorError } from './factors/strings'
 import { Field as CodeField } from './factors/Verify'
@@ -118,6 +119,8 @@ export function Access() {
   const [origin, setOrigin] = useState(() => server?.current())
   const register = page === 'join'
   const recover = page === 'recover'
+  const heading = recover ? s.recover : register ? s.join : s.signIn
+  usePageTitle(heading)
   const [approval, setApproval] = useState<LoginApproval>()
   const [hidden, setHidden] = useState(false)
   useEffect(() => {
@@ -175,7 +178,7 @@ export function Access() {
         </View>
         <AppText accessibilityRole="header" headingLevel={1} tone="secondary"
           style={[styles.heading, short && { marginTop: space.xs, marginBottom: space.lg }]}>
-          {recover ? s.recover : register ? s.join : s.signIn}
+          {heading}
         </AppText>
         {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
           recover ? <RecoveryAccess onBack={() => setPage(undefined)} /> :
@@ -287,6 +290,7 @@ function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
           icon={icons[field]}
           symbol={symbols[field]}
           invalid={invalid}
+          aria-describedby={invalid || hint ? id + '-help' : undefined}
           accessibilityLabel={Platform.OS === 'web' ? undefined : s.labels[field]}
           accessibilityHint={invalid ? issue.message : hint || undefined}
           autoComplete={autofill(field, register)}
@@ -308,8 +312,8 @@ function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
           trailing={password && <IconButton label={reveal ? s.hide : s.reveal}
             icon={reveal ? EyeOff : Eye} symbol={reveal ? 'eye.slash' : 'eye'} onPress={() => setReveal(!reveal)} />}
         />
-        {invalid ? <Notice text={issue.message} />
-          : hint ? <AppText variant="caption" tone="secondary">{hint}</AppText> : null}
+        {invalid ? <Notice nativeID={id + '-help'} text={issue.message} />
+          : hint ? <AppText nativeID={id + '-help'} variant="caption" tone="secondary">{hint}</AppText> : null}
       </View>
     )
   })

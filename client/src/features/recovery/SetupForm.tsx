@@ -48,7 +48,7 @@ export function SetupForm({ setup, purpose, busy, feedback, onFinish }: {
     {setup.passkey_required && <Note>{purpose === 'totp'
       ? 'При завершении подтвердите действующий ключ доступа.'
       : 'При завершении создайте новый ключ доступа. Вход по паролю останется выключенным.'}</Note>}
-    <CodesList codes={setup.codes} saved={saved} onChange={setSaved} />
+    <CodesList codes={setup.codes} saved={saved} onChange={setSaved} busy={busy} />
     {setup.totp_secret && <>
       <Label>Новая запись SimpleChat</Label>
       <Note>{factors.enroll}</Note>

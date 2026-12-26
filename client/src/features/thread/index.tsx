@@ -2,7 +2,7 @@ import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ArrowDown, ChevronLeft, Info, MessagesSquare } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
-  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
+  FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
 } from 'react-native'
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
@@ -11,7 +11,7 @@ import { isIOS } from '../../platform/apple'
 import { useKeyboardInset } from '../../ui/tablet'
 import { PhoneToolbar } from './PhoneHeader'
 import { Avatar } from '../../ui/Avatar'
-import { AppText, IconButton } from '../../ui/controls'
+import { AppText, IconButton, Loading, Spinner } from '../../ui/controls'
 import { nativeActions } from '../../ui/interactions'
 import { layout, space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -241,9 +241,9 @@ function History({
               accessibilityLabel={strings.firstUnread}
               style={styles.action}
               onPress={() => setSeeking(true)}
-              disabled={seeking}
+              disabled={seeking} aria-busy={seeking}
             >
-              {seeking ? <ActivityIndicator color={colors.accent} /> :
+              {seeking ? <Spinner color={colors.accent} /> :
                 <AppText variant="callout" tone="accent" style={styles.link}>{strings.firstUnread}</AppText>}
             </Pressable>
           )}
@@ -268,12 +268,12 @@ function History({
               ListHeaderComponent={hasMore ? (
                 <Pressable
                   onPress={onLoadMore}
-                  disabled={fetchingMore}
+                  disabled={fetchingMore} aria-busy={fetchingMore}
                   accessibilityRole="button"
                   accessibilityLabel={strings.earlier}
                   style={styles.action}
                 >
-                  {fetchingMore ? <ActivityIndicator color={colors.accent} /> :
+                  {fetchingMore ? <Spinner color={colors.accent} /> :
                     <AppText variant="callout" tone="accent" style={styles.link}>{strings.earlier}</AppText>}
                 </Pressable>
               ) : undefined}
@@ -302,7 +302,7 @@ function History({
 
   return (
     <View style={styles.empty}>
-      {loading ? <ActivityIndicator accessibilityLabel={strings.loading} color={colors.accent} /> :
+      {loading ? <Loading text={strings.loading} /> :
         !error && <>
           <View style={[styles.badge, { backgroundColor: colors.sent }]}>
             <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.accent} />

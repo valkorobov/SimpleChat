@@ -57,6 +57,9 @@ for (const scheme of ['light', 'dark'] as const) {
       }
       check('onAccent', 'accent', minimumText)
       check('onDanger', 'danger', minimumText)
+      // The pressed fill changes without dimming the label or the icon.
+      check('onAccent', 'text', minimumText)
+      check('onDanger', 'text', minimumText)
       check('onDisabled', 'disabled', minimumText)
     })
   }

@@ -16,9 +16,6 @@ export function ChatNavigation({ id, wide }: { id?: string; wide: boolean }) {
       const target = row ?? document.getElementById('chat-search')
       target?.focus({ preventScroll: true })
       row?.scrollIntoView({ block: 'nearest' })
-    } else if (id && last !== id && document.activeElement?.id === 'chat-' + id &&
-      document.activeElement.matches(':focus-visible')) {
-      document.getElementById('thread-title')?.focus({ preventScroll: true })
     }
   }, [id])
   useEffect(() => {

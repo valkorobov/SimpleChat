@@ -48,7 +48,7 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
   const checkAuthor = !mine && chat.kind === 'group' && chat.role === 'admin'
   const roster = useMembers(chat, checkAuthor)
   const moderate = canModerate(chat, row.sender_id, roster.role === 'admin' ? roster.data?.items : undefined)
-  const { edit: canEdit, remove: canDelete } = messageRights(row, mine, chat.blocked, moderate)
+  const { edit: canEdit, remove: canDelete, copy: canCopy } = messageRights(row, mine, chat.blocked, moderate)
   const caption = row.kind !== 'text'
 
   async function submit(action: MessageAction) {
@@ -85,7 +85,7 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
     label: conflict ? undefined : save, dirty: draft.text !== row.text, submit: saveEdit, disabled: disabled || busy,
   } : undefined)
   if (deleting) {
-    if (checkAuthor && !roster.data) return <LoadState pending={roster.pending} retry={roster.retry} />
+    if (checkAuthor && !roster.data) return <LoadState loading="Загружаем участников группы" pending={roster.pending} retry={roster.retry} />
     if (!canDelete) return <Note>{groups.noRights}</Note>
     return <View style={{ gap: space.md }}>
       <Label>{strings.confirm}</Label>
@@ -104,18 +104,20 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
         <Label>{strings.current}</Label>
         <AppText selectable>{row.text}</AppText>
       </>}
-      <Label>{conflict ? strings.draft : label}</Label>
-      <Field autoFocus ref={input} accessibilityLabel={label} multiline editable={!busy} invalid={length > limit}
+      {conflict ? <Label>{strings.draft}</Label> : !web && <Label>{label}</Label>}
+      <Field autoFocus ref={input} label={web ? label : undefined}
+        accessibilityLabel={label} multiline editable={!busy} invalid={length > limit}
+        aria-describedby={length > limit ? 'edit-limit' : undefined}
         value={draft.text} onChangeText={suggestions.onChangeText} onSelectionChange={suggestions.onSelectionChange}
         style={{ maxHeight: 200 }} />
       {!caption && suggestions.suggestions &&
         <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 144 }}>{suggestions.suggestions}</ScrollView>}
-      {length > limit && <Notice text={strings.overLimit(length - limit)} />}
+      {length > limit && <Notice nativeID="edit-limit" text={strings.overLimit(length - limit)} />}
       {!!error && <Notice text={error} />}
       {(!sheet || conflict) && <Action label={save} busy={busy} disabled={disabled} onPress={saveEdit} />}
     </View>
   }
-  const copyText = row.text ? getCopyText() : undefined
+  const copyText = canCopy ? getCopyText() : undefined
   return <View style={{ gap: web ? space.xs : space.md }}>
     <AppText numberOfLines={web ? 1 : 3} tone="secondary"
       style={web && { paddingHorizontal: space.sm, paddingBottom: space.sm }}>

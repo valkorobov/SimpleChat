@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router'
 import { Archive, ChevronLeft, ChevronRight, Mail, SquarePen, X } from 'lucide-react-native'
-import { useEffect, useRef, type ReactNode } from 'react'
-import { Pressable, StyleSheet, View } from 'react-native'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Platform, Pressable, StyleSheet, View, type ViewInstance } from 'react-native'
 import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem, type SearchBarCommands } from 'react-native-screens'
 import { isIOS, isIPad } from '../../platform/apple'
 import { AppText, IconButton } from '../../ui/controls'
@@ -9,6 +9,7 @@ import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
+import { usePageTitle } from '../../ui/usePageTitle'
 import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
 import { ProfileButton } from './Profile'
@@ -57,6 +58,15 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     return () => cancelAnimationFrame(frame)
   }, [])
   const title = archive ? groups.archive : ru.chats
+  usePageTitle(securitySelected ? ru.factors : chat ? ru.thread : title)
+  const previous = useRef(archive)
+  const backButton = useRef<ViewInstance>(null)
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || previous.current === archive) return
+    previous.current = archive
+    if (archive) backButton.current?.focus()
+    else (document.getElementById('archive-link') ?? document.getElementById('chat-search'))?.focus()
+  }, [archive])
   const write = () => show('write')
   const search = isIOS && (isIPad || searchTab) && <Stack.SearchBar ref={searchBar} placement={searchTab ? 'automatic' : 'stacked'}
     placeholder={searchTab ? ru.searchPlaceholder : ru.chatSearch} autoCapitalize="none"
@@ -78,11 +88,12 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     {search}
   </>
   return <View style={styles.header}>
-    {archive ? <IconButton icon={ChevronLeft} onPress={back} label={ru.back} /> : <ProfileButton />}
+    {archive ? <IconButton ref={backButton} icon={ChevronLeft} onPress={back} label={ru.back} /> : <ProfileButton />}
     <AppText accessibilityRole={chat || securitySelected ? undefined : 'header'} headingLevel={1}
       variant="title" style={styles.title}>{title}</AppText>
     <Pressable onPress={write} accessibilityRole="button" accessibilityLabel={ru.write}
-      style={({ pressed }) => [layout.icon, { backgroundColor: colors.accent, opacity: pressed ? .82 : 1 }]}>
+      {...{ dataSet: { sc: 'primary' } }}
+      style={({ pressed }) => [layout.icon, { backgroundColor: pressed ? colors.text : colors.accent }]}>
       <SymbolIcon icon={SquarePen} color={colors.onAccent} size={21} />
     </Pressable>
   </View>
@@ -109,6 +120,7 @@ function ListLink({ inbox, count, onPress }: { inbox?: boolean; count: number; o
   const { wide } = useChats()
   const label = inbox ? groups.incoming : groups.archive
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+    nativeID={Platform.OS === 'web' && !inbox ? 'archive-link' : undefined}
     accessibilityValue={count ? { text: inbox ? String(count) : ru.unread(count) } : undefined}
     style={({ pressed }) => [layout.row, styles.link, wide && { gap: space.sm, cursor: 'pointer' }, { borderColor: colors.divider,
       backgroundColor: pressed ? colors.pressed : colors.surface }]}>

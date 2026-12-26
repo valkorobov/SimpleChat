@@ -31,10 +31,11 @@ export function GroupEditor({ chat, select }: Select & { chat?: Chat }) {
   return <View style={{ gap: space.md }}>
     {!chat && <Note>{groups.about}</Note>}
     {sheet && <Label>{groups.title}</Label>}
-    <Field autoFocus accessibilityLabel={groups.title} placeholder={groups.title} value={title}
+    <Field autoFocus label={sheet ? undefined : groups.title} accessibilityLabel={groups.title} value={title}
       maxLength={100} onChangeText={setTitle} editable={!busy} />
     {sheet && <Label>{groups.description}</Label>}
-    <Field {...multilinePrompt(groups.description, description)} style={{ maxHeight: 200 }}
+    <Field {...(sheet ? multilinePrompt(groups.description, description) : { label: groups.description, multiline: true })}
+      style={{ maxHeight: 200 }}
       maxLength={1000} value={description} onChangeText={setDescription} editable={!busy} />
     {feedback}
     {!sheet && <Action label={label} disabled={!title.trim()} busy={busy} onPress={submit} />}
@@ -47,7 +48,7 @@ export function Incoming({ select }: Select) {
   return <View style={{ gap: space.lg }}>
     {feedback}
     {!incoming.data || incoming.isError
-      ? <LoadState pending={incoming.isPending} retry={incoming.refetch} />
+      ? <LoadState loading="Загружаем приглашения" pending={incoming.isPending} retry={incoming.refetch} />
       : !incoming.data.items.length ? <Note>{groups.empty}</Note>
       : incoming.data.items.map(item => <View key={item.invite_id} style={{ gap: space.md }}>
         <View style={layout.row}>
@@ -76,7 +77,7 @@ export function Blocked() {
     networkMode: 'always', retry: false, gcTime: 0,
   })
   const { busy, run, feedback } = useGroupTask()
-  if (!data || isError) return <LoadState pending={isPending} retry={refetch} />
+  if (!data || isError) return <LoadState loading="Загружаем список заблокированных" pending={isPending} retry={refetch} />
   return <View style={{ gap: space.md }}>
     {feedback}
     {!data.items.length && <Note>{groups.unblocked}</Note>}

@@ -96,7 +96,7 @@ export function Roster({ chat, selected, mode }: { chat: Chat; selected?: string
     if (selected && data && !permitted) show('chatInfo')
   }, [selected, data, permitted, show])
 
-  if (!data) return <LoadState pending={pending} retry={retry} />
+  if (!data) return <LoadState loading="Загружаем участников группы" pending={pending} retry={retry} />
   if (!role) return <Note>{groups.noRights}</Note>
   if (selected) {
     return person && permitted ? <MemberActions chat={chat} role={role} person={person} mode={mode} /> : null

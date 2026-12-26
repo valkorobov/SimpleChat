@@ -30,7 +30,7 @@ function controls(dialog: HTMLDialogElement) {
 export function Menu({ onBack, onClose, title, page, anchor, detailInset = 0, children }: MenuProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const opener = useRef(anchor?.element)
-  const pressedHere = useRef(false)
+  const pressedHere = useRef<boolean | HTMLElement>(false)
   const last = useRef(new Map<string, string>())
   useLayoutEffect(() => {
     const node = ref.current!
@@ -113,16 +113,26 @@ export function Menu({ onBack, onClose, title, page, anchor, detailInset = 0, ch
       if (label && !event.target.closest('[data-sc="dialog-header"]')) last.current.set(page, label)
     }}
     onKeyDownCapture={navigate}
+    onKeyDown={event => {
+      // Repeated native dialog cancellations may be non-cancelable. Handle
+      // Escape before that default so each press pops exactly one step.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      if (!event.repeat) onBack()
+    }}
     onPointerDownCapture={() => { pressedHere.current = true }}
     onPointerCancelCapture={() => { pressedHere.current = false }}
     onClickCapture={event => {
       // Releasing a long press can synthesize a click on the newly opened
       // backdrop or an action under the finger. Keyboard clicks have detail 0.
-      if (event.detail && !pressedHere.current) {
+      if (event.detail && pressedHere.current !== true && pressedHere.current !== event.target) {
         event.preventDefault()
         event.stopPropagation()
       }
-      pressedHere.current = false
+      // Chromium forwards the label click to its input with the same detail
+      // and no second pointerdown. Only that specific control may follow.
+      const control = event.target instanceof Element && event.target.closest('label')?.control
+      pressedHere.current = !event.defaultPrevented && control && control !== event.target ? control : false
     }}
     onCancel={event => { event.preventDefault(); onBack() }}
     onClick={event => {

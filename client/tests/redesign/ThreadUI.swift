@@ -506,7 +506,15 @@ extension DesignUI {
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
         // The iOS 26 picker exposes an image inside a tappable grid cell.
         let frame = photo.frame
-        app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: frame.midX, dy: frame.midY)).tap()
+        do {
+            fixture("hold-transfer")
+            defer { fixture("release-transfer") }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: frame.midX, dy: frame.midY)).tap()
+            let meter = option("Загрузка")
+            XCTAssertTrue(meter.waitForExistence(timeout: 10))
+            let percentage = meter.value as? String
+            XCTAssertNotNil(percentage?.range(of: #"^(100|[0-9]{1,2})\s*%$"#, options: .regularExpression))
+        }
         let uploading = option("Проверяем файл")
         XCTAssertTrue(uploading.waitForExistence(timeout: 10))
         composer.tap()

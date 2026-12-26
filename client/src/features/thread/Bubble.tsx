@@ -7,7 +7,7 @@ import type { Pending } from '../../sync/outbox'
 import type { OutgoingStatus } from '../../sync/read'
 import { useTheme } from '../../ui/theme'
 import { AppText, IconButton } from '../../ui/controls'
-import { ContextActions, nativeActions } from '../../ui/interactions'
+import { ContextActions, getCopyText, nativeActions } from '../../ui/interactions'
 import type { ContextAction, MenuAnchor } from '../../ui/platformTypes'
 import { useBrowserMenu } from '../../ui/useBrowserMenu'
 import { layout, space, target, typography } from '../../ui/metrics'
@@ -91,7 +91,7 @@ function BubbleContent({
   const [failed, setFailed] = useState(false)
   const rights = message && messageRights(message, mine, blocked, moderate)
   const reply = canReplyTo(message, blocked, canReply) ? () => onReply(key) : undefined
-  const canAct = !!rights && (rights.react || rights.edit || rights.remove || !!reply)
+  const canAct = !!rights && (rights.react || rights.edit || rights.remove || !!reply || (rights.copy && !!getCopyText()))
   const bubble = useRef<ViewInstance>(null)
   const menuButton = useRef<ViewInstance>(null)
   const open = useCallback(() => {
@@ -140,7 +140,7 @@ function BubbleContent({
         reaction: symbol, selected, run: () => react(id, !selected) })
     }
     if (reply) commands.push({ id: 'reply', title: strings.reply, symbol: 'arrowshape.turn.up.left', run: reply })
-    if (row.text) commands.push({ id: 'copy', title: strings.copy, symbol: 'doc.on.doc' })
+    if (rights.copy) commands.push({ id: 'copy', title: strings.copy, symbol: 'doc.on.doc' })
     if (rights.edit) commands.push({ id: 'edit', title: strings.edit, symbol: 'pencil', run: () => onMenu(key, 'edit') })
     if (rights.remove) commands.push({ id: 'delete', title: strings.deleteForAll, symbol: 'trash',
       destructive: true, run: () => onMenu(key, 'delete') })
@@ -223,11 +223,12 @@ function BubbleContent({
               const label = emoji[value.emoji_id] + ' ' + value.count
               return <Pressable key={value.emoji_id} accessibilityLabel={label} accessibilityRole="button"
                 accessibilityState={{ selected: value.mine }} disabled={blocked && !value.mine}
+                aria-pressed={Platform.OS === 'web' ? value.mine : undefined}
                 onPress={() => react(value.emoji_id, !value.mine)}
                 style={styles.action}>
                 {({ pressed }) => <View style={[styles.reaction, {
                   backgroundColor: pressed ? colors.pressed : value.mine ? colors.selected : colors.surface,
-                  borderColor: value.mine ? colors.accent : colors.divider,
+                  borderColor: value.mine ? colors.accent : colors.outline,
                 }]}>
                   <AppText variant="callout" style={styles.time}>{label}</AppText>
                   {value.mine && <SymbolIcon icon={Check} symbol="checkmark" color={colors.accent} size={13} bold />}

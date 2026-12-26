@@ -1,10 +1,11 @@
 import { ChevronRight, type LucideIcon } from 'lucide-react-native'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { ActivityIndicator, Platform, Pressable, View, type ViewInstance } from 'react-native'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Platform, Pressable, View, type ViewInstance } from 'react-native'
 import type { Profile } from '../../api/chat'
 import { isIOS } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
-import { Action, AppText, ListRow, Notice } from '../../ui/controls'
+import { Action, AppText, ListRow, Loading, Notice } from '../../ui/controls'
+import { useDialogBack } from '../../ui/dialogStep'
 import { ContextActions } from '../../ui/interactions'
 import { layout, radius, space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -52,9 +53,8 @@ export function Label({ children }: { children: ReactNode }) {
   return <AppText accessibilityRole="header" variant="headline">{children}</AppText>
 }
 
-export function LoadState({ pending, retry }: { pending: boolean; retry: () => void }) {
-  const { colors } = useTheme()
-  return pending ? <ActivityIndicator color={colors.accent} /> : <>
+export function LoadState({ pending, retry, loading }: { pending: boolean; retry: () => void; loading: string }) {
+  return pending ? <Loading text={loading} /> : <>
     <Notice text={groups.loadFailed} />
     <Action label={ru.tryAgain} onPress={retry} />
   </>
@@ -106,19 +106,22 @@ export function Confirmation({ label, detail, onPress, cancel, danger, disabled,
   </View>
 }
 
-export function Option({ icon, symbol, label, onPress, danger, disabled, confirmation, confirmLabel }: {
+export function Option({ icon, symbol, label, onPress, danger, disabled, confirmation, confirmLabel, ref }: {
   label: string; icon: LucideIcon; symbol?: SymbolProps['symbol']; onPress: () => void; danger?: boolean; disabled?: boolean
-  confirmation?: string; confirmLabel?: string
+  confirmation?: string; confirmLabel?: string; ref?: Ref<ViewInstance>
 }) {
   const [confirm, setConfirm] = useState(false)
   const focusTarget = useRef<ViewInstance>(null)
+  useImperativeHandle(ref, () => focusTarget.current!)
   const restoring = useRef(false)
+  const cancel = () => { restoring.current = true; setConfirm(false) }
+  useDialogBack(confirm, cancel)
   useLayoutEffect(() => {
     if (Platform.OS === 'web' && (confirm || restoring.current)) focusTarget.current?.focus()
     restoring.current = false
   }, [confirm])
   if (confirm && confirmation) return <Confirmation label={confirmLabel ?? label} detail={confirmation}
-    disabled={disabled} danger={danger} cancelRef={focusTarget} cancel={() => { restoring.current = true; setConfirm(false) }}
+    disabled={disabled} danger={danger} cancelRef={focusTarget} cancel={cancel}
     onPress={() => { setConfirm(false); onPress() }} />
   return <ListRow ref={focusTarget} action icon={icon} symbol={symbol} label={label} disabled={disabled} danger={danger}
     onPress={confirmation ? () => setConfirm(true) : onPress} />

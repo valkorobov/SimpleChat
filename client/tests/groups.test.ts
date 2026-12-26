@@ -65,16 +65,23 @@ test('administrators may moderate members and past members but not other adminis
 })
 
 test('message actions reflect authorship, blocks, deletion and sticker restrictions', () => {
-  const row = { kind: 'photo' as const }
-  assert.deepEqual(messageRights(row, true, false, false), { edit: true, remove: true, react: true })
-  assert.deepEqual(messageRights(row, false, false, true), { edit: false, remove: true, react: true })
-  assert.deepEqual(messageRights(row, false, true, false), { edit: false, remove: false, react: false })
-  assert.deepEqual(messageRights(row, true, true, false), { edit: false, remove: true, react: false })
-  assert.equal(messageRights({ kind: 'sticker' }, true, false, false).edit, false)
+  const row = { kind: 'photo' as const, text: '' }
+  assert.deepEqual(messageRights(row, true, false, false), { copy: false, edit: true, remove: true, react: true })
+  assert.deepEqual(messageRights(row, false, false, true), { copy: false, edit: false, remove: true, react: true })
+  assert.deepEqual(messageRights(row, false, true, false), { copy: false, edit: false, remove: false, react: false })
+  assert.deepEqual(messageRights(row, true, true, false), { copy: false, edit: false, remove: true, react: false })
+  assert.equal(messageRights({ kind: 'sticker', text: '' }, true, false, false).edit, false)
   assert.equal(messageRights({ ...row, reactions: [{ emoji_id: 'heart', mine: true, count: 1 }] },
     false, true, false).react, true)
   assert.deepEqual(messageRights({ ...row, deleted_at: '2026-01-01' }, true, false, true),
-    { edit: false, remove: false, react: false })
+    { copy: false, edit: false, remove: false, react: false })
+})
+
+test('a blocked incoming message keeps only Copy until deletion', () => {
+  const row = { kind: 'text' as const, text: 'Привет' }
+  assert.deepEqual(messageRights(row, false, true, false), { copy: true, edit: false, remove: false, react: false })
+  assert.deepEqual(messageRights({ ...row, deleted_at: '2026-01-01' }, false, true, false),
+    { copy: false, edit: false, remove: false, react: false })
 })
 
 test('participant counts use Russian plural forms including teens and hundreds', () => {

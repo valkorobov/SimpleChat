@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { listFactors, verifyKey, type Proof } from '../../api/factors'
 import { getPasskeyNotice } from '../../platform/passkeys'
-import { Action, AppText, Field as FormField, Notice } from '../../ui/controls'
+import { useStepFocus } from '../../ui/dialogStep'
+import { Action, Field as FormField, Notice } from '../../ui/controls'
 import { space } from '../../ui/metrics'
 import { useChats } from '../chatContext'
 import { Label, LoadState, Note } from '../groups/controls'
@@ -16,14 +17,12 @@ export function Field({ label, value, set, type = 'name', disabled, onSubmit }: 
   type?: 'name' | 'password' | 'new-password' | 'code'; onSubmit?: () => void
 }) {
   const code = type === 'code'
-  return <View style={{ gap: space.sm }}>
-    <AppText variant="callout" style={{ fontWeight: '500' }}>{label}</AppText>
-    <FormField value={value} confirmation={!!onSubmit} onChangeText={value => set(code ? value.replace(/\D/g, '').slice(0, 6) : value)}
-      editable={!disabled} accessibilityLabel={label} autoCorrect={false} autoCapitalize="none" spellCheck={false}
-      secureTextEntry={type === 'password' || type === 'new-password'} onSubmitEditing={onSubmit}
-      autoComplete={code ? 'one-time-code' : type === 'name' ? 'off' : type === 'password' ? 'current-password' : type}
-      keyboardType={code ? 'number-pad' : 'default'} maxLength={type === 'name' ? 80 : undefined} />
-  </View>
+  return <FormField label={label} value={value} confirmation={!!onSubmit}
+    onChangeText={value => set(code ? value.replace(/\D/g, '').slice(0, 6) : value)}
+    editable={!disabled} autoCorrect={false} autoCapitalize="none" spellCheck={false}
+    secureTextEntry={type === 'password' || type === 'new-password'} onSubmitEditing={onSubmit}
+    autoComplete={code ? 'one-time-code' : type === 'name' ? 'off' : type === 'password' ? 'current-password' : type}
+    keyboardType={code ? 'number-pad' : 'default'} maxLength={type === 'name' ? 80 : undefined} />
 }
 
 export function useFactors() {
@@ -46,11 +45,12 @@ export function Verify({ action, target, onConfirm, disabled }: {
   const [error, setError] = useState('')
   const active = useRef(true)
   const submitting = useRef(false)
+  const form = useStepFocus(!!data && !busy && (action === 'revoke' || !!error))
   useEffect(() => {
     active.current = true
     return () => { active.current = false }
   }, [])
-  if (!data) return <LoadState pending={isPending} retry={refetch} />
+  if (!data) return <LoadState loading="Загружаем способы входа" pending={isPending} retry={refetch} />
   const passkeyNotice = getPasskeyNotice()
   const withPassword = data.password_enabled && action !== 'password_enable' && action !== 'password_disable'
   const withKey = data.keys.some(key => !key.trusted && (action !== 'key_remove' || key.id !== target))
@@ -72,7 +72,7 @@ export function Verify({ action, target, onConfirm, disabled }: {
       if (active.current) { setTotp(''); setPassword(''); setBusy(undefined) }
     }
   }
-  return <View style={{ gap: space.md }}>
+  return <View ref={form} style={{ gap: space.md }}>
     <Label>{s.confirm}</Label>
     {withKey && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
     {withKey && <Action label={s.keyConfirm} icon={Fingerprint} symbol="person.badge.key" disabled={disabled || !!busy || !!passkeyNotice}

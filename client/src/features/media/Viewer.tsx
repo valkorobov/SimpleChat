@@ -22,6 +22,12 @@ import { bytes, media } from './strings'
 
 type Visual = Message & { attachment: NonNullable<Message['attachment']> }
 
+// WebKit needs tabIndex to scroll by keyboard. Keep the region role stable,
+// otherwise React Native Web replaces the element and reloads the photo.
+function scrollRegion(label: string, scrollable: boolean) {
+  return { role: 'region', tabIndex: scrollable ? 0 : undefined, accessibilityLabel: label } as const
+}
+
 export function Viewer({ id, hidden }: { id: string; hidden: boolean }) {
   const { thread, show, chat } = useChats()
   const { reduceMotion } = useTheme()
@@ -32,6 +38,7 @@ export function Viewer({ id, hidden }: { id: string; hidden: boolean }) {
   useEffect(() => { if (!row) close() }, [row, close])
   if (!row) return null
   return <Modal visible presentationStyle="fullScreen" onRequestClose={close}
+    accessibilityLabel={row.kind === 'photo' ? media.photoViewer : media.videoViewer}
     supportedOrientations={['portrait', 'landscape']} animationType={reduceMotion || Platform.OS === 'web' ? 'none' : 'fade'}>
     <StatusBar style="light" />
     <SafeAreaView style={styles.backdrop} accessibilityViewIsModal onAccessibilityEscape={close}
@@ -109,7 +116,8 @@ function Content({ row, close }: { row: Visual; close: () => void }) {
         <Action icon={RotateCw} symbol="arrow.clockwise" label={media.retryOpen}
           onPress={() => { setZoomed(false); setError(false) }} />
       </View> : !photo ? <Player source={api.mediaSource(session.session_id, id)} onFailure={onFailure} />
-        : Platform.OS === 'web' ? <View ref={browser} testID="photo-pan" style={styles.pan}>
+        : Platform.OS === 'web' ? <View ref={browser} testID="photo-pan" style={styles.pan}
+          {...scrollRegion(media.pan, zoomed)}>
           <View style={[styles.canvas, scaled]}>
             {image}
           </View>
@@ -128,8 +136,10 @@ function Caption({ row, constrained }: { row: Visual; constrained: boolean }) {
   const { height, fontScale } = useWindowDimensions()
   const [expanded, setExpanded] = useState(false)
   const [length, setLength] = useState(0)
+  const [viewport, setViewport] = useState(0)
   const limit = Math.min(height * .15, Math.ceil(45 * fontScale))
   const long = length > limit + 1
+  const scrollable = viewport > 0 && length > viewport + 1
   return <View style={[styles.details, constrained && { flexShrink: 1 }]}>
     <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
       <AppText accessibilityLabel={media.file + ' ' + row.attachment.name}
@@ -143,6 +153,8 @@ function Caption({ row, constrained }: { row: Visual; constrained: boolean }) {
     </View>
     {!!row.text && <ScrollView style={[{ flexGrow: 0, maxHeight: expanded ? height * .38 : limit },
       constrained && { minHeight: Math.min(limit, target) }]}
+      {...(Platform.OS === 'web' && scrollRegion(media.caption, scrollable))}
+      onLayout={Platform.OS === 'web' ? event => setViewport(event.nativeEvent.layout.height) : undefined}
       onContentSizeChange={(_, h) => setLength(h)}>
       <AppText selectable><LinkedText parts={messageParts(row.text, row.mentions)} /></AppText>
     </ScrollView>}

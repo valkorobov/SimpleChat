@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, LogIn, LogOut, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react-native'
 import { useCallback, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View, type TextInstance } from 'react-native'
+import { Pressable, Text, View, type TextInstance } from 'react-native'
 import { getSecurityEvent, type SecurityEvent } from '../../api/security'
 import { ApiError } from '../../api/transport'
 import { isIOS } from '../../platform/apple'
-import { Action, AppText } from '../../ui/controls'
+import { Action, AppText, Loading, Spinner } from '../../ui/controls'
 import { SymbolIcon } from '../../ui/platform'
 import { Section } from '../groups/controls'
 import { ru } from '../../ui/strings'
@@ -31,7 +31,7 @@ export function EventButton({ event, onPress, expanded, track }: ItemProps) {
   const date = when(event)
   return <Pressable onPress={onPress} accessibilityRole="button"
     accessibilityLabel={[text, event.device_name, date].join(', ')}
-    accessibilityHint={security.details} accessibilityState={expanded === undefined ? {} : { expanded }}
+    accessibilityHint={security.details} aria-expanded={expanded}
     style={({ pressed }) => ({
       flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16,
       backgroundColor: pressed ? colors.reaction : colors.surface,
@@ -54,7 +54,7 @@ export function EventButton({ event, onPress, expanded, track }: ItemProps) {
 
 export function Status({ loading, error, retry }: { loading: boolean; error: unknown; retry: () => void }) {
   const { colors } = useTheme()
-  if (loading) return <ActivityIndicator accessibilityLabel={ru.loading} color={colors.accent} style={{ padding: 16 }} />
+  if (loading) return <Loading text="Загружаем события" />
   if (!error) return null
   const message = error instanceof ApiError && error.status === 429 ? ru.slowDown : ru.network
   return <View style={{ padding: 16, gap: 12 }}>
@@ -67,9 +67,9 @@ export function MoreEvents({ feed }: { feed: ReturnType<typeof useEvents> }) {
   const { colors } = useTheme()
   if (!feed.hasNextPage) return null
   return <Pressable disabled={feed.isFetching} onPress={() => void feed.fetchNextPage({ cancelRefetch: false })}
-    accessibilityRole="button" accessibilityLabel={security.earlier}
+    accessibilityRole="button" accessibilityLabel={security.earlier} aria-busy={feed.isFetchingNextPage}
     style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
-    {feed.isFetchingNextPage ? <ActivityIndicator color={colors.accent} /> :
+    {feed.isFetchingNextPage ? <Spinner color={colors.accent} /> :
       <Text style={{ color: colors.accent, fontSize: 16, fontWeight: '600' }}>{security.earlier}</Text>}
   </Pressable>
 }

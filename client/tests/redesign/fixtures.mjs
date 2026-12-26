@@ -246,6 +246,8 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     if (threadTests && path === '/fixture/bytes' && req.method === 'PUT') {
       transfer.puts++
       req.resume()
+      // Keep the transfer screen mounted while XCTest reads the progress value.
+      if (transfer.hold) await transfer.hold.promise
       return send(null, 204)
     }
     let raw = ''
@@ -339,6 +341,13 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
             return send(null, 204)
           case 'unread': return check(threads[0].chat.unread_count === 1)
           case 'read': return check(threads[0].chat.unread_count === 0 && !earlyRead)
+          case 'hold-transfer':
+            transfer.hold = Promise.withResolvers()
+            return send(null, 204)
+          case 'release-transfer':
+            transfer.hold?.resolve()
+            delete transfer.hold
+            return send(null, 204)
           case 'finish':
             transfer.ready = true
             return check(transfer.active && transfer.puts === 1)

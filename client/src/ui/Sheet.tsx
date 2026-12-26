@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Keyboard, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { ScreenStack, ScreenStackItem } from 'react-native-screens'
-import { Action, AppText } from './controls'
+import { Action, AnnouncementsActive, AppText } from './controls'
 import { FormScroll } from './FormScroll'
 import { space } from './metrics'
 import type { SheetSize } from './platformTypes'
@@ -111,7 +111,7 @@ export function PhoneSheet({ pages: source, size, hidden, back: pop, close, visi
                   <FormScroll key={key === 'detail' ? title : key} sheetHeight={sheetHeight}
                     keyboardDismissMode={compact ? 'none' : 'interactive'} style={{ flex: 1 }}
                     contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl * 2 }}>
-                    {content}
+                    <AnnouncementsActive.Provider value={top && !hidden && !pending}>{content}</AnnouncementsActive.Provider>
                   </FormScroll>
                 </DetailContext.Provider>
               </FormContext.Provider>

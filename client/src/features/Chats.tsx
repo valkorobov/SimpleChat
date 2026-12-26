@@ -1,9 +1,9 @@
 import { useIsFocused } from 'expo-router'
 import { Archive, CircleX, MessageCircle, Search } from 'lucide-react-native'
 import { createContext, useContext, useMemo, useRef, useState, type ComponentRef, type PropsWithChildren } from 'react'
-import { ActivityIndicator, FlatList, Platform, Pressable, View, useWindowDimensions, type TextInput } from 'react-native'
+import { FlatList, Platform, Pressable, View, useWindowDimensions, type TextInput } from 'react-native'
 import { isIOS } from '../platform/apple'
-import { Action, AppText, Center, Field, IconButton } from '../ui/controls'
+import { Action, AppText, Center, Field, IconButton, Loading } from '../ui/controls'
 import { space } from '../ui/metrics'
 import { ru } from '../ui/strings'
 import { useKeyboardInset } from '../ui/tablet'
@@ -74,7 +74,8 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
   const searchField = (sidebar || web) && <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
     <Field ref={search} inset search icon={Search} symbol="magnifyingglass" testID="sidebar-search"
       nativeID={web ? 'chat-search' : undefined}
-      accessibilityLabel={ru.chatSearch} placeholder={ru.chatSearch} returnKeyType="search"
+      accessibilityLabel={ru.chatSearch} label={web ? ru.chatSearch : undefined}
+      placeholder={web ? ru.searchPlaceholder : ru.chatSearch} returnKeyType="search"
       autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery}
       onKeyPress={web ? event => {
         const key: Partial<Pick<KeyboardEvent, 'key' | 'isComposing' | 'keyCode'>> = event.nativeEvent
@@ -110,10 +111,7 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
         <AppText style={{ padding: space.lg }} tone="danger">{chatsError} · {ru.tryAgain}</AppText>
       </Pressable>}
     </>}
-    ListEmptyComponent={loadingChats ? <View style={{ alignItems: 'center', padding: space.xxl, gap: space.sm }}>
-        <ActivityIndicator aria-hidden color={colors.accent} />
-        <AppText role="status" accessibilityLiveRegion="polite" tone="secondary">{ru.loadingChats}</AppText>
-      </View>
+    ListEmptyComponent={loadingChats ? <Loading text={ru.loadingChats} />
       : chatsError ? <Center text={chatsError} action={{ label: ru.tryAgain, onPress: reloadChats }} />
       : searching ? <EmptySearch searchTab={searchTab} findPerson={findPerson} />
       : archive ? <Center icon={Archive} symbol="archivebox" text={groups.archiveEmpty} />

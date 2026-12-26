@@ -1,13 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Fingerprint, KeyRound, Pencil, RefreshCw, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { Keyboard, Platform, Text, View, type ScrollViewInstance } from 'react-native'
+import { Keyboard, Platform, View, type ScrollViewInstance } from 'react-native'
 import { isIOS } from '../../platform/apple'
 import { changeFactors, registerKey, type FactorAction, type FactorKey, type Factors, type Options,
   type Proof } from '../../api/factors'
 import { ApiError } from '../../api/transport'
 import { getPasskeyNotice } from '../../platform/passkeys'
-import { Action, AppText, ListRow } from '../../ui/controls'
+import { useDialogBack, useStepFocus, useStepTrigger } from '../../ui/dialogStep'
+import { Action, ListRow, StatusText } from '../../ui/controls'
 import { useFormScroll } from '../../ui/FormScroll'
 import { space } from '../../ui/metrics'
 import { SheetDetail } from '../../ui/Sheet'
@@ -32,6 +33,7 @@ type Scroll = RefObject<ScrollViewInstance | null> | undefined
 // carrying the old scroll position and a number-pad over to the next step.
 function usePageStart(scroll: Scroll, page: Selection | Enrollment | undefined) {
   useEffect(() => {
+    if (Platform.OS === 'web') return
     if (Platform.OS === 'ios') Keyboard.dismiss()
     scroll?.current?.scrollTo({ y: 0, animated: false })
   }, [scroll, page])
@@ -51,6 +53,14 @@ function Edit({ data, selection, cancel, done, scroll }: {
   usePageStart(scroll ?? form?.view, enrollment)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const step = useStepFocus(enrollment ? 'enroll' : 'verify')
+  useDialogBack(true, () => {
+    if (busy) return
+    if (!enrollment) return cancel()
+    setEnrollment(undefined)
+    setCode('')
+    setError('')
+  })
   const active = useRef(true)
   useEffect(() => {
     active.current = true
@@ -99,7 +109,7 @@ function Edit({ data, selection, cancel, done, scroll }: {
     } finally { setBusy(false) }
   }
 
-  return <View style={{ gap: 14 }}>
+  return <View ref={step} style={{ gap: 14 }}>
     {!isIOS && <Label>{replace ? s.replace : s[action]}</Label>}
     {key && <Note>{key.name}</Note>}
     {rotating && <Note>{s.rotate}</Note>}
@@ -141,19 +151,22 @@ export function SecuritySettings({ scroll, section, open }: {
   const client = useQueryClient()
   const { data, isPending, isFetching, isError, refetch } = useFactors()
   const [selection, select] = useState<Selection>()
+  const trigger = useStepTrigger(!!selection)
   usePageStart(scroll, selection)
   const [saved, setSaved] = useState(false)
   const until = data?.restricted_until
   const staleKey = selection?.key && !data?.keys.some(key => key.id === selection.key?.id)
   useEffect(() => { if (until || staleKey) select(undefined) }, [until, staleKey])
-  if (!data) return <LoadState pending={isPending} retry={refetch} />
+  if (!data) return <LoadState loading="Загружаем способы входа" pending={isPending} retry={refetch} />
   const passkeyNotice = getPasskeyNotice()
   const restricted = !!until
   const loginKeys = data.keys.filter(key => !key.trusted)
   const devices = data.keys.filter(key => key.trusted)
   function edit(action: FactorAction, key?: FactorKey) {
-    setSaved(false)
-    select({ action, key })
+    return trigger(action + (key?.id ?? ''), () => {
+      setSaved(false)
+      select({ action, key })
+    })
   }
   function done() {
     select(undefined)
@@ -173,9 +186,9 @@ export function SecuritySettings({ scroll, section, open }: {
       <Label>{key.name}</Label>
       <Note>{s.created(localDate(key.created_at))}</Note>
       <Note>{key.last_used_at ? s.lastUse(localDate(key.last_used_at)) : s.notUsed}</Note>
-      <Option icon={Pencil} symbol="pencil" label={s.key_rename} disabled={restricted} onPress={() => edit('key_rename', key)} />
+      <Option icon={Pencil} symbol="pencil" label={s.key_rename} disabled={restricted} {...edit('key_rename', key)} />
       {last ? <Note>{s.lastKey}</Note> :
-        <Option icon={Trash2} symbol="trash" label={s.key_remove} danger disabled={restricted} onPress={() => edit('key_remove', key)} />}
+        <Option icon={Trash2} symbol="trash" label={s.key_remove} danger disabled={restricted} {...edit('key_remove', key)} />}
     </View>
   }
   const restriction = until && <View style={{ gap: space.sm }}>
@@ -192,7 +205,7 @@ export function SecuritySettings({ scroll, section, open }: {
     const keys = trusted ? devices : loginKeys
     return <View style={{ gap: space.xl }}>
       {editor && title && <SheetDetail title={title} back={cancel}>{editor}</SheetDetail>}
-      {saved && <AppText accessibilityLiveRegion="polite" tone="accent">{s.verified}</AppText>}
+      {saved && <StatusText tone="accent">{s.verified}</StatusText>}
       {restriction}
       {section ? <>
         {trusted && <Approvals factors={data} restricted={restricted} />}
@@ -201,7 +214,7 @@ export function SecuritySettings({ scroll, section, open }: {
         <SettingsGroup note={passkeyNotice ? errors[passkeyNotice] : undefined}>
           <Option icon={trusted ? KeyRound : Fingerprint} symbol={trusted ? 'key' : 'person.badge.key'}
             label={trusted ? s.device_start : s.key_start} disabled={restricted || !!passkeyNotice}
-            onPress={() => edit(trusted ? 'device_start' : 'key_start')} />
+            {...edit(trusted ? 'device_start' : 'key_start')} />
         </SettingsGroup>
       </> : <>
         <SettingsGroup title="Способы входа">
@@ -212,16 +225,16 @@ export function SecuritySettings({ scroll, section, open }: {
         </SettingsGroup>
         <SettingsGroup title={s.totp} note={password ? totpStatus : s.passwordNeeded}>
           {password && <Option label={data.totp_enabled ? s.replace : s.totp_start} icon={Smartphone}
-            symbol="number.square" disabled={restricted} onPress={() => edit('totp_start')} />}
+            symbol="number.square" disabled={restricted} {...edit('totp_start')} />}
           {password && data.totp_enabled && <Option label={s.totp_remove} icon={Trash2} symbol="trash" danger
-            disabled={restricted} onPress={() => edit('totp_remove')} />}
+            disabled={restricted} {...edit('totp_remove')} />}
         </SettingsGroup>
         <SettingsGroup title={s.passwordTitle} note={[password ? s.passwordOn : s.passwordOff, passwordReason].filter(Boolean).join(' ')}>
           {password && <Option label={s.password_change} icon={KeyRound} symbol="lock.rotation"
-            disabled={restricted} onPress={() => edit('password_change')} />}
+            disabled={restricted} {...edit('password_change')} />}
           {!passwordReason && <Option label={password ? s.password_disable : s.password_enable} icon={KeyRound}
             symbol="lock" danger={password} disabled={restricted}
-            onPress={() => edit(password ? 'password_disable' : 'password_enable')} />}
+            {...edit(password ? 'password_disable' : 'password_enable')} />}
         </SettingsGroup>
         <SettingsGroup>
           <ListRow icon={ShieldCheck} symbol="lifepreserver" label={ru.recovery} disclosure
@@ -233,34 +246,34 @@ export function SecuritySettings({ scroll, section, open }: {
     </View>
   }
   return <View style={{ gap: 12 }}>
-    {saved && <Text accessibilityLiveRegion="polite" style={{ color: colors.accent }}>{s.verified}</Text>}
+    {saved && <StatusText tone="accent">{s.verified}</StatusText>}
     {restriction}
     {restricted && <Approvals factors={data} restricted />}
     <Label>{s.totp}</Label>
     <Note>{data.totp_enabled ? password ? s.totpOn : s.dormant : s.totpOff}</Note>
     {password ? <>
       <Option label={data.totp_enabled ? s.replace : s.totp_start} icon={Smartphone} disabled={restricted}
-        onPress={() => edit('totp_start')} />
+        {...edit('totp_start')} />
       {data.totp_enabled && <Option label={s.totp_remove} icon={Trash2} danger disabled={restricted}
-        onPress={() => edit('totp_remove')} />}
+        {...edit('totp_remove')} />}
     </> : <Note>{s.passwordNeeded}</Note>}
     <Label>{s.keys}</Label>
     <Note>{s.loginKey}</Note>
     {passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
     {loginKeys.map(keyRow)}
-    <Option label={s.key_start} icon={Fingerprint} disabled={restricted} onPress={() => edit('key_start')} />
+    <Option label={s.key_start} icon={Fingerprint} disabled={restricted} {...edit('key_start')} />
     <Label>{s.passwordTitle}</Label>
     <Note>{password ? s.passwordOn : s.passwordOff}</Note>
-    {password && <Option label={s.password_change} icon={KeyRound} disabled={restricted} onPress={() => edit('password_change')} />}
+    {password && <Option label={s.password_change} icon={KeyRound} disabled={restricted} {...edit('password_change')} />}
     {password && !loginKeys.length ? <Note>{s.addKey}</Note> : password && !data.codes_ready ? <Note>{s.needCodes}</Note> :
       <Option label={password ? s.password_disable : s.password_enable} icon={KeyRound} danger={password}
-        disabled={restricted} onPress={() => edit(password ? 'password_disable' : 'password_enable')} />}
+        disabled={restricted} {...edit(password ? 'password_disable' : 'password_enable')} />}
     {!restricted && <Approvals factors={data} restricted={false} />}
     <Option icon={ShieldAlert} label="Мой аккаунт взломан" danger onPress={() => show('emergency')} />
     <Label>{s.devices}</Label>
     <Note>{s.trusted}</Note>
     {devices.map(keyRow)}
-    <Option label={s.device_start} icon={KeyRound} disabled={restricted} onPress={() => edit('device_start')} />
+    <Option label={s.device_start} icon={KeyRound} disabled={restricted} {...edit('device_start')} />
     <Label>{ru.recovery}</Label>
     <Note>{data.codes_ready ? s.codes : s.needCodes}</Note>
     <Option label={ru.recovery} icon={ShieldCheck} onPress={() => show('recovery')} />

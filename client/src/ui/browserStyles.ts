@@ -23,17 +23,23 @@ export function browserStyles(c: Palette) {
     :disabled, [aria-disabled="true"] { cursor: not-allowed }
     /* Pressable disables pointer hit testing on its padding. Keep the whole disabled target under one cursor. */
     [role="button"][aria-disabled="true"] { pointer-events: auto !important }
-    ::selection { background: ${c.selected}; color: ${c.text} }
+    @media (forced-colors: none) {
+      ::selection { background: ${c.accent}; color: ${c.onAccent} }
+      [data-sc="viewer"] ::selection { background: ${dark.accent}; color: ${dark.onAccent} }
+    }
     input, textarea { caret-color: ${c.accent} }
     /* Field and the composer draw a single focus ring around the entire control. */
     [data-sc="field"] :is(input,textarea):focus, #message-input:focus { outline: none !important }
     a { text-underline-offset: .15em }
-    :not(input):not(textarea):focus-visible {
+    :where(:not(input):not(textarea), input[type="checkbox"]):focus-visible {
       outline: 2px solid var(--sc-focus) !important;
       outline-offset: 2px;
       scroll-margin-block: 6px;
     }
-    html[data-high-contrast="true"] :not(input):not(textarea):focus-visible { outline-width: 3px !important }
+    html[data-high-contrast="true"] :where(:not(input):not(textarea), input[type="checkbox"]):focus-visible { outline-width: 3px !important }
+    [data-sc="viewer"] [role="region"]:focus-visible { outline-offset: -4px }
+    /* A sole suggestion fills its scrollport, including in the message editor. */
+    [data-sc="mention"]:focus-visible { outline-offset: -4px }
     html[data-reduce-motion="true"] * { scroll-behavior: auto !important }
     .sc-skip {
       position: absolute;
@@ -79,7 +85,11 @@ export function browserStyles(c: Palette) {
       @keyframes sc-appear { from { opacity: .8; transform: translateY(6px) } }
     }
     @media (hover: hover) and (pointer: fine) {
-      [data-sc="icon"]:not([aria-disabled="true"]):hover,
+      [data-sc="primary"]:not([aria-disabled="true"]):hover:not(:active) {
+        box-shadow: inset 0 0 0 3px color-mix(in srgb, ${c.onAccent} 34%, transparent);
+      }
+      [data-sc="icon"]:not([aria-disabled="true"]):hover:not(:active),
+      [data-sc="mention"]:hover:not(:active),
       [data-sc="row"]:not([aria-disabled="true"]):hover,
       :is(nav,[role="navigation"]) [role="button"][id^="chat-"]:not([aria-current]):hover,
       #thread-title[role="button"]:hover { background-color: var(--sc-pressed) !important }
@@ -97,6 +107,8 @@ export function browserStyles(c: Palette) {
       }
     }
     @media (forced-colors: active) {
+      [data-sc="upload"] { forced-color-adjust: none; background-color: Canvas !important; border-color: CanvasText !important }
+      [data-sc="upload"] > div { background-color: CanvasText !important }
       .sc-dialog, #message-bar { border: 1px solid CanvasText }
       [aria-current="page"], [aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px }
     }

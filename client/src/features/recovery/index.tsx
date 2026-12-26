@@ -170,7 +170,8 @@ export function RecoveryAccess({ onBack }: { onBack: () => void }) {
     <Label>Как подтвердить заявку?</Label>
     <Note>Выберите способ, который настроили заранее. Продолжить можно только на этом устройстве.</Note>
     {unavailable && passkeyNotice && <Note>{errors[passkeyNotice]}</Note>}
-    <Input confirmation label="Приватный логин" value={login} onChangeText={setLogin} maxLength={128} editable={!task.busy} />
+    <Input confirmation label="Приватный логин" autoComplete="username" value={login} onChangeText={setLogin}
+      maxLength={128} editable={!task.busy} />
     {task.feedback}
     {isIOS ? <Action confirmation icon={KeyRound} symbol="key" label={methods.code} onPress={() => start('code')}
       disabled={disabled} /> : <Option icon={KeyRound} label={methods.code} onPress={() => start('code')} disabled={disabled} />}

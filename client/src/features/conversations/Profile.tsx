@@ -21,7 +21,8 @@ export function ProfileButton() {
   const { session: { profile }, show, avatar } = useChats()
   return <Pressable onPress={() => show('settings')} accessibilityRole="button"
     accessibilityLabel={ru.settings}
-    style={({ pressed }) => [layout.icon, isIPad && { cursor: 'pointer' }, pressed && { backgroundColor: colors.pressed, opacity: .65 }]}>
+    {...(!isIOS && { dataSet: { sc: 'icon' } })}
+    style={({ pressed }) => [layout.icon, isIPad && { cursor: 'pointer' }, pressed && { backgroundColor: colors.accent }]}>
     <Avatar name={profile.display_name} size={isIOS ? 38 : 40} accountId={profile.account_id} revision={avatar} />
   </Pressable>
 }

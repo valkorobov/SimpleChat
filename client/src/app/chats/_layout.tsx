@@ -57,6 +57,7 @@ function ChatNavigator({ session }: { session: Session }) {
   const dialog = expired ? null : presentation.panel
   useEffect(() => { if (expired) show(null) }, [expired, show])
   const positions = useRef(new Map<string, Anchor>()).current
+  const focusOnOpen = useRef<string | undefined>(undefined)
   const leaving = useRef(new Set<string>()).current
   const [accessLost, setAccessLost] = useState(false)
   const dismissNotice = useCallback(() => setAccessLost(false), [])
@@ -76,11 +77,12 @@ function ChatNavigator({ session }: { session: Session }) {
     const active = new Set(state.chats.map(item => item.membership_id))
     for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)
   }, [state.chats, positions])
-  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show,
+  return <ChatContext.Provider value={{ ...state, session, wide, positions, dialog, show, focusOnOpen,
     listWidth: sidebar || available, detailWidth, sidebarHidden, toggleSidebar, onMenuVisible, menu,
     leaving, accessLost, dismissNotice }}>
     <NotificationProvider>
-      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas, paddingTop: barInset }}
+      <View role={web ? 'main' : undefined}
+        style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.canvas, paddingTop: barInset }}
         onLayout={isIPad ? event => setMeasured(event.nativeEvent.layout.width) : undefined}>
         <ChatWindow onCompact={setCompact} onTop={setBarInset} safeBottom={bottom}>
           {web && <ChatNavigation id={id} wide={wide} />}
@@ -92,7 +94,7 @@ function ChatNavigator({ session }: { session: Session }) {
             <Chats />
           </View>}
           {/* Never change the parent, key or route of an active thread when the sidebar changes. */}
-          <View key="detail" role={web ? 'main' : undefined} style={{ flex: 1, minWidth: 0,
+          <View key="detail" {...(web && { dataSet: { sc: 'chat-detail' } })} style={{ flex: 1, minWidth: 0,
             display: web && !wide && !id ? 'none' : 'flex' }}>
             <Stack screenOptions={({ route }) => {
               const tabs = route.name === '(tabs)'

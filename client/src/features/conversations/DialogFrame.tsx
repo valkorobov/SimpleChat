@@ -1,9 +1,10 @@
 import { ChevronLeft, X } from 'lucide-react-native'
-import type { ComponentProps, Ref } from 'react'
+import { useCallback, useState, type ComponentProps, type Ref } from 'react'
 import { ScrollView, View, type ScrollViewInstance } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, IconButton } from '../../ui/controls'
+import { DialogBack } from '../../ui/dialogStep'
 import { space } from '../../ui/metrics'
 import { Menu, Panel } from '../../ui/platform'
 import type { MenuAnchor } from '../../ui/platformTypes'
@@ -22,12 +23,18 @@ type Props = ComponentProps<typeof PhoneSheet> & {
 // resets so the browser retains the opening control for focus restoration.
 export function DialogFrame({ pages, back, close, anchor, row, backLabel, detailInset, scroll }: Props) {
   const { key, title, content } = pages.at(-1)!
-  return <Menu onBack={back} onClose={close} title={row ? ru.chatActions : title}
+  const [steps, setSteps] = useState<(() => void)[]>([])
+  const register = useCallback((cancel: () => void) => {
+    setSteps(stack => [...stack, cancel])
+    return () => setSteps(stack => stack.filter(step => step !== cancel))
+  }, [])
+  const stepBack = steps.at(-1)
+  return <Menu onBack={stepBack ?? back} onClose={close} title={row ? ru.chatActions : title}
     page={key} anchor={anchor} detailInset={detailInset}>
     <Panel style={{ width: '100%', flexShrink: 1, padding: space.sm, gap: space.xs }}>
       <View {...{ dataSet: { sc: 'dialog-header' } }}
         style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: backLabel ? 0 : space.sm }}>
-        {!!backLabel && <IconButton onPress={back} icon={ChevronLeft} label={backLabel} />}
+        {!!backLabel && <IconButton onPress={stepBack ?? back} icon={ChevronLeft} label={stepBack ? 'Назад' : backLabel} />}
         {row && <Avatar name={row.title} size={36} chat={row} />}
         <AppText variant={anchor ? 'headline' : 'title'} accessibilityRole="header"
           numberOfLines={row ? 1 : undefined} style={{ flex: 1 }}>
@@ -37,7 +44,7 @@ export function DialogFrame({ pages, back, close, anchor, row, backLabel, detail
       </View>
       <ScrollView key={key} ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}
         contentContainerStyle={{ padding: anchor ? space.xs : space.md }}>
-        {content}
+        <DialogBack.Provider value={register}>{content}</DialogBack.Provider>
       </ScrollView>
     </Panel>
   </Menu>

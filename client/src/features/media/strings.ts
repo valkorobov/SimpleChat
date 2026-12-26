@@ -6,6 +6,8 @@ export const media = {
   libraryHint: 'Выбрать из медиатеки', documentsHint: 'В исходном виде до 100 МиБ',
   uploading: 'Загрузка', attached: 'Убрать вложение', retryOpen: 'Открыть снова',
   expand: 'Показать подпись', collapse: 'Свернуть подпись', zoom: 'Увеличить', zoomOut: 'Уменьшить',
+  photoViewer: 'Просмотр фото', videoViewer: 'Просмотр видео', pan: 'Область фото',
+  loadingPhoto: 'Загружаем фото…', loadingStickers: 'Загружаем стикеры…', downloading: 'Скачиваем файл…',
   downloadFailed: 'Не удалось скачать файл. Нажмите, чтобы повторить.',
   dismissError: 'Скрыть ошибку', percent: (amount: number) => amount + ' %',
   caption: 'Подпись', stickers: 'Стикеры', sticker: 'Стикер', video: 'Видео', photo: 'Фото', file: 'Файл',

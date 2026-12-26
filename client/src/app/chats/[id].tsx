@@ -1,18 +1,24 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
-import { ActivityIndicator, Platform } from 'react-native'
+import { useLayoutEffect } from 'react'
+import { Platform } from 'react-native'
 import { useChats } from '../../features/chatContext'
 import { SecurityThread } from '../../features/security'
 import { Thread } from '../../features/thread'
-import { Center } from '../../ui/controls'
+import { Center, Loading } from '../../ui/controls'
 import { ru } from '../../ui/strings'
-import { useTheme } from '../../ui/theme'
 
 export default function Detail() {
-  const { colors } = useTheme()
   const router = useRouter()
   const focused = useIsFocused()
   const { id } = useLocalSearchParams<{ id: string }>()
-  const { wide, chat, session, dialog, menu, positions, thread, loadingChats, chatsError } = useChats()
+  const { wide, chat, session, dialog, menu, positions, thread, loadingChats, chatsError, focusOnOpen } = useChats()
+  // The route may arrive before the list data. Wait until its own title has mounted.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || !focused || focusOnOpen.current !== id) return
+    if (id !== 'security' && chat?.chat_id !== id) return
+    focusOnOpen.current = undefined
+    document.getElementById('thread-title')?.focus({ preventScroll: true })
+  }, [focused, id, chat?.chat_id, focusOnOpen])
   const back = () => {
     // Narrowing the browser after visiting several threads still needs a
     // one-step path to the list. Browser Back keeps its normal history.
@@ -25,7 +31,7 @@ export default function Detail() {
   if (Platform.OS === 'web' && !focused) return null
   if (id === 'security') return <SecurityThread back={back} />
   if (!chat) {
-    return loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} accessibilityLabel={ru.loadingChats} />
+    return loadingChats ? <Loading text={ru.loadingChats} fill />
       : <Center text={chatsError ?? ru.noAccess} action={{ label: ru.back, onPress: back }} />
   }
   return <Thread key={chat.membership_id} {...thread} chat={chat} accountId={session.profile.account_id}

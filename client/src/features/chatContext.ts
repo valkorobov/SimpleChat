@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router'
-import { createContext, useCallback, useContext } from 'react'
+import { createContext, useCallback, useContext, type RefObject } from 'react'
 import { Platform } from 'react-native'
 import type { Session } from '../api/transport'
 import { conversationPath, type Conversation } from './conversationList'
@@ -19,6 +19,7 @@ export type ChatDialog = ChatPanel | { rowMembershipId: string; anchor?: MenuAnc
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void
   session: Session; wide: boolean; positions: Map<string, Anchor>
+  focusOnOpen: RefObject<string | undefined>
   listWidth: number; detailWidth: number
   sidebarHidden: boolean; toggleSidebar: () => void
   onMenuVisible: (key: string, visible: boolean) => void; menu?: string
@@ -33,14 +34,22 @@ export function useChats() {
 
 export function useSelectChat() {
   const router = useRouter()
-  const { chat, securitySelected, wide, show, dismissNotice } = useChats()
-  const active = chat?.chat_id
+  const { chat, securitySelected, wide, show, dismissNotice, focusOnOpen } = useChats()
+  const active = securitySelected ? 'security' : chat?.chat_id
   return useCallback((item: Conversation) => {
     show(null)
     dismissNotice()
-    if (item.kind === 'system' ? securitySelected : item.chat_id === active) return
+    const id = item.kind === 'system' ? 'security' : item.chat_id
+    if (Platform.OS === 'web') {
+      // Capture keyboard intent before the narrow layout hides the selected row.
+      const row = document.activeElement
+      const keyboard = row?.id === 'chat-' + id && row.matches(':focus-visible')
+      focusOnOpen.current = keyboard && active !== id ? id : undefined
+      if (keyboard && active === id) document.getElementById('thread-title')?.focus({ preventScroll: true })
+    }
+    if (id === active) return
     const path = conversationPath(item)
-    if (Platform.OS !== 'web' && wide && (active || securitySelected)) router.replace(path)
+    if (Platform.OS !== 'web' && wide && active) router.replace(path)
     else router.push(path)
-  }, [show, dismissNotice, active, securitySelected, wide, router])
+  }, [show, dismissNotice, active, focusOnOpen, wide, router])
 }

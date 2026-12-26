@@ -348,7 +348,21 @@ extension DesignUI {
         let activate = app.buttons["Активировать коды"]
         XCTAssertTrue(activate.waitForExistence(timeout: 8))
         XCTAssertFalse(activate.isEnabled)
+        let visible = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "example-code-"))
+        XCTAssertEqual(visible.count, 0)
+        tapSetting("Показать коды")
+        XCTAssertTrue(visible.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(visible.count, 10)
+        for index in 0..<10 {
+            XCTAssertTrue(visible["Код \(index + 1) из 10, example-code-\(index)"].exists)
+        }
+        tapSetting("Скрыть коды")
+        XCTAssertTrue(visible.firstMatch.waitForNonExistence(timeout: 5))
         let saved = app.descendants(matching: .any)["Я сохранил коды"]
+        saved.tap()
+        XCTAssertTrue(activate.isEnabled)
+        saved.tap()
+        XCTAssertFalse(activate.isEnabled)
         saved.tap()
         activate.tap()
         XCTAssertTrue(app.buttons["Заменить коды"].waitForExistence(timeout: 8))

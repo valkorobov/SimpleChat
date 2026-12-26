@@ -31,10 +31,11 @@ export function canReplyTo(message: Pick<Message, 'message_id' | 'deleted_at'> |
   return enabled && !blocked && !!message?.message_id && !message.deleted_at
 }
 
-export function messageRights(row: Pick<Message, 'kind' | 'deleted_at' | 'reactions'>,
+export function messageRights(row: Pick<Message, 'kind' | 'text' | 'deleted_at' | 'reactions'>,
   mine: boolean, blocked: boolean, moderate: boolean) {
   const live = !row.deleted_at
   return {
+    copy: live && !!row.text,
     edit: live && mine && !blocked && row.kind !== 'sticker',
     remove: live && (mine || moderate),
     react: live && (!blocked || !!row.reactions?.some(value => value.mine)),

@@ -1,14 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { randomUUID } from 'expo-crypto'
-import { Check, KeyRound, ShieldAlert, Smartphone } from 'lucide-react-native'
+import { KeyRound, ShieldAlert, Smartphone } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { View } from 'react-native'
 import { getReview, updateReview, type Review } from '../../api/approvals'
 import { changeFactors } from '../../api/factors'
 import { listDevices } from '../../api/security'
 import { ApiError } from '../../api/transport'
 import { isIOS } from '../../platform/apple'
+import { CheckRow } from '../../ui/CheckRow'
 import { Action, AppText, ListRow } from '../../ui/controls'
+import { useDialogBack, useStepFocus, useStepTrigger } from '../../ui/dialogStep'
 import { layout, radius, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
@@ -43,6 +45,7 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
   const [operation, setOperation] = useState(() => randomUUID())
   const [restart, setRestart] = useState(false)
   const [saving, setSaving] = useState(false)
+  const submitting = useRef(false)
   const [error, setError] = useState('')
   const mounted = useRef(true)
   useEffect(() => {
@@ -52,7 +55,11 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
   const current = devices.data?.items.find(device => device.is_current)
   const state = review.data
   const data = factors.data
-  if (state === undefined || review.isError || !data || !current) return <LoadState pending={review.isPending || factors.isPending || devices.isPending}
+  const starting = restart && state?.id !== operation
+  const prompt = useStepFocus(starting)
+  const trigger = useStepTrigger(starting)
+  useDialogBack(starting, () => setRestart(false))
+  if (state === undefined || review.isError || !data || !current) return <LoadState loading="Загружаем шаги защиты" pending={review.isPending || factors.isPending || devices.isPending}
     retry={() => { void review.refetch(); void devices.refetch(); void factors.refetch() }} />
   if (data.restricted_until) return <View style={{ gap: 12 }}>
     <Label>Сначала подтвердите устройство</Label>
@@ -62,7 +69,8 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
       onPress={confirmDevice ?? (() => show('factors'))} />
   </View>
   async function save(next: Review, finish = false) {
-    if (saving) return
+    if (submitting.current) return
+    submitting.current = true
     setSaving(true)
     setError('')
     try {
@@ -74,6 +82,7 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
     } finally {
       if (finish) void client.invalidateQueries({ queryKey: ['security', id] })
       await client.invalidateQueries({ queryKey })
+      submitting.current = false
       setSaving(false)
     }
   }
@@ -88,23 +97,17 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
       return <View key={label} style={{ backgroundColor: colors.surface, borderColor: colors.divider,
         borderWidth: isIOS ? 0 : 1, borderRadius: radius.panel, padding: space.sm }}>
         <ListRow label={label} disclosure disabled={saving} onPress={() => show(target)} />
-        <Pressable accessibilityRole="checkbox" accessibilityLabel={'Проверено · ' + label} disabled={saving}
-          accessibilityState={{ checked, disabled: saving }} onPress={() => void save({ ...state, done: checked ?
-            state.done.filter(item => item !== index) : [...state.done, index] })}
-          style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 8, minHeight: 44, alignItems: 'center' }}>
-          <View style={{ borderRadius: 5, borderColor: colors.outline, borderWidth: 1, width: 23, height: 23 }}>
-            {checked && <SymbolIcon icon={Check} symbol="checkmark" size={20} color={colors.accent} />}
-          </View>
-          <Text style={{ color: colors.text, fontSize: 15 }}>Проверено</Text>
-        </Pressable>
+        <CheckRow label="Проверено" detail={label} checked={checked} busy={saving}
+          onChange={done => void save({ ...state, done: done ?
+            [...state.done, index] : state.done.filter(item => item !== index) })} />
       </View>
     })}
     <Action label="Закончить проверку" disabled={saving || state.done.length !== checks.length} onPress={() => save(state, true)} />
     <Option label="Запустить защиту ещё раз" icon={ShieldAlert} symbol="exclamationmark.shield" danger disabled={saving}
       confirmation="Начать новую проверку и запросить повторное подтверждение личности?"
-      onPress={() => { setOperation(randomUUID()); setRestart(true); setError('') }} />
+      {...trigger('restart', () => { setOperation(randomUUID()); setRestart(true); setError('') })} />
   </View>
-  return <View style={{ gap: space.lg }}>
+  return <View ref={prompt} style={{ gap: space.lg }}>
     <Section>
       <View style={[layout.row, isIOS && { padding: space.md }]}>
         {isIOS && <SymbolIcon icon={Smartphone} symbol="iphone" size={28} color={colors.accent} />}

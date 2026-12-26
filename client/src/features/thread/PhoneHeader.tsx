@@ -12,6 +12,7 @@ import { useThreadSubtitle } from '../presence'
 import { strings } from './strings'
 
 export function PhoneTitle() {
+  const { colors } = useTheme()
   const { chat, show, detailWidth } = useChats()
   const { fontScale } = useWindowDimensions()
   const subtitle = useThreadSubtitle(chat)
@@ -25,7 +26,7 @@ export function PhoneTitle() {
   return <Pressable accessibilityRole="button" accessibilityLabel={chat.title + ', ' + subtitle.full}
     onPress={() => show('chatInfo')}
     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.sm, cursor: isIPad ? 'pointer' : undefined,
-      maxWidth, minHeight: target, opacity: pressed ? .65 : 1 })}>
+      maxWidth, minHeight: target, borderRadius: space.md, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
     <Avatar name={chat.title} size={36} chat={chat} />
     <View style={{ flexShrink: 1 }}>
       <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={subtitle.hasStatus ? 1.12 : 1.5}>

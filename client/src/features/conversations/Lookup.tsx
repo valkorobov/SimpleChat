@@ -1,6 +1,6 @@
 import { MessageCircle, Search, UserPlus, Users } from 'lucide-react-native'
-import { useEffect, useRef, useState } from 'react'
-import { Keyboard, View, useWindowDimensions } from 'react-native'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Keyboard, Platform, View, useWindowDimensions } from 'react-native'
 import { findProfile, type Chat, type Profile } from '../../api/chat'
 import { chatCommands } from '../../api/groups'
 import { ApiError } from '../../api/transport'
@@ -20,6 +20,7 @@ export function Lookup({ select, inviteTo, initialName = '' }: {
   const [peer, setPeer] = useState<Profile>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const errorID = useId()
   const { width, height, fontScale } = useWindowDimensions()
   const inlineSearch = isIPhone && !inviteTo && !peer && width > height && height < 540 && fontScale <= 1.35
   const request = useRef<AbortController | null>(null)
@@ -61,7 +62,8 @@ export function Lookup({ select, inviteTo, initialName = '' }: {
     {!inviteTo && <Option label={groups.createGroup} icon={Users} symbol="person.2" onPress={() => show('createGroup')} />}
     <AppText tone="secondary">{ru.searchInfo}</AppText>
     <Field icon={Search} symbol="magnifyingglass" invalid={!!error} autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
-      placeholder={ru.username} accessibilityLabel={ru.search}
+      placeholder={ru.username} accessibilityLabel={ru.search} label={Platform.OS === 'web' ? ru.search : undefined}
+      aria-describedby={error ? errorID : undefined}
       trailing={inlineSearch && <Action label={ru.find} disabled={!name.trim()} busy={busy}
         onPress={() => { Keyboard.dismiss(); void submit() }} />}
       value={name} editable={!busy || !peer} onChangeText={value => {
@@ -80,7 +82,7 @@ export function Lookup({ select, inviteTo, initialName = '' }: {
       </View>
     </View>}
     {!!peer && !!inviteTo && <Note>{groups.history}</Note>}
-    {!!error && <Notice text={error} />}
+    {!!error && <Notice text={error} nativeID={errorID} />}
     {!inlineSearch && <Action label={!peer ? ru.find : inviteTo ? groups.inviteAction : ru.open}
       icon={!peer ? Search : inviteTo ? UserPlus : MessageCircle} onPress={() => submit(peer)}
       symbol={!peer ? 'magnifyingglass' : inviteTo ? 'person.badge.plus' : 'bubble.left'}

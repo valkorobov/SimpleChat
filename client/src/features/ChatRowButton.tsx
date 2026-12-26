@@ -1,13 +1,13 @@
 import { Link } from 'expo-router'
 import { Pin, PinOff } from 'lucide-react-native'
 import { useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, View,
+import { Animated, Platform, Pressable, StyleSheet, View,
   type GestureResponderEvent, type ViewInstance } from 'react-native'
 import type { Chat } from '../api/chat'
 import { chatCommands } from '../api/groups'
 import { isIOS, isIPad } from '../platform/apple'
 import { ContextActions, nativeActions } from '../ui/interactions'
-import { AppText } from '../ui/controls'
+import { AppText, Spinner } from '../ui/controls'
 import { space } from '../ui/metrics'
 import { SymbolIcon } from '../ui/platform'
 import { useBrowserMenu } from '../ui/useBrowserMenu'
@@ -106,7 +106,7 @@ export function ChatRowButton({ item, select, label, selected, children }: {
         { id: 'info', title: groups.chatInfo, symbol: 'info.circle', run: menu },
       ]} />}
       <View style={{ flex: 1 }}>{children}</View>
-      {busy && <ActivityIndicator style={{ marginRight: space.md }} color={colors.accent} />}
+      {busy && <Spinner style={{ marginRight: space.md }} color={colors.accent} />}
     </View>}
   </Pressable>
 

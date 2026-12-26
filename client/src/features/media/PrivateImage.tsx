@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Image, Text, View, type ImageStyle } from 'react-native'
+import { Image, Platform, Text, View, type ImageStyle } from 'react-native'
 import { api, ApiError } from '../../api/transport'
 import type { ImageBytes } from '../../api/transport/http'
 import { imageSource } from '../../platform/privateImage'
+import { Loading, Spinner } from '../../ui/controls'
 import { useTheme } from '../../ui/theme'
 import { media } from './strings'
 
@@ -27,12 +28,14 @@ export function PrivateImage({ path, sessionId, style, fallback, cover, label, o
       })
     return () => controller.abort()
   }, [path, sessionId, onFailure])
+  // React Native Web already creates an img with the label as its alt text.
   if (url) return <Image style={style} source={{ uri: url }} resizeMode={cover ? 'cover' : 'contain'}
-    testID={label ? 'viewer-image' : undefined} accessibilityLabel={label} accessibilityRole="image" accessible={!!label}
+    testID={label ? 'viewer-image' : undefined} accessibilityLabel={label} accessible={!!label}
+    accessibilityRole={Platform.OS === 'web' ? undefined : 'image'}
     onError={() => { setUrl(''); onFailure?.(false) }} />
   if (fallback) return fallback
   return <View style={{ width: style.width, height: style.height, alignItems: 'center', justifyContent: 'center' }}>
     {url === '' ? <Text style={{ color: colors.danger }}>{media.unavailable}</Text> :
-      <ActivityIndicator color={colors.accent} />}
+      label ? <Loading text={media.loadingPhoto} /> : <Spinner color={colors.accent} />}
   </View>
 }

@@ -1,12 +1,13 @@
-import { Check } from 'lucide-react-native'
-import { useRef, useState } from 'react'
-import { Platform, Pressable, View, type TextInputProps } from 'react-native'
+import { Eye, EyeOff } from 'lucide-react-native'
+import { useEffect, useRef, useState } from 'react'
+import { AppState, View, type TextInputProps } from 'react-native'
 import { ApiError } from '../../api/transport'
+import { isIOS } from '../../platform/apple'
+import { CheckRow } from '../../ui/CheckRow'
 import { AppText, Field, Notice } from '../../ui/controls'
-import { layout, radius, space } from '../../ui/metrics'
-import { SymbolIcon } from '../../ui/platform'
+import { radius, space } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
-import { Label, Note } from '../groups/controls'
+import { Label, Note, Option } from '../groups/controls'
 import { deviceOptions, confirmDevice } from '../../api/recovery'
 import { getKey } from '../../platform/passkeys'
 import type { Pending } from './protocol'
@@ -57,10 +58,7 @@ export function useTask(initiallyBusy = false) {
 }
 
 export function Input({ label, ...props }: TextInputProps & { label: string; confirmation?: boolean }) {
-  return <View style={{ gap: space.sm }}>
-    <AppText variant="callout" style={{ fontWeight: '500' }}>{label}</AppText>
-    <Field autoCorrect={false} autoCapitalize="none" autoComplete="off" accessibilityLabel={label} {...props} />
-  </View>
+  return <Field label={label} autoCorrect={false} autoCapitalize="none" autoComplete="off" {...props} />
 }
 
 export function Phrase({ request }: { request: Pending }) {
@@ -72,24 +70,30 @@ export function Phrase({ request }: { request: Pending }) {
   </View>
 }
 
-export function CodesList({ codes, saved, onChange }: { codes: string[]; saved: boolean; onChange: (saved: boolean) => void }) {
+export function CodesList({ codes, saved, onChange, busy }: {
+  codes: string[]; saved: boolean; onChange: (saved: boolean) => void; busy: boolean
+}) {
   const { colors } = useTheme()
+  const [visibility, setVisibility] = useState<'initial' | 'shown' | 'hidden'>(isIOS ? 'initial' : 'shown')
+  const shown = visibility === 'shown'
+  useEffect(() => {
+    if (!isIOS || !shown) return
+    const sub = AppState.addEventListener('change', state => { if (state !== 'active') setVisibility('hidden') })
+    return () => sub.remove()
+  }, [shown])
   return <View style={{ gap: space.md }}>
     <Label>Новые резервные коды</Label>
     <Note>Сохраните их в надёжном месте. Каждый код действует один раз. После закрытия окна список исчезнет.</Note>
-    <AppText selectable accessibilityLabel="Резервные коды" style={{
-      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 23,
-      backgroundColor: colors.surface, padding: space.md, borderRadius: radius.field,
-    }}>{codes.join('\n')}</AppText>
-    <Pressable accessibilityRole="checkbox" accessibilityLabel="Я сохранил коды" aria-checked={saved}
-      onPress={() => onChange(!saved)} style={({ pressed }) => [layout.row,
-        { borderRadius: radius.field, backgroundColor: pressed ? colors.pressed : 'transparent' }]}>
-      <View style={{ width: 24, height: 24, alignItems: 'center', justifyContent: 'center',
-        borderColor: saved ? colors.accent : colors.outline, borderWidth: 1, borderRadius: 6,
-        backgroundColor: saved ? colors.accent : colors.surface }}>
-        {saved && <SymbolIcon icon={Check} symbol="checkmark" size={16} color={colors.onAccent} bold />}
-      </View>
-      <AppText style={{ flex: 1 }}>Я сохранил коды</AppText>
-    </Pressable>
+    {isIOS && <Option label={shown ? 'Скрыть коды' : 'Показать коды'} icon={shown ? EyeOff : Eye}
+      symbol={shown ? 'eye.slash' : 'eye'} onPress={() => setVisibility(shown ? 'hidden' : 'shown')} />}
+    {shown && <View style={{ backgroundColor: colors.surface, padding: space.md, borderRadius: radius.field }}>
+      {isIOS ? codes.map((code, index) => <View key={index} accessible accessibilityRole="text"
+        accessibilityLabel={`Код ${index + 1} из ${codes.length}, ${code}`}>
+        <AppText selectable accessible={false} accessibilityElementsHidden
+          style={{ fontFamily: 'Menlo', fontSize: 14, lineHeight: 23 }}>{code}</AppText>
+      </View>) :
+        <AppText selectable style={{ fontFamily: 'monospace', fontSize: 14, lineHeight: 23 }}>{codes.join('\n')}</AppText>}
+    </View>}
+    {visibility !== 'initial' && <CheckRow label="Я сохранил коды" checked={saved} onChange={onChange} busy={busy} />}
   </View>
 }

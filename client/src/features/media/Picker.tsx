@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { Camera, CheckCircle, FileText, RotateCw, X } from 'lucide-react-native'
 import { useState } from 'react'
-import { ActivityIndicator, Image, Pressable, View } from 'react-native'
+import { Image, Platform, Pressable, View } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { stickerPacks, uploads } from '../../api/media'
 import { credentials } from '../../platform/credentials'
 import { transferred, type Media } from '../../sync/media'
-import { Action, AppText, IconButton } from '../../ui/controls'
+import { Action, AppText, IconButton, Spinner, StatusText } from '../../ui/controls'
 import { layout, radius, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
@@ -50,7 +50,7 @@ export function StickerPicker({ send, disabled = false }: { send: (media: Media)
   const { colors } = useTheme()
   const { session } = useChats()
   const { data, isPending, refetch } = useStickerPacks(session.session_id)
-  if (!data) return <LoadState pending={isPending} retry={refetch} />
+  if (!data) return <LoadState pending={isPending} retry={refetch} loading={media.loadingStickers} />
   if (!data.items.length) return <Note>{media.noStickers}</Note>
   return <View style={{ gap: 8 }}>
     {data.items.map(pack => <View key={pack.name}>
@@ -106,15 +106,19 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
       <IconButton icon={X} symbol="xmark.circle.fill" label={kind === 'avatar' ? media.cancelAvatar :
         ready ? media.attached : media.remove} onPress={() => upload.clear()} />
     </View>
-    {phase === 'transfer' ? <View accessibilityRole="progressbar" accessibilityLabel={media.uploading}
-      accessibilityValue={{ min: 0, max: 100, now: percent, text: media.percent(percent) }}
-      style={{ height: 5, borderRadius: 3, backgroundColor: colors.divider, overflow: 'hidden' }}>
+    {phase === 'transfer' ? <View accessible accessibilityRole="progressbar" accessibilityLabel={media.uploading}
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={media.percent(percent)}
+      {...(Platform.OS === 'web' && { dataSet: { sc: 'upload' } })}
+      style={{ height: 7, borderRadius: 4, borderWidth: 1, borderColor: colors.outline,
+        backgroundColor: colors.surface, overflow: 'hidden' }}>
       <View style={{ height: '100%', width: `${percent}%`, backgroundColor: colors.accent }} />
     </View> : <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}>
       {ready && <SymbolIcon icon={CheckCircle} symbol="checkmark.circle.fill" size={18} color={colors.accent} />}
-      {(phase === 'checking' || phase === 'preparing') && <ActivityIndicator color={colors.accent} />}
-      <AppText accessibilityLiveRegion="polite" variant="callout" style={{ flexGrow: 1, flexShrink: 1 }}
-        tone={issue ? 'danger' : 'secondary'}>{status}</AppText>
+      {(phase === 'checking' || phase === 'preparing') && <Spinner color={colors.accent} />}
+      {ready || issue
+        ? <StatusText variant="callout" style={{ flexGrow: 1, flexShrink: 1 }}
+            tone={issue ? 'danger' : 'secondary'}>{status}</StatusText>
+        : <AppText variant="callout" style={{ flexGrow: 1, flexShrink: 1 }} tone="secondary">{status}</AppText>}
       {ready && canSendOriginal && <Original onPress={upload.original} />}
     </View>}
     {phase === 'failed' && <Action label={media.retry} icon={RotateCw} symbol="arrow.clockwise" onPress={upload.retry} />}

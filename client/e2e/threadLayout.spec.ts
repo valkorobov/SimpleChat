@@ -20,7 +20,9 @@ test('После поворота видна строка с курсором в
   const lines = Array.from({ length: 10 }, (_, index) => 'Строка ' + (index + 1))
   const text = lines.join('\n')
   await input.fill(text)
-  await expect(input).toHaveCSS('height', '154px')
+  // The label and input share the same 154 px (six lines) or 88 px (three lines).
+  const editor = input.locator('..')
+  await expect(editor).toHaveCSS('height', '154px')
   for (const line of [10, 8]) {
     const position = lines.slice(0, line).join('\n').length
     await input.evaluate((element: HTMLTextAreaElement, offset) => {
@@ -28,7 +30,7 @@ test('После поворота видна строка с курсором в
       element.scrollTop = element.scrollHeight
     }, position)
     await page.setViewportSize(landscape)
-    await expect(input).toHaveCSS('height', '88px')
+    await expect(editor).toHaveCSS('height', '88px')
     await expect.poll(() => input.evaluate((element: HTMLTextAreaElement, line) => {
       const style = getComputedStyle(element)
       const height = parseFloat(style.lineHeight)
@@ -38,7 +40,7 @@ test('После поворота видна строка с курсором в
     await expect(input).toBeFocused()
     await expect(input).toHaveValue(text)
     await page.setViewportSize(portrait)
-    await expect(input).toHaveCSS('height', '154px')
+    await expect(editor).toHaveCSS('height', '154px')
   }
 })
 
@@ -68,8 +70,12 @@ test('Отдельные ссылки удобно нажимать, ссылк�
   const addresses = ['https://a.example.test', 'https://b.example.test', 'https://c.test']
   const text = 'Детали\n' + addresses[0] + '\n' + addresses[1] + '\nСм. ' + addresses[2] + ' здесь'
   await input.fill(text)
+  // Measure the acknowledged row. The optimistic row is replaced on delivery.
+  const sent = page.waitForResponse(response => response.request().method() === 'POST' &&
+    response.url().endsWith('/messages'))
   await button(page, 'Отправить').tap()
-  const links = page.getByTestId('message-history').getByRole('link')
+  const message = await (await sent).json()
+  const links = page.getByTestId('message-' + message.message_id).getByRole('link')
   await expect(links).toHaveText(addresses)
   await expect(page.getByTestId('message-history')).toContainText(text)
   await links.first().scrollIntoViewIfNeeded()

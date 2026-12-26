@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Monitor, Smartphone, Trash2 } from 'lucide-react-native'
-import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import { useEffect, useRef, useState, type Ref } from 'react'
+import { Pressable, Text, View, type ViewInstance } from 'react-native'
 import type { Proof } from '../../api/factors'
 import { listDevices, revokeDevice, type Device } from '../../api/security'
 import { ApiError } from '../../api/transport'
 import { isIOS } from '../../platform/apple'
-import { Action, AppText, ListRow } from '../../ui/controls'
+import { useDialogBack, useStepFocus, useStepTrigger } from '../../ui/dialogStep'
+import { Action, AppText, ListRow, Loading, Spinner } from '../../ui/controls'
 import { space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { SheetDetail } from '../../ui/Sheet'
@@ -48,17 +49,18 @@ function Details({ device, hideNetwork = false }: { device: Device; hideNetwork?
   </View>
 }
 
-function EndButton({ label, hint, onPress, disabled, busy }: {
+function EndButton({ label, hint, onPress, disabled, busy, ref }: {
   label: string; hint?: string; onPress: () => void; disabled?: boolean; busy?: boolean
+  ref?: Ref<ViewInstance>
 }) {
   const { colors } = useTheme()
   if (isIOS) return <ListRow label={label} hint={hint} danger disabled={disabled} busy={busy} onPress={onPress}
     icon={Trash2} symbol="rectangle.portrait.and.arrow.right" />
-  return <Pressable accessibilityLabel={label} accessibilityHint={hint} accessibilityRole="button"
+  return <Pressable ref={ref} accessibilityLabel={label} accessibilityHint={hint} accessibilityRole="button"
     accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => ({ minHeight: 46, justifyContent: 'center', alignItems: 'center', borderRadius: 12,
       backgroundColor: pressed ? colors.reaction : colors.surface, opacity: disabled ? .6 : 1 })}>
-    {busy ? <ActivityIndicator color={colors.danger} /> :
+    {busy ? <Spinner color={colors.danger} /> :
       <Text style={{ color: colors.danger, fontSize: 16, fontWeight: '600', textAlign: 'center' }}>{label}</Text>}
   </Pressable>
 }
@@ -99,8 +101,16 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
 
   const restricted = !!data && !!current && restrictionDelay(current.restricted_until, data.server_time) > 0
   const blocked = restricted || isError
+  const cancel = () => setRequest(undefined)
+  const trigger = useStepTrigger(!!target)
+  const cancelButton = useStepFocus(!!target && !request?.verify && !busy)
+  useDialogBack(!!target, () => {
+    if (busy) return
+    if (request?.verify) setRequest({ target: request.target })
+    else cancel()
+  })
   useEffect(() => { if (blocked) setRequest(undefined) }, [blocked])
-  if (isPending) return <ActivityIndicator color={colors.accent} />
+  if (isPending) return <Loading text="Загружаем устройства" />
   const retry = <View style={{ gap: 12 }}>
     <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{text.refreshFailed}</Text>
     <Action label={ru.tryAgain} onPress={() => void refetch()} />
@@ -138,7 +148,6 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
     }
   }
 
-  const cancel = () => setRequest(undefined)
   const confirmation = target && !blocked && (active || busy) && <View style={{ gap: space.lg }}>
     <Label>{target === 'others' ? text.endAllTitle : text.endOneTitle}</Label>
     {selected && <Section><Details device={selected} /></Section>}
@@ -147,7 +156,7 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
       <Note>{text.verify}</Note>
       <Verify action="revoke" target={target === 'others' ? undefined : target} disabled={busy} onConfirm={confirm} />
     </> : <Action label={text.confirm} danger busy={busy} onPress={() => confirm()} />}
-    <ListRow action label={text.cancel} disabled={busy} onPress={cancel} />
+    <ListRow ref={cancelButton} action label={text.cancel} disabled={busy} onPress={cancel} />
   </View>
   if (confirmation && !isIOS) return confirmation
   return <View style={{ gap: space.lg }}>
@@ -160,12 +169,13 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
     {restricted && <Action label="Подтверждение устройства" onPress={confirmDevice ?? (() => show('factors'))} />}
     {others.length ? <>
       <Label>{text.other}</Label>
-      <Section><EndButton label={text.endOthers} disabled={blocked} onPress={() => setRequest({ target: 'others' })} /></Section>
+      <Section><EndButton label={text.endOthers} disabled={blocked}
+        {...trigger('others', () => setRequest({ target: 'others' }))} /></Section>
       {others.map(device => <Section key={device.session_id}>
         <Details device={device} hideNetwork={restricted} />
         {device.restricted_until && restrictionDelay(device.restricted_until, data.server_time) > 0 &&
           <AppText variant="callout" tone="secondary" style={{ padding: space.md }}>{text.limited(unlockTime(device.restricted_until))}</AppText>}
-        <EndButton label={text.end} disabled={blocked} onPress={() => setRequest({ target: device.session_id })}
+        <EndButton label={text.end} disabled={blocked} {...trigger(device.session_id, () => setRequest({ target: device.session_id }))}
           hint={[device.device_name, device.os, localDate(device.created_at)].filter(Boolean).join(', ')} />
       </Section>)}
     </> : <Note>{text.only}</Note>}

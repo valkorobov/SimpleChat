@@ -7,7 +7,8 @@ import type { Proof } from '../../api/factors'
 import { recoverySettings, type Codes, type RequestInfo } from '../../api/recovery'
 import { isIOS } from '../../platform/apple'
 import { getPasskeyNotice } from '../../platform/passkeys'
-import { Action, ActionGroup, ListRow } from '../../ui/controls'
+import { useDialogBack, useStepFocus, useStepTrigger } from '../../ui/dialogStep'
+import { Action, ActionGroup, ListRow, StatusText } from '../../ui/controls'
 import { SheetDetail } from '../../ui/Sheet'
 import { space } from '../../ui/metrics'
 import { SettingsGroup } from '../settings/Group'
@@ -64,6 +65,9 @@ export function RecoverySettings() {
     setAdding(false)
     task.clear()
   }
+  const prompt = useStepFocus(verify ? 'verify' : batch && 'codes')
+  const trigger = useStepTrigger(!!verify || !!batch)
+  useDialogBack(!!verify || !!batch, () => { if (!task.busy) cancel() })
   useEffect(() => {
     if (restricted) {
       setBatch(undefined)
@@ -72,9 +76,9 @@ export function RecoverySettings() {
       setAdding(false)
     }
   }, [restricted])
-  if (!data) return <LoadState pending={isPending} retry={refetch} />
+  if (!data) return <LoadState loading="Загружаем способы восстановления" pending={isPending} retry={refetch} />
 
-  const identity = verify && <View style={{ gap: space.lg }}>
+  const identity = verify && <View ref={prompt} style={{ gap: space.lg }}>
     <Label>{verify.description}</Label>
     <Verify action={verify.action} target={verify.target} onConfirm={async proof => {
       const issued = await verify.submit(proof)
@@ -92,8 +96,8 @@ export function RecoverySettings() {
     {!isIOS && <Option label="Отмена" icon={X} onPress={cancel} />}
   </View>
 
-  const codes = batch && <View style={{ gap: space.lg }}>
-    <CodesList codes={batch.codes} saved={saved} onChange={setSaved} />
+  const codes = batch && <View ref={prompt} style={{ gap: space.lg }}>
+    <CodesList codes={batch.codes} saved={saved} onChange={setSaved} busy={task.busy} />
     {task.feedback}
     <Action label="Активировать коды" busy={task.busy} disabled={!saved} onPress={() => task.run(async () => {
       await service.confirm(batch.batch_id)
@@ -109,7 +113,7 @@ export function RecoverySettings() {
 
   function contact(person: Profile, action: 'invite' | 'accept' | 'decline' | 'remove', label: string) {
     const target = person.account_id
-    setVerify({
+    return trigger(action + target, () => setVerify({
       action: 'recovery_contact', description: label + ' · @' + person.username, target,
       submit: async proof => {
         if (action === 'invite') {
@@ -118,7 +122,7 @@ export function RecoverySettings() {
           setName('')
         } else await service.contact(target, action, proof)
       },
-    })
+    }))
   }
 
   const count = data.contacts.filter(person => person.accepted).length
@@ -130,7 +134,7 @@ export function RecoverySettings() {
       <Person person={found} />
       {found.account_id === profile.account_id || data.contacts.some(person => person.account_id === found.account_id)
         ? <Note>Выберите другого человека.</Note>
-        : <Option label="Пригласить контакт" icon={UserPlus} symbol="person.badge.plus" onPress={() => contact(found, 'invite', 'Пригласить контакт')} />}
+        : <Option label="Пригласить контакт" icon={UserPlus} symbol="person.badge.plus" {...contact(found, 'invite', 'Пригласить контакт')} />}
     </> : <Action confirmation label="Найти контакт" busy={task.busy} disabled={!name.trim()}
       onPress={() => task.run(async () => setFound(await findProfile(sessionId, name, new AbortController().signal)))} />}
     {isIOS && task.feedback}
@@ -140,7 +144,7 @@ export function RecoverySettings() {
     {detail && <SheetDetail title={identity ? 'Подтверждение' : codes ? 'Резервные коды' : 'Новый контакт'}
       back={cancel}>{detail}</SheetDetail>}
     {!detail && task.feedback}
-    {factors.isError && <LoadState pending={false} retry={factors.refetch} />}
+    {factors.isError && <LoadState loading="Загружаем способы восстановления" pending={false} retry={factors.refetch} />}
     {!!factors.data?.restricted_until && <Note>Изменения доступны с {unlockTime(factors.data.restricted_until)}. Подозрительную заявку можно отменить сейчас.</Note>}
     {data.requests.map(item => <View key={item.request_id} style={{ gap: 8 }}>
       <Request item={item} />
@@ -161,29 +165,29 @@ export function RecoverySettings() {
       <Request item={item} />
       <Note>Свяжитесь с владельцем лично или по знакомому номеру и сверьте фразу. Не запрашивайте коды и пароли.</Note>
       <Option disabled={restricted} icon={item.voted ? Undo2 : Check} label={item.voted ? 'Отозвать голос' : 'Подтвердить личность'}
-        onPress={() => setVerify({
+        {...trigger('vote' + item.request_id, () => setVerify({
           action: 'recovery_vote', target: item.request_id,
           description: (item.voted ? 'Отозвать голос за @' : 'Подтвердить личность @') + item.owner.username + ' · ' + item.phrase,
           submit: proof => service.vote(item.request_id, item.voted ? 'withdraw' : 'approve', proof),
-        })} />
+        }))} />
     </View>)}
-    {activated && <Note>Новые резервные коды активированы.</Note>}
+    {activated && <StatusText variant="callout" tone="secondary">Новые резервные коды активированы.</StatusText>}
     <SettingsGroup title="Резервные коды" note={data.issued_at
       ? 'Осталось ' + data.remaining + ' из 10. Выпущены ' + when(data.issued_at)
       : 'Сохраните одноразовые коды на случай потери доступа к устройству.'}>
       <Option disabled={restricted} icon={KeyRound} symbol="key" label={data.issued_at ? 'Заменить коды' : 'Получить коды'}
-        onPress={() => setVerify({
+        {...trigger('codes', () => setVerify({
           action: 'recovery_codes', description: data.issued_at
             ? 'Старые коды перестанут действовать после активации новых.' : 'Выпустить 10 резервных кодов',
           submit: service.issue,
-        })} />
+        }))} />
     </SettingsGroup>
     <Label>Доверенные контакты · {count} из 3</Label>
     <Note>Когда все трое согласятся, два голоса позволят восстановить аккаунт через 24 часа.
       Выбирайте людей, которые могут независимо проверить вашу личность. Вдвоём они смогут одобрить чужую заявку.</Note>
     {data.contacts.map(person => <View key={person.account_id}>
       <Person person={person} subtitle={person.accepted ? 'Подтверждён' : 'Ждём ответа'} />
-      <Option label="Удалить контакт" disabled={restricted} danger icon={X} onPress={() => contact(person, 'remove', 'Удалить контакт')} />
+      <Option label="Удалить контакт" disabled={restricted} danger icon={X} {...contact(person, 'remove', 'Удалить контакт')} />
     </View>)}
     {canAdd && (isIOS ? <SettingsGroup>
       <ListRow label="Добавить контакт" icon={UserPlus} symbol="person.badge.plus" action disclosure
@@ -194,9 +198,9 @@ export function RecoverySettings() {
       <Person person={person} subtitle={person.accepted ? 'Подтверждено' : 'Приглашение'} />
       <ActionGroup>
         {!person.accepted && <Option disabled={restricted} label="Принять приглашение" icon={Check}
-          onPress={() => contact(person, 'accept', 'Принять приглашение')} />}
+          {...contact(person, 'accept', 'Принять приглашение')} />}
         <Option disabled={restricted} label={person.accepted ? 'Отказаться от роли' : 'Отклонить'} icon={X} danger
-          onPress={() => contact(person, 'decline', 'Отказаться от роли')} />
+          {...contact(person, 'decline', 'Отказаться от роли')} />
       </ActionGroup>
     </View>)}
     <Section><Option icon={RefreshCw} symbol="arrow.clockwise" label="Обновить заявки" disabled={task.busy}

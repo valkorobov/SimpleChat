@@ -151,7 +151,7 @@ export function useUpload(chat?: Chat, avatar = false, active = true) {
 
   useEffect(() => {
     if (Platform.OS !== 'web' || dialog || avatar || !active) return
-    const inThread = (event: Event) => event.target instanceof Element && !!event.target.closest('main,[role="main"]')
+    const inThread = (event: Event) => event.target instanceof Element && !!event.target.closest('[data-sc="chat-detail"]')
     function take(event: ClipboardEvent | DragEvent) {
       setDragging(false)
       // Pasting into the sidebar search must never start a transfer.

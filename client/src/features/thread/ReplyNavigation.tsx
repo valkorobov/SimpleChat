@@ -1,10 +1,10 @@
 import { ArrowDown, RotateCw, X } from 'lucide-react-native'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View,
+import { Platform, Pressable, ScrollView, StyleSheet, View,
   type ScrollViewInstance, type ViewInstance } from 'react-native'
 import type { Message } from '../../api/chat'
 import { ApiError } from '../../api/transport'
-import { AppText, IconButton } from '../../ui/controls'
+import { AppText, IconButton, Spinner } from '../../ui/controls'
 import { space, target } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
@@ -112,7 +112,7 @@ export function ReplyNavigation({ visit, close, retry }: {
       <SymbolIcon icon={ArrowDown} symbol="arrow.down" size={18} color={colors.accent} />
       <AppText variant="callout" tone="accent" style={styles.label}>{strings.backToReply}</AppText>
     </Pressable> : <>
-      {visit.mode === 'loading' && <ActivityIndicator color={colors.accent} />}
+      {visit.mode === 'loading' && <Spinner color={colors.accent} />}
       <AppText accessibilityLiveRegion="polite" variant="callout" style={styles.label}
         tone={visit.mode === 'error' ? 'danger' : 'secondary'}>
         {visit.mode === 'loading' ? strings.findingOriginal : visit.mode === 'missing' ? visit.reason : strings.contextFailed}

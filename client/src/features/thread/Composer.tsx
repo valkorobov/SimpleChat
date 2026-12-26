@@ -2,7 +2,7 @@ import { ArrowUp, FileUp, Maximize2, Smile } from 'lucide-react-native'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ScrollViewInstance, type ViewInstance } from 'react-native'
-import { AppText, IconButton, multilinePrompt } from '../../ui/controls'
+import { AnnouncementsActive, AppText, IconButton, multilinePrompt } from '../../ui/controls'
 import { layout, radius, space, typography } from '../../ui/metrics'
 import { Panel, SymbolIcon } from '../../ui/platform'
 import { ComposerField } from '../../ui/tablet'
@@ -64,11 +64,17 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const over = length > limit
   const disabled = unavailable || over || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
   const counter = length >= limit * .9
-  const spaceForInput = (available || screenHeight) - sizes.outside
+  // The web label occupies 18 of the 22 px previously used for input padding.
+  // Its click target and the textarea together keep the same six-line budget.
+  const labelHeight = web ? typography.caption.lineHeight : 0
+  const spaceForInput = (available || screenHeight) - sizes.outside + labelHeight
   const line = LINE_HEIGHT * fontScale
   const inline = isIOS ? inlineInput(detailWidth, available, line) : undefined
-  const { minHeight, maxTray, maxHeight } = inline ?? inputLimits(spaceForInput, line, sizes.tray)
-  const inputStyle = { minHeight, maxHeight, paddingVertical: inline?.padding ?? 11 }
+  const limits = inline ?? inputLimits(spaceForInput, line, sizes.tray)
+  const { maxTray } = limits
+  const minHeight = limits.minHeight - labelHeight
+  const maxHeight = limits.maxHeight - labelHeight
+  const inputStyle = { minHeight, maxHeight, paddingVertical: inline?.padding ?? (22 - labelHeight) / 2 }
   const inset = inline && { paddingVertical: inline.inset }
   const mentions = useMentions(draft, onDraft, input)
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
@@ -185,7 +191,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             contentContainerStyle={[!suggestions && styles.trayContent, !!replyId && styles.withReply, inset]}>
             {replyId && chat && <ReplyPreview quote={reply}
               author={replyAuthor(reply, session.profile.account_id, chat)} cancel={cancelReply} />}
-            {suggestions || <><UploadCard upload={upload} />{stickerPicker}</>}
+            {suggestions || <AnnouncementsActive.Provider value={active && !expanded}>
+              <UploadCard upload={upload} />{stickerPicker}
+            </AnnouncementsActive.Provider>}
           </ScrollView>
           {canExpand && trayHeight > trayLimit && <IconButton icon={Maximize2} symbol="arrow.up.left.and.arrow.down.right"
             label={stickers ? strings.expandStickers : strings.expandMentions} onPress={() => {
@@ -200,7 +208,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             if (restoreFocus.current && active && AppState.currentState === 'active') input.current?.focus()
           }}>{active && (suggestions || stickerPicker)}</ExpandedTray>}
         {counter && (
-          <AppText accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
+          <AppText nativeID={web ? 'message-limit' : undefined} accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
             {...(inline && { adjustsFontSizeToFit: true, numberOfLines: 1 })}
             style={[styles.counter, inline && styles.sideCounter]}>
             {over ? strings.overLimit(length - limit) : `${length} / ${limit}`}
@@ -218,6 +226,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
           >
             <ComposerField title={canSendWithKeyboard ? strings.send : undefined}
               send={() => { if (canSendWithKeyboard && input.current?.isFocused()) submit() }}>
+              {web && <AppText variant="caption" tone="secondary">
+                <label htmlFor="message-input" style={{ display: 'block' }}>{label}</label>
+              </AppText>}
               {/* After rapid deletes iOS can measure the previous native value. Let
                   the same text layout engine size the current draft at the field's
                   exact width. A trailing newline needs an empty final line. */}
@@ -233,7 +244,8 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 value={draft.text}
                 onChangeText={mentions.onChangeText}
                 onSelectionChange={mentions.onSelectionChange}
-                {...multilinePrompt(label, draft.text)}
+                {...(web ? { multiline: true, 'aria-invalid': over, 'aria-describedby': counter ? 'message-limit' : undefined }
+                  : multilinePrompt(label, draft.text))}
                 placeholderTextColor={colors.placeholder}
                 selectionColor={colors.accent}
                 numberOfLines={Platform.OS === 'web' ? 1 : undefined}
@@ -259,13 +271,14 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={strings.send}
+            {...(web && { dataSet: { sc: 'primary' } })}
             accessibilityState={{ disabled }}
             disabled={disabled}
             onPress={submit}
             style={({ pressed }) => [
               layout.icon,
               isIPad && !disabled && { cursor: 'pointer' },
-              { backgroundColor: disabled ? colors.disabled : colors.accent, opacity: pressed ? 0.78 : 1 },
+              { backgroundColor: disabled ? colors.disabled : pressed ? colors.text : colors.accent },
             ]}
           >
             <SymbolIcon icon={ArrowUp} symbol="arrow.up" size={22} bold

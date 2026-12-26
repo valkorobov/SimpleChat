@@ -85,6 +85,8 @@ test('Перетаскивание файла над списком не мен�
   await input.dispatchEvent('dragover', { dataTransfer })
   await input.dispatchEvent('drop', { dataTransfer })
   await expect(field(page, 'Подпись')).toHaveValue('Черновик')
+  await page.locator('label[for="message-input"]').click()
+  await expect(field(page, 'Подпись')).toBeFocused()
   await expect(page.getByText('Не удалось загрузить файл.')).toBeVisible()
   expect(uploads).toEqual([new URL(page.url()).pathname.split('/').pop()])
 })
