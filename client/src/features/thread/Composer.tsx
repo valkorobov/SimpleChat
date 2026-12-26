@@ -1,6 +1,7 @@
 import { ArrowUp, FileUp, Smile } from 'lucide-react-native'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ViewInstance } from 'react-native'
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  type ScrollViewInstance, type ViewInstance } from 'react-native'
 import { AppText, IconButton, multilinePrompt } from '../../ui/controls'
 import { layout, radius, space, typography } from '../../ui/metrics'
 import { Panel, SymbolIcon } from '../../ui/platform'
@@ -15,6 +16,7 @@ import { StickerPicker, UploadCard } from '../media/Picker'
 import { media } from '../media/strings'
 import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
+import { ReplyPreview, replyAuthor } from './Quote'
 import { inlineInput, inputLimits } from './geometry'
 import { strings } from './strings'
 
@@ -40,18 +42,22 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const footer = useRef<ViewInstance>(null)
   const tray = useRef<ViewInstance>(null)
+  const trayScroll = useRef<ScrollViewInstance>(null)
   const [sizes, setSizes] = useState({ outside: 0, tray: 0 })
   const [picking, setPicking] = useState(false)
   const [focused, setFocused] = useState(false)
   const [stickers, setStickers] = useState(false)
-  const { chat, detailWidth } = useChats()
+  const { chat, detailWidth, session, thread } = useChats()
+  const { reply, replyId, replyFocus, canReply, onCancelReply } = thread
+  const lastFocus = useRef(replyFocus)
+  const unavailable = !!replyId && (!canReply || !reply || 'deleted_at' in reply)
   const upload = useUpload(chat, false, active)
   const { attempt } = upload
   const limit = attempt ? 1024 : 4096
   const label = attempt ? media.caption : strings.composer
   const length = Array.from(draft.text).length
   const over = length > limit
-  const disabled = over || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
+  const disabled = unavailable || over || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
   const counter = length >= limit * .9
   const spaceForInput = (available || screenHeight) - sizes.outside
   const line = LINE_HEIGHT * fontScale
@@ -59,14 +65,31 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const { minHeight, maxTray, maxHeight } = inline ?? inputLimits(spaceForInput, line, sizes.tray)
   const inputStyle = { minHeight, maxHeight, paddingVertical: inline?.padding ?? 11 }
   const inset = inline && { paddingVertical: inline.inset }
-  const mentions = useMentions(draft, onDraft, input, maxTray)
+  const mentions = useMentions(draft, onDraft, input)
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
-  const hasTray = !!(stickers || attempt || upload.error || upload.replacement || suggestions)
+  const hasTray = !!(replyId || stickers || attempt || upload.error || upload.replacement || suggestions)
   const choosing = !!(picking || stickers || suggestions || upload.replacement)
   const canSendWithKeyboard = active && !choosing && !disabled
   useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
   const composing = useRef(false)
   const stickerButton = useRef<ViewInstance>(null)
+
+  // Wait until the browser has restored the menu trigger or UIKit has finished
+  // dismissing its menu. Restoring a draft on navigation must not steal focus.
+  useLayoutEffect(() => {
+    if (!active || !replyId || lastFocus.current === replyFocus) return
+    const frame = requestAnimationFrame(() => {
+      lastFocus.current = replyFocus
+      trayScroll.current?.scrollTo({ y: 0, animated: false })
+      input.current?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active, replyId, replyFocus])
+
+  function cancelReply() {
+    onCancelReply()
+    input.current?.focus()
+  }
 
   useEffect(() => {
     if (!web || !input.current) return
@@ -83,8 +106,8 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
     }
   }, [])
   const dismissTray = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.isComposing || composing.current || event.keyCode === 229) return
-    if (event.target instanceof Element && event.target.closest('nav,[role="navigation"]')) return
+    if (event.key !== 'Escape' || event.repeat || event.isComposing || composing.current || event.keyCode === 229) return
+    if (event.target instanceof Element && event.target.closest('dialog,nav,[role="navigation"]')) return
     if (stickers) {
       setStickers(false)
       stickerButton.current?.focus()
@@ -94,14 +117,14 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
     } else if (suggestions) {
       mentions.dismiss()
       input.current?.focus()
-    }
+    } else if (replyId && !picking) cancelReply()
   })
   useEffect(() => {
-    if (!web || !active || !choosing) return
+    if (!web || !active || (!choosing && !replyId)) return
     const escape = (event: KeyboardEvent) => dismissTray(event)
     window.addEventListener('keydown', escape, true)
     return () => window.removeEventListener('keydown', escape, true)
-  }, [active, choosing])
+  }, [active, choosing, replyId])
 
   function measure() {
     if (inline || !input.current || !footer.current) return
@@ -139,13 +162,18 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
       <View style={[styles.content, inline && styles.horizontal]}>
         {hasTray && <View ref={tray} collapsable={false} onLayout={measure}
           style={[styles.tray, inline && styles.sideTray, { maxHeight: maxTray, backgroundColor: colors.surface }]}>
-          {suggestions || <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: maxTray }}
-            contentContainerStyle={[styles.trayContent, inset]}>
-            <UploadCard upload={upload} />
-            {stickers && <StickerPicker send={value => {
-              if (onSend(value)) setStickers(false)
-            }} />}
-          </ScrollView>}
+          <ScrollView ref={trayScroll} keyboardShouldPersistTaps="handled"
+            style={{ maxHeight: suggestions && !replyId ? Math.min(144, maxTray) : maxTray }}
+            contentContainerStyle={[!suggestions && styles.trayContent, !!replyId && styles.withReply, inset]}>
+            {replyId && chat && <ReplyPreview quote={reply}
+              author={replyAuthor(reply, session.profile.account_id, chat)} cancel={cancelReply} />}
+            {suggestions || <>
+              <UploadCard upload={upload} />
+              {stickers && <StickerPicker disabled={unavailable} send={value => {
+                if (onSend(value)) setStickers(false)
+              }} />}
+            </>}
+          </ScrollView>
         </View>}
         {counter && (
           <AppText accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
@@ -245,5 +273,6 @@ const styles = StyleSheet.create({
     borderWidth: 2, justifyContent: 'center' },
   tray: { overflow: 'hidden', borderRadius: radius.panel },
   trayContent: { padding: space.md, gap: space.sm },
+  withReply: { paddingHorizontal: space.md, paddingVertical: space.xs, gap: space.xs },
   counter: { textAlign: 'right', paddingRight: space.md, fontVariant: ['tabular-nums'] },
 })

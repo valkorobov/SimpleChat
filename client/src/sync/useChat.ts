@@ -4,18 +4,19 @@ import * as Network from 'expo-network';
 import { useEffect, useMemo, useReducer } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
-  changeMessage, getChats, getEvents, getHistory, getPresence, markRead, openDirect, sendMessage,
-  type Chat, type ChatList, type History, type Message, type MessageAction,
+  changeMessage, getChats, getEvents, getHistory, getMessageContext, getPresence, markRead, openDirect, sendMessage,
+  type Chat, type ChatList, type History, type Message, type MessageAction, type MessageContext,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
 import { acceptInvite, createGroup, incomingInvites } from '../api/groups';
-import { catchUp, prependHistory } from './catchUp';
+import { catchUp, prependHistory, readContext } from './catchUp';
 import type { Draft } from './mentions';
 import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
 import { PresenceTracker } from './presence';
 import { canOpenPush, type MessageHint } from './push';
 import { ReactionQueue } from './reactions';
+import { ReplyCache } from './replies';
 import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
 
@@ -42,6 +43,26 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const presence = new PresenceTracker(signal => getPresence(sessionId, signal));
   const hints = new Map<string, string>();
   const drafts = new Map<string, Draft>();
+  const replies = new Map<string, ReplyCache>();
+  const resolving = new Set<string>();
+  let replyFocus = 0;
+  const supportsReplies = () => client.getQueryData<ChatList>(listKey)?.capabilities?.replies === true;
+  const historyOf = (chat: Chat) => client.getQueryData<History>(historyKey(chat));
+  function cacheFor(chat: Chat) {
+    let cache = replies.get(chat.membership_id);
+    if (!cache) {
+      cache = new ReplyCache(() => queue.list(chat.chat_id));
+      replies.set(chat.membership_id, cache);
+    }
+    return cache;
+  }
+  function trimReplies(chat: Chat) {
+    const cache = replies.get(chat.membership_id);
+    if (!cache) return;
+    const history = historyOf(chat);
+    if (!history && !cache.draft && !queue.list(chat.chat_id).length) replies.delete(chat.membership_id);
+    else cache.resolve(history?.items ?? []);
+  }
   // Typing should update the composer without rerendering navigation and the feed.
   const emptyDraft: Draft = { text: '' };
   const draftListeners = new Set<() => void>();
@@ -86,6 +107,53 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const chats = () => client.getQueryData<ChatList>(listKey)?.items ?? [];
   const member = (chat: Chat) => chats().some(item =>
     item.chat_id === chat.chat_id && item.membership_id === chat.membership_id);
+  const writable = (chat: Chat) => current(controller.signal) &&
+    chats().some(row => row.membership_id === chat.membership_id && !row.blocked);
+
+  async function context(chat: Chat, target: string, visit?: AbortSignal): Promise<MessageContext> {
+    if (!member(chat) || !current(controller.signal)) throw new ApiError(409, 'stale_membership');
+    const membership = memberSignal(chat.membership_id);
+    const signal = visit ? AbortSignal.any([membership, visit]) : membership;
+    const cache = cacheFor(chat);
+    const revision = cache.revision;
+    function check() {
+      if (!current(signal) || !member(chat) || revision !== cache.revision ||
+        (visit && selected !== chat.chat_id)) throw new ApiError(0, 'cancelled');
+    }
+    const page = await readContext(chat, target, () => historyOf(chat), () => {
+      check();
+      return getMessageContext(sessionId, chat.chat_id, target, signal, !!visit);
+    });
+    check();
+    cache.acceptContext(page, visit ? signal : undefined);
+    if (visit) {
+      signal.addEventListener('abort', () => {
+        cache.close(signal);
+        if (current(membership)) trimReplies(chat);
+      }, { once: true });
+    }
+    const stored = historyOf(chat);
+    const items = cache.resolve(stored?.items ?? []);
+    if (stored) client.setQueryData<History>(historyKey(chat), { ...stored, items });
+    render();
+    if (!visit) return page;
+    const window = page.items.map(row => cache.contextMessage(row.message_id)).filter((row): row is Message => !!row);
+    if (!cache.contextMessage(target)) throw new ApiError(409, 'reply_target_deleted');
+    return { ...page, items: window };
+  }
+
+  function resolveTargets(chat: Chat) {
+    if (!supportsReplies()) return;
+    const cache = cacheFor(chat);
+    for (const id of cache.missing()) {
+      const key = [chat.membership_id, cache.revision, id].join('/');
+      if (resolving.has(key)) continue;
+      resolving.add(key);
+      // Unknown drafts stay hidden until a fresh, authorized response arrives.
+      // A transient failure is retried on the next successful reconciliation.
+      void context(chat, id).catch(() => {}).finally(() => resolving.delete(key));
+    }
+  }
 
   async function flushRead(chat: Chat) {
     const id = chat.membership_id;
@@ -122,8 +190,14 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   function applyReceipt(chat: Chat, message: Message) {
     if (message.chat_id !== chat.chat_id || !member(chat)) return;
-    client.setQueryData<History>(historyKey(chat), data => data && {
-      ...data, items: mergeHistory(data.items, [message]),
+    const cache = cacheFor(chat);
+    cache.observe([message]);
+    client.setQueryData<History>(historyKey(chat), data => {
+      if (!data) return;
+      const first = data.has_more && data.items[0]?.created_seq;
+      const items = first && BigInt(message.created_seq) < BigInt(first)
+        ? data.items : mergeHistory(data.items, [message]);
+      return { ...data, items: cache.resolve(items) };
     });
     changed(chat.chat_id, message.updated_seq);
   }
@@ -153,7 +227,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     } catch (error) {
       if (!current(signal) || !member(chat)) return;
       const uncertain = error instanceof ApiError && (error.status === 0 || error.status >= 500);
-      queue.failed(item.id, uncertain);
+      if (item.replyToId && error instanceof ApiError && error.status === 409 && error.code === 'reply_target_deleted') {
+        queue.replyDeleted(item.id);
+        cacheFor(chat).reject(item.replyToId);
+      } else queue.failed(item.id, uncertain);
       if (uncertain || (error instanceof ApiError && [403, 404, 409].includes(error.status))) reload();
     }
     render();
@@ -173,6 +250,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         queryFn: ({ signal }) => {
           request = signal;
           return catchUp(chat, {
+            replies: cacheFor(chat),
             cached: () => client.getQueryData<History>(queryKey),
             events: async after => {
               const delta = await getEvents(sessionId, chat.chat_id, after, signal, activity);
@@ -194,6 +272,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       if (!request || request.aborted || !current(signal) || !member(chat) || !foreground || !online()) return;
       // An event committed after the list snapshot may also change the preview and badge.
       if (page.snapshot_seq !== chat.last_event_seq) again = true;
+      resolveTargets(chat);
       const waiting = queue.list(chat.chat_id);
       if (!waiting.length) return;
       // If a POST timed out during this pass, its reconciliation needs a newer snapshot.
@@ -203,7 +282,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         return;
       }
       const resend = queue.reconcile({
-        ...owner, chatId: chat.chat_id, membershipId: page.membership_id, canSend: !chat.blocked,
+        ...owner, chatId: chat.chat_id, membershipId: page.membership_id,
+        canSend: writable(chat), canReply: supportsReplies(),
       }, page.items);
       for (const item of waiting) {
         if (!requested.has(item.id)) continue;
@@ -211,6 +291,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         if (retry) resend.push(retry);
       }
       for (const item of resend) void transmit(chat, item);
+      trimReplies(chat);
       render();
     } catch (error) {
       // Recheck the list once on an access change. Never apply the new membership's
@@ -305,6 +386,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     client.removeQueries({ queryKey: historyKey(chat) });
     client.removeQueries({ queryKey: ['groups', sessionId, id] });
     reads.forget(id);
+    replies.delete(id);
     updateDraft(id);
     errors.delete(id);
     fetchingMore.delete(id);
@@ -362,6 +444,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const history = client.getQueryData<History>(key);
     const id = chat.membership_id;
     if (!history?.has_more || !history.items.length || fetchingMore.has(id)) return;
+    const cache = cacheFor(chat);
+    const revision = cache.revision;
     const signal = memberSignal(id);
     fetchingMore.add(id);
     errors.delete(id);
@@ -369,11 +453,12 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     try {
       const page = await prependHistory(chat, () => client.getQueryData<History>(key),
         before => getHistory(sessionId, chat.chat_id, before, signal, true));
-      if (!page || !current(signal) || !member(chat)) return;
+      if (!page || !current(signal) || !member(chat) || revision !== cache.revision) return;
       client.setQueryData<History>(key, stored => {
         if (!stored || stored.items[0]?.created_seq !== history.items[0].created_seq ||
           stored.snapshot_seq !== page.snapshot_seq) return stored;
-        return stored === history ? page : { ...page, items: mergeHistory(stored.items, page.items) };
+        const items = stored === history ? page.items : mergeHistory(stored.items, page.items);
+        return { ...page, items: cache.resolve(items) };
       });
     } catch (error) {
       if (current(signal) && member(chat)) {
@@ -472,11 +557,20 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const fallback = setInterval(() => { if (!connected) reload(); }, 5000);
     const expiration = setInterval(() => {
       if (queue.expire()) {
+        for (const chat of chats()) trimReplies(chat);
         notice = strings.expired;
         render();
       }
     }, 1000);
+    const unsubscribe = client.getQueryCache().subscribe(event => {
+      if (event.type !== 'removed') return;
+      const [scope, account, session, resource, , id] = event.query.queryKey;
+      if (scope !== 'chat' || account !== accountId || session !== sessionId || resource !== 'history') return;
+      const chat = chats().find(item => item.membership_id === id);
+      if (chat) trimReplies(chat);
+    });
     return () => {
+      unsubscribe();
       controller.abort();
       for (const active of memberships.values()) active.abort();
       memberships.clear();
@@ -496,14 +590,54 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       reads.clear();
       hints.clear();
       drafts.clear();
+      replies.clear();
+      resolving.clear();
       manual.clear();
       errors.clear();
     };
   }
 
-  function actions(chat?: Chat) {
+  function actions(chat: Chat | undefined, messages: Message[]) {
     const id = chat?.membership_id;
+    const cache = id ? replies.get(id) : undefined;
+    const replyId = cache?.draft;
     return {
+      messages: cache?.visible(messages) ?? messages,
+      canReply: !!chat && !chat.blocked && supportsReplies(),
+      replyId, reply: replyId ? cache?.get(replyId) : undefined, replyFocus,
+      getReply: (key: string) => cache?.get(key),
+      contextRevision: cache?.revision ?? 0,
+      getContextMessage: (key: string) => cache?.contextMessage(key),
+      async onContext(messageId: string, signal: AbortSignal) {
+        if (!chat) throw new ApiError(409, 'stale_membership');
+        return context(chat, messageId, signal);
+      },
+      onReply(messageId: string) {
+        if (!chat || !writable(chat) || !supportsReplies() || chat.chat_id !== selected) return;
+        const row = cache?.contextMessage(messageId) ??
+          historyOf(chat)?.items.find(item => item.message_id === messageId);
+        if (!row || !cacheFor(chat).select(row)) return;
+        replyFocus++;
+        trimReplies(chat);
+        render();
+      },
+      onCancelReply() {
+        if (!chat || !cache?.draft) return;
+        cache.draft = undefined;
+        trimReplies(chat);
+        render();
+      },
+      onSendWithoutReply(key: string) {
+        if (!chat || !id || !writable(chat) || !queue.list(chat.chat_id).some(item =>
+          item.id === key && item.membershipId === id && item.status === 'replyDeleted')) return;
+        const item = queue.withoutReply(key, randomUUID(), online());
+        if (!item) return;
+        errors.delete(id);
+        manual.delete(key);
+        trimReplies(chat);
+        if (item.status === 'sending') void transmit(chat, item);
+        render();
+      },
       pending: chat ? queue.list(chat.chat_id) : [],
       getDraft: () => (id && drafts.get(id)) || emptyDraft,
       subscribeDraft,
@@ -519,14 +653,18 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         updateDraft(id, draft);
       },
       onSend(media?: Media) {
-        if (!chat || !id || !chats().some(row => row.membership_id === id && !row.blocked)
-          || !current(controller.signal)) return false;
+        if (!chat || !id || !writable(chat)) return false;
+        const replyCache = cacheFor(chat);
+        const replyToId = replyCache.draft;
+        const target = replyToId ? replyCache.get(replyToId) : undefined;
+        if (replyToId && (!supportsReplies() || !target || 'deleted_at' in target)) return false;
         const draft = media?.kind === 'sticker' ? { text: '' } : drafts.get(id) ?? { text: '' };
         const item = queue.enqueue({
-          chatId: chat.chat_id, membershipId: id, ...draft, media, id: randomUUID(),
+          chatId: chat.chat_id, membershipId: id, ...draft, media, replyToId, id: randomUUID(),
         }, online());
         if (!item) errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
         else {
+          replyCache.draft = undefined;
           if (media?.kind !== 'sticker') updateDraft(id);
           errors.delete(id);
           if (item.status === 'sending') void transmit(chat, item);
@@ -549,6 +687,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         queue.remove(key);
         manual.delete(key);
         if (id) errors.delete(id);
+        if (chat) trimReplies(chat);
         render();
       },
       async onChangeMessage(messageId: string, action: MessageAction) {
@@ -598,9 +737,8 @@ export function useChat(session: Session, selectedId?: string) {
   const securitySelected = selectedId === 'security';
   useEffect(() => sync.select(securitySelected ? undefined : selectedId), [sync, securitySelected, selectedId]);
   useEffect(sync.start, [sync]);
-  const actions = sync.actions(chat);
+  const actions = sync.actions(chat, feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
-  const messages: Message[] = feed.data?.items ?? [];
   return {
     chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError,
@@ -610,7 +748,7 @@ export function useChat(session: Session, selectedId?: string) {
       sync.open(() => createGroup(sessionId, { title, description })),
     acceptInvite: (id: string) => sync.open(() => acceptInvite(sessionId, id)),
     thread: {
-      ...actions, messages, loading: !!chat && feed.isPending && !chatsError,
+      ...actions, loading: !!chat && feed.isPending && !chatsError,
       // A POST receipt can precede a missed incoming message. Wait for continuous history
       // before advancing the cursor through that receipt.
       snapshotSeq: feed.data?.snapshot_seq ?? '0',

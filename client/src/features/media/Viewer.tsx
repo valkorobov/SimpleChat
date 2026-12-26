@@ -25,9 +25,9 @@ type Visual = Message & { attachment: NonNullable<Message['attachment']> }
 export function Viewer({ id, hidden }: { id: string; hidden: boolean }) {
   const { thread, show, chat } = useChats()
   const { reduceMotion } = useTheme()
-  const row = chat && thread.messages.find((item): item is Visual =>
-    item.message_id === id && item.chat_id === chat.chat_id && !item.deleted_at && !!item.attachment &&
-      (item.kind === 'photo' || item.kind === 'video'))
+  const item = thread.getContextMessage(id) ?? thread.messages.find(message => message.message_id === id)
+  const row = item && item.chat_id === chat?.chat_id && !item.deleted_at && item.attachment &&
+    (item.kind === 'photo' || item.kind === 'video') ? { ...item, attachment: item.attachment } : undefined
   const close = useCallback(() => show(null), [show])
   useEffect(() => { if (!row) close() }, [row, close])
   if (!row) return null

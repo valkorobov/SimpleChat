@@ -27,6 +27,121 @@ extension DesignUI {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    // Both reply scenarios run against a fresh --replies fixture.
+    private func quoteButton(_ text: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH 'Перейти к сообщению, ' AND label CONTAINS %@", text
+        )).firstMatch
+    }
+
+    func testMessageReply() {
+        openThread()
+        let cancel = app.buttons["Отменить ответ"]
+        let mine = message("Красиво! Особенно сочетание цветов.")
+        mine.press(forDuration: 0.8)
+        let reply = option("Ответить")
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        // No tap on the field. Closing the menu should focus the composer.
+        let draft = "Friday 42"
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        if tablet {
+            // Exercise the hardware keyboard before switching the reply target.
+            composer.typeText("Friday 4")
+            composer.typeKey("2", modifierFlags: [])
+        } else {
+            composer.typeText(draft)
+        }
+        XCTAssertEqual(composer.value as? String, draft)
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, draft)
+
+        let question = "Тогда оставляем этот вариант?"
+        let target = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Анна Соколова, " + question
+        )).firstMatch
+        func swipeLeft(_ points: CGFloat) {
+            XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let start = target.coordinate(withNormalizedOffset: .init(dx: 0.8, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(.init(dx: -points, dy: 0)),
+                        withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        swipeLeft(24)
+        XCTAssertFalse(cancel.waitForExistence(timeout: 0.5))
+        swipeLeft(110)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, draft)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+        capture("reply-composer")
+        if tablet {
+            composer.typeKey("\n", modifierFlags: .command)
+        } else {
+            send.tap()
+        }
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        let quote = quoteButton(question)
+        XCTAssertTrue(quote.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(quote.label.contains("Анна Соколова"))
+        XCTAssertTrue(message(draft).waitForExistence(timeout: 5))
+        fixture("reply-sent")
+        capture("reply-sent")
+        quote.tap()
+        let back = app.buttons["Вернуться к ответу"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(quote.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    func testReplyContext() {
+        let group = row(202)
+        XCTAssertTrue(group.waitForExistence(timeout: 30))
+        group.tap()
+        let quote = quoteButton("Тропа через лес")
+        XCTAssertTrue(quote.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(quote.label.contains("Полина Морозова"))
+        let y = quote.frame.minY
+        quote.tap()
+        let context = app.descendants(matching: .any).matching(identifier: "reply-context").firstMatch
+        XCTAssertTrue(context.waitForExistence(timeout: 6))
+        let back = app.buttons["Вернуться к ответу"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        let photo = app.buttons["Открыть Маршрут.png"]
+        XCTAssertTrue(photo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue((photo.value as? String)?.contains("Тропа через лес") == true)
+        fixture("reply-context")
+        capture("reply-context")
+        photo.tap()
+        let image = app.descendants(matching: .any).matching(identifier: "viewer-image").firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(context.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(quote.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(quote.frame.minY, y, accuracy: 2)
+
+        // A message outside the normal feed can itself be the target of a new reply.
+        quote.tap()
+        XCTAssertTrue(photo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        photo.press(forDuration: 0.8)
+        let reply = option("Ответить")
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        XCTAssertTrue(app.buttons["Отменить ответ"].waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        composer.typeText("Great trail")
+        send.tap()
+        XCTAssertTrue(context.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(message("Great trail").wait(for: \.isHittable, toEqual: true, timeout: 6))
+        fixture("reply-photo-sent")
+    }
+
     func testInputHeight() {
         openThread()
         composer.tap()

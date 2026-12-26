@@ -34,7 +34,7 @@ export function StickerBubble({ id, sessionId }: { id: string; sessionId: string
   return <StickerImage id={id} size={128} version={pack?.version} />
 }
 
-export function StickerPicker({ send }: { send: (media: Media) => void }) {
+export function StickerPicker({ send, disabled = false }: { send: (media: Media) => void; disabled?: boolean }) {
   const { colors } = useTheme()
   const { session } = useChats()
   const { data, isPending, refetch } = useStickerPacks(session.session_id)
@@ -45,9 +45,10 @@ export function StickerPicker({ send }: { send: (media: Media) => void }) {
       <Note>{pack.name}</Note>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
         {pack.stickers.map(sticker => <Pressable key={sticker.sticker_id} accessibilityRole="button"
-          accessibilityLabel={media.stickerName(sticker.label)}
+          accessibilityLabel={media.stickerName(sticker.label)} disabled={disabled}
           onPress={() => send({ kind: 'sticker', sticker_id: sticker.sticker_id, label: sticker.label })}
-          style={({ pressed }) => ({ padding: 6, borderRadius: 16, backgroundColor: pressed ? colors.sent : colors.surface })}>
+          style={({ pressed }) => ({ padding: 6, borderRadius: 16, opacity: disabled ? .5 : 1,
+            backgroundColor: pressed ? colors.sent : colors.surface })}>
           <StickerImage id={sticker.sticker_id} size={64} version={pack.version} />
         </Pressable>)}
       </View>

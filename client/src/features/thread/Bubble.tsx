@@ -2,6 +2,7 @@ import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react
 import { memo, useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type AccessibilityActionEvent, type TextInstance,
   type ViewInstance } from 'react-native'
+import type { Reply } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import type { OutgoingStatus } from '../../sync/read'
 import { useTheme } from '../../ui/theme'
@@ -9,17 +10,19 @@ import { AppText, IconButton } from '../../ui/controls'
 import { ContextActions, nativeActions } from '../../ui/interactions'
 import type { ContextAction, MenuAnchor } from '../../ui/platformTypes'
 import { useBrowserMenu } from '../../ui/useBrowserMenu'
-import { space, target, typography } from '../../ui/metrics'
+import { layout, space, target, typography } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { isIOS } from '../../platform/apple'
 import type { MessageMode } from '../chatContext'
 import { ReadMark } from '../ReadMark'
-import { messageRights } from '../groups/permissions'
+import { canReplyTo, messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
 import { StickerBubble } from '../media/Picker'
 import { media } from '../media/strings'
 import { LinkedText } from './LinkedText'
 import { messageParts } from './links'
+import { Quote } from './Quote'
+import { SwipeToReply } from './SwipeToReply'
 import { dayLabel, emoji, strings, timeLabel } from './strings'
 import { rowKey, sentAt, type Row } from './timeline'
 
@@ -31,8 +34,16 @@ export type Actions = {
 export const Bubble = memo(function Bubble({
   row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
   onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
+  canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted,
 }: Actions & {
   row: Row
+  canReply: boolean
+  quote?: Reply
+  quoteAuthor: string
+  onReply: (messageId: string) => void
+  onJump: (originalId: string, sourceId: string) => void
+  onSendWithoutReply: (key: string) => void
+  highlighted?: boolean
   day: boolean
   joinedAbove: boolean
   joinedBelow: boolean
@@ -65,7 +76,8 @@ export const Bubble = memo(function Bubble({
   const edited = !deleted && !!message?.edited_at
   const [failed, setFailed] = useState(false)
   const rights = message && messageRights(message, mine, blocked, moderate)
-  const canAct = !!rights && (rights.react || rights.edit || rights.remove)
+  const reply = canReplyTo(message, blocked, canReply) ? () => onReply(key) : undefined
+  const canAct = !!rights && (rights.react || rights.edit || rights.remove || !!reply)
   const bubble = useRef<ViewInstance>(null)
   const menuButton = useRef<ViewInstance>(null)
   const open = useCallback(() => {
@@ -73,19 +85,23 @@ export const Bubble = memo(function Bubble({
   }, [message, onMenu, canAct])
   const openActions = useBrowserMenu(bubble, canAct, anchor => onMenu(key, undefined, anchor))
   const retryable = pending?.status === 'failed' || pending?.status === 'offline'
+  const replyDeleted = pending?.status === 'replyDeleted'
+  const hasQuote = !deleted && !replyDeleted && !!(message?.reply_to || pending?.replyToId)
   const status = pending ? strings[pending.status] : receipt && strings[receipt]
   const parts = useMemo(() => deleted || !row.text ? [] : messageParts(row.text, row.mentions),
     [deleted, row.text, row.mentions])
   // Only an ungrouped paragraph exposes each inline link to VoiceOver. Keep
   // the author, time and menu together on the file button or the metadata.
   const linked = isIOS && parts.some(part => part.kind === 'link')
+  const separate = linked || (isIOS && hasQuote)
   const fileButton = isIOS && !!message?.attachment && !deleted
   const description = [author, !linked && (fileButton ? row.text : label), edited && strings.edited, time, status]
     .filter(Boolean).join(', ')
   const menu = canAct ? {
-    accessibilityActions: [{ name: 'menu', label: strings.menu }],
+    accessibilityActions: [{ name: 'menu', label: strings.menu }, ...(reply ? [{ name: 'reply', label: strings.reply }] : [])],
     onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
       if (nativeEvent.actionName === 'menu') open()
+      if (nativeEvent.actionName === 'reply') reply?.()
     },
   } : undefined
   const seq = deleted ? undefined : message?.created_seq
@@ -109,6 +125,7 @@ export const Bubble = memo(function Bubble({
       commands.push({ id: (selected ? 'remove-' : 'add-') + id, title: strings.reaction(symbol, selected),
         reaction: symbol, selected, run: () => react(id, !selected) })
     }
+    if (reply) commands.push({ id: 'reply', title: strings.reply, symbol: 'arrowshape.turn.up.left', run: reply })
     if (row.text) commands.push({ id: 'copy', title: strings.copy, symbol: 'doc.on.doc' })
     if (rights.edit) commands.push({ id: 'edit', title: strings.edit, symbol: 'pencil', run: () => onMenu(key, 'edit') })
     if (rights.remove) commands.push({ id: 'delete', title: strings.deleteForAll, symbol: 'trash',
@@ -132,52 +149,57 @@ export const Bubble = memo(function Bubble({
         style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
         <View {...(Platform.OS === 'web' && { dataSet: { sc: 'message' } })}
           style={{ flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'center' }}>
-          <Pressable
-            ref={bubble}
-            collapsable={false}
-            accessible={!linked && !message?.attachment}
-            accessibilityLabel={fileButton || linked ? undefined : description}
-            onLongPress={nativeActions ? undefined : action}
-            {...(!linked && menu)}
-            tabIndex={canAct ? 0 : -1}
-            style={({ pressed }) => [styles.bubble, shape, {
-              backgroundColor: pressed && action ? colors.pressed : mine ? colors.sent : colors.surface,
-            }]}
-          >
-            {!!commands.length && <ContextActions items={commands} copy={row.text}
-              onVisible={visible => onMenuVisible(key, visible)} />}
-            {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton || linked} numberOfLines={1} variant="callout" tone="accent"
-              style={styles.author}>{author}</AppText>}
-            {!deleted && !!(sticker || message?.attachment) && (
-              <View ref={!row.text ? contentRef : undefined} collapsable={false} style={styles.media}>
-                {sticker ? <StickerBubble id={sticker} sessionId={sessionId} /> :
-                  message && <Attachment row={message} sessionId={sessionId} open={onView} onLongPress={action}
-                    details={fileButton ? description : undefined} menu={isIOS ? menu : undefined} />}
-              </View>
-            )}
-            <View style={styles.line} aria-hidden={fileButton && !linked}>
-              {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
-                <Text ref={contentRef} selectable={!nativeActions} dynamicTypeRamp="body"
-                  style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
-                  {parts.length ? <LinkedText parts={parts} onLongPress={nativeActions ? undefined : action} /> : label}
-                </Text>}
-              <View style={styles.meta} aria-hidden={fileButton}
-                {...(linked && !fileButton && { accessible: true, accessibilityLabel: description, ...menu })}>
-                {pending && <View style={styles.status}>
-                  {retryable
-                    ? <SymbolIcon icon={TriangleAlert} symbol="exclamationmark.circle" color={colors.danger} size={15} />
-                    : <SymbolIcon icon={Clock} symbol="clock" color={colors.secondary} size={14} />}
-                  <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.statusText}
-                    tone={retryable ? 'danger' : 'secondary'}>{status}</AppText>
-                </View>}
-                {edited && <AppText variant="caption" tone="secondary">{strings.edited}</AppText>}
-                <View style={styles.status}>
-                  <AppText variant="caption" tone="secondary" style={styles.time}>{time}</AppText>
-                  {receipt && <ReadMark status={receipt} />}
+          <SwipeToReply reply={isIOS ? reply : undefined}>
+            <Pressable
+              ref={bubble}
+              collapsable={false}
+              accessible={!separate && !message?.attachment}
+              accessibilityLabel={fileButton || separate ? undefined : description}
+              onLongPress={nativeActions ? undefined : action}
+              {...(!separate && menu)}
+              tabIndex={canAct ? 0 : -1}
+              style={({ pressed }) => [styles.bubble, shape, {
+                backgroundColor: highlighted ? colors.selected : pressed && action ? colors.pressed : mine ? colors.sent : colors.surface,
+              }, highlighted && layout.focus, highlighted && { outlineColor: colors.focus, outlineOffset: isIOS ? -2 : 2 }]}
+            >
+              {!!commands.length && <ContextActions items={commands} copy={row.text}
+                onVisible={visible => onMenuVisible(key, visible)} />}
+              {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton || separate} numberOfLines={1} variant="callout" tone="accent"
+                style={styles.author}>{author}</AppText>}
+              {hasQuote && <Quote sourceId={key} quote={quote} author={quoteAuthor}
+                jump={onJump} onLongPress={nativeActions ? undefined : action} />}
+              {!deleted && !!(sticker || message?.attachment) && (
+                <View ref={!row.text ? contentRef : undefined} collapsable={false} style={styles.media}>
+                  {sticker ? <StickerBubble id={sticker} sessionId={sessionId} /> :
+                    message && <Attachment row={message} sessionId={sessionId} open={onView} onLongPress={action}
+                      details={fileButton ? description : undefined} menu={isIOS ? menu : undefined} />}
+                </View>
+              )}
+              <View style={styles.line} aria-hidden={fileButton && !linked}
+                {...(separate && !linked && !fileButton && { accessible: true, accessibilityLabel: description, ...menu })}>
+                {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
+                  <Text ref={contentRef} selectable={!nativeActions} dynamicTypeRamp="body"
+                    style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
+                    {parts.length ? <LinkedText parts={parts} onLongPress={nativeActions ? undefined : action} /> : label}
+                  </Text>}
+                <View style={styles.meta} aria-hidden={fileButton}
+                  {...(linked && !fileButton && { accessible: true, accessibilityLabel: description, ...menu })}>
+                  {pending && <View style={styles.status}>
+                    {retryable || replyDeleted
+                      ? <SymbolIcon icon={TriangleAlert} symbol="exclamationmark.circle" color={colors.danger} size={15} />
+                      : <SymbolIcon icon={Clock} symbol="clock" color={colors.secondary} size={14} />}
+                    <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.statusText}
+                      tone={retryable || replyDeleted ? 'danger' : 'secondary'}>{status}</AppText>
+                  </View>}
+                  {edited && <AppText variant="caption" tone="secondary">{strings.edited}</AppText>}
+                  <View style={styles.status}>
+                    <AppText variant="caption" tone="secondary" style={styles.time}>{time}</AppText>
+                    {receipt && <ReadMark status={receipt} />}
+                  </View>
                 </View>
               </View>
-            </View>
-          </Pressable>
+            </Pressable>
+          </SwipeToReply>
           {!!canAct && !isIOS && <IconButton ref={menuButton} label={strings.menu} icon={Ellipsis}
             onPress={() => openActions(menuButton.current)} />}
         </View>
@@ -202,15 +224,17 @@ export const Bubble = memo(function Bubble({
         {!deleted && failed && <AppText variant="callout" tone="danger" accessibilityRole="alert">{strings.reactionFailed}</AppText>}
         {pending && pending.status !== 'sending' && (
           <View style={styles.actions}>
-            {retryable && !blocked && (
+            {(replyDeleted || (retryable && (!pending.replyToId || canReply))) && !blocked && (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => onRetry(pending.id)}
-                accessibilityLabel={strings.retry}
+                onPress={() => replyDeleted ? onSendWithoutReply(pending.id) : onRetry(pending.id)}
+                accessibilityLabel={replyDeleted ? strings.sendWithoutReply : strings.retry}
                 style={({ pressed }) => [styles.action, styles.retry, pressed && { backgroundColor: colors.pressed }]}
               >
                 <SymbolIcon icon={RotateCw} symbol="arrow.clockwise" color={colors.accent} size={17} />
-                <AppText tone="accent" variant="callout" style={styles.emphasis}>{strings.retry}</AppText>
+                <AppText tone="accent" variant="callout" style={styles.emphasis}>
+                  {replyDeleted ? strings.sendWithoutReply : strings.retry}
+                </AppText>
               </Pressable>
             )}
             <Pressable

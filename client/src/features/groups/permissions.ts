@@ -25,6 +25,12 @@ export function canModerate(chat: Chat, authorId: string, members?: Member[]) {
   return !role || role === 'member'
 }
 
+// Pending commands have no server message ID. The security feed is not a chat.
+export function canReplyTo(message: Pick<Message, 'message_id' | 'deleted_at'> | undefined,
+  blocked: boolean, enabled: boolean) {
+  return enabled && !blocked && !!message?.message_id && !message.deleted_at
+}
+
 export function messageRights(row: Pick<Message, 'kind' | 'deleted_at' | 'reactions'>,
   mine: boolean, blocked: boolean, moderate: boolean) {
   const live = !row.deleted_at

@@ -1,4 +1,4 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--links|--settings]
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--links|--replies|--settings]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
@@ -72,8 +72,14 @@ const profile = { account_id: id(1), display_name: 'Алексей Мироно�
 const session = { session_id: id(2), profile, access_token: 'fixture-access', refresh_token: 'fixture-refresh' }
 const iso = ms => new Date(ms).toISOString()
 
+function quote(message, group) {
+  const { message_id, created_seq, updated_seq, sender_id, kind, author, text } = message
+  return { message_id, created_seq, updated_seq, sender_id, kind, author: group ? author : undefined,
+    text: [...text].slice(0, 160).join('') }
+}
+
 export function createFixture(tls, list = false, threadTests = false, mediaTests = false, settingsTests = false,
-  linkTests = false) {
+  linkTests = false, replyTests = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -106,7 +112,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     const manyUnread = list && i === 7
     // On return the visible message should be several virtualized batches
     // beyond the first 52 cells, including on a fast Release build.
-    const length = i === 0 ? 88 : manyUnread ? (threadTests ? 205 : 105) : 8
+    const length = i === 0 || (replyTests && i === 2) ? 88 : manyUnread ? (threadTests ? 205 : 105) : 8
     for (let j = 0; j < length; j++) {
       const back = length - j - 1
       const when = iso(start - (2 + i * (i + 8) + back * 3) * 60000)
@@ -114,7 +120,9 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       else if (!i && back === 2) append(linkTests ? 'Снимок\nhttps://localhost:18443/c.' : '', false, when, null, photo)
       else if (!i && back === 1) append('Красиво! Особенно сочетание цветов.', true, when)
       else if (!i && !back) append(linkTests ? '📍 Карта\n(https://localhost:18443/m).' : 'Тогда оставляем этот вариант?', false, when)
-      else if (list && !back && i === 2) append('Встречаемся у вокзала в восемь?', false, when)
+      else if (replyTests && i === 2 && j === 0) {
+        append('Тропа через лес', false, when, null, { ...photo, asset_id: id(7), name: 'Маршрут.png' })
+      } else if (list && !back && i === 2) append('Встречаемся у вокзала в восемь?', false, when)
       else if (list && !back && i === 5) append('Фото с открытия уже в альбоме', false, when)
       else append(lines[(j + i) % lines.length], !manyUnread && j % 4 < 2, when)
     }
@@ -190,6 +198,13 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     group.messages[6].reactions = [{ emoji_id: 'heart', count: 3, mine: false }]
     group.chat.last_read_seq = '6'
     group.chat.unread_count = 2
+  }
+  let contextRequests = 0
+  if (replyTests) {
+    // The target photo is outside the initial 50-message page.
+    group.messages.at(-1).reply_to = quote(group.messages[0], true)
+    group.chat.last_read_seq = group.chat.last_event_seq
+    group.chat.unread_count = 0
   }
 
   function arrive() {
@@ -279,6 +294,17 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     }
     if (threadTests) {
       const check = condition => send(null, condition ? 204 : 409)
+      if (replyTests && method === 'POST' && path === '/fixture/reply-sent') {
+        const { messages } = threads[0]
+        return check(messages.length === 89 && messages.at(-1).reply_to?.message_id === messages[87].message_id)
+      }
+      if (replyTests && method === 'POST' && path === '/fixture/reply-context') {
+        return check(contextRequests === 1)
+      }
+      if (replyTests && method === 'POST' && path === '/fixture/reply-photo-sent') {
+        const { messages } = group
+        return check(messages.length === 89 && messages.at(-1).reply_to?.message_id === messages[0].message_id)
+      }
       if (method === 'POST' && path.startsWith('/fixture/presence-')) {
         const ages = { online: null, seconds: 23, minutes: 22 * 60, hours: 5 * 3600, days: 2 * 86400, hidden: undefined }
         const state = path.slice('/fixture/presence-'.length)
@@ -378,17 +404,19 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     if (path === '/chats') {
       const items = threads.filter(t => !removed || t !== studio).map(t => t.chat)
       if (list) items.sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''))
-      return send({ items, own_avatar_id: list ? id(499) : null, system })
+      return send({ items, own_avatar_id: list ? id(499) : null, system,
+        capabilities: replyTests ? { replies: true } : undefined })
     }
     if (avatars.has(path)) {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' })
       return res.end(avatars.get(path))
     }
-    if (path === '/messages/' + threads[0].messages[85].message_id + '/attachment') {
+    if (path === '/messages/' + threads[0].messages[85].message_id + '/attachment' ||
+      (replyTests && path === '/messages/' + group.messages[0].message_id + '/attachment')) {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' })
       return res.end(url.searchParams.get('variant') === 'preview' ? preview : image)
     }
-    const [, scope, chatId, action] = path.split('/')
+    const [, scope, chatId, action, messageId, subaction] = path.split('/')
     const thread = scope === 'chats' && threads.find(t => t.chat.chat_id === chatId)
     if (!thread) return send({ code: 'not_found' }, 404)
     const { chat, messages, append } = thread
@@ -409,6 +437,14 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       return send({ membership_id, last_event_seq, last_read_seq: chat.last_read_seq, unread_count: chat.unread_count })
     }
     if (action === 'messages' && method === 'GET') {
+      if (replyTests && subaction === 'context') {
+        const index = messages.findIndex(message => message.message_id === messageId)
+        if (index < 0) return send({ code: 'message_not_found' }, 404)
+        if (thread === group && index === 0) contextRequests++
+        return send({ membership_id, snapshot_seq: last_event_seq,
+          items: messages.slice(Math.max(0, index - 20), index + 21),
+          has_before: index > 20, has_after: index + 21 < messages.length })
+      }
       const end = url.searchParams.has('before') ? Number(url.searchParams.get('before')) - 1 : messages.length
       return send({ membership_id, snapshot_seq: last_event_seq, has_more: end > 50,
         items: messages.slice(Math.max(0, end - 50), end) })
@@ -416,7 +452,11 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     if (action === 'messages' && method === 'POST' && body.kind === 'text') {
       const prior = messages.find(m => m.client_message_id === body.client_message_id)
       if (prior) return send(prior)
+      const target = replyTests && body.reply_to_message_id
+        ? messages.find(message => message.message_id === body.reply_to_message_id) : undefined
+      if (replyTests && body.reply_to_message_id && !target) return send({ code: 'message_not_found' }, 404)
       const message = append(body.text, true, iso(Date.now()), body.client_message_id)
+      if (target) message.reply_to = quote(target, chat.kind === 'group')
       send(message, 201)
       notify({ type: 'chat.changed', chat_id: chatId, last_event_seq: chat.last_event_seq })
       return
@@ -470,9 +510,10 @@ if (import.meta.main) {
   if (!key || !cert) throw new Error('Usage: node fixtures.mjs <key.pem> <cert.pem>')
   const settingsTests = process.argv.includes('--settings')
   const linkTests = process.argv.includes('--links')
-  const mediaTests = settingsTests || linkTests || process.argv.includes('--media')
+  const replyTests = process.argv.includes('--replies')
+  const mediaTests = settingsTests || linkTests || replyTests || process.argv.includes('--media')
   const threadTests = mediaTests || process.argv.includes('--thread')
   createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'),
-    threadTests, mediaTests, settingsTests, linkTests)
+    threadTests, mediaTests, settingsTests, linkTests, replyTests)
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

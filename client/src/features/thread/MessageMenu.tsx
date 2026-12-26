@@ -1,6 +1,6 @@
-import { Check, Copy, Pencil, Trash2 } from 'lucide-react-native'
+import { Check, Copy, Pencil, Reply, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
-import { Platform, Pressable, View, type TextInput } from 'react-native'
+import { Platform, Pressable, ScrollView, View, type TextInput } from 'react-native'
 import type { Chat, Message, MessageAction } from '../../api/chat'
 import { ApiError } from '../../api/transport'
 import type { Draft } from '../../sync/mentions'
@@ -11,7 +11,7 @@ import { useSheetForm } from '../../ui/Sheet'
 import { useTheme } from '../../ui/theme'
 import { useChats, type MessageMode } from '../chatContext'
 import { Confirmation, Label, LoadState, Note, Option } from '../groups/controls'
-import { canModerate, messageRights } from '../groups/permissions'
+import { canModerate, canReplyTo, messageRights } from '../groups/permissions'
 import { groupError, groups } from '../groups/strings'
 import { useMembers } from '../groups/useMembers'
 import { media } from '../media/strings'
@@ -25,7 +25,7 @@ export function MessageMenu({ chat, messageId, mode }: { chat: Chat; messageId: 
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const row = thread.messages.find(message => message.message_id === messageId)
+  const row = thread.getContextMessage(messageId) ?? thread.messages.find(message => message.message_id === messageId)
   useEffect(() => { if (!row || row.deleted_at) show(null) }, [row, show])
   if (!row || row.deleted_at) return null
   return <Actions chat={chat} row={row} mode={mode} close={() => { if (mounted.current) show(null) }} />
@@ -107,7 +107,8 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
       <Field autoFocus ref={input} accessibilityLabel={label} multiline editable={!busy} invalid={length > limit}
         value={draft.text} onChangeText={suggestions.onChangeText} onSelectionChange={suggestions.onSelectionChange}
         style={{ maxHeight: 200 }} />
-      {!caption && suggestions.suggestions}
+      {!caption && suggestions.suggestions &&
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 144 }}>{suggestions.suggestions}</ScrollView>}
       {length > limit && <Notice text={strings.overLimit(length - limit)} />}
       {!!error && <Notice text={error} />}
       {(!sheet || conflict) && <Action label={save} busy={busy} disabled={disabled} onPress={saveEdit} />}
@@ -138,6 +139,9 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
       })}
     </View>
     {web && <Separator />}
+    {canReplyTo(row, chat.blocked, thread.canReply) &&
+      <Option label={strings.reply} icon={Reply} symbol="arrowshape.turn.up.left" disabled={busy}
+        onPress={() => { thread.onReply(row.message_id); close() }} />}
     {web && !!row.text && !!navigator.clipboard?.writeText && <Option label={strings.copy} icon={Copy} disabled={busy}
       onPress={() => { void navigator.clipboard.writeText(row.text).then(close, () => setError(strings.copyFailed)) }} />}
     {canEdit && <Option label={strings.edit} icon={Pencil} symbol="pencil" disabled={busy} onPress={() => {

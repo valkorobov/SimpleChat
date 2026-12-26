@@ -24,8 +24,10 @@ import { useMembers } from '../groups/useMembers'
 import { groups } from '../groups/strings'
 import { WebSubtitle } from '../presence'
 import { Bubble, type Actions } from './Bubble'
+import { replyAuthor } from './Quote'
+import { ReplyContext, ReplyNavigation, useReplyNavigation } from './ReplyNavigation'
 import type { Anchor } from './geometry'
-import { firstUnread, joins, newDay, rowKey, timeline } from './timeline'
+import { firstUnread, joins, newDay, rowKey, timeline, type Row } from './timeline'
 import { useFeedPosition } from './useFeedPosition'
 import { Composer, type ComposerProps } from './Composer'
 import { strings } from './strings'
@@ -59,6 +61,13 @@ export function Thread(props: ThreadProps) {
   const footer = useRef<ViewInstance>(null)
   const [available, setAvailable] = useState(0)
   const [choosing, setChoosing] = useState(false)
+  const navigation = useReplyNavigation()
+  const send: ComposerProps['onSend'] = media => {
+    if (!props.onSend(media)) return false
+    // Return to the live feed so the outgoing message and any retry are visible.
+    if (navigation.visit && navigation.visit.mode !== 'local') navigation.dismiss()
+    return true
+  }
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.canvas, paddingTop: isIOS ? headerHeight : 0,
@@ -89,34 +98,28 @@ export function Thread(props: ThreadProps) {
       )}
       {Platform.OS === 'web' && !chat.blocked && <SkipToComposer />}
       <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
-        <History {...props} footer={footer} active={props.active && (!choosing || chat.blocked)} />
+        <History {...props} navigation={navigation} footer={footer} active={props.active && (!choosing || chat.blocked)} />
         <View ref={footer} collapsable={false} testID="thread-footer">
           {chat.blocked ? <AppText tone="secondary" style={[styles.text, { backgroundColor: colors.surface,
             padding: space.lg }]}>{groups.noSending}</AppText> :
             <Composer active={props.active} available={available} onChoosing={setChoosing} getDraft={props.getDraft}
-              subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={props.onSend} />}
+              subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={send} />}
         </View>
       </View>
     </KeyboardAvoidingView>
   )
 }
 
+const ignore = () => {}
+
 function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
-  onLoadMore, onRetry, onDiscard, positions, active, onRead, footer,
-}: ThreadProps & { footer: RefObject<ViewInstance | null> }) {
-  const { show, thread: { onChangeMessage }, session, onMenuVisible } = useChats()
+  onLoadMore, onRetry, onDiscard, positions, active, onRead, footer, navigation,
+}: ThreadProps & { footer: RefObject<ViewInstance | null>; navigation: ReturnType<typeof useReplyNavigation> }) {
+  const { show, thread, session, onMenuVisible } = useChats()
+  const { onChangeMessage, onReply, onSendWithoutReply, canReply, getReply } = thread
+  const { visit, destination, highlighted, context, open, close } = navigation
   const roster = useMembers(chat, nativeActions && chat.role === 'admin')
-  const handlers = useRef({ onRetry, onDiscard, onChangeMessage })
-  useLayoutEffect(() => { handlers.current = { onRetry, onDiscard, onChangeMessage } })
-  const actions = useMemo(() => ({
-    onMenu: (messageId: string, mode?: MessageMode, anchor?: MenuAnchor) => show({ messageId, mode, anchor }),
-    onView: (attachmentId: string) => show({ attachmentId }),
-    onRetry: (id: string) => handlers.current.onRetry(id),
-    onDiscard: (id: string) => handlers.current.onDiscard(id),
-    onReaction: (id: string, emoji: string, add: boolean) =>
-      handlers.current.onChangeMessage(id, { kind: 'reaction', emoji, add }),
-  }), [show])
   const { colors } = useTheme()
   const rows = useMemo(() => timeline(messages, pending, accountId), [messages, pending, accountId])
   const [boundary] = useState(() => ({
@@ -127,11 +130,34 @@ function History({
     [boundary, loadedBoundary, messages, accountId])
   const [seeking, setSeeking] = useState(false)
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
-  const read = useReadPosition(active && caughtUp && !seeking && !loading, onRead, footer)
-  const { list, divider, pinned, away, attach, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
-    membershipId: chat.membership_id, positions, rows, read,
-    loadEarlier: hasMore && !fetchingMore && !error ? onLoadMore : undefined,
+  const read = useReadPosition(active && caughtUp && !seeking && !loading && (!visit || visit.mode === 'local'),
+    onRead, footer)
+  const { list, divider, pinned, away, attach, capture, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
+    membershipId: chat.membership_id, positions, rows, read, destination,
+    loadEarlier: !visit && hasMore && !fetchingMore && !error ? onLoadMore : undefined,
   })
+  const handlers = useRef({ onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open })
+  useLayoutEffect(() => {
+    handlers.current = { onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open }
+  })
+  const actions = useMemo(() => ({
+    onMenu: (messageId: string, mode?: MessageMode, anchor?: MenuAnchor) => show({ messageId, mode, anchor }),
+    onView: (attachmentId: string) => show({ attachmentId }),
+    onRetry: (id: string) => handlers.current.onRetry(id),
+    onDiscard: (id: string) => handlers.current.onDiscard(id),
+    onReply: (id: string) => handlers.current.onReply(id),
+    onSendWithoutReply: (id: string) => handlers.current.onSendWithoutReply(id),
+    onJump: (target: string, source: string) => handlers.current.open(target, capture(source)),
+    onReaction: (id: string, emoji: string, add: boolean) =>
+      handlers.current.onChangeMessage(id, { kind: 'reaction', emoji, add }),
+  }), [show, capture])
+  const continuous = useRef<ViewInstance>(null)
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web' && continuous.current) {
+      const element = continuous.current as unknown as HTMLElement
+      element.inert = !!context
+    }
+  }, [!!context, !!rows.length])
   const [unseenSince, setUnseenSince] = useState<string>()
   const arrivals = useMemo(() => {
     if (!unseenSince) return 0
@@ -166,6 +192,37 @@ function History({
     setUnseenSince(value => value ?? before)
   }, [messages, away, pinned])
 
+  function bubble(item: Row, index: number, contextRows?: Message[]) {
+    const sequence = contextRows ?? rows
+    const mine = !('sender_id' in item) || item.sender_id === accountId
+    const original = 'message_id' in item ? item.reply_to?.message_id : item.replyToId
+    const quote = original ? getReply(original) : undefined
+    const unread = contextRows ? -1 : unreadIndex
+    return <Bubble
+      row={item}
+      sessionId={session.session_id}
+      day={newDay(item, sequence[index - 1])}
+      joinedAbove={joins(sequence[index - 1], item, accountId, index === unread)}
+      joinedBelow={joins(item, sequence[index + 1], accountId, index + 1 === unread)}
+      attach={contextRows ? ignore : attach}
+      mine={mine}
+      highlighted={rowKey(item) === (contextRows ? visit?.target : highlighted)}
+      canReply={canReply}
+      quote={quote}
+      quoteAuthor={replyAuthor(quote, accountId, chat)}
+      receipt={'message_id' in item ? outgoingStatus(chat, item, accountId) : undefined}
+      moderate={!mine && nativeActions && 'sender_id' in item && canModerate(chat, item.sender_id,
+        roster.role === 'admin' ? roster.data?.items : undefined)}
+      onMenuVisible={onMenuVisible}
+      blocked={chat.blocked}
+      author={mine ? strings.me : ('author' in item && item.author?.display_name) || chat.peer?.display_name || groups.member}
+      showAuthor={chat.kind === 'group' && !mine}
+      divider={index === unread ? divider : undefined}
+      track={contextRows ? ignore : read.track}
+      {...actions}
+    />
+  }
+
   if (!rows.length) {
     return (
       <View style={styles.empty}>
@@ -182,87 +239,72 @@ function History({
 
   return (
     <View style={styles.root}>
-      {loadedBoundary && boundary.count > 0 && unreadIndex < 0 && hasMore && !error && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={strings.firstUnread}
-          style={styles.action}
-          onPress={() => setSeeking(true)}
-          disabled={seeking}
-        >
-          {seeking ? <ActivityIndicator color={colors.accent} /> :
-            <AppText variant="callout" tone="accent" style={styles.link}>{strings.firstUnread}</AppText>}
-        </Pressable>
-      )}
-      <View style={styles.root} ref={read.viewport} collapsable={false} testID="message-history">
-        <FlatList
-          ref={list}
-          data={rows}
-          keyExtractor={rowKey}
-          initialNumToRender={52}
-          maxToRenderPerBatch={50}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          contentContainerStyle={styles.feed}
-          scrollEventThrottle={16}
-          onScrollBeginDrag={() => { beginDrag() }}
-          onScroll={onScroll}
-          onScrollToIndexFailed={({ index, averageItemLength }) =>
-            list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })}
-          onLayout={align}
-          onContentSizeChange={align}
-          maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : { minIndexForVisible: 1 }}
-          ListHeaderComponent={hasMore ? (
+      {visit && <ReplyNavigation visit={visit} close={close} retry={() => open(visit.target, visit.source)} />}
+      <View style={styles.root}>
+        <View ref={continuous} style={[styles.root, context && { opacity: 0 }]} aria-hidden={!!context}
+          pointerEvents={context ? 'none' : 'auto'}>
+          {loadedBoundary && boundary.count > 0 && unreadIndex < 0 && hasMore && !error && (
             <Pressable
-              onPress={onLoadMore}
-              disabled={fetchingMore}
               accessibilityRole="button"
-              accessibilityLabel={strings.earlier}
+              accessibilityLabel={strings.firstUnread}
               style={styles.action}
+              onPress={() => setSeeking(true)}
+              disabled={seeking}
             >
-              {fetchingMore ? <ActivityIndicator color={colors.accent} /> :
-                <AppText variant="callout" tone="accent" style={styles.link}>{strings.earlier}</AppText>}
+              {seeking ? <ActivityIndicator color={colors.accent} /> :
+                <AppText variant="callout" tone="accent" style={styles.link}>{strings.firstUnread}</AppText>}
             </Pressable>
-          ) : undefined}
-          renderItem={({ item, index }) => {
-            const mine = !('sender_id' in item) || item.sender_id === accountId
-            return (
-              <Bubble
-                row={item}
-                sessionId={session.session_id}
-                day={newDay(item, rows[index - 1])}
-                joinedAbove={joins(rows[index - 1], item, accountId, index === unreadIndex)}
-                joinedBelow={joins(item, rows[index + 1], accountId, index + 1 === unreadIndex)}
-                attach={attach}
-                mine={mine}
-                receipt={'message_id' in item ? outgoingStatus(chat, item, accountId) : undefined}
-                moderate={!mine && nativeActions && 'sender_id' in item && canModerate(chat, item.sender_id,
-                  roster.role === 'admin' ? roster.data?.items : undefined)}
-                onMenuVisible={onMenuVisible}
-                blocked={chat.blocked}
-                author={mine ? strings.me : ('author' in item && item.author?.display_name) || chat.peer?.display_name || groups.member}
-                showAuthor={chat.kind === 'group' && !mine}
-                divider={index === unreadIndex ? divider : undefined}
-                track={read.track}
-                {...actions}
-              />
-            )
-          }}
-        />
+          )}
+          <View style={styles.root} ref={read.viewport} collapsable={false} testID="message-history">
+            <FlatList
+              ref={list}
+              data={rows}
+              keyExtractor={rowKey}
+              initialNumToRender={52}
+              maxToRenderPerBatch={50}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              contentContainerStyle={styles.feed}
+              scrollEventThrottle={16}
+              onScrollBeginDrag={() => { beginDrag() }}
+              onScroll={onScroll}
+              onScrollToIndexFailed={({ index, averageItemLength }) =>
+                list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })}
+              onLayout={align}
+              onContentSizeChange={align}
+              maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : { minIndexForVisible: 1 }}
+              ListHeaderComponent={hasMore ? (
+                <Pressable
+                  onPress={onLoadMore}
+                  disabled={fetchingMore}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.earlier}
+                  style={styles.action}
+                >
+                  {fetchingMore ? <ActivityIndicator color={colors.accent} /> :
+                    <AppText variant="callout" tone="accent" style={styles.link}>{strings.earlier}</AppText>}
+                </Pressable>
+              ) : undefined}
+              renderItem={({ item, index }) => bubble(item, index)}
+            />
+          </View>
+          {away && (
+            <Pressable
+              ref={read.jump}
+              onPress={latest}
+              accessibilityRole="button"
+              accessibilityLabel={arrivals ? `${strings.jump}, ${arrivals}` : strings.bottom}
+              style={({ pressed }) => [styles.jump, { backgroundColor: pressed ? colors.pressed : colors.surface,
+                borderColor: colors.outline }]}
+            >
+              <SymbolIcon icon={ArrowDown} symbol="arrow.down" bold color={colors.accent} size={20} />
+              {arrivals > 0 && <AppText variant="caption" tone="accent" style={styles.count}>{arrivals}</AppText>}
+            </Pressable>
+          )}
+        </View>
+        {context && visit && <ReplyContext rows={context} targetId={visit.target}
+          renderRow={(item, index) => bubble(item, index, context)} />}
       </View>
-      {away && (
-        <Pressable
-          ref={read.jump}
-          onPress={latest}
-          accessibilityRole="button"
-          accessibilityLabel={arrivals ? `${strings.jump}, ${arrivals}` : strings.bottom}
-          style={({ pressed }) => [styles.jump, { backgroundColor: pressed ? colors.pressed : colors.surface,
-            borderColor: colors.outline }]}
-        >
-          <SymbolIcon icon={ArrowDown} symbol="arrow.down" bold color={colors.accent} size={20} />
-          {arrivals > 0 && <AppText variant="caption" tone="accent" style={styles.count}>{arrivals}</AppText>}
-        </Pressable>
-      )}
     </View>
   )
 }

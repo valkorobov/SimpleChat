@@ -1,5 +1,6 @@
-import type { History, EventPage } from '../api/chat';
+import type { History, EventPage, Message, MessageContext } from '../api/chat';
 import { mergeHistory } from './outbox.ts';
+import { ReplyCache } from './replies.ts';
 
 const uuid = (id: unknown) => typeof id === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
@@ -14,8 +15,42 @@ function sequence(value: unknown): bigint | null {
   return seq <= 9223372036854775807n ? seq : null;
 }
 
+function validQuote(row: Message, last: bigint) {
+  const quote = row.reply_to;
+  if (quote == null) return true;
+  if (row.deleted_at || !uuid(quote.message_id) || row.message_id === quote.message_id) return false;
+  const created = sequence(quote.created_seq);
+  const updated = sequence(quote.updated_seq);
+  if (!created || created >= BigInt(row.created_seq) || !updated || updated < created || updated > last) return false;
+  if ('deleted_at' in quote) return utcTime(quote.deleted_at) &&
+    Object.keys(quote).every(key => ['message_id', 'created_seq', 'updated_seq', 'deleted_at'].includes(key));
+  return uuid(quote.sender_id) && ['text', 'file', 'photo', 'video', 'sticker'].includes(quote.kind) &&
+    typeof quote.text === 'string' && Array.from(quote.text).length <= 160 && !('reply_to' in quote);
+}
+
+export function validContext(page: MessageContext, chatId: string, targetId: string) {
+  const last = sequence(page?.snapshot_seq);
+  if (!last || !Array.isArray(page.items) || page.items.length > 41 ||
+    typeof page.has_before !== 'boolean' || typeof page.has_after !== 'boolean') return false;
+  const ids = new Set<string>();
+  let previous = 0n;
+  for (const row of page.items) {
+    const created = sequence(row?.created_seq);
+    const updated = sequence(row?.updated_seq);
+    if (!created || !updated || created <= previous || updated < created || updated > last ||
+      row.chat_id !== chatId || !uuid(row.message_id) || ids.has(row.message_id) || !uuid(row.sender_id) ||
+      !utcTime(row.created_at) || !['text', 'file', 'photo', 'video', 'sticker'].includes(row.kind) ||
+      typeof row.text !== 'string' || (row.deleted_at != null && (!utcTime(row.deleted_at) ||
+        row.text || row.attachment || row.sticker_id || row.caption || row.mentions?.length || row.reactions?.length)) ||
+      !validQuote(row, last)) return false;
+    ids.add(row.message_id);
+    previous = created;
+  }
+  return ids.has(targetId);
+}
+
 /** Apply one complete event page or request a fresh snapshot without changing the cache. */
-export function applyEvents(history: History, chatId: string, page: EventPage): History | null {
+export function applyEvents(history: History, chatId: string, page: EventPage, replies = new ReplyCache()): History | null {
   if (!uuid(chatId) || !uuid(history?.membership_id) || !Array.isArray(history.items) ||
     page?.membership_id !== history.membership_id ||
     !Array.isArray(page.events) || !Array.isArray(page.messages) || page.events.length > 200) return null;
@@ -58,7 +93,7 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
       !utcTime(message.created_at) ||
       !Number.isSafeInteger(message.content_version) || message.content_version < 1) return null;
     const created = sequence(message.created_seq);
-    if (created === null || created === 0n || positions.has(message.created_seq) ||
+    if (created === null || created === 0n || positions.has(message.created_seq) || !validQuote(message, last) ||
       (ref.created ? ref.created !== message.created_seq : created > after)) return null;
     const updated = sequence(message.updated_seq);
     // The entity snapshot may already include changes from a later page.
@@ -107,9 +142,12 @@ export function applyEvents(history: History, chatId: string, page: EventPage): 
     if ((position && position !== cached.message_id) || (command && command !== cached.message_id)) return null;
   }
   if (!page.events.length) return history;
+  // Old originals can still appear in a visible reply, a draft or an open window.
+  replies.observe(history.items);
+  replies.observe(page.messages);
   // Updating an old, unloaded row must not move the pagination boundary past
   // pages we have never seen. Its latest state will come with those pages.
   const first = history.has_more && history.items.length ? BigInt(history.items[0].created_seq) : 0n;
   const visible = page.messages.filter(row => BigInt(row.created_seq) >= first);
-  return { ...history, snapshot_seq: page.next_after, items: mergeHistory(history.items, visible) };
+  return { ...history, snapshot_seq: page.next_after, items: replies.resolve(mergeHistory(history.items, visible)) };
 }

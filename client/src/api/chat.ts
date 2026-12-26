@@ -1,5 +1,5 @@
 import type { components } from './generated/schema'
-import type { Pending } from '../sync/outbox'
+import { sendBody, type Pending } from '../sync/outbox'
 import type { Draft } from '../sync/mentions'
 import { api } from './transport'
 
@@ -9,6 +9,8 @@ export type ChatList = Schema['ChatListResponse']
 export type PresenceSnapshot = Schema['PresenceResponse']
 export type ReadState = Schema['ReadResponse']
 export type Message = Schema['MessageResponse']
+export type Reply = NonNullable<Message['reply_to']>
+export type MessageContext = Schema['MessageContextResponse']
 export type History = Schema['HistoryResponse']
 export type EventPage = Schema['EventPageResponse']
 export type Profile = Schema['Profile']
@@ -31,6 +33,12 @@ export function getHistory(sessionId: string, chatId: string, before?: string, s
   return api.request<History>(`/chats/${chatId}/messages${cursor}`, { sessionId, signal, activity })
 }
 
+export function getMessageContext(sessionId: string, chatId: string, messageId: string, signal: AbortSignal, activity = false) {
+  return api.request<MessageContext>(`/chats/${chatId}/messages/${encodeURIComponent(messageId)}/context`, {
+    sessionId, signal, activity,
+  })
+}
+
 export function getEvents(sessionId: string, chatId: string, after: string, signal: AbortSignal, activity = false) {
   return api.request<EventPage>(`/chats/${chatId}/events?after=${encodeURIComponent(after)}`, {
     sessionId, signal, activity,
@@ -43,13 +51,8 @@ export function markRead(sessionId: string, chat: Chat, seq: string, signal: Abo
 }
 
 export function sendMessage(sessionId: string, item: Pending, signal: AbortSignal) {
-  const { media, id: client_message_id, text, mentions } = item
-  const body: Schema['SendTextBody' | 'SendMediaBody' | 'SendStickerBody'] =
-    !media ? { client_message_id, kind: 'text', text, mentions }
-    : media.kind === 'sticker' ? { client_message_id, kind: 'sticker', sticker_id: media.sticker_id }
-    : { client_message_id, kind: media.kind, asset_id: media.asset_id, caption: text.trim() ? text : null }
   return api.request<Message>(`/chats/${item.chatId}/messages`, {
-    method: 'POST', sessionId, signal, body, activity: true, headers: { 'X-Membership-Id': item.membershipId },
+    method: 'POST', sessionId, signal, body: sendBody(item), activity: true, headers: { 'X-Membership-Id': item.membershipId },
   })
 }
 

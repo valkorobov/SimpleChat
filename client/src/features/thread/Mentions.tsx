@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ComponentRef, type RefObject } from 'react'
-import { Platform, Pressable, ScrollView, Text, type TextInput } from 'react-native'
+import { Platform, Pressable, Text, type TextInput } from 'react-native'
 import { chatCommands } from '../../api/groups'
 import { changeDraft, insertMention, suggestionAt, type Draft } from '../../sync/mentions'
 import { useTheme } from '../../ui/theme'
@@ -8,7 +8,7 @@ import { useChats } from '../chatContext'
 import { strings } from './strings'
 
 export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
-  input: RefObject<ComponentRef<typeof TextInput> | null>, maxHeight = 144) {
+  input: RefObject<ComponentRef<typeof TextInput> | null>) {
   const { colors } = useTheme()
   const { chat, session } = useChats()
   const [cursor, setCursor] = useState(draft.text.length)
@@ -20,28 +20,26 @@ export function useMentions(draft: Draft, setDraft: (draft: Draft) => void,
   })
   const options = range && data?.items.filter(member => member.username.toLowerCase().startsWith(range.query))
   const suggestions = range && options && options.length > 0 ?
-    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.min(144, maxHeight) }}>
-      {options.map(person => <Pressable key={person.account_id} accessibilityRole="button"
-        accessibilityLabel={strings.mention(person.username)}
-        onPress={() => {
-          const next = insertMention(draft, range, person)
-          setDraft(next.draft)
-          setCursor(next.cursor)
-          requestAnimationFrame(() => {
-            input.current?.focus()
-            if (Platform.OS === 'web') {
-              const node = input.current as unknown as HTMLTextAreaElement | null
-              node?.setSelectionRange(next.cursor, next.cursor)
-            } else input.current?.setSelection(next.cursor, next.cursor)
-          })
-        }}
-        style={({ pressed }) => ({ minHeight: 44, padding: 10, borderRadius: 12,
-          backgroundColor: pressed ? colors.sent : colors.surface })}>
-        <Text style={{ color: colors.text, fontSize: 16 }}>{person.display_name}
-          <Text style={{ color: colors.accent }}> @{person.username}</Text>
-        </Text>
-      </Pressable>)}
-    </ScrollView> : null
+    options.map(person => <Pressable key={person.account_id} accessibilityRole="button"
+      accessibilityLabel={strings.mention(person.username)}
+      onPress={() => {
+        const next = insertMention(draft, range, person)
+        setDraft(next.draft)
+        setCursor(next.cursor)
+        requestAnimationFrame(() => {
+          input.current?.focus()
+          if (Platform.OS === 'web') {
+            const node = input.current as unknown as HTMLTextAreaElement | null
+            node?.setSelectionRange(next.cursor, next.cursor)
+          } else input.current?.setSelection(next.cursor, next.cursor)
+        })
+      }}
+      style={({ pressed }) => ({ minHeight: 44, padding: 10, borderRadius: 12,
+        backgroundColor: pressed ? colors.sent : colors.surface })}>
+      <Text style={{ color: colors.text, fontSize: 16 }}>{person.display_name}
+        <Text style={{ color: colors.accent }}> @{person.username}</Text>
+      </Text>
+    </Pressable>) : null
   return {
     suggestions,
     dismiss: () => setCursor(0),

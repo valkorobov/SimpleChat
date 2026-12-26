@@ -11,6 +11,7 @@ type Options = {
   rows: Row[]
   read: ReturnType<typeof useReadPosition>
   loadEarlier?: () => void
+  destination?: Anchor & { focusId?: string }
 }
 
 type Layout = { width: number; height: number; content: number }
@@ -19,7 +20,7 @@ function sameLayout(previous: Layout, size: { width: number; height: number }, c
     Math.abs(previous.content - content) <= 1
 }
 
-export function useFeedPosition({ membershipId, positions, rows, read, loadEarlier }: Options) {
+export function useFeedPosition({ membershipId, positions, rows, read, loadEarlier, destination }: Options) {
   const { viewport, pause, ready, schedule } = read
   const list = useRef<FlatList<Row>>(null)
   const divider = useRef<ViewInstance>(null)
@@ -29,12 +30,19 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
   const [away, setAway] = useState(!pinned.current)
   const scroll = useRef({ y: 0, width: 0, height: 0, content: 0, frame: 0 })
   const followKeyboard = useRef(false)
+  const restoreFocus = useRef<string | undefined>(undefined)
 
   const attach = useCallback((key: string, node: ViewInstance | null) => {
     if (!node) { cells.current.delete(key); return }
     cells.current.set(key, node)
     if (waiting.current?.id === key) waiting.current.resume()
   }, [])
+
+  const capture = useCallback((id: string): Anchor => {
+    const area = viewport.current?.getBoundingClientRect()
+    const cell = cells.current.get(id)?.getBoundingClientRect()
+    return { id, offset: area && cell ? cell.top - area.top : 0 }
+  }, [viewport])
 
   const remember = useCallback((nearEnd: boolean) => {
     if (nearEnd) positions.delete(membershipId)
@@ -109,10 +117,23 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
       state.height = area.height
       state.content = node.scrollHeight
       remember(!anchor || end - y <= 1)
+      // The source button may have been unmounted by the virtualized list.
+      if (Platform.OS === 'web' && restoreFocus.current && document.activeElement === document.body) {
+        document.getElementById(restoreFocus.current)?.focus({ preventScroll: true })
+      }
+      restoreFocus.current = undefined
       ready()
     }
     state.frame = requestAnimationFrame(() => place())
   }, [viewport, membershipId, positions, rows, remember, ready, pause])
+
+  // Apply a jump once, then let normal scroll anchoring take over. In particular,
+  // a rerender caused by a receipt must not repeat a previous jump.
+  useLayoutEffect(() => {
+    if (!destination) return
+    restoreFocus.current = destination.focusId
+    positions.set(membershipId, { id: destination.id, offset: destination.offset })
+  }, [destination, membershipId, positions])
 
   useLayoutEffect(() => {
     const state = scroll.current
@@ -122,7 +143,7 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
       cancelAnimationFrame(state.frame)
       state.frame = 0
     }
-  }, [align])
+  }, [align, destination])
 
   useLayoutEffect(() => {
     if (Platform.OS !== 'ios') return
@@ -138,6 +159,7 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
 
   function beginDrag() {
     followKeyboard.current = false
+    restoreFocus.current = undefined
     const state = scroll.current
     if (state.frame || waiting.current) {
       waiting.current = undefined
@@ -180,5 +202,5 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
     align()
   }
 
-  return { list, divider, pinned, away, attach, align, latest, seek, beginDrag, onScroll }
+  return { list, divider, pinned, away, attach, capture, align, latest, seek, beginDrag, onScroll }
 }
