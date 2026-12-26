@@ -15,7 +15,7 @@ import { SettingsGroup } from './Group'
 import { isSettingsPanel, openPage, pageKey, type SettingsPage, type SettingsPanel } from './pages'
 
 const titles = {
-  ...ru, appearance: ru.theme, profile: 'Профиль', loginKeys: 'Ключи доступа', trusted: 'Доверенные устройства',
+  ...ru, appearance: ru.theme, loginKeys: 'Ключи доступа', trusted: 'Доверенные устройства',
   blocked: 'Заблокированные', recovery: 'Восстановление', journal: 'Журнал',
 }
 

@@ -10,6 +10,12 @@ export function conversationPath(item: Conversation) {
   return '/chats/' + (item.kind === 'system' ? 'security' : item.chat_id)
 }
 
+// Archive and muted conversations still show unread counts in the chat list.
+export function unreadBadge(chats: Chat[], securityUnread = 0) {
+  const count = chats.reduce((sum, chat) => chat.hidden ? sum : sum + chat.unread_count, securityUnread)
+  return count > 99 ? '99+' : count > 0 ? String(count) : undefined
+}
+
 // A rejoined group has a new membership and must not inherit the previous menu.
 export function chatForActions(chats: Chat[], membershipId: string) {
   return chats.find(chat => chat.membership_id === membershipId && !chat.hidden)
@@ -59,7 +65,15 @@ export function previewFor(chat: Chat, accountId: string) {
   return { author, text: last.text.replace(/\s+/g, ' ').trim() }
 }
 
-// Search the visible list only. A match never opens the thread or requests message history.
+// The phone's Search tab also finds archived chats, after the main results.
+// Keep them out of the suggestions until the user actually enters a query.
+export function searchTabResults(chats: Chat[], latest: string | undefined, query: string) {
+  const main = withSecurity(chats, latest)
+  if (!query.trim()) return main
+  return searchChats([...main, ...withSecurity(chats, undefined, true)], query)
+}
+
+// A match never opens the thread or requests message history.
 export function searchChats(rows: Conversation[], query: string) {
   const normalize = (text: string) => text.trim().toLowerCase().replace(/ё/g, 'е')
   const needle = normalize(query)

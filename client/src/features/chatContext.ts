@@ -9,7 +9,8 @@ import type { MenuAnchor } from '../ui/platformTypes'
 
 export type MessageMode = 'edit' | 'delete'
 export type MemberMode = 'transfer' | 'remove'
-export type ChatPanel = 'write' | 'settings' | 'devices' | 'journal' | { eventId: number }
+export type ChatPanel = 'write' | { lookup: string } | 'settings' | 'profile' | 'appearance'
+  | 'devices' | 'journal' | { eventId: number }
   | 'factors' | 'recovery' | 'emergency' | 'notifications'
   | { messageId: string; mode?: MessageMode; anchor?: MenuAnchor } | { attachmentId: string }
   | 'createGroup' | 'chatInfo' | 'invite' | 'editGroup' | 'incoming' | 'blocked'

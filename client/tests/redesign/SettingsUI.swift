@@ -16,7 +16,7 @@ extension DesignUI {
         XCTAssertTrue(settings.waitForExistence(timeout: 45))
         XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
         settings.tap()
-        XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Профиль"].waitForExistence(timeout: 5))
         if let label { tapSetting(label) }
     }
 
@@ -132,9 +132,14 @@ extension DesignUI {
     }
 
     func testSignOut() {
-        openPreferences("Выйти из аккаунта")
+        openPreferences()
+        // Let the large title collapse before tapping the row above the tab bar.
+        app.swipeUp()
+        tapSetting("Выйти из аккаунта")
+        app.swipeUp()
         tapSetting("Выйти")
         XCTAssertTrue(app.buttons["Войти"].waitForExistence(timeout: 10))
+        XCTAssertFalse(chatsTab.exists)
     }
 
     // Fresh install with EXPO_PUBLIC_API_URL set to the empty string in Debug.
@@ -251,8 +256,9 @@ extension DesignUI {
         backFrom("Устройства")
         backFrom("Запись журнала")
         backFrom("Журнал")
-        tapSetting("Закрыть")
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(chatsTab.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        chatsTab.tap()
+        XCTAssertTrue(app.buttons["Новый чат"].waitForExistence(timeout: 5))
     }
 
     func testFactorFlow() {

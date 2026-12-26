@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { ru } from '../../ui/strings'
 import { useChats } from '../chatContext'
 
+// Keep the sidebar and browser history in the parent stack.
+export { Slot as ChatTabs } from 'expo-router'
+
 export function ChatNavigation({ id, wide }: { id?: string; wide: boolean }) {
   const { show, dialog } = useChats()
   const previous = useRef(id)

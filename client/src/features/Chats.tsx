@@ -9,13 +9,13 @@ import { ru } from '../ui/strings'
 import { useKeyboardInset } from '../ui/tablet'
 import { useTheme } from '../ui/theme'
 import { useChats, useSelectChat } from './chatContext'
-import { searchChats, withSecurity } from './conversationList'
+import { searchChats, searchTabResults, withSecurity } from './conversationList'
 import { ConversationRow, SecurityRow } from './conversations/ConversationRow'
 import { ListHeader, ListNotices, Sidebar } from './conversations/Header'
 import { groups } from './groups/strings'
 import { useSecurityPreview } from './security/queries'
 
-export function Chats() {
+export function Chats({ searchTab = false }: { searchTab?: boolean }) {
   const { colors } = useTheme()
   const focused = useIsFocused()
   const { chats, chat, session, loadingChats, chatsError, reloadChats, show, securitySelected, wide } = useChats()
@@ -26,14 +26,20 @@ export function Chats() {
   const { latest, unreadCount } = useSecurityPreview()
   const select = useSelectChat()
   const accountId = session.profile.account_id
-  const conversations = useMemo(() => withSecurity(chats, latest?.created_at, archive),
-    [chats, latest?.created_at, archive])
-  const rows = useMemo(() => searchChats(conversations, query), [conversations, query])
+  const rows = useMemo(() => searchTab
+    ? searchTabResults(chats, latest?.created_at, query)
+    : searchChats(withSecurity(chats, latest?.created_at, archive), query),
+    [chats, latest?.created_at, archive, query, searchTab])
+  const archiveStart = searchTab ? rows.findIndex(row => row.kind !== 'system' && row.archived) : -1
   const sidebar = isIOS && wide
   const searching = !!query.trim()
+  const findPerson = () => {
+    const name = query.trim()
+    show(searchTab && /^@?\w{1,32}$/.test(name) ? { lookup: name } : 'write')
+  }
   const actions = { archive, back: () => setArchive(false), onSearch: setQuery }
-  const header = <ListHeader {...actions} />
-  const notices = <ListNotices showLinks={!archive && !searching} openArchive={() => setArchive(true)} />
+  const header = <ListHeader {...actions} searchTab={searchTab} />
+  const notices = <ListNotices showLinks={!searchTab && !archive && !searching} openArchive={() => setArchive(true)} />
   const web = Platform.OS === 'web'
   const searchField = (sidebar || web) && <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
     <Field ref={search} inset icon={Search} symbol="magnifyingglass" testID="sidebar-search"
@@ -56,12 +62,17 @@ export function Chats() {
     scrollToOverflowEnabled={isIOS}
     automaticallyAdjustKeyboardInsets={isIOS && focused && keyboardInset === undefined}
     style={keyboardInset ? { marginBottom: keyboardInset } : undefined}
-    contentContainerStyle={{ flexGrow: 1, paddingVertical: isIOS ? 0 : space.sm }}
+    // Keep empty search results above the native bottom search field and keyboard.
+    contentContainerStyle={{ flexGrow: searchTab ? 0 : 1, paddingVertical: isIOS ? 0 : space.sm }}
     keyExtractor={item => item.kind === 'system' ? 'security:' + accountId : item.membership_id}
-    renderItem={({ item }) => item.kind === 'system'
+    renderItem={({ item, index }) => item.kind === 'system'
       ? latest && <SecurityRow latest={latest} unread={unreadCount} selected={securitySelected} select={select} />
-      : <ConversationRow item={item} accountId={accountId} selected={chat?.membership_id === item.membership_id}
-          select={select} />}
+      : <>
+        {index === archiveStart && <AppText accessibilityRole="header" variant="headline"
+          style={{ padding: space.lg, paddingBottom: space.xs }}>{groups.archive}</AppText>}
+        <ConversationRow item={item} accountId={accountId} selected={chat?.membership_id === item.membership_id}
+          select={select} />
+      </>}
     ListHeaderComponent={<>
       {sidebar && searchField}
       {notices}
@@ -71,10 +82,11 @@ export function Chats() {
     </>}
     ListEmptyComponent={loadingChats ? <ActivityIndicator style={{ flex: 1 }} color={colors.accent} />
       : chatsError ? <Center text={chatsError} action={{ label: ru.tryAgain, onPress: reloadChats }} />
-      : searching ? <Center icon={Search} symbol="magnifyingglass" text={ru.noMatches} subtitle={ru.searchHint} />
+      : searching ? <Center icon={Search} symbol="magnifyingglass" text={ru.noMatches} subtitle={ru.searchHint}
+          action={searchTab ? { label: ru.findPerson, onPress: findPerson } : undefined} />
       : archive ? <Center icon={Archive} symbol="archivebox" text={groups.archiveEmpty} />
       : <Center icon={MessageCircle} symbol="bubble.left.and.bubble.right" text={ru.noChats} subtitle={ru.start}
-          action={{ label: ru.findPerson, icon: Search, symbol: 'magnifyingglass', onPress: () => show('write') }} />} />
+          action={{ label: ru.findPerson, icon: Search, symbol: 'magnifyingglass', onPress: findPerson }} />} />
 
   if (sidebar) return <Sidebar archive={archive} back={actions.back}>{list}</Sidebar>
   // The native stack finds its scroll view through the screen's first child.

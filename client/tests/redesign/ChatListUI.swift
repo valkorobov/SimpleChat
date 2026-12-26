@@ -12,10 +12,24 @@ extension DesignUI {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
-    func closeSearch() {
+    private func openSearch() -> XCUIElement {
+        let tab = app.buttons["tab-search"]
+        XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tab.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if !app.keyboards.firstMatch.exists { search.tap() }
+        return search
+    }
+
+    private func returnToChats() {
         // The native close symbol uses the simulator's language on iOS 26+.
         let close = NSPredicate(format: "label IN %@", ["Отмена", "Закрыть", "Close", "Cancel"])
-        app.buttons.matching(close).firstMatch.tap()
+        let cancel = app.buttons.matching(close).firstMatch
+        if cancel.exists { cancel.tap() }
+        XCTAssertTrue(chatsTab.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if !chatsTab.isSelected { chatsTab.tap() }
+        XCTAssertTrue(app.buttons["Новый чат"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -29,17 +43,16 @@ extension DesignUI {
     func testChatList() {
         let second = row(201)
         XCTAssertTrue(second.waitForExistence(timeout: 30))
-        let search = app.searchFields.firstMatch
         sleep(1)
         capture("list")
-        if !search.exists { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        capture("search")
-        XCTAssertTrue(settings.isHittable)
+        XCTAssertTrue(chatsTab.isSelected)
+        XCTAssertTrue(app.buttons["tab-settings"].isHittable)
+        XCTAssertTrue(app.buttons["tab-search"].isHittable)
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
         XCTAssertTrue(app.buttons["Новый чат"].isHittable)
         XCTAssertTrue(row(200).label.contains("Закреплено"))
         XCTAssertTrue(second.label.contains("Непрочитанных: 2"))
-        XCTAssertGreaterThanOrEqual(row(200).frame.minY, search.frame.maxY)
+        XCTAssertGreaterThanOrEqual(row(200).frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
         let largeHeader = app.navigationBars.firstMatch.frame.height
         let start = second.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: 0.18))
@@ -52,8 +65,8 @@ extension DesignUI {
         XCTAssertFalse(second.label.contains("Закреплено"))
         XCTAssertFalse(app.buttons["Архив"].isHittable)
         app.swipeDown()
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        let search = openSearch()
+        capture("search")
         search.typeText("friend2")
         XCTAssertTrue(row(200).waitForNonExistence(timeout: 5))
         capture("results")
@@ -62,7 +75,9 @@ extension DesignUI {
         search.typeText("z")
         XCTAssertTrue(option("Чатов не найдено").waitForExistence(timeout: 5))
         capture("no-results")
-        closeSearch()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "30")
+        XCTAssertTrue(row(229).waitForExistence(timeout: 5), "Search includes archived chats")
+        returnToChats()
         XCTAssertTrue(row(200).waitForExistence(timeout: 5))
         sleep(1)
         capture("search-closed")
@@ -80,6 +95,21 @@ extension DesignUI {
         XCTAssertTrue(app.buttons["Создать группу"].waitForExistence(timeout: 5))
         app.buttons["Закрыть"].tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
+    }
+
+    func testSearchLookup() {
+        XCTAssertTrue(row(200).waitForExistence(timeout: 30))
+        let search = openSearch()
+        search.typeText("friend42")
+        let find = app.buttons["Найти собеседника"]
+        XCTAssertTrue(find.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThanOrEqual(find.frame.maxY, search.frame.minY)
+        capture("lookup")
+        find.tap()
+        let field = app.textFields["Поиск по имени"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "friend42")
+        XCTAssertTrue(app.buttons["Найти"].isEnabled)
     }
 
     func testRowActions() {
@@ -199,25 +229,23 @@ extension DesignUI {
 
     func testListNavigation() throws {
         XCTAssertTrue(row(200).waitForExistence(timeout: 30))
-        let search = app.searchFields.firstMatch
-        if !search.exists { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        let search = openSearch()
         search.typeText("friend7")
         let result = row(206)
         XCTAssertTrue(row(200).waitForNonExistence(timeout: 5))
         XCTAssertTrue(result.isHittable)
         result.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.firstMatch.waitForNonExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
         sleep(1)
         capture("after-search")
-        if !row(200).exists {
-            XCTAssertTrue(search.isHittable)
-            XCTAssertEqual(search.value as? String, "friend7")
-            closeSearch()
-        }
+        XCTAssertFalse(row(200).exists)
+        XCTAssertTrue(search.isHittable)
+        XCTAssertEqual(search.value as? String, "friend7")
+        returnToChats()
         XCTAssertTrue(row(200).waitForExistence(timeout: 5))
         app.swipeUp(velocity: .slow)
         sleep(1)
@@ -228,6 +256,7 @@ extension DesignUI {
         let before = middle.frame.minY
         middle.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.firstMatch.waitForNonExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         let same = app.buttons[name]
         XCTAssertTrue(same.waitForExistence(timeout: 5))

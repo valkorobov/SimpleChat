@@ -1,9 +1,9 @@
 import type { ChatDialog } from '../chatContext'
 
-const panels = ['settings', 'notifications', 'devices', 'journal', 'factors', 'recovery', 'emergency', 'blocked'] as const
+const panels = ['settings', 'profile', 'appearance', 'notifications', 'devices', 'journal', 'factors', 'recovery', 'emergency', 'blocked'] as const
 export type SettingsPanel = typeof panels[number] | { eventId: number }
 export type SecuritySection = 'loginKeys' | 'trusted'
-export type SettingsPage = SettingsPanel | 'profile' | 'appearance' | SecuritySection
+export type SettingsPage = SettingsPanel | SecuritySection
 
 export function isSettingsPanel(page: ChatDialog): page is SettingsPanel {
   return typeof page === 'string' ? panels.some(key => page === key) : !!page && 'eventId' in page

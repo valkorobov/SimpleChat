@@ -1,10 +1,10 @@
-import { Stack, usePathname, useRouter } from 'expo-router'
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PhoneTitle } from '../../features/thread/PhoneHeader'
 import type { Anchor } from '../../features/thread/geometry'
-import { isIOS, isIPad } from '../../platform/apple'
+import { isIOS, isIPad, isIPhone } from '../../platform/apple'
 import { sidebarWidth } from '../../features/chatLayout'
 import { ChatWindow } from '../../ui/tablet'
 import { ChatNavigation } from '../../features/conversations/ChatNavigation'
@@ -19,6 +19,9 @@ import { useTheme } from '../../ui/theme'
 
 const web = Platform.OS === 'web'
 
+// A direct link to a conversation also needs a list underneath for swipe-back.
+export const unstable_settings = { anchor: isIPhone ? '(tabs)' : undefined }
+
 function ChatNavigator({ session }: { session: Session }) {
   const { colors, scheme, reduceMotion } = useTheme()
   const { top, bottom, left, right } = useSafeAreaInsets()
@@ -30,7 +33,8 @@ function ChatNavigator({ session }: { session: Session }) {
   const sidebar = sidebarWidth(isIPad ? 'ipad' : web ? 'web' : 'phone',
     available, compact, fontScale)
   const wide = sidebar > 0
-  const id = usePathname().split('/')[2]
+  const pathname = usePathname()
+  const id = useSegments().at(-1) === '[id]' ? pathname.split('/')[2] : undefined
   const [hidden, setHidden] = useState(false)
   const toggleSidebar = useCallback(() => setHidden(value => !value), [])
   const [menu, setMenu] = useState<string>()
@@ -46,7 +50,7 @@ function ChatNavigator({ session }: { session: Session }) {
   const [presentation, present] = useState<{ panel: ChatDialog; membership?: string }>({ panel: null })
   const show = useCallback((panel: ChatDialog) => {
     const scoped = panel === 'chatInfo' || panel === 'editGroup' || panel === 'invite' ||
-      (panel && typeof panel === 'object' && !('eventId' in panel) && !('rowMembershipId' in panel))
+      (panel && typeof panel === 'object' && ('messageId' in panel || 'attachmentId' in panel || 'memberId' in panel))
     present(scoped ? { panel: membership ? panel : null, membership } : { panel })
   }, [membership])
   const expired = !!presentation.membership && presentation.membership !== membership
@@ -91,30 +95,24 @@ function ChatNavigator({ session }: { session: Session }) {
           <View key="detail" role={web ? 'main' : undefined} style={{ flex: 1, minWidth: 0,
             display: web && !wide && !id ? 'none' : 'flex' }}>
             <Stack screenOptions={({ route }) => {
-              const list = isIOS && !wide && route.name === 'index'
+              const tabs = route.name === '(tabs)'
               const detail = isIOS && route.name === '[id]' &&
                 (route.params as { id?: string } | undefined)?.id !== 'security'
               return {
-                headerShown: list || detail,
+                headerShown: detail,
                 title: ru.chats,
                 statusBarStyle: scheme === 'dark' ? 'light' : 'dark',
                 headerTintColor: colors.accent,
                 headerUserInterfaceStyle: scheme,
-                headerTransparent: list || detail,
+                headerTransparent: detail,
                 headerShadowVisible: false,
-                ...(list && {
-                  headerLargeTitleEnabled: true,
-                  headerLargeTitleShadowVisible: false,
-                  headerLargeTitleStyle: { color: colors.text },
-                  headerTitleStyle: { color: colors.text },
-                }),
                 ...(detail && {
                   headerTitle: PhoneTitle,
                   headerBackVisible: !wide,
                   headerBackButtonDisplayMode: 'minimal',
                 }),
                 ...(isIPad && wide && { gestureEnabled: false }),
-                contentStyle: list ? { backgroundColor: colors.surface }
+                contentStyle: tabs && !wide ? { backgroundColor: colors.surface }
                   : isIOS && !detail ? { backgroundColor: colors.surface, paddingTop: top, paddingBottom: bottom }
                   : { backgroundColor: colors.canvas, paddingBottom: isIOS ? bottom : 0 },
                 animation: wide || web || reduceMotion ? 'none' : 'default',

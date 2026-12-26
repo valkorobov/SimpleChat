@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chat } from '../src/api/chat'
 import { canPin, chatForActions, chatShortcuts, conversationPath, pinSwipe,
-  previewFor, searchChats, withSecurity } from '../src/features/conversationList.ts'
+  previewFor, searchChats, searchTabResults, unreadBadge, withSecurity } from '../src/features/conversationList.ts'
 
 const row: Chat = {
   kind: 'group', chat_id: 'a', membership_id: 'a-1', title: 'Клуб', peer: null, role: 'member',
@@ -86,4 +86,26 @@ test('search stays in the visible list, keeps the sort order and never searches 
   assert.deepEqual(searchChats(list, 'клуб'), [row])
   assert.deepEqual(searchChats(list, 'Привет'), [])
   assert.deepEqual(searchChats(withSecurity(all, row.created_at, true), 'КЛУБ'), [archive])
+})
+
+test('phone search includes matching archived conversations only for non-empty queries', () => {
+  const archived: Chat = { ...row, chat_id: 'b', membership_id: 'b-1', archived: true, kind: 'direct',
+    title: 'Пётр из клуба', peer, last_message: last }
+  const chats = [archived, row, { ...row, hidden: true }, { ...archived, hidden: true }]
+  const find = (query: string) => searchTabResults(chats, row.created_at, query).map(conversationPath)
+  assert.deepEqual(find('   '), ['/chats/security', '/chats/a'])
+  assert.deepEqual(find('КЛУБ'), ['/chats/a', '/chats/b'])
+  assert.deepEqual(find('@petya'), ['/chats/b'])
+  assert.deepEqual(find('Security'), ['/chats/security'])
+  assert.deepEqual(find('Привет'), [])
+  assert.equal(chats.length, 4)
+})
+
+test('chats tab sums all visible unread counts, including archive and security, and removes an empty badge', () => {
+  const messages = [{ ...row, unread_count: 2, muted: true }, { ...row, archived: true, unread_count: 3 },
+    { ...row, hidden: true, unread_count: 10 }]
+  assert.equal(unreadBadge(messages, 1), '6')
+  assert.equal(unreadBadge([row]), undefined)
+  assert.equal(unreadBadge([], 99), '99')
+  assert.equal(unreadBadge(messages, 95), '99+')
 })

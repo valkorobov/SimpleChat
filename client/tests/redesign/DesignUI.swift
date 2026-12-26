@@ -4,7 +4,11 @@ import XCTest
 final class DesignUI: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "dev.simplechat.mobile")
     private lazy var prefs = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-    var settings: XCUIElement { app.buttons["Настройки"] }
+    var settings: XCUIElement {
+        // iPad and the pre-tabs baseline use a profile button in the list header.
+        app.buttons.matching(NSPredicate(format: "identifier == 'tab-settings' OR label == 'Настройки'")).firstMatch
+    }
+    var chatsTab: XCUIElement { app.buttons["tab-chats"] }
     var composer: XCUIElement { app.textViews.firstMatch }
 
     override func setUpWithError() throws {
@@ -71,7 +75,7 @@ final class DesignUI: XCTestCase {
     func testSettings() {
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Устройства"].waitForExistence(timeout: 5))
         sleep(1)
         capture("settings")
     }
@@ -80,8 +84,7 @@ final class DesignUI: XCTestCase {
     func testThemeChoice() {
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        let close = app.buttons["Закрыть"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Устройства"].waitForExistence(timeout: 5))
         let appearance = app.buttons["Оформление"]
         let separatePage = appearance.exists
         if separatePage { appearance.tap() }
@@ -95,8 +98,10 @@ final class DesignUI: XCTestCase {
             capture("choice-" + name, dark: name == "system" ? XCUIDevice.shared.appearance == .dark : name == "dark")
         }
         if separatePage { app.navigationBars["Оформление"].buttons.firstMatch.tap() }
-        close.tap()
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Устройства"].waitForExistence(timeout: 5))
+        if chatsTab.exists { chatsTab.tap() }
+        else { app.buttons["Закрыть"].tap() } // iPad and the pre-tabs baseline
+        XCTAssertTrue(app.buttons["Новый чат"].waitForExistence(timeout: 5))
     }
 
     func testMeasure() {

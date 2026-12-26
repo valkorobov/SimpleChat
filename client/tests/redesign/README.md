@@ -110,8 +110,10 @@ api=$!
 # После запуска Metro. На уже авторизованном устройстве пропустите login.
 bash "$qa/run.sh" "$device" login testLogin
 bash "$qa/run.sh" "$device" list testChatList testListAccessibility testRowActions testMembershipChange testSecurityChat
-bash "$qa/run.sh" "$device" navigation testListNavigation testCompose testSettings
+bash "$qa/run.sh" "$device" navigation testListNavigation testSearchLookup testCompose testSettings
 ```
+
+На iPhone `testChatList` проверяет три нативные вкладки и поиск по архиву. `testListNavigation` открывает переписку из поиска и из прокрученного списка, проверяет скрытие вкладок и возврат к прежнему запросу или позиции. На iOS 26.5 `testSearchLookup` проверяет, что при пустой выдаче кнопка «Найти собеседника» помещается над полем поиска, а введённое имя переносится в «Новый чат».
 
 В `testRowActions` второй диалог заканчивается на `0201`. При выполнении команд в логе для него должны быть только запросы `PATCH … preferences`. Тест `testMembershipChange` через локальный `POST /fixture/rejoin` дважды меняет идентификатор членства. Первый раз открыто системное меню, второй раз показаны сведения. Маршрут есть только в тестовом сервере с флагом `--list`.
 

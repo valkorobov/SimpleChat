@@ -11,9 +11,11 @@ import { useChats } from '../chatContext'
 import { Note, Option } from '../groups/controls'
 import { groupError, groups } from '../groups/strings'
 
-export function Lookup({ select, inviteTo }: { select: (chat: Chat) => void; inviteTo?: Chat }) {
+export function Lookup({ select, inviteTo, initialName = '' }: {
+  select: (chat: Chat) => void; inviteTo?: Chat; initialName?: string
+}) {
   const { session, openDirect, show, reloadChats } = useChats()
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
   const [peer, setPeer] = useState<Profile>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

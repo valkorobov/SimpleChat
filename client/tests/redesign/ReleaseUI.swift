@@ -97,6 +97,9 @@ extension DesignUI {
     func testNotificationRoute() {
         XCTAssertTrue(row(201).waitForExistence(timeout: 30))
         settings.tap()
+        let profile = app.buttons["Профиль"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        profile.tap()
         XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5))
         openNotification("current")
         let title = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Максим Лебедев,'")).firstMatch

@@ -3,7 +3,7 @@ import { Archive, ChevronLeft, ChevronRight, Mail, SquarePen, X } from 'lucide-r
 import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem } from 'react-native-screens'
-import { isIOS } from '../../platform/apple'
+import { isIOS, isIPad } from '../../platform/apple'
 import { AppText, IconButton } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
@@ -44,26 +44,29 @@ export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch
   </ScreenStack>
 }
 
-export function ListHeader({ archive, back, onSearch }: ListActions) {
+export function ListHeader({ archive, back, onSearch, searchTab }: ListActions & { searchTab: boolean }) {
   const { colors } = useTheme()
   const { show } = useChats()
   const title = archive ? groups.archive : ru.chats
   const write = () => show('write')
+  const search = isIOS && (isIPad || searchTab) && <Stack.SearchBar placement={searchTab ? 'automatic' : 'stacked'}
+    placeholder={searchTab ? ru.searchPlaceholder : ru.chatSearch} autoCapitalize="none"
+    tintColor={colors.accent} textColor={colors.text} cancelButtonText={groups.cancel}
+    hideWhenScrolling={!searchTab} obscureBackground={false} onChangeText={event => onSearch(event.nativeEvent.text)}
+    onCancelButtonPress={() => onSearch('')} />
+  if (searchTab) return search
   if (isIOS) return <>
     <Stack.Screen options={{ title }} />
-    <Stack.Toolbar placement="left">
+    {(archive || isIPad) && <Stack.Toolbar placement="left">
       {archive
         ? <Stack.Toolbar.Button icon="chevron.backward" accessibilityLabel={ru.back} onPress={back} />
         : <Stack.Toolbar.View hidesSharedBackground><ProfileButton /></Stack.Toolbar.View>}
-    </Stack.Toolbar>
+    </Stack.Toolbar>}
     <Stack.Toolbar placement="right">
       <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={ru.write}
         variant="prominent" tintColor={colors.accent} onPress={write} />
     </Stack.Toolbar>
-    <Stack.SearchBar placement="stacked" placeholder={ru.chatSearch} autoCapitalize="none"
-      tintColor={colors.accent} textColor={colors.text} cancelButtonText={groups.cancel}
-      hideWhenScrolling obscureBackground={false} onChangeText={event => onSearch(event.nativeEvent.text)}
-      onCancelButtonPress={() => onSearch('')} />
+    {search}
   </>
   return <View style={styles.header}>
     {archive ? <IconButton icon={ChevronLeft} onPress={back} label={ru.back} /> : <ProfileButton />}

@@ -61,7 +61,7 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
   }
   if (open) return <View style={{ gap: space.xxl }}>
     <Section>
-      <Pressable accessibilityRole="button" accessibilityLabel="Профиль"
+      <Pressable accessibilityRole="button" accessibilityLabel={ru.profile}
         accessibilityValue={{ text: profile.display_name + ', @' + profile.username }}
         disabled={busy} onPress={() => open('profile')}
         style={({ pressed }) => [layout.row, { padding: space.md, borderRadius: 16,
