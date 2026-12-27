@@ -2,9 +2,45 @@ import ExpoModulesCore
 import UIKit
 
 public final class ChatInteractionsModule: Module {
+  private let start = ContinuousClock.now
+  private var privacyObserver: NSObjectProtocol?
+
   public func definition() -> ModuleDefinition {
     Name("ChatInteractions")
     Constant("tabletLayout") { true }
+
+    AsyncFunction("cacheDirectory") { () throws -> String in
+      let files = FileManager.default
+      var url = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+        appropriateFor: nil, create: true).appendingPathComponent("SimpleChat", isDirectory: true)
+      try files.createDirectory(at: url, withIntermediateDirectories: true)
+      var attributes = URLResourceValues()
+      attributes.isExcludedFromBackup = true
+      try url.setResourceValues(attributes)
+      return url.path
+    }
+
+    Function("elapsedMilliseconds") { () -> Double in
+      let elapsed = self.start.duration(to: .now).components
+      return Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+    }
+
+    Events("onPrivacyCheck")
+    OnStartObserving {
+      self.privacyObserver = NotificationCenter.default.addObserver(
+        forName: ChatPrivacySubscriber.check, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.sendEvent("onPrivacyCheck", [:])
+      }
+    }
+    OnStopObserving {
+      if let observer = self.privacyObserver { NotificationCenter.default.removeObserver(observer) }
+      self.privacyObserver = nil
+    }
+    AsyncFunction("privacyTicket") { ChatPrivacySubscriber.current?.generation ?? 0 }.runOnQueue(.main)
+    AsyncFunction("reveal") { (ticket: Int) in
+      ChatPrivacySubscriber.current?.reveal(ticket)
+    }.runOnQueue(.main)
 
     View(TabletWindowView.self) {
       Events("onGeometry")

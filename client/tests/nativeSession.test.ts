@@ -157,3 +157,54 @@ test('forgetting an unreachable server must clear previews before losing the ses
   assert.deepEqual(actions, ['previews', 'previews', 'session'])
   assert.deepEqual(JSON.parse((await store.load())!), { origin: custom })
 })
+
+test('a legacy login gains its cache owner only after refresh, token rotation retains it and logout purges it', async t => {
+  const store = keychain({ origin: custom, session_id: grant.session_id, refresh_token: grant.refresh_token })
+  const owners: unknown[] = []
+  const { credentials } = nativeSession(original, {
+    ...store, bindCache: async owner => { owners.push(owner) },
+  })
+  const api = new Transport(credentials, () => 'rotation')
+  t.mock.method(globalThis, 'fetch', (input: string, init: RequestInit) => {
+    if (init.method === 'DELETE') return new Response(null, { status: 204 })
+    if (input.endsWith('/sessions/current')) return Response.json({ code: 'invalid_session' }, { status: 401 })
+    return Response.json(grant)
+  })
+  await credentials.read()
+  assert.deepEqual(owners, [null])
+  await api.restore()
+  assert.equal((await credentials.read()).account_id, 'alice')
+  const owner = { accountId: 'alice', sessionId: 'device-A', origin: custom }
+  assert.deepEqual(owners.at(-1), owner)
+  owners.length = 0
+  await api.restore()
+  assert.ok(owners.length)
+  for (const binding of owners) assert.deepEqual(binding, owner)
+  await api.logout()
+  assert.equal(owners.at(-1), null)
+})
+
+test('forget and refused recovery clear a cold cache before any private screen mounts', async t => {
+  for (const reset of ['forget', 'revoked', 'different account']) {
+    const store = keychain({ origin: original, session_id: grant.session_id, refresh_token: grant.refresh_token,
+      account_id: grant.profile.account_id })
+    const purges: string[] = []
+    const { credentials } = nativeSession(original, {
+      ...store,
+      bindCache: async owner => { if (!owner) purges.push('cache') },
+      clearPreviews: () => purges.push('push'),
+    })
+    const api = new Transport(credentials, () => 'rotation')
+    t.mock.method(globalThis, 'fetch', () => reset === 'revoked'
+      ? Response.json({ code: 'invalid_session' }, { status: 401 })
+      : Response.json({ ...grant, profile: { ...grant.profile, account_id: 'bob' } }))
+    if (reset === 'forget') {
+      await credentials.read()
+      await api.forgetUnrestoredSession()
+    } else assert.equal(await api.restore(), null)
+    assert.equal(api.current(), null)
+    assert.deepEqual(purges, ['cache', 'push'])
+    assert.deepEqual(JSON.parse((await store.load())!), { origin: original })
+    t.mock.restoreAll()
+  }
+})

@@ -86,7 +86,8 @@ export function CodesList({ codes, saved, onChange, busy }: {
     <Note>Сохраните их в надёжном месте. Каждый код действует один раз. После закрытия окна список исчезнет.</Note>
     {isIOS && <Option label={shown ? 'Скрыть коды' : 'Показать коды'} icon={shown ? EyeOff : Eye}
       symbol={shown ? 'eye.slash' : 'eye'} onPress={() => setVisibility(shown ? 'hidden' : 'shown')} />}
-    {shown && <View style={{ backgroundColor: colors.surface, padding: space.md, borderRadius: radius.field }}>
+    {shown && <View {...(!isIOS && { role: 'group' as const, accessibilityLabel: 'Резервные коды' })}
+      style={{ backgroundColor: colors.surface, padding: space.md, borderRadius: radius.field }}>
       {isIOS ? codes.map((code, index) => <View key={index} accessible accessibilityRole="text"
         accessibilityLabel={`Код ${index + 1} из ${codes.length}, ${code}`}>
         <AppText selectable accessible={false} accessibilityElementsHidden

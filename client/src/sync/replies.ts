@@ -1,4 +1,4 @@
-import type { History, Message, MessageContext, Reply } from '../api/chat';
+import type { Chat, History, Message, MessageContext, Reply } from '../api/chat';
 import type { Pending } from './outbox';
 
 /** Project exactly one level. Never copy a file grant, another quote or a command ID. */
@@ -52,6 +52,17 @@ export class ReplyCache {
     this.rejected.add(id);
   }
 
+  // The list can confirm a deletion while /events is still unavailable.
+  // Keep the last known version until that event supplies the actual sequence.
+  applyDeletion(last: NonNullable<Chat['last_message']>, items: Message[]) {
+    if (!last.deleted_at) return items;
+    const id = last.message_id;
+    const row = this.targets.get(id) ?? this.window.get(id) ?? items.find(item => item.message_id === id);
+    this.remember({ message_id: id, created_seq: last.created_seq, deleted_at: last.deleted_at,
+      updated_seq: row?.updated_seq ?? last.created_seq });
+    return this.resolve(items);
+  }
+
   private remember(value: Reply) {
     const id = value.message_id;
     if ('deleted_at' in value) {
@@ -60,7 +71,8 @@ export class ReplyCache {
     }
     if (this.rejected.has(id)) return;
     const known = this.targets.get(id);
-    if (!known || (!('deleted_at' in known) && BigInt(value.updated_seq) > BigInt(known.updated_seq))) {
+    if (!known || ('deleted_at' in value && !('deleted_at' in known)) ||
+        (('deleted_at' in value || !('deleted_at' in known)) && BigInt(value.updated_seq) > BigInt(known.updated_seq))) {
       this.targets.set(id, value);
     }
   }

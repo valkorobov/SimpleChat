@@ -9,6 +9,7 @@ export type LoginApproval = Schema['Pending'];
 
 export type StoredSession = {
   session_id?: string;
+  account_id?: string;
   refresh_token?: string;
   operation?: { id: string; started: number };
 };
@@ -70,6 +71,12 @@ export class Transport {
 
   current = (): Session | null => this.session;
 
+  private async revokeLocal() {
+    if (this.storage.client === 'ios') this.setSession(null, undefined, true);
+    await this.storage.write(null);
+    if (this.storage.client === 'web') this.setSession(null);
+  }
+
   subscribe = (listener: (session: Session | null) => void) => {
     this.listeners.add(listener);
     if (!this.unobserve) {
@@ -88,14 +95,16 @@ export class Transport {
     };
   };
 
-  private setSession(value: Session | null, access?: string) {
+  private setSession(value: Session | null, access?: string, revoked = false) {
     if (this.session?.session_id !== value?.session_id) {
       this.revision++;
       for (const controller of this.pending) controller.abort();
       this.access = undefined;
     }
     if (access) this.access = access;
-    if (this.session?.session_id === value?.session_id
+    // On a cold iOS launch the reader may already be visible even though
+    // the transport has never installed a session.
+    if (!revoked && this.session?.session_id === value?.session_id
       && this.session?.profile.username === value?.profile.username
       && this.session?.profile.display_name === value?.profile.display_name) return;
     this.session = value;
@@ -179,7 +188,9 @@ export class Transport {
     if (!session_id || !profile?.account_id || (native && (!access_token || !refresh_token))) {
       throw new ApiError(0, 'invalid_session_response');
     }
-    await this.storage.write(native ? { session_id, refresh_token: refresh_token ?? undefined } : { session_id });
+    await this.storage.write(native ? {
+      session_id, account_id: profile.account_id, refresh_token: refresh_token ?? undefined,
+    } : { session_id });
     const session = { session_id, profile };
     this.setSession(session, native ? access_token ?? undefined : undefined);
     return session;
@@ -259,6 +270,8 @@ export class Transport {
         || Date.now() - operation.started >= 30000) throw error;
       grant = await request();
     }
+    if (stored.account_id && (grant.session_id !== stored.session_id ||
+      grant.profile?.account_id !== stored.account_id)) throw new ApiError(401, 'session_changed');
     return this.accept(grant);
   }
 
@@ -273,6 +286,10 @@ export class Transport {
             sessionId: web ? undefined : stored.session_id,
           });
           if (web) await this.storage.write({ session_id: session.session_id });
+          else if (session.session_id !== stored.session_id ||
+            (stored.account_id && session.profile?.account_id !== stored.account_id)) {
+            throw new ApiError(401, 'session_changed');
+          }
           this.setSession(session);
           return session;
         } catch (error) {
@@ -286,8 +303,7 @@ export class Transport {
       return await this.rotate(stored);
     } catch (error) {
       if (!unauthorized(error)) throw error;
-      await this.storage.write(null);
-      this.setSession(null);
+      await this.revokeLocal();
       return null;
     }
   }
@@ -355,8 +371,7 @@ export class Transport {
         if ((await this.check())?.session_id !== sessionId) return;
         await revoke();
       }
-      await this.storage.write(null);
-      this.setSession(null);
+      await this.revokeLocal();
     });
   }
 }

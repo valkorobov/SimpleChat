@@ -9,7 +9,7 @@ type Options = {
   membershipId: string
   positions: Map<string, Anchor>
   rows: Row[]
-  read: ReturnType<typeof useReadPosition>
+  read: Pick<ReturnType<typeof useReadPosition>, 'viewport' | 'pause' | 'ready' | 'schedule'>
   loadEarlier?: () => void
   destination?: Anchor & { focusId?: string }
 }

@@ -7,7 +7,7 @@ const source = realpathSync(join(import.meta.dirname, '../..'))
 if (dest === source || !existsSync(join(dest, 'node_modules'))) {
   throw Error('Укажите отдельную копию клиента с установленными зависимостями')
 }
-for (const name of ['src', 'package.json', 'app.json', 'app.config.js', 'tsconfig.json']) {
+for (const name of ['src', 'plugins', 'package.json', 'app.json', 'app.config.js', 'tsconfig.json']) {
   cpSync(join(source, name), join(dest, name), { recursive: true })
 }
 function replaceOnce(file, original, replacement) {
@@ -15,6 +15,17 @@ function replaceOnce(file, original, replacement) {
   const code = readFileSync(path, 'utf8')
   if (code.split(original).length !== 2) throw Error('Проверьте тестовую вставку в ' + file)
   writeFileSync(path, code.replace(original, replacement))
+}
+if (process.argv.includes('--cache')) {
+  // Keep clock and lifecycle code intact. Pause only the synthetic ninth
+  // message in the second chat after INSERT, while SQLite is in a transaction.
+  replaceOnce('storage/types.ts', 'CACHE_TTL = 24 * 60 * 60 * 1000', 'CACHE_TTL = 30_000')
+  const insert = 'history.snapshot_seq, checked, JSON.stringify(history, historyFields))'
+  replaceOnce('storage/repository.ts', insert, `${insert}
+      if (chat.chat_id.endsWith('0201') && history.snapshot_seq === '9') {
+        await fetch('https://localhost:18443/fixture/cache/uncommitted', { method: 'POST' })
+      }`)
+  process.exit(0)
 }
 if (process.argv.includes('--no-glass')) {
   // Exercise the real unavailable-material path independently of the user's

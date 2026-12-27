@@ -14,7 +14,7 @@ export function replyAuthor(quote: Reply | undefined, accountId: string, chat: C
   return quote.author?.display_name || chat.peer?.display_name || groups.member
 }
 
-function excerpt(quote?: Reply) {
+export function quoteExcerpt(quote?: Reply) {
   if (!quote) return strings.unavailable
   if ('deleted_at' in quote) return strings.deleted
   const text = quote.text.replace(/\s+/gu, ' ').trim()
@@ -36,7 +36,7 @@ export function ReplyPreview({ quote, author, cancel }: {
 }) {
   const removed = quote && 'deleted_at' in quote
   return <View testID="reply-preview" accessibilityLiveRegion="polite" style={styles.preview}>
-    <QuoteText author={author} text={excerpt(quote)} />
+    <QuoteText author={author} text={quoteExcerpt(quote)} />
     {removed ?
       <Pressable accessibilityRole="button" accessibilityLabel={strings.removeQuote} onPress={cancel}
         style={styles.remove}>
@@ -51,7 +51,7 @@ export function Quote({ sourceId, quote, author, jump, onLongPress }: {
   onLongPress?: () => void
 }) {
   const { colors } = useTheme()
-  const text = excerpt(quote)
+  const text = quoteExcerpt(quote)
   const content = <QuoteText author={author} text={text} />
   const testID = 'reply-quote-' + sourceId
   if (!jump || !quote || 'deleted_at' in quote) {

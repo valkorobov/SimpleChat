@@ -2,6 +2,7 @@ import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { useLayoutEffect } from 'react'
 import { Platform } from 'react-native'
 import { useChats } from '../../features/chatContext'
+import { WaitingHistory } from '../../features/offline/Reader'
 import { SecurityThread } from '../../features/security'
 import { Thread } from '../../features/thread'
 import { Center, Loading } from '../../ui/controls'
@@ -33,6 +34,14 @@ export default function Detail() {
   if (!chat) {
     return loadingChats ? <Loading text={ru.loadingChats} fill />
       : <Center text={chatsError ?? ru.noAccess} action={{ label: ru.back, onPress: back }} />
+  }
+  if (thread.locked) {
+    if (thread.preview) return <WaitingHistory key={chat.membership_id} chat={chat} positions={positions}
+      accountId={session.profile.account_id} history={thread.preview.history} checkedAt={thread.preview.checkedAt}
+      refreshing={!thread.error} onRetry={thread.onReload} />
+    return thread.error
+      ? <Center text={thread.error} action={{ label: ru.tryAgain, onPress: thread.onReload }} />
+      : <Loading text="Обновляем сообщения" fill />
   }
   return <Thread key={chat.membership_id} {...thread} chat={chat} accountId={session.profile.account_id}
     active={focused && !dialog && !menu && id === chat.chat_id} positions={positions} onBack={wide ? undefined : back} />

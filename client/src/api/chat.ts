@@ -1,7 +1,10 @@
 import type { components } from './generated/schema'
 import { sendBody, type Pending } from '../sync/outbox'
 import type { Draft } from '../sync/mentions'
-import { api } from './transport'
+import { api, ApiError } from './transport'
+import { validList } from '../sync/validList'
+import { validSnapshot } from '../sync/validHistory'
+import { isIOS } from '../platform/apple'
 
 type Schema = components['schemas']
 export type Chat = Schema['ChatResponse']
@@ -15,8 +18,10 @@ export type History = Schema['HistoryResponse']
 export type EventPage = Schema['EventPageResponse']
 export type Profile = Schema['Profile']
 
-export function getChats(sessionId: string, signal: AbortSignal, activity = false) {
-  return api.request<ChatList>('/chats', { sessionId, signal, activity })
+export async function getChats(sessionId: string, signal: AbortSignal, activity = false) {
+  const list = await api.request<ChatList>('/chats', { sessionId, signal, activity })
+  if (isIOS && !validList(list)) throw new ApiError(502, 'invalid_chat_list')
+  return list
 }
 
 export function getPresence(sessionId: string, signal: AbortSignal) {
@@ -28,9 +33,11 @@ export function openDirect(sessionId: string, accountId: string) {
   return api.request<Chat>('/chats/direct', { method: 'POST', sessionId, body, activity: true })
 }
 
-export function getHistory(sessionId: string, chatId: string, before?: string, signal?: AbortSignal, activity = false) {
+export async function getHistory(sessionId: string, chatId: string, before?: string, signal?: AbortSignal, activity = false) {
   const cursor = before ? '?before=' + encodeURIComponent(before) : ''
-  return api.request<History>(`/chats/${chatId}/messages${cursor}`, { sessionId, signal, activity })
+  const page = await api.request<History>(`/chats/${chatId}/messages${cursor}`, { sessionId, signal, activity })
+  if (isIOS && !validSnapshot(page, chatId)) throw new ApiError(502, 'invalid_history')
+  return page
 }
 
 export function getMessageContext(sessionId: string, chatId: string, messageId: string, signal: AbortSignal, activity = false) {

@@ -137,7 +137,7 @@ function History({
     [boundary, loadedBoundary, messages, accountId])
   const [seeking, setSeeking] = useState(false)
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
-  const read = useReadPosition(active && caughtUp && !seeking && !loading && (!visit || visit.mode === 'local'),
+  const read = useReadPosition(thread.trackRead && active && caughtUp && !seeking && !loading && (!visit || visit.mode === 'local'),
     onRead, footer)
   const { list, divider, pinned, away, attach, capture, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
     membershipId: chat.membership_id, positions, rows, read, destination,

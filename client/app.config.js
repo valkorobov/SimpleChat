@@ -13,6 +13,7 @@ module.exports = ({ config }) => {
     ...config,
     extra: { ...config.extra, passkeyOrigin: site.origin },
     ios: { ...config.ios, associatedDomains: [association] },
-    plugins: [...config.plugins, ['expo-notifications', { mode }], './plugins/withNotificationService'],
+    plugins: [...config.plugins, ['expo-sqlite', { ios: { useSQLCipher: true } }],
+      ['expo-notifications', { mode }], './plugins/withNotificationService'],
   }
 }

@@ -1,0 +1,115 @@
+import { requireOptionalNativeModule } from 'expo'
+import * as Network from 'expo-network'
+import { WifiOff } from 'lucide-react-native'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Alert, AppState, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import { getChats } from '../../api/chat'
+import { api } from '../../api/transport'
+import { credentials, server } from '../../platform/credentials'
+import { cacheOwner } from '../../platform/nativeSession'
+import { cache } from '../../storage/cache'
+import { createAccess } from '../../sync/offline'
+import { Center, ListRow, Loading } from '../../ui/controls'
+import { ru } from '../../ui/strings'
+import { useTheme } from '../../ui/theme'
+import { Access } from '../Access'
+import { Reader } from './Reader'
+import { Live } from './Live'
+
+const privacy = requireOptionalNativeModule<{
+  elapsedMilliseconds(): number
+  privacyTicket(): Promise<number>
+  reveal(ticket: number): Promise<void>
+  addListener(name: 'onPrivacyCheck', listener: () => void): { remove(): void }
+}>('ChatInteractions')
+
+function createGate() {
+  return createAccess({
+    api, cache, origin: credentials.origin,
+    savedOwner: () => credentials.exclusive(async () => {
+      const session = await credentials.read()
+      return cacheOwner(server?.current(), session)
+    }),
+    getList: (id, signal) => getChats(id, signal, true),
+    clock: { wall: Date.now, elapsed: () => privacy?.elapsedMilliseconds?.() ?? performance.now() },
+  })
+}
+
+export function Gate({ children }: { children: ReactNode }) {
+  const { colors } = useTheme()
+  const [gate] = useState(createGate)
+  const state = useSyncExternalStore(gate.subscribe, gate.snapshot)
+  const [ticket, setTicket] = useState<number>()
+  const [hidden, setHidden] = useState(AppState.currentState === 'background')
+  useEffect(() => {
+    const stop = gate.mount()
+    let mounted = true
+    let online = true
+    function activate() {
+      if (!privacy?.privacyTicket) return
+      void privacy.privacyTicket().then(value => {
+        if (!mounted) return
+        gate.check(true)
+        setTicket(value)
+      })
+    }
+    const scene = privacy?.privacyTicket && privacy.addListener('onPrivacyCheck', activate)
+    const foreground = AppState.addEventListener('change', status => {
+      gate.resume(status === 'active')
+      setHidden(status !== 'active')
+      if (status === 'active') activate()
+    })
+    const network = Network.addNetworkStateListener(status => {
+      const next = status.isConnected !== false && status.isInternetReachable !== false
+      if (!online && next && gate.snapshot().kind !== 'login') void gate.retry()
+      online = next
+    })
+    activate()
+    return () => {
+      mounted = false
+      scene?.remove()
+      foreground.remove()
+      network.remove()
+      stop()
+    }
+  }, [gate])
+  // A stale acknowledgment cannot uncover a newer deactivation. Wait until
+  // the safe screen has committed before handing control back to UIKit.
+  useEffect(() => {
+    if (ticket === undefined || hidden) return
+    const frame = requestAnimationFrame(() => { void privacy?.reveal(ticket) })
+    return () => cancelAnimationFrame(frame)
+  }, [ticket, hidden])
+
+  function forget() {
+    Alert.alert('Вернуться ко входу?',
+      'Данные входа и сохранённая переписка будут удалены с этого устройства. На недоступном сервере сессия останется активной.',
+      [{ text: 'Отмена', style: 'cancel' }, { text: 'Вернуться ко входу', style: 'destructive',
+        onPress: () => { void gate.forget() } }])
+  }
+
+  const canForget = !api.current() && !state.refreshing
+  const expired = state.kind === 'expired'
+  return <SafeAreaView edges={state.kind === 'live' ? ['left', 'right'] : undefined}
+    style={{ flex: 1, backgroundColor: colors.canvas }}>
+    <View style={{ flex: 1 }} accessibilityElementsHidden={hidden}>
+      {state.kind === 'live'
+        ? <Live.Provider key={state.boot.owner.sessionId} value={state.boot}>{children}</Live.Provider>
+        : state.kind === 'login' ? <Access />
+        : state.kind === 'local' ? <Reader list={state.snapshot.list} selected={state.selected}
+          accountId={state.owner.accountId} history={state.saved?.history} loading={!!state.loading}
+          checkedAt={state.saved?.checkedAt ?? state.snapshot.checkedAt} refreshing={!!state.refreshing}
+          onSelect={gate.select} onRetry={gate.retry} positions={gate.positions}
+          onForget={canForget ? forget : undefined} />
+        : expired || state.kind === 'error' ? <View style={{ flex: 1 }} testID={expired ? 'cache-expired' : undefined}>
+          <Center icon={WifiOff} text={expired ? 'Подключитесь к интернету, чтобы проверить доступ' : ru[state.error]}
+            subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: gate.retry }} />
+          {canForget && (expired || state.error === 'iosConnection') && <View style={{ alignItems: 'center' }}>
+            <ListRow action label="Вернуться ко входу" onPress={forget} />
+          </View>}
+        </View> : <Loading text="Проверяем сессию" fill />}
+      {hidden && <View accessibilityViewIsModal style={{ position: 'absolute', inset: 0, backgroundColor: colors.canvas }} />}
+    </View>
+  </SafeAreaView>
+}

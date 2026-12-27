@@ -23,6 +23,8 @@ import { security, titleFor } from '../security/strings'
 import { strings } from '../thread/strings'
 
 type Selection = { selected: boolean; select: (chat: Conversation) => void }
+type Size = { wide: boolean; listWidth: number }
+type ChatRow = { item: Chat; accountId: string; selected: boolean; select: (item: Chat) => void }
 type Row = {
   title: string; selected: boolean; author?: string; text: string; time?: string; receipt?: OutgoingStatus
   pinned?: boolean; muted?: boolean; unread: number
@@ -30,36 +32,55 @@ type Row = {
 const web = Platform.OS === 'web'
 const avatarSize = isIPad || web ? 44 : 52
 
-export const ConversationRow = memo(function ConversationRow({ item, accountId, selected, select }: Selection & {
-  item: Chat; accountId: string
+export const ConversationRow = memo(function ConversationRow(props: ChatRow) {
+  const { wide, listWidth } = useChats()
+  const online = useOnline(props.item)
+  return <ChatPreview {...props} wide={wide} listWidth={listWidth} online={online} />
+})
+
+// Local rows never subscribe to presence or mount the live menu, swipe actions
+// or image loader, even if a session has already been restored in parallel.
+export function SavedConversationRow(props: Size & ChatRow) {
+  return <ChatPreview {...props} online={false} local />
+}
+
+function ChatPreview({ item, accountId, selected, select, wide, listWidth, online, local }: Size & ChatRow & {
+  online: boolean; local?: boolean
 }) {
   const { author, text } = previewFor(item, accountId)
-  const online = useOnline(item)
   const { colors } = useTheme()
   const receipt = outgoingStatus(item, item.last_message, accountId)
   const time = item.last_message ? localTime(item.last_message.created_at) : undefined
   const label = [item.title, online && onlineLabel, item.kind === 'group' && groups.people(item.members_count),
     item.pinned_at && groups.pinned, item.muted && groups.muted, item.unread_count > 0 && ru.unread(item.unread_count),
     time, author, text, receipt && strings[receipt]].filter(Boolean).join(', ')
-  return <ChatRowButton item={item} selected={selected} select={select} label={label}>
-    <RowContent title={item.title} selected={selected} author={author} text={text} time={time} receipt={receipt}
+  const content = <RowContent wide={wide} listWidth={listWidth} title={item.title}
+      selected={selected} author={author} text={text} time={time} receipt={receipt}
       pinned={!!item.pinned_at} muted={item.muted} unread={item.unread_count}>
       <View>
-        <Avatar name={item.title} size={avatarSize} chat={item} />
+        <Avatar name={item.title} size={avatarSize} chat={local ? undefined : item} />
         {online && <View aria-hidden pointerEvents="none" testID={'online-' + item.chat_id}
           style={[styles.online, { backgroundColor: colors.accent,
             borderColor: selected ? colors.selected : colors.canvas }]} />}
       </View>
     </RowContent>
+  if (!local) return <ChatRowButton item={item} selected={selected} select={select} label={label}>
+    {content}
   </ChatRowButton>
-})
+  return <Pressable onPress={() => select(item)} accessibilityRole="button"
+    accessibilityLabel={label} accessibilityState={{ selected }} testID={'offline-chat-' + item.chat_id}
+    style={({ pressed }) => [wide && styles.inset,
+      { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.canvas }]}>
+    {content}
+  </Pressable>
+}
 
 // Security has its own read cursor and cannot be pinned, archived or muted.
 export function SecurityRow({ latest, unread, selected, select }: Selection & {
   latest: Pick<SecurityEvent, 'kind' | 'count' | 'created_at'>; unread: number
 }) {
   const { colors } = useTheme()
-  const { wide } = useChats()
+  const { wide, listWidth } = useChats()
   const text = titleFor(latest)
   const time = localTime(latest.created_at)
   const label = [security.title, security.readOnly, unread > 0 && ru.unread(unread), time, text].filter(Boolean).join(', ')
@@ -68,16 +89,16 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
     nativeID={web ? 'chat-security' : undefined} aria-current={web && selected ? 'page' : undefined}
     style={({ pressed }) => [(!isIOS || wide) && styles.inset, isIPad && { cursor: 'pointer' },
       { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.canvas }]}>
-    <RowContent title={security.title} selected={selected} time={time} text={text} unread={unread}>
+    <RowContent wide={wide} listWidth={listWidth} title={security.title} selected={selected} time={time} text={text} unread={unread}>
       <Shield size={avatarSize} />
     </RowContent>
   </Pressable>
 }
 
-function RowContent({ title, selected, author, text, time, receipt, pinned, muted, unread, children }: Row & { children: ReactNode }) {
+function RowContent({ title, selected, author, text, time, receipt, pinned, muted, unread, children,
+  wide, listWidth }: Row & Size & { children: ReactNode }) {
   const { colors, highContrast } = useTheme()
   const { fontScale } = useWindowDimensions()
-  const { listWidth, wide } = useChats()
   const sidebar = isIOS && wide
   const expanded = isIOS && (fontScale > 1.25 || listWidth / fontScale < (sidebar ? 300 : 325))
   const statusSize = expanded ? Math.min(24, Math.round(14 * fontScale)) : 14

@@ -69,6 +69,22 @@ test('native login sends display hints only on creation, and revoked credentials
   }
 });
 
+test('a cold denial hides local data before persistent credential cleanup, even if cleanup fails', async t => {
+  const { api, storage } = environment(t, 'ios', () => denied());
+  await storage.write({ account_id: 'alice', session_id: session.session_id, refresh_token: grant.refresh_token });
+  const order: string[] = [];
+  api.subscribe(current => { if (!current) order.push('hidden'); });
+  storage.write = async value => {
+    if (!value) {
+      order.push('cleanup');
+      throw new Error('device locked');
+    }
+  };
+  await assert.rejects(api.restore(), /device locked/);
+  assert.deepEqual(order, ['hidden', 'cleanup']);
+  assert.equal(api.current(), null);
+});
+
 test('iOS rotates once for concurrent requests, reusing the operation after a lost response', async t => {
   const bodies: unknown[] = [];
   const { api, storage, requests } = environment(t, 'ios', async (path, req) => {
@@ -81,11 +97,11 @@ test('iOS rotates once for concurrent requests, reusing the operation after a lo
     return req.headers.get('Authorization') === 'Bearer access-2' ? Response.json([]) : denied();
   });
   assert.deepEqual(await api.login(login), session);
-  assert.deepEqual(await storage.read(), { session_id: 'device-A', refresh_token: 'refresh-1' });
+  assert.deepEqual(await storage.read(), { session_id: 'device-A', account_id: 'alice', refresh_token: 'refresh-1' });
   assert.deepEqual(await Promise.all([api.request('/chats'), api.request('/chats')]), [[], []]);
   assert.equal(bodies.length, 2);
   assert.deepEqual(bodies[0], bodies[1]);
-  assert.deepEqual(await storage.read(), { session_id: 'device-A', refresh_token: 'refresh-2' });
+  assert.deepEqual(await storage.read(), { session_id: 'device-A', account_id: 'alice', refresh_token: 'refresh-2' });
   assert.ok(requests.every(req => req.credentials === 'omit'));
   assert.ok(requests.every(req => req.headers.get('X-SimpleChat-Client') === 'ios'));
 });
@@ -128,7 +144,7 @@ test('a pending device approval does not persist credentials or authorize reques
   assert.equal(requests.length, 2);
   approved = true;
   assert.deepEqual(await claim(), session);
-  assert.deepEqual(await storage.read(), { session_id: session.session_id, refresh_token: grant.refresh_token });
+  assert.deepEqual(await storage.read(), { session_id: session.session_id, account_id: 'alice', refresh_token: grant.refresh_token });
   assert.ok(requests.every(req => !req.url.includes(pending.secret)));
   await assert.rejects(claim(), { code: 'session_changed' });
   assert.equal(requests.length, 3);
@@ -146,7 +162,7 @@ test('changing factors installs rotated tokens in the same session and fails clo
   await api.login(login);
   const change = () => api.updateSession('/factors/change', session.session_id, { action: 'key_remove' });
   await change();
-  assert.deepEqual(await storage.read(), { session_id: session.session_id, refresh_token: 'refresh-2' });
+  assert.deepEqual(await storage.read(), { session_id: session.session_id, account_id: 'alice', refresh_token: 'refresh-2' });
   assert.deepEqual(api.current(), session);
   await api.request('/chats');
   assert.equal(requests.at(-1)?.headers.get('Authorization'), 'Bearer access-2');

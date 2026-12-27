@@ -1,5 +1,6 @@
 import { Stack, usePathname, useRouter, useSegments } from 'expo-router'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Live } from '../../features/offline/Live'
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PhoneTitle } from '../../features/thread/PhoneHeader'
@@ -56,7 +57,8 @@ function ChatNavigator({ session }: { session: Session }) {
   const expired = !!presentation.membership && presentation.membership !== membership
   const dialog = expired ? null : presentation.panel
   useEffect(() => { if (expired) show(null) }, [expired, show])
-  const positions = useRef(new Map<string, Anchor>()).current
+  const boot = useContext(Live)
+  const positions = useRef(boot?.positions ?? new Map<string, Anchor>()).current
   const focusOnOpen = useRef<string | undefined>(undefined)
   const leaving = useRef(new Set<string>()).current
   const [accessLost, setAccessLost] = useState(false)

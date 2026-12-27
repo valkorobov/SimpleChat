@@ -2,7 +2,7 @@ import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react
 import { memo, useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type AccessibilityActionEvent, type TextInstance,
   type ViewInstance } from 'react-native'
-import type { Reply } from '../../api/chat'
+import type { Message, Reply } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
 import type { OutgoingStatus } from '../../sync/read'
 import { useTheme } from '../../ui/theme'
@@ -20,7 +20,7 @@ import { Attachment } from '../media/Attachment'
 import { StickerImage, useSticker } from '../media/Picker'
 import { LinkedText } from './LinkedText'
 import { messageParts } from './links'
-import { Quote } from './Quote'
+import { Quote, quoteExcerpt } from './Quote'
 import { SwipeToReply } from './SwipeToReply'
 import { dayLabel, emoji, strings, timeLabel } from './strings'
 import { rowKey, sentAt, type Row } from './timeline'
@@ -63,6 +63,73 @@ export const Bubble = memo(function Bubble(props: BubbleProps) {
   const pending = 'status' in row && row.media?.kind === 'sticker' ? row.media : undefined
   const id = 'message_id' in row ? row.sticker_id : pending?.sticker_id
   return id ? <StickerBubble {...props} id={id} pendingLabel={pending?.label} /> : <BubbleContent {...props} />
+})
+
+function bubbleShape(mine: boolean, joinedAbove: boolean, joinedBelow: boolean) {
+  return mine
+    ? { borderTopRightRadius: joinedAbove ? 6 : 18, borderBottomRightRadius: joinedBelow ? 6 : 10 }
+    : { borderTopLeftRadius: joinedAbove ? 6 : 18, borderBottomLeftRadius: joinedBelow ? 6 : 10 }
+}
+
+function BubbleHeading({ day, timestamp, divider }: Pick<BubbleProps, 'day' | 'divider'> & { timestamp: number }) {
+  const { colors } = useTheme()
+  return <>
+    {day && <AppText accessibilityRole="header" variant="caption" tone="secondary" style={styles.day}>
+      {dayLabel(timestamp)}
+    </AppText>}
+    {divider && <View ref={divider} collapsable={false} style={styles.unread}>
+      <View style={[styles.rule, { backgroundColor: colors.accent }]} />
+      <AppText accessibilityRole="header" variant="caption" tone="accent" style={styles.divider}>
+        {strings.unread}
+      </AppText>
+      <View style={[styles.rule, { backgroundColor: colors.accent }]} />
+    </View>}
+  </>
+}
+
+// Keep the cold reader independent from network-backed sticker/attachment
+// components and all live actions, including link presses and VoiceOver menus.
+export const SavedBubble = memo(function SavedBubble({
+  row, day, divider, attach, joinedAbove, joinedBelow, mine, author, showAuthor, quoteAuthor, receipt, attachment,
+}: Pick<BubbleProps, 'day' | 'divider' | 'attach' | 'joinedAbove' | 'joinedBelow' | 'mine' | 'author' |
+    'showAuthor' | 'quoteAuthor' | 'receipt'> & {
+  row: Message; attachment?: { title: string; note: string }
+}) {
+  const { colors } = useTheme()
+  const timestamp = sentAt(row)
+  const key = row.message_id
+  const cellRef = useCallback((node: ViewInstance | null) => attach(key, node), [attach, key])
+  const deleted = !!row.deleted_at
+  const text = deleted ? strings.deleted : row.text
+  const quote = !deleted && row.reply_to
+  const reactions = !deleted && row.reactions?.map(value => emoji[value.emoji_id] + ' ' + value.count).join('   ')
+  const description = [author, quote && quoteAuthor, quote && quoteExcerpt(quote), !deleted && attachment?.title,
+    !deleted && attachment?.note, text, !deleted && row.edited_at && strings.edited, timeLabel(timestamp),
+    receipt && strings[receipt], reactions].filter(Boolean).join(', ')
+  return <View style={[styles.item, { paddingTop: joinedAbove ? 3 : 10 }]}>
+    {(day || divider) && <BubbleHeading day={day} timestamp={timestamp} divider={divider} />}
+    <View ref={cellRef} collapsable={false} testID={'message-' + key} accessible accessibilityLabel={description}
+      style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
+      <View style={[styles.bubble, bubbleShape(mine, joinedAbove, joinedBelow),
+        { backgroundColor: mine ? colors.sent : colors.surface }]}>
+        {showAuthor && !joinedAbove && <AppText numberOfLines={1} variant="callout" style={styles.author}>{author}</AppText>}
+        {quote && <Quote sourceId={key} quote={quote} author={quoteAuthor} />}
+        {!deleted && !!attachment && <View style={{ paddingVertical: space.xs }}>
+          <AppText variant="headline" numberOfLines={2}>{attachment.title}</AppText>
+          <AppText variant="caption" tone="secondary">{attachment.note}</AppText>
+        </View>}
+        <View style={styles.line}>
+          {!!text && <AppText tone={deleted ? 'secondary' : 'text'} style={styles.body}>{text}</AppText>}
+          <View style={styles.meta}>
+            {!deleted && !!row.edited_at && <AppText variant="caption" tone="secondary">{strings.edited}</AppText>}
+            <AppText variant="caption" tone="secondary" style={styles.time}>{timeLabel(timestamp)}</AppText>
+            {receipt && <ReadMark status={receipt} />}
+          </View>
+        </View>
+      </View>
+      {!!reactions && <AppText variant="callout" style={{ textAlign: mine ? 'right' : 'left' }}>{reactions}</AppText>}
+    </View>
+  </View>
 })
 
 // Only sticker messages subscribe to the pack. The accessible message and
@@ -123,9 +190,7 @@ function BubbleContent({
     if (seq) track(seq, node)
   }, [seq, track])
 
-  const shape = mine
-    ? { borderTopRightRadius: joinedAbove ? 6 : 18, borderBottomRightRadius: joinedBelow ? 6 : 10 }
-    : { borderTopLeftRadius: joinedAbove ? 6 : 18, borderBottomLeftRadius: joinedBelow ? 6 : 10 }
+  const shape = bubbleShape(mine, joinedAbove, joinedBelow)
   const action = canAct && Platform.OS !== 'web' ? open : undefined
   function react(id: string, add: boolean) {
     setFailed(false)
@@ -147,18 +212,7 @@ function BubbleContent({
   }
   return (
     <View style={[styles.item, { paddingTop: joinedAbove ? 3 : 10 }]}>
-      {day && <AppText accessibilityRole="header" variant="caption" tone="secondary" style={styles.day}>
-        {dayLabel(timestamp)}
-      </AppText>}
-      {divider && (
-        <View ref={divider} collapsable={false} style={styles.unread}>
-          <View style={[styles.rule, { backgroundColor: colors.accent }]} />
-          <AppText accessibilityRole="header" variant="caption" tone="accent" style={styles.divider}>
-            {strings.unread}
-          </AppText>
-          <View style={[styles.rule, { backgroundColor: colors.accent }]} />
-        </View>
-      )}
+      {(day || divider) && <BubbleHeading day={day} timestamp={timestamp} divider={divider} />}
       <View ref={cellRef} collapsable={false} testID={'message-' + key}
         style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
         <View {...(Platform.OS === 'web' && { dataSet: { sc: 'message' } })}

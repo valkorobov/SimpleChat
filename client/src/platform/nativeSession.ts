@@ -1,10 +1,17 @@
 import { ApiError, type Credentials, type StoredSession } from '../api/transport/http.ts'
 import { iosOrigin } from './origin.ts'
+import type { Owner } from '../storage/types'
 
 type Keychain = {
   load(): Promise<string | null>
   save(value: string): Promise<void>
   clearPreviews?(): void
+  bindCache?(owner: Owner | null): Promise<void>
+}
+
+export function cacheOwner(origin: string | undefined, session: StoredSession | null): Owner | null {
+  return origin && session?.account_id && session.session_id && session.refresh_token
+    ? { origin, accountId: session.account_id, sessionId: session.session_id } : null
 }
 
 // One Keychain record binds the refresh token and any pending rotation to
@@ -46,13 +53,20 @@ export function nativeSession(initial: string | undefined, keychain: Keychain) {
     }
     if (selected !== bound) throw new ApiError(401, 'session_changed')
     if (!bound || !session.session_id || !session.refresh_token) clearPreviews()
+    // Queue the binding before any caller can read the cache. Keychain access
+    // remains independent of database open time on a cold launch.
+    void keychain.bindCache?.(cacheOwner(bound, session))
     return bound ? session : {}
   }
 
   async function persist(origin: string, session: StoredSession | null, localOnly = false) {
-    if (!session) clearPreviews(localOnly)
+    if (!session) {
+      await keychain.bindCache?.(null)
+      clearPreviews(localOnly)
+    }
     try {
       await keychain.save(JSON.stringify({ ...session, origin }))
+      if (session) void keychain.bindCache?.(cacheOwner(origin, session))
     } catch {
       throw new ApiError(0, 'secure_storage_failed')
     }

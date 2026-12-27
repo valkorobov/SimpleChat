@@ -50,6 +50,19 @@ test('draft previews are bounded by code points, one level deep and free of priv
   assert.deepEqual(preview(deleted), { message_id: targetId, created_seq: '1', updated_seq: '4', deleted_at: now });
 });
 
+test('a list deletion hides the original, context and quote before the next page of events', () => {
+  const cache = new ReplyCache();
+  cache.select(parent);
+  cache.acceptContext(context, new AbortController().signal);
+  const items = cache.applyDeletion(deleted, [parent, child]);
+  assert.equal(items[0].text, '');
+  assert.equal(items[0].updated_seq, parent.updated_seq);
+  assert.equal(items[1].reply_to && 'deleted_at' in items[1].reply_to, true);
+  assert.equal(cache.contextMessage(targetId)?.text, '');
+  assert.equal(cache.resolve([edited, child])[0].text, '');
+  assert.deepEqual(cache.resolve([deleted, child])[1].reply_to, preview(deleted));
+});
+
 test('editing or deleting an older original updates visible replies, drafts and context without filling a gap', () => {
   const cache = new ReplyCache();
   assert.ok(cache.select(parent));

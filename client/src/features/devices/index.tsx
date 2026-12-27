@@ -151,6 +151,8 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
     <Label>{target === 'others' ? text.endAllTitle : text.endOneTitle}</Label>
     {selected && <Section><Details device={selected} /></Section>}
     {!busy && <Note>{target === 'others' ? text.endAll : selected?.client === 'web' ? text.endWeb : text.endIos}</Note>}
+    {!busy && (selected?.client === 'ios' || (target === 'others' && others.some(device => device.client === 'ios'))) &&
+      <Note>{text.cached}</Note>}
     {request.verify ? <>
       <Note>{text.verify}</Note>
       <Verify action="revoke" target={target === 'others' ? undefined : target} disabled={busy} onConfirm={confirm} />

@@ -1,7 +1,7 @@
 import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import * as Network from 'expo-network';
-import { useEffect, useMemo, useReducer } from 'react';
+import { useContext, useEffect, useMemo, useReducer } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
   changeMessage, getChats, getEvents, getHistory, getMessageContext, getPresence, markRead, openDirect, sendMessage,
@@ -19,6 +19,10 @@ import { ReactionQueue } from './reactions';
 import { ReplyCache } from './replies';
 import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
+import { Live } from '../features/offline/Live';
+import { cache as disk } from '../storage/cache';
+import { CACHE_TTL, type SavedHistory } from '../storage/types';
+import { caughtUp, readableHistory, type LiveCache } from './offline';
 
 function describe(error: unknown, fallback: string) {
   if (!error) return undefined;
@@ -31,7 +35,7 @@ function describe(error: unknown, fallback: string) {
 }
 
 /** One instance lives for the authenticated session, including changes of route. */
-function createSync(client: QueryClient, accountId: string, sessionId: string, render: () => void) {
+function createSync(client: QueryClient, accountId: string, sessionId: string, render: () => void, boot?: LiveCache) {
   const owner = { accountId, sessionId };
   const prefix = ['chat', accountId, sessionId] as const;
   const personalKeys = [['security', sessionId], ['devices', sessionId], ['groups', sessionId],
@@ -48,6 +52,38 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   let replyFocus = 0;
   const supportsReplies = () => client.getQueryData<ChatList>(listKey)?.capabilities?.replies === true;
   const historyOf = (chat: Chat) => client.getQueryData<History>(historyKey(chat));
+  const verified = new Map<string, number>();
+  const resetting = new Set<string>();
+  const checkedAt = (chat: Chat) => historyOf(chat) && verified.get(chat.membership_id);
+  const ready = (chat: Chat) => !boot || (verified.has(chat.membership_id) &&
+    boot.now() < Math.min(boot.checkedAt, verified.get(chat.membership_id)!) + CACHE_TTL && !!historyOf(chat));
+  // Keep the unverified copy separate from the query that drives actions,
+  // media and read receipts. Only the selected route may preview it.
+  let reading: { id: string; promise: Promise<SavedHistory | undefined>; saved?: SavedHistory } | undefined;
+  function readLocal(chat: Chat) {
+    if (!boot || historyOf(chat) || resetting.has(chat.membership_id)) return;
+    if (reading?.id === chat.membership_id) return reading.promise;
+    const promise = disk.read(boot.owner, chat);
+    if (selected === chat.chat_id) {
+      reading = { id: chat.membership_id, promise };
+      void promise.then(saved => {
+        if (reading?.promise !== promise || !current(controller.signal) || !member(chat) || historyOf(chat)) return;
+        reading.saved = saved;
+        render();
+      });
+    }
+    return promise;
+  }
+  function preview(chat: Chat) {
+    if (boot && reading?.id === chat.membership_id && !historyOf(chat)) {
+      return readableHistory(reading.saved, chat, boot.checkedAt, boot.now());
+    }
+  }
+  function persist(chat: Chat, page = historyOf(chat), at?: number) {
+    if (boot && page && !resetting.has(chat.membership_id) && current(controller.signal) && member(chat)) {
+      void disk.saveHistory(boot.owner, chat, page, at);
+    }
+  }
   function cacheFor(chat: Chat) {
     let cache = replies.get(chat.membership_id);
     if (!cache) {
@@ -98,16 +134,19 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   let again = false;
   let needsHistory = false;
   let reachable = true;
+  let rechecking = false;
   let notice: string | undefined;
   const current = (signal: AbortSignal) => {
     const active = api.current();
     return !signal.aborted && active?.session_id === sessionId && active.profile.account_id === accountId;
   };
   const online = () => Platform.OS === 'web' ? navigator.onLine !== false : reachable;
+  const canTrackRead = (chat: Chat) => !boot || (!rechecking && online() &&
+    caughtUp(historyOf(chat), chat, hints.get(chat.chat_id)));
   const chats = () => client.getQueryData<ChatList>(listKey)?.items ?? [];
   const member = (chat: Chat) => chats().some(item =>
     item.chat_id === chat.chat_id && item.membership_id === chat.membership_id);
-  const writable = (chat: Chat) => current(controller.signal) &&
+  const writable = (chat: Chat) => current(controller.signal) && ready(chat) &&
     chats().some(row => row.membership_id === chat.membership_id && !row.blocked);
 
   async function context(chat: Chat, target: string, visit?: AbortSignal): Promise<MessageContext> {
@@ -134,7 +173,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
     const stored = historyOf(chat);
     const items = cache.resolve(stored?.items ?? []);
-    if (stored) client.setQueryData<History>(historyKey(chat), { ...stored, items });
+    if (stored) {
+      client.setQueryData<History>(historyKey(chat), { ...stored, items });
+      persist(chat);
+    }
     render();
     if (!visit) return page;
     const window = page.items.map(row => cache.contextMessage(row.message_id)).filter((row): row is Message => !!row);
@@ -157,7 +199,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   async function flushRead(chat: Chat) {
     const id = chat.membership_id;
-    if (!foreground || !online() || !current(controller.signal)) return;
+    if (!foreground || !online() || !current(controller.signal) || !ready(chat) || !canTrackRead(chat)) return;
     const seq = reads.take(chat);
     if (!seq) return;
     const signal = memberSignal(id);
@@ -199,11 +241,12 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         ? data.items : mergeHistory(data.items, [message]);
       return { ...data, items: cache.resolve(items) };
     });
+    persist(chat);
     changed(chat.chat_id, message.updated_seq);
   }
 
   async function update(chat: Chat, messageId: string, action: MessageAction) {
-    if (!current(controller.signal) || !member(chat)) throw new ApiError(409, 'stale_membership');
+    if (!current(controller.signal) || !member(chat) || !ready(chat)) throw new ApiError(409, 'stale_membership');
     const signal = memberSignal(chat.membership_id);
     try {
       const result = await changeMessage(sessionId, chat, messageId, action, signal);
@@ -245,14 +288,31 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     if (activity) opened = undefined;
     try {
       let request: AbortSignal | undefined;
+      let verifiedAt = 0;
+      let reused = false;
+      const membership = memberSignal(chat.membership_id);
+      // Reading from disk may race a live receipt or the user leaving this group.
+      // Never publish the saved rows before validating the membership and cursor.
+      const saved = boot ? await readLocal(chat) : undefined;
+      if (!current(signal) || !member(chat) || membership.aborted) return;
       const page = await client.fetchQuery({
         ...options, queryKey,
         queryFn: ({ signal }) => {
           request = signal;
+          const restarting = resetting.has(chat.membership_id);
+          let previous = restarting ? undefined : historyOf(chat) ?? saved?.history;
+          const replies = cacheFor(chat);
+          if (boot && previous && caughtUp(previous, chat, hints.get(chat.chat_id)) &&
+              !queue.list(chat.chat_id).length && boot.now() < boot.checkedAt + CACHE_TTL) {
+            verifiedAt = boot.checkedAt;
+            reused = true;
+            return Promise.resolve({ ...previous, items: replies.resolve(previous.items) });
+          }
           return catchUp(chat, {
-            replies: cacheFor(chat),
-            cached: () => client.getQueryData<History>(queryKey),
+            replies,
+            cached: () => restarting ? undefined : historyOf(chat) ?? previous,
             events: async after => {
+              verifiedAt = Date.now();
               const delta = await getEvents(sessionId, chat.chat_id, after, signal, activity);
               if (Array.isArray(delta?.events) && delta.events.some(event =>
                 event?.kind === 'membership.changed' || event?.kind === 'chat.updated')) {
@@ -261,15 +321,46 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
               return delta;
             },
             publish: data => {
-              if (current(signal) && member(chat)) client.setQueryData<History>(queryKey, data);
+              if (!current(signal) || !member(chat)) return;
+              previous = data;
+              if (!boot || historyOf(chat)) client.setQueryData<History>(queryKey, data);
+              else if (reading?.id === chat.membership_id && saved) {
+                reading.saved = { history: data, checkedAt: saved.checkedAt };
+                reading.promise = Promise.resolve(reading.saved);
+                render();
+              }
+              persist(chat, data);
             },
-            snapshot: () => getHistory(sessionId, chat.chat_id, undefined, signal, activity),
+            snapshot: () => {
+              if (boot && previous && current(signal) && member(chat)) {
+                resetting.add(chat.membership_id);
+                if (reading?.id === chat.membership_id) reading = undefined;
+                verified.delete(chat.membership_id);
+                void disk.dropHistory(boot.owner, chat);
+                render();
+              }
+              verifiedAt = Date.now();
+              return getHistory(sessionId, chat.chat_id, undefined, signal, activity);
+            },
           });
         },
       });
       // TanStack may resolve a cancelled fetch with the pre-request cache.
       // It cannot authorize a retry or confirm an uncertain outgoing command.
-      if (!request || request.aborted || !current(signal) || !member(chat) || !foreground || !online()) return;
+      if (!request || request.aborted || !current(signal) || !member(chat) || membership.aborted) return;
+      if (boot) {
+        resetting.delete(chat.membership_id);
+        if (reading?.id === chat.membership_id) reading = undefined;
+        const latest = chats().find(row => row.membership_id === chat.membership_id)!;
+        const complete = BigInt(page.snapshot_seq) >= BigInt(latest.last_event_seq) &&
+          BigInt(page.snapshot_seq) >= BigInt(hints.get(chat.chat_id) ?? '0');
+        if (complete) verified.set(chat.membership_id, verifiedAt);
+        // A matching cursor was already confirmed by saveList in one transaction.
+        if (!reused) persist(chat, page, complete ? verifiedAt : undefined);
+        render();
+        if (!complete) return;
+      }
+      if (!foreground || !online()) return;
       // An event committed after the list snapshot may also change the preview and badge.
       if (page.snapshot_seq !== chat.last_event_seq) again = true;
       resolveTargets(chat);
@@ -298,6 +389,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       // messages to an old cache key or retry its outbox.
       if (current(signal) && error instanceof ApiError && [403, 404, 409].includes(error.status)
         && !accessChecks.has(chat.membership_id)) {
+        if (reading?.id === chat.membership_id) { reading = undefined; render(); }
         accessChecks.add(chat.membership_id);
         again = true;
       }
@@ -306,6 +398,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   async function syncList(signal: AbortSignal) {
     const before = chats();
+    const checked = Date.now();
     let request: AbortSignal | undefined;
     const page = await client.fetchQuery({
       ...options, queryKey: listKey, queryFn: async ({ signal }) => {
@@ -323,6 +416,28 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     // When a foreground refresh and a push tap share one query, its initiator
     // reconciles removed memberships before either caller opens any history.
     if (!request) return rows;
+    if (boot) {
+      rechecking = !foreground || !online();
+      // Use the entire list, including inactive chats whose queries were GC'd.
+      void disk.saveList(boot.owner, page, checked, new Map(hints));
+      boot.confirmList(page, checked);
+      for (const chat of rows) {
+        const last = chat.last_message;
+        if (last?.deleted_at) {
+          if (reading?.id === chat.membership_id) reading = undefined;
+          const history = historyOf(chat);
+          const cache = replies.get(chat.membership_id);
+          if (cache) {
+            const items = cache.applyDeletion(last, history?.items ?? []);
+            if (history) client.setQueryData<History>(historyKey(chat), { ...history, items });
+          }
+        }
+        if (!resetting.has(chat.membership_id) && caughtUp(historyOf(chat), chat, hints.get(chat.chat_id))) {
+          verified.set(chat.membership_id, checked);
+        }
+      }
+      render();
+    }
     presence.reconcile(rows);
     queue.retain(owner, rows);
     const listed = new Map(rows.map(chat => [chat.chat_id, chat.last_event_seq]));
@@ -336,6 +451,13 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         if (last && BigInt(last) < BigInt(old.last_event_seq)) {
           hints.delete(old.chat_id);
           reads.forget(old.membership_id);
+          if (boot) {
+            if (reading?.id === old.membership_id) reading = undefined;
+            resetting.delete(old.membership_id);
+            verified.delete(old.membership_id);
+            client.removeQueries({ queryKey: historyKey(old) });
+            replies.delete(old.membership_id);
+          }
         }
         continue;
       }
@@ -353,11 +475,11 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     return !!rows && current(signal) && canOpenPush(hint, rows) && canOpenPush(hint, chats());
   }
 
-  async function refresh(signal: AbortSignal, includeHistory: boolean, accessChecks: Set<string>) {
+  async function refresh(signal: AbortSignal, includeHistory: boolean, accessChecks: Set<string>, reuseList: boolean) {
     const requested = new Set(manual);
     const uncertain = new Set(queue.list().filter(item => item.status === 'uncertain').map(item => item.id));
     manual.clear();
-    const rows = await syncList(signal).catch(() => undefined);
+    const rows = reuseList ? chats() : await syncList(signal).catch(() => undefined);
     if (!current(signal)) return;
     if (!rows) {
       for (const id of requested) manual.add(id);
@@ -381,6 +503,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   function forget(chat: Chat) {
     const id = chat.membership_id;
+    if (reading?.id === id) reading = undefined;
+    resetting.delete(id);
+    verified.delete(id);
     memberships.get(id)?.abort();
     memberships.delete(id);
     client.removeQueries({ queryKey: historyKey(chat) });
@@ -393,14 +518,15 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   // Coalesce signals arriving during a fetch without losing the one after its snapshot.
-  async function drain(signal: AbortSignal) {
+  async function drain(signal: AbortSignal, reuseList = false) {
     syncing = true;
     const accessChecks = new Set<string>();
     do {
       again = false;
       const includeHistory = needsHistory;
       needsHistory = false;
-      await refresh(signal, includeHistory, accessChecks);
+      await refresh(signal, includeHistory, accessChecks, reuseList);
+      reuseList = false;
     } while (again && foreground && current(signal));
     if (!signal.aborted) syncing = false;
   }
@@ -460,6 +586,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         const items = stored === history ? page.items : mergeHistory(stored.items, page.items);
         return { ...page, items: cache.resolve(items) };
       });
+      persist(chat);
     } catch (error) {
       if (current(signal) && member(chat)) {
         if (error instanceof ApiError && error.code === 'stale_membership') reload();
@@ -522,9 +649,20 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       if (active) {
         justOpened = true;
         connect();
-        reload();
-      } else disconnect();
+        if (boot && firstActivation) {
+          // SessionGate already checked the complete list. A subsequent WSS
+          // ready still triggers its own post-subscription reconciliation.
+          justOpened = false;
+          needsHistory = true;
+          void drain(controller.signal, true);
+        } else reload();
+        firstActivation = false;
+      } else {
+        rechecking = true;
+        disconnect();
+      }
     }
+    let firstActivation = true;
     activate(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
     const subscription = AppState.addEventListener('change', state => activate(state === 'active'));
     const { signal } = controller;
@@ -532,7 +670,11 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       if (signal.aborted) return;
       const previous = reachable;
       reachable = network.isConnected !== false && network.isInternetReachable !== false;
-      if (!reachable) disconnect();
+      if (boot && reachable !== previous) render();
+      if (!reachable) {
+        rechecking = true;
+        disconnect();
+      }
       else if (!previous) {
         connect();
         reload();
@@ -567,7 +709,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       const [scope, account, session, resource, , id] = event.query.queryKey;
       if (scope !== 'chat' || account !== accountId || session !== sessionId || resource !== 'history') return;
       const chat = chats().find(item => item.membership_id === id);
-      if (chat) trimReplies(chat);
+      if (chat) {
+        verified.delete(chat.membership_id);
+        trimReplies(chat);
+      }
     });
     return () => {
       unsubscribe();
@@ -588,6 +733,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       for (const queryKey of personalKeys) client.removeQueries({ queryKey });
       queue.clear();
       reads.clear();
+      verified.clear();
+      resetting.clear();
+      reading = undefined;
       hints.clear();
       drafts.clear();
       replies.clear();
@@ -644,9 +792,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       fetchingMore: !!id && fetchingMore.has(id),
       error: notice ?? (id ? errors.get(id) : undefined),
       onRead(seq: string) {
-        if (!chat || chat.chat_id !== selected || !foreground || !current(controller.signal)) return;
+        if (!chat || !ready(chat) || chat.chat_id !== selected || !foreground || !current(controller.signal)) return;
         const latest = chats().find(row => row.membership_id === id);
-        if (latest && reads.observe(latest, seq)) void flushRead(latest);
+        if (latest && canTrackRead(latest) && reads.observe(latest, seq)) void flushRead(latest);
       },
       onDraft(draft: Draft) {
         if (!chat || !id || !member(chat)) return;
@@ -707,25 +855,34 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
-    start, listKey, historyKey, reload, open, actions, checkPush, presence,
+    start, listKey, historyKey, reload, open, actions, checkPush, presence, checkedAt, ready, preview, canTrackRead,
     select(id?: string) {
       if (selected === id) return;
       selected = id;
       opened = id;
-      if (id) reload();
+      reading = undefined;
+      if (id) {
+        const chat = chats().find(row => row.chat_id === id && !row.hidden);
+        if (boot && chat) void readLocal(chat);
+        if (boot && foreground && !syncing && !hints.size && boot.now() < boot.checkedAt + 30_000) {
+          needsHistory = true;
+          void drain(controller.signal, true);
+        } else reload();
+      }
     },
   };
 }
 
 export function useChat(session: Session, selectedId?: string) {
   const client = useQueryClient();
+  const boot = useContext(Live);
   const [, render] = useReducer(value => value + 1, 0);
   const accountId = session.profile.account_id;
   const sessionId = session.session_id;
-  const sync = useMemo(() => createSync(client, accountId, sessionId, render),
-    [client, accountId, sessionId]);
+  const sync = useMemo(() => createSync(client, accountId, sessionId, render, boot),
+    [client, accountId, sessionId, boot]);
   // The coordinator owns fetch timing. Query observers own cached snapshots and request state.
-  const list = useQuery<ChatList>({ queryKey: sync.listKey, queryFn: skipToken });
+  const list = useQuery<ChatList>({ queryKey: sync.listKey, queryFn: skipToken, initialData: boot?.initial });
   const incoming = useQuery({
     queryKey: ['groups', sessionId, 'inbox'], queryFn: ({ signal }) => incomingInvites(sessionId, signal),
     retry: false, networkMode: 'always',
@@ -737,7 +894,14 @@ export function useChat(session: Session, selectedId?: string) {
   const securitySelected = selectedId === 'security';
   useEffect(() => sync.select(securitySelected ? undefined : selectedId), [sync, securitySelected, selectedId]);
   useEffect(sync.start, [sync]);
-  const actions = sync.actions(chat, feed.data?.items ?? []);
+  const preview = chat && sync.preview(chat);
+  const historyTime = chat && (sync.checkedAt(chat) ?? preview?.checkedAt);
+  useEffect(() => {
+    boot?.watchHistory(historyTime);
+    return () => boot?.watchHistory();
+  }, [boot, historyTime]);
+  const locked = !!chat && !sync.ready(chat);
+  const actions = sync.actions(locked ? undefined : chat, locked ? [] : feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
   return {
     chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
@@ -748,7 +912,8 @@ export function useChat(session: Session, selectedId?: string) {
       sync.open(() => createGroup(sessionId, { title, description })),
     acceptInvite: (id: string) => sync.open(() => acceptInvite(sessionId, id)),
     thread: {
-      ...actions, loading: !!chat && feed.isPending && !chatsError,
+      ...actions, locked, preview, trackRead: !!chat && sync.canTrackRead(chat),
+      loading: !!chat && feed.isPending && !chatsError,
       // A POST receipt can precede a missed incoming message. Wait for continuous history
       // before advancing the cursor through that receipt.
       snapshotSeq: feed.data?.snapshot_seq ?? '0',

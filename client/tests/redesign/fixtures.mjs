@@ -1,4 +1,4 @@
-// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--links|--replies|--settings]
+// node client/tests/redesign/fixtures.mjs path/to/key.pem path/to/cert.pem [--list|--thread|--media|--links|--replies|--settings|--cache]
 // Loopback-only UI measurements. All identities and content are synthetic, in memory.
 import { readFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
@@ -80,7 +80,7 @@ function quote(message, group) {
 }
 
 export function createFixture(tls, list = false, threadTests = false, mediaTests = false, settingsTests = false,
-  linkTests = false, replyTests = false) {
+  linkTests = false, replyTests = false, cacheTests = false) {
   const start = Date.now()
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
@@ -215,12 +215,65 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     notify({ type: 'chat.changed', chat_id: chat.chat_id, last_event_seq: chat.last_event_seq })
   }
 
+  // Hold session, list and history responses separately. A fast network
+  // must not mask a cache miss or premature read receipt.
+  let connection = 'online'
+  let pending = Promise.withResolvers()
+  let writing
+  let calls = []
+  let measuring = false
+  let jsonBytes = 0
+  function cacheControl(action) {
+    const history = calls.filter(call => /^GET \/chats\/[^/]+\/(events|messages)\b/.test(call))
+    const singleDelta = (chat, after) => history.length === 1 &&
+      history[0] === 'GET /chats/' + id(chat) + '/events?after=' + after
+    switch (action) {
+      case 'measure':
+        calls = []
+        measuring = true
+        jsonBytes = 0
+        return true
+      case 'report':
+        console.log('cache-report', { requests: calls.length, jsonBytes })
+        measuring = false
+        return true
+      case 'session-only':
+        return calls.length > 0 && calls.every(c => c === 'POST /sessions/refresh')
+      case 'list-only':
+        return calls.includes('GET /chats') && calls.every(c => [
+          'POST /sessions/refresh', 'POST /sessions/ws-tickets', 'GET /chats',
+        ].includes(c))
+      case 'unchanged':
+        return calls.includes('GET /chats') && history.length === 0
+      case 'pending':
+        return singleDelta(200, 88) && !calls.some(c => c.endsWith('/read') || c.includes('/attachment'))
+      case 'delta':
+        return singleDelta(200, 88)
+      case 'rollback':
+        return singleDelta(201, 8)
+      case 'hold-refresh':
+      case 'hold-list':
+      case 'hold-events':
+      case 'offline':
+      case 'revoked':
+      case 'online':
+        if (action === 'hold-refresh' || action === 'offline') calls = []
+        connection = action
+        pending.resolve()
+        pending = Promise.withResolvers()
+        return true
+      default: return false
+    }
+  }
+
   async function route(req, res) {
     const url = new URL(req.url, 'https://localhost:18443')
     const path = url.pathname.replace(/^\/v1/, '')
     const send = (data, status = 200) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      res.end(status === 204 ? undefined : JSON.stringify(data))
+      const payload = status === 204 ? undefined : JSON.stringify(data)
+      if (measuring && payload && url.pathname.startsWith('/v1/')) jsonBytes += Buffer.byteLength(payload)
+      res.end(payload)
     }
     // Safari must reach the exact local path. Trailing punctuation gives a 404.
     if (linkTests && req.method === 'GET' && ['/m', '/c'].includes(url.pathname)) {
@@ -257,6 +310,38 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     }
     const body = raw ? JSON.parse(raw) : {}
     const method = req.method
+    if (cacheTests && method === 'POST' && path.startsWith('/fixture/cache/')) {
+      if (path === '/fixture/cache/start-write') {
+        writing = Promise.withResolvers()
+        const { chat, append } = threads[1]
+        append('Проверка прерванной записи', false, iso(Date.now()))
+        notify({ type: 'chat.changed', chat_id: chat.chat_id, last_event_seq: chat.last_event_seq })
+        await writing.promise
+        return send(null, 204)
+      }
+      if (path === '/fixture/cache/uncommitted') {
+        // XCTest kills the app after the history INSERT, before COMMIT.
+        if (writing) {
+          writing.resolve()
+          writing = undefined
+          await pending.promise
+        }
+        return send(null, 204)
+      }
+      const ok = cacheControl(path.slice('/fixture/cache/'.length))
+      if (!ok) console.error('Unexpected cache fixture requests', path, calls)
+      return send(null, ok ? 204 : 409)
+    }
+    if (cacheTests && url.pathname.startsWith('/v1/')) {
+      calls.push(method + ' ' + path + url.search)
+      console.log(connection, calls.at(-1))
+      if (measuring && path === '/sessions/refresh') await new Promise(resolve => setTimeout(resolve, 4000))
+      if ((connection === 'hold-refresh' && path === '/sessions/refresh') ||
+        (connection === 'hold-list' && path === '/chats') ||
+        (connection === 'hold-events' && path.endsWith('/events'))) await pending.promise
+      if (connection === 'offline') return send({ code: 'unavailable' }, 503)
+      if (connection === 'revoked') return send({ code: 'invalid_session' }, 401)
+    }
     if (path === '/presence') return send({ server_time: iso(Date.now()), items: lastSeen === undefined ? [] : [
       { chat_id: threads[1].chat.chat_id, online: lastSeen === null, last_seen_at: lastSeen },
     ] })
@@ -527,8 +612,9 @@ if (import.meta.main) {
   const linkTests = process.argv.includes('--links')
   const replyTests = process.argv.includes('--replies')
   const mediaTests = settingsTests || linkTests || replyTests || process.argv.includes('--media')
-  const threadTests = mediaTests || process.argv.includes('--thread')
+  const cacheTests = process.argv.includes('--cache')
+  const threadTests = cacheTests || mediaTests || process.argv.includes('--thread')
   createFixture({ key: readFileSync(key), cert: readFileSync(cert) }, threadTests || process.argv.includes('--list'),
-    threadTests, mediaTests, settingsTests, linkTests, replyTests)
+    threadTests, mediaTests, settingsTests, linkTests, replyTests, cacheTests)
     .listen(18443, '127.0.0.1', () => console.log('UI fixture listening on https://localhost:18443'))
 }

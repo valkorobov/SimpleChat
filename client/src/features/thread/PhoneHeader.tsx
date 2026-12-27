@@ -13,10 +13,11 @@ import { strings } from './strings'
 
 export function PhoneTitle() {
   const { colors } = useTheme()
-  const { chat, show, detailWidth } = useChats()
+  const { chat, show, detailWidth, thread } = useChats()
   const { fontScale } = useWindowDimensions()
   const subtitle = useThreadSubtitle(chat)
   if (!chat) return null
+  if (thread.locked) return <AppText numberOfLines={1} variant="headline">{chat.title}</AppText>
   const maxWidth = Math.max(target, detailWidth - 152)
   const available = Math.max(0, maxWidth - 36 - space.sm)
   const scale = Math.min(fontScale, 1.08)
