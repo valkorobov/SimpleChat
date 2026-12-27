@@ -1,0 +1,12 @@
+# A dedicated directory allows the preceding VAPID key to coexist during rotation.
+services:
+  notifications:
+    environment:
+      SIMPLECHAT_WEB_PUSH_KEYS_DIR: /run/secrets/webpush
+    volumes:
+      - type: bind
+        source: ${SIMPLECHAT_WEB_PUSH_KEYS_SOURCE:?Set the host directory containing VAPID PEM keys}
+        target: /run/secrets/webpush
+        read_only: true
+        bind:
+          create_host_path: false

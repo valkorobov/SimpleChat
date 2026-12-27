@@ -28,6 +28,14 @@
 
 Для [шести групп Kafka](adr/ADR-010-kafka-redis.md#группы-потребителей) смотрите отставание отдельно по `group`. Например, `profile.directory.v1` и `chat.profiles.v1` обновляют разные копии публичных профилей. Для Presence, File Delivery и Inbox группы Kafka не создаются.
 
+### Очередь уведомлений
+
+После обработки команды в Kafka каждое устройство получает отдельное задание. В Prometheus метка `channel` разделяет `apns` и `web`. Доставка вызовов через PushKit идёт отдельно.
+
+- `simplechat_push_ready` показывает число заданий, доступных для отправки. `simplechat_push_oldest_seconds` измеряет ожидание с момента готовности. Время активной аренды и пауза перед повтором в ожидание не входят. При задержке свыше минуты срабатывает [PushDeliveryDelayed](../backend/observability/alerts.yaml).
+- `sum by (channel, result) (increase(simplechat_push_attempt_duration_seconds_count[5m]))` показывает исходы попыток за пять минут. `accepted` означает, что запрос приняла служба доставки. Отображение уведомления проверяйте на устройстве. После двух ошибок `auth_error` за пять минут срабатывает `WebPushAuthorizationFailed`. Проверьте идентификаторы действующего и предыдущего ключей VAPID в Notifications. Сохраняйте подписки при смене конфигурации.
+- Для сравнения p95 до и во время пилота выполните `histogram_quantile(0.95, sum by (le, channel) (rate(simplechat_push_attempt_duration_seconds_bucket{result="accepted"}[5m])))`. Длительность охватывает проверки прав, отправку и фиксацию результата. Время до постановки задания ищите в исходящем журнале сервиса и отставании группы `notifications.v1`.
+
 ### Диагностика операций чтения
 
 В Grafana Explore выберите Prometheus и выполните `sum by (job, component) (increase(simplechat_failures_total[5m]))`. Ошибки локального чтения могут расти даже при успешных ответах HTTP.

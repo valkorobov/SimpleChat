@@ -23,6 +23,7 @@ dependencies = [
   "redis>=6,<9",
   "opentelemetry-sdk>=1.46,<2",
   "opentelemetry-exporter-otlp-proto-http>=1.46,<2",
+  "http-ece>=1.2.1,<2",
 ]
 
 [dependency-groups]
@@ -58,5 +59,5 @@ plugins = ["pydantic.mypy"]
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "pillow_heif", "aiokafka", "aiokafka.*"]
+module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "pillow_heif", "aiokafka", "aiokafka.*", "http_ece"]
 ignore_missing_imports = true

@@ -5,6 +5,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from functools import partial
 from typing import Literal
 from uuid import UUID
 
@@ -24,10 +25,13 @@ from simplechat.bootstrap.push_queries import (
 )
 from simplechat.bootstrap.transport import Event, consume_once, post
 from simplechat.notifications.application.delivery import (
+    Client,
     MembershipAlert,
     MessageAlert,
     SecurityAlert,
+    WebSender,
 )
+from simplechat.notifications.application.web import WebPolicy
 from simplechat.notifications.infrastructure import voip
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import (
@@ -35,6 +39,7 @@ from simplechat.notifications.infrastructure.persistence import (
     PushJob,
     SqlPushStore,
     VoIPDevice,
+    WebPushState,
     lock_registration,
     schedule,
 )
@@ -65,9 +70,16 @@ async def _lookup[T](
 
 class RemoteAccess:
     async def allowed(
-        self, account_id: UUID, session_id: UUID, *, generation: int | None = None
+        self,
+        account_id: UUID,
+        session_id: UUID,
+        *,
+        generation: int | None = None,
+        client: Client = "ios",
     ) -> bool:
-        body = SessionCheck(account_id=account_id, session_id=session_id, generation=generation)
+        body = SessionCheck(
+            account_id=account_id, session_id=session_id, generation=generation, client=client
+        )
         result = await post("identity", "/internal/push/session", body.model_dump(mode="json"))
         if not isinstance(result, bool):
             raise AppError("identity_unavailable", 503)
@@ -96,13 +108,20 @@ class RemoteAccess:
         return await _lookup("chat", "/internal/push/membership", body, _membership)
 
     async def security(
-        self, account_id: UUID, session_id: UUID, event_id: int, *, detailed: bool
+        self,
+        account_id: UUID,
+        session_id: UUID,
+        event_id: int,
+        *,
+        detailed: bool,
+        client: Client = "ios",
     ) -> SecurityAlert | None:
         body = SecurityCheck(
             account_id=account_id,
             session_id=session_id,
             event_id=event_id,
             detailed=detailed,
+            client=client,
         )
         return await _lookup("identity", "/internal/push/security", body, _security)
 
@@ -155,8 +174,8 @@ def voip_router(database: Database, apns: APNs | None, key: bytes) -> APIRouter:
     return router
 
 
-async def handle(session: AsyncSession, event: Event) -> None:
-    """Run inside the consumer's inbox transaction. Never send APNs inline."""
+async def handle(session: AsyncSession, event: Event, *, policy: WebPolicy = WebPolicy()) -> None:
+    """Run inside the consumer's inbox transaction. Never contact providers inline."""
     data = event.payload
     if event.topic == IDENTITY and event.kind == "session.revoked":
         sid = UUID(data["session_id"])
@@ -171,6 +190,7 @@ async def handle(session: AsyncSession, event: Event) -> None:
                 VoIPDevice.session_id == sid, VoIPDevice.account_id == event.key
             )
         )
+        await session.execute(delete(WebPushState).where(WebPushState.session_id == sid))
     elif event.topic == COMMANDS and event.kind == "push.message":
         await schedule(
             session,
@@ -178,6 +198,7 @@ async def handle(session: AsyncSession, event: Event) -> None:
             event.created_at,
             message_id=UUID(data["message_id"]),
             membership_id=UUID(data["membership_id"]),
+            allow_web=policy.allows(event.key, event.created_at),
         )
     elif event.topic == COMMANDS and event.kind == "push.security":
         await schedule(
@@ -185,6 +206,7 @@ async def handle(session: AsyncSession, event: Event) -> None:
             event.key,
             event.created_at,
             event_id=int(data["security_event_id"]),
+            allow_web=policy.allows(event.key, event.created_at),
         )
     elif event.topic == COMMANDS and event.kind == "push.membership":
         await schedule(
@@ -193,6 +215,7 @@ async def handle(session: AsyncSession, event: Event) -> None:
             event.created_at,
             membership_id=UUID(data["membership_id"]),
             membership_seq=int(data["membership_seq"]),
+            allow_web=policy.allows(event.key, event.created_at),
         )
 
 
@@ -202,28 +225,43 @@ async def prune(database: Database) -> None:
             delete(PushJob).where(PushJob.created_at <= func.now() - timedelta(hours=24))
         )
     # Expiry through inactivity does not necessarily generate a revocation.
+    await _prune_sessions(database, "ios")
+    await _prune_sessions(database, "web")
+
+
+async def _prune_sessions(database: Database, client: Client) -> None:
+    channel = "web" if client == "web" else "apns"
+    # A browser can hold only an opt-out revision. iOS can hold only a
+    # foreground calling credential. Check both even without a push device.
+    extra = WebPushState if client == "web" else VoIPDevice
     cursor: UUID | None = None
     while True:
-        alerts = select(PushDevice.session_id)
-        calls = select(VoIPDevice.session_id)
+        alerts = select(PushDevice.session_id).where(PushDevice.channel == channel)
+        others = select(extra.session_id)
         if cursor is not None:
             alerts = alerts.where(PushDevice.session_id > cursor)
-            calls = calls.where(VoIPDevice.session_id > cursor)
-        query = alerts.union(calls).order_by("session_id").limit(PAGE)
+            others = others.where(extra.session_id > cursor)
+        query = alerts.union(others).order_by("session_id").limit(PAGE)
         async with database.begin() as db:
             ids = list(await db.scalars(query))
         if not ids:
             return
         result = await post(
-            "identity", "/internal/push/inactive", {"sessions": list(map(str, ids))}
+            "identity",
+            "/internal/push/inactive",
+            {"sessions": list(map(str, ids)), "client": client},
         )
         if not isinstance(result, list):
             raise AppError("identity_unavailable", 503)
         expired = [sid for sid in ids if str(sid) in result]
         if expired:
             async with database.begin() as db:
-                await db.execute(delete(PushDevice).where(PushDevice.session_id.in_(expired)))
-                await db.execute(delete(VoIPDevice).where(VoIPDevice.session_id.in_(expired)))
+                await db.execute(
+                    delete(PushDevice).where(
+                        PushDevice.channel == channel, PushDevice.session_id.in_(expired)
+                    )
+                )
+                await db.execute(delete(extra).where(extra.session_id.in_(expired)))
         cursor = ids[-1]
         if len(ids) < PAGE:
             return
@@ -239,19 +277,28 @@ async def _cleanup(database: Database) -> None:
 
 
 @asynccontextmanager
-async def running(database: Database, apns: APNs | None, key: bytes) -> AsyncIterator[None]:
+async def running(
+    database: Database, apns: APNs | None, key: bytes, web: WebSender | None = None
+) -> AsyncIterator[None]:
+    policy = web.policy if web else WebPolicy()
+    # One replica can be disabled or temporarily lack its VAPID key during a
+    # rollout. Only cancel queued web jobs after *all* replicas have stopped.
     async with asyncio.TaskGroup() as group:
         consumer = group.create_task(
-            consume_once(database, "notifications.v1", [COMMANDS, IDENTITY], handle)
+            consume_once(
+                database, "notifications.v1", [COMMANDS, IDENTITY], partial(handle, policy=policy)
+            )
         )
         cleanup = group.create_task(_cleanup(database))
-        push = (
-            group.create_task(worker(database, apns, AESGCM(key), RemoteAccess())) if apns else None
-        )
+        workers = [
+            group.create_task(worker(database, sender, AESGCM(key), RemoteAccess()))
+            for sender in (apns, web)
+            if sender is not None
+        ]
         try:
             yield
         finally:
             consumer.cancel()
             cleanup.cancel()
-            if push:
-                push.cancel()
+            for task in workers:
+                task.cancel()

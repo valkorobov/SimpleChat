@@ -28,6 +28,15 @@ https://localhost:8443 {
 	handle /v1/* {
 		reverse_proxy api:8000
 	}
+	@push path /sw.js /manifest.webmanifest /icons/*
+	handle @push {
+		root * /srv
+		header /sw.js Content-Type "text/javascript; charset=utf-8"
+		header /sw.js Cache-Control "no-cache"
+		header /manifest.webmanifest Content-Type "application/manifest+json"
+		header X-Content-Type-Options nosniff
+		file_server
+	}
 	handle {
 		root * /srv
 		try_files {path} /index.html

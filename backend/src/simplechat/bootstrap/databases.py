@@ -31,7 +31,7 @@ LEGACY_TABLES = {
 }
 TABLES = {
     **LEGACY_TABLES,
-    "notifications": [*LEGACY_TABLES["notifications"], "voip_devices"],
+    "notifications": [*LEGACY_TABLES["notifications"], "voip_devices", "web_push_state"],
     "profile": ["public_profiles"],
     "inbox": ["inbox_counts"],
 }
@@ -56,7 +56,7 @@ def fingerprint_row_sql(table: str) -> str:
     additions = {
         "messages": ("reply_to_message_id",),
         "chat_events": ("membership_action", "subject_membership_id"),
-        "push_devices": ("preview_version", "preview_public_key"),
+        "push_devices": ("preview_version", "preview_public_key", "web_mode", "web_key_id"),
         "push_jobs": ("membership_seq",),
     }
     if table == "profiles":
@@ -69,6 +69,8 @@ def fingerprint_row_sql(table: str) -> str:
             f"CASE WHEN to_jsonb(t)->>'{name}' IS NULL THEN '{name}' END"
             for name in additions[table]
         )
+        if table == "push_devices":
+            keys += ", CASE WHEN to_jsonb(t)->>'channel'='apns' THEN 'channel' END"
         return f"(to_jsonb(t) - array_remove(ARRAY[{keys}], NULL))"
     return "to_jsonb(t)"
 

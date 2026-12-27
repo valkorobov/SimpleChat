@@ -3,6 +3,9 @@ set -eu
 cd "$(dirname "$0")"
 
 compose() {
+  if [ -n "${SIMPLECHAT_WEB_PUSH_KEYS_SOURCE:-}" ]; then
+    set -- -f backend/webpush.compose.yaml "$@"
+  fi
   if [ -n "${SIMPLECHAT_APNS_KEY_SOURCE:-}" ]; then
     set -- -f backend/apns.compose.yaml "$@"
   fi

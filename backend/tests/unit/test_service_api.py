@@ -40,6 +40,7 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
                 combined[path][method] = operation
                 assert route_owner(method.upper(), path) == role, (method, path)
     assert combined == _operations(contract)
+    assert set(combined["/v1/notifications/web"]) == {"get", "put", "delete"}
     assert route_owner("GET", "/v1/events") == "realtime"
     assert route_owner("GET", "/.well-known/apple-app-site-association") == "identity"
     assert route_owner("GET", "/v1/profiles/by-username/avatar") == "profile"

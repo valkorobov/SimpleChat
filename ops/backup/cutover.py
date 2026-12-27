@@ -86,17 +86,17 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
         for name in tables(owner):
             row = fingerprint_row_sql(name)
             if complete:
-                # Legacy and pre-VoIP archives have no token table. Adding an empty
-                # table on upgrade must preserve their fingerprint.
-                if name == "voip_devices":
+                # Adding a new empty table must preserve older archive fingerprints.
+                optional = name in {"voip_devices", "web_push_state"}
+                if optional:
                     if not split or sql(
-                        db, "SELECT to_regclass('public.voip_devices') IS NOT NULL", database
+                        db, f"SELECT to_regclass('public.{name}') IS NOT NULL", database
                     ) != "t":
                         continue
                 predicate = (
                     f" WHERE owner='sc_{owner}'" if name.startswith("service_") else ""
                 )
-                having = " HAVING count(*) > 0" if name == "voip_devices" else ""
+                having = " HAVING count(*) > 0" if optional else ""
                 queries.append(f"""
                     SELECT '{owner}/{name}',count(*),encode(sha256(coalesce(
                         string_agg(h,''::bytea ORDER BY h),''::bytea)),'hex')

@@ -55,6 +55,7 @@ from simplechat.messaging.application.use_cases import MessagingService
 from simplechat.notifications.api import http as notifications
 from simplechat.notifications.application.use_cases import NotificationService
 from simplechat.notifications.infrastructure.apns import APNs
+from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.shared.errors import AppError
 from simplechat.sync.infrastructure.calls import CallStore
 
@@ -89,6 +90,7 @@ def create_app(config: Settings) -> FastAPI:
     database = async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
     storage = Storage.from_env() if service in {"chat", "media", "file-delivery"} else None
     apns = APNs.from_env() if service == "notifications" else None
+    web_push = WebPush.from_env() if service == "notifications" else None
     limits = RequestLimits(failure_threshold=config.failed_logins, social_limit=config.social_limit)
 
     @asynccontextmanager
@@ -117,7 +119,9 @@ def create_app(config: Settings) -> FastAPI:
             if service == "inbox":
                 await stack.enter_async_context(inbox.running(database))
             if service == "notifications":
-                await stack.enter_async_context(push.running(database, apns, config.push_key))
+                await stack.enter_async_context(
+                    push.running(database, apns, config.push_key, web_push)
+                )
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
@@ -205,7 +209,7 @@ def create_app(config: Settings) -> FastAPI:
     async def graph() -> AsyncIterator[Services]:
         assert database is not None
         async with database() as session:
-            yield Services(session, config, storage, apns)
+            yield Services(session, config, storage, apns, web_push)
 
     async def get_notifications(services: Services = Depends(graph)) -> NotificationService:
         return services.notifications
@@ -320,7 +324,7 @@ def create_app(config: Settings) -> FastAPI:
     elif service == "notifications":
         assert database is not None
         internal.append(push.voip_router(database, apns, config.push_key))
-        public.append(notifications.make_router(get_notifications, current))
+        public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
         call_config = calls.CallConfig.load()
         socket_lifespan = realtime.install(

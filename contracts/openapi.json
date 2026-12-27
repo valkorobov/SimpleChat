@@ -183,6 +183,26 @@
         "title": "BlocksResponse",
         "type": "object"
       },
+      "BrowserSubscription": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/WebSubscriptionKeys"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys"
+        ],
+        "title": "BrowserSubscription",
+        "type": "object"
+      },
       "CallCommand": {
         "additionalProperties": false,
         "properties": {
@@ -3592,6 +3612,24 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VapidKey": {
+        "properties": {
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "public_key": {
+            "title": "Public Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "public_key"
+        ],
+        "title": "VapidKey",
+        "type": "object"
+      },
       "VoIPRegistration": {
         "additionalProperties": false,
         "properties": {
@@ -3618,6 +3656,119 @@
           "device_secret"
         ],
         "title": "VoIPRegistration",
+        "type": "object"
+      },
+      "WebBinding": {
+        "properties": {
+          "binding_id": {
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/WebMode"
+          }
+        },
+        "required": [
+          "binding_id",
+          "key_id",
+          "mode"
+        ],
+        "title": "WebBinding",
+        "type": "object"
+      },
+      "WebMode": {
+        "enum": [
+          "hidden",
+          "full"
+        ],
+        "type": "string"
+      },
+      "WebPushRegistration": {
+        "additionalProperties": false,
+        "properties": {
+          "key_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Key Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/WebMode"
+          },
+          "subscription": {
+            "$ref": "#/components/schemas/BrowserSubscription"
+          }
+        },
+        "required": [
+          "subscription",
+          "key_id",
+          "mode"
+        ],
+        "title": "WebPushRegistration",
+        "type": "object"
+      },
+      "WebPushStatus": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "vapid": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VapidKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "revision",
+          "vapid",
+          "binding"
+        ],
+        "title": "WebPushStatus",
+        "type": "object"
+      },
+      "WebSubscriptionKeys": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "pattern": "^[a-zA-Z0-9_-]{22}$",
+            "title": "Auth",
+            "type": "string"
+          },
+          "p256dh": {
+            "pattern": "^[a-zA-Z0-9_-]{87}$",
+            "title": "P256Dh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "title": "WebSubscriptionKeys",
         "type": "object"
       },
       "simplechat__identity__application__use_cases__factors__Status": {
@@ -8203,6 +8354,216 @@
           }
         },
         "summary": "Register Voip Device",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/v1/notifications/web": {
+      "delete": {
+        "operationId": "remove_web_v1_notifications_web_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Binding-Revision",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "X-Binding-Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Web",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "get": {
+        "operationId": "web_status_v1_notifications_web_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebPushStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Web Status",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "put": {
+        "operationId": "register_web_v1_notifications_web_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Binding-Revision",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "X-Binding-Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebPushRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebPushStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Web",
         "tags": [
           "notifications"
         ]

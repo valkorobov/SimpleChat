@@ -94,6 +94,23 @@ async def _observe(database: Database, service: str) -> None:
                     ).one()
                     telemetry.metrics.pending.set(total)
                     telemetry.metrics.oldest.set(max(0.0, float(age)))
+                elif service == "notifications":
+                    # Measure work that can actually be claimed. Neither an active
+                    # lease nor a provider's Retry-After counts as queue delay.
+                    rows = await session.execute(
+                        text("""
+                            SELECT d.channel, count(*), extract(epoch from now()-min(j.available_at))
+                            FROM push_jobs j JOIN push_devices d ON d.id=j.device_id
+                            WHERE j.failed_at IS NULL AND j.available_at<=now()
+                            AND j.created_at>now()-interval '24 hours'
+                            GROUP BY d.channel
+                        """)
+                    )
+                    queues = {channel: (count, float(age)) for channel, count, age in rows}
+                    for channel in ("apns", "web"):
+                        count, age = queues.get(channel, (0, 0.0))
+                        telemetry.metrics.push_ready.set(count, {"channel": channel})
+                        telemetry.metrics.push_oldest.set(age, {"channel": channel})
                 else:
                     await session.execute(text("SELECT 1"))
                 telemetry.metrics.up.set(1)

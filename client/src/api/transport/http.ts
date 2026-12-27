@@ -22,6 +22,7 @@ export interface Credentials {
   write(record: StoredSession | null, options?: { localOnly: true }): Promise<void>;
   exclusive<T>(job: () => Promise<T>): Promise<T>;
   observe?(callback: (id?: string) => void): () => void;
+  suspendNotifications?(sessionId: string): Promise<void>;
 }
 
 export type ImageBytes = { mime: 'image/jpeg' | 'image/png'; data: ArrayBuffer };
@@ -359,6 +360,8 @@ export class Transport {
         this.setSession(null);
         return;
       }
+      // Another tab cannot resume previews via restore() during revocation.
+      await this.storage.suspendNotifications?.(sessionId).catch(() => {});
       const revoke = () => this.send<void>('/sessions/' + sessionId, { method: 'DELETE', sessionId });
       // Session revocation remains authoritative even if push is unavailable.
       if (this.storage.client === 'ios') {

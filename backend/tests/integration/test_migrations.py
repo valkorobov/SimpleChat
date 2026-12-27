@@ -19,6 +19,7 @@ from simplechat.messaging.infrastructure.persistence.repository import SqlMessag
 from simplechat.shared.database import Base
 
 pytestmark = pytest.mark.integration
+ARCHIVE_DIR = Path(__file__).resolve().parents[3] / "ops" / "backup"
 
 
 async def test_offline_upgrade_and_reverse(
@@ -162,19 +163,23 @@ async def test_chat_upgrade_keeps_old_messages_and_allows_purging_reply_chains(
         await engine.dispose()
 
 
+@pytest.mark.parametrize("version", [1, 3])
 async def test_notification_upgrade_preserves_bound_device_and_queued_alerts(
-    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int
 ) -> None:
-    initial = databases.SCHEMAS / "notifications" / "0001_initial.sql"
     (tmp_path / "notifications").mkdir()
-    (tmp_path / "notifications" / initial.name).symlink_to(initial.resolve())
+    for path in sorted((databases.SCHEMAS / "notifications").glob("*.sql"))[:version]:
+        (tmp_path / "notifications" / path.name).symlink_to(path.resolve())
+    tables = [*databases.LEGACY_TABLES["notifications"]]
+    if version == 3:
+        tables.append("voip_devices")
     engine = create_async_engine(settings.database_url)
     try:
         async with engine.begin() as conn:
             raw = (await conn.get_raw_connection()).driver_connection
             with monkeypatch.context() as patch:
                 patch.setattr(databases, "SCHEMAS", tmp_path)
-                patch.setattr(databases, "TABLES", databases.LEGACY_TABLES)
+                patch.setitem(databases.TABLES, "notifications", tables)
                 await databases._schema(raw, "notifications", False)
             await raw.execute("""
                 INSERT INTO push_devices (id, account_id, session_id, digest, ciphertext)
@@ -183,17 +188,69 @@ async def test_notification_upgrade_preserves_bound_device_and_queued_alerts(
                 INSERT INTO push_jobs (device_id, membership_id, message_id)
                 SELECT id, gen_random_uuid(), gen_random_uuid() FROM push_devices;
             """)
+            if version == 3:
+                await raw.execute("""
+                    UPDATE push_devices SET preview_version=1;
+                    INSERT INTO voip_devices (id, account_id, session_id, secret_digest)
+                    SELECT gen_random_uuid(), account_id, session_id, 'secret' FROM push_devices;
+                    INSERT INTO push_jobs (device_id, membership_id, membership_seq)
+                    SELECT id, gen_random_uuid(), 1 FROM push_devices;
+                """)
             queries = [
                 f"SELECT {databases.fingerprint_row_sql(table)}::text FROM {table} t ORDER BY t.id"
-                for table in ("push_devices", "push_jobs")
+                for table in tables
             ]
             before = [await raw.fetch(query) for query in queries]
             await databases._schema(raw, "notifications", True)
-            assert await raw.fetchval("SELECT count(*) FROM voip_devices") == 0
+            assert await raw.fetchval("SELECT count(*) FROM web_push_state") == 0
+            assert await raw.fetchval("SELECT channel FROM push_devices") == "apns"
             assert [await raw.fetch(query) for query in queries] == before
-            assert await raw.fetchval("SELECT count(preview_version) FROM push_devices") == 0
-            assert await raw.fetchval("SELECT count(membership_seq) FROM push_jobs") == 0
-            await raw.execute("UPDATE push_devices SET preview_version=1")
+            if version == 1:
+                assert await raw.fetchval("SELECT count(*) FROM voip_devices") == 0
+                assert await raw.fetchval("SELECT count(preview_version) FROM push_devices") == 0
+                assert await raw.fetchval("SELECT count(membership_seq) FROM push_jobs") == 0
+                await raw.execute("UPDATE push_devices SET preview_version=1")
+            else:
+                await raw.execute("""
+                    UPDATE push_devices SET channel='web', preview_version=NULL,
+                        web_mode='hidden', web_key_id='current'
+                """)
             assert await raw.fetch(queries[0]) != before[0]
+    finally:
+        await engine.dispose()
+
+
+async def test_notification_reconciliation_before_and_after_web_push(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(ARCHIVE_DIR))
+    import archive
+
+    cleanup = archive.reconciliation("notifications").decode()
+    engine = create_async_engine(settings.database_url)
+    try:
+        async with engine.begin() as conn:
+            raw = (await conn.get_raw_connection()).driver_connection
+            for path in sorted((databases.SCHEMAS / "notifications").glob("*.sql")):
+                await raw.execute(path.read_text())
+                await raw.execute("""
+                    INSERT INTO push_devices(id, account_id, session_id, digest, ciphertext)
+                    VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'digest', 'token');
+                    INSERT INTO push_jobs(device_id, event_id) SELECT id, 42 FROM push_devices;
+                """)
+                has_web = await raw.fetchval(
+                    "SELECT to_regclass('public.web_push_state') IS NOT NULL"
+                )
+                if has_web:
+                    await raw.execute("""
+                        UPDATE push_devices SET channel='web', web_mode='hidden', web_key_id='active';
+                        INSERT INTO web_push_state SELECT session_id, gen_random_uuid()::text
+                        FROM push_devices;
+                    """)
+                await raw.execute(cleanup)
+                assert await raw.fetchval("SELECT count(*) FROM push_devices") == 0
+                assert await raw.fetchval("SELECT count(*) FROM push_jobs") == 0
+                if has_web:
+                    assert await raw.fetchval("SELECT count(*) FROM web_push_state") == 0
     finally:
         await engine.dispose()

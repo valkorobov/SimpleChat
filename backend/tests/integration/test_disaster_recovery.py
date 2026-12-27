@@ -210,6 +210,11 @@ async def test_restore_with_live_revocations(
             INSERT INTO service_outbox(owner,topic,key,kind,payload)
             VALUES ('sc_identity','identity.events.v1',gen_random_uuid(),'session.revoked','{}')
         """)
+    async with cluster.engines["notifications"].begin() as db:
+        await db.exec_driver_sql("""
+            INSERT INTO web_push_state(session_id,revision)
+            VALUES (gen_random_uuid(), gen_random_uuid()::text)
+        """)
     inbox_id = uuid4()
     job_id = uuid4()
     async with cluster.engines["media"].begin() as db:
@@ -264,7 +269,7 @@ async def test_restore_with_live_revocations(
                 )
             ).scalar()
         async with recovered.engines["notifications"].connect() as db:
-            for table in ["push_jobs", "push_devices", "voip_devices"]:
+            for table in ["push_jobs", "push_devices", "voip_devices", "web_push_state"]:
                 assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
         async with recovered.engines["chat"].connect() as db:
             assert not (

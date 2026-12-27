@@ -53,6 +53,13 @@ class Instruments:
         self.up = meter.create_gauge("simplechat.service.up")
         self.pending = meter.create_gauge("simplechat.outbox.pending")
         self.oldest = meter.create_gauge("simplechat.outbox.oldest", unit="s")
+        self.push_ready = meter.create_gauge("simplechat.push.ready")
+        self.push_oldest = meter.create_gauge("simplechat.push.oldest", unit="s")
+        self.push_attempt = meter.create_histogram(
+            "simplechat.push.attempt.duration",
+            unit="s",
+            explicit_bucket_boundaries_advisory=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20),
+        )
         self.events = meter.create_counter("simplechat.events")
         self.failures = meter.create_counter("simplechat.failures")
         self.dead_letters = meter.create_counter("simplechat.dead.letters")

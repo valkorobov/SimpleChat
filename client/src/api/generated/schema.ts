@@ -846,6 +846,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notifications/web": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Web Status */
+        get: operations["web_status_v1_notifications_web_get"];
+        /** Register Web */
+        put: operations["register_web_v1_notifications_web_put"];
+        post?: never;
+        /** Remove Web */
+        delete: operations["remove_web_v1_notifications_web_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/passkeys/login": {
         parameters: {
             query?: never;
@@ -1505,6 +1524,12 @@ export interface components {
         BlocksResponse: {
             /** Items */
             items: components["schemas"]["PeerResponse"][];
+        };
+        /** BrowserSubscription */
+        BrowserSubscription: {
+            /** Endpoint */
+            endpoint: string;
+            keys: components["schemas"]["WebSubscriptionKeys"];
         };
         /** CallCommand */
         CallCommand: {
@@ -2807,6 +2832,13 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VapidKey */
+        VapidKey: {
+            /** Key Id */
+            key_id: string;
+            /** Public Key */
+            public_key: string;
+        };
         /** VoIPRegistration */
         VoIPRegistration: {
             /** Device Secret */
@@ -2816,6 +2848,39 @@ export interface components {
              * @description Hex PushKit token. Omit while pending to preserve this device's registration. Null disables push.
              */
             token?: string | null;
+        };
+        /** WebBinding */
+        WebBinding: {
+            /** Binding Id */
+            binding_id: string;
+            /** Key Id */
+            key_id: string;
+            mode: components["schemas"]["WebMode"];
+        };
+        /** @enum {string} */
+        WebMode: "hidden" | "full";
+        /** WebPushRegistration */
+        WebPushRegistration: {
+            /** Key Id */
+            key_id: string;
+            mode: components["schemas"]["WebMode"];
+            subscription: components["schemas"]["BrowserSubscription"];
+        };
+        /** WebPushStatus */
+        WebPushStatus: {
+            /** Available */
+            available: boolean;
+            binding: components["schemas"]["WebBinding"] | null;
+            /** Revision */
+            revision: string;
+            vapid: components["schemas"]["VapidKey"] | null;
+        };
+        /** WebSubscriptionKeys */
+        WebSubscriptionKeys: {
+            /** Auth */
+            auth: string;
+            /** P256Dh */
+            p256dh: string;
         };
         /** Status */
         simplechat__identity__application__use_cases__factors__Status: {
@@ -4870,6 +4935,106 @@ export interface operations {
             header: {
                 "X-SimpleChat-Client": "web" | "ios";
                 "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    web_status_v1_notifications_web_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_web_v1_notifications_web_put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+                "X-Binding-Revision": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebPushRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_web_v1_notifications_web_delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+                "X-Binding-Revision": string;
             };
             path?: never;
             cookie?: never;

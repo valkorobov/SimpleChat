@@ -43,7 +43,9 @@ from simplechat.messaging.infrastructure.integrations import (
 )
 from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
 from simplechat.notifications.application.use_cases import NotificationService
+from simplechat.notifications.application.web import WebPolicy
 from simplechat.notifications.infrastructure.apns import APNs
+from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
 
@@ -55,13 +57,19 @@ class Services:
         settings: Settings,
         storage: Storage | None = None,
         apns: APNs | None = None,
+        web_push: WebPush | None = None,
     ) -> None:
         service = settings.service
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
         if service == "notifications":
             push = notifications.store(session, settings.push_key)
-            self.notifications = NotificationService(uow, push, enabled=apns is not None)
+            self.notifications = NotificationService(
+                uow,
+                push,
+                enabled=apns is not None,
+                web=web_push.policy if web_push else WebPolicy(),
+            )
         if service not in {"identity", "chat"}:
             return
         journal = ServiceJournal(session, service)

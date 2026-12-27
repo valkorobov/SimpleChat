@@ -11,6 +11,16 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Событие ждёт публикации больше минуты в {{ $labels.job }}."
+      - alert: PushDeliveryDelayed
+        expr: max by (channel) (simplechat_push_oldest_seconds) > 60
+        labels: {severity: warning}
+        annotations:
+          summary: "Готовое уведомление {{ $labels.channel }} ожидает отправки больше минуты."
+      - alert: WebPushAuthorizationFailed
+        expr: sum(increase(simplechat_push_attempt_duration_seconds_count{channel="web",result="auth_error"}[5m])) >= 2
+        labels: {severity: warning}
+        annotations:
+          summary: "Служба Web Push повторно отклонила авторизацию за пять минут. Проверьте ключи VAPID."
       - alert: BrokerMetricsMissing
         expr: absent(kafka_topic_partitions{topic="chat.events.v1"})
         for: 1m

@@ -290,6 +290,20 @@ test('a slow response from an earlier session is discarded after logout', async 
   await assert.rejects(pending, { code: 'session_changed' });
 });
 
+test('web logout suspends push first and still revokes the session if IndexedDB fails', async t => {
+  const actions: string[] = [];
+  const { api, storage } = environment(t, 'web', path => {
+    if (path === '/v1/sessions') return Response.json(session);
+    actions.push(path);
+    return new Response(null, { status: 204 });
+  });
+  storage.suspendNotifications = async id => { actions.push(id); throw new Error('unavailable'); };
+  await api.login(login);
+  await api.logout();
+  assert.deepEqual(actions, ['device-A', '/v1/sessions/device-A']);
+  assert.equal(api.current(), null);
+});
+
 test('only versioned, bounded WSS signals can target a single chat', () => {
   const chatId = '94862582-aa73-4be9-8aaf-8277ffde911e';
   const event = { v: 1, type: 'chat.changed', chat_id: chatId, last_event_seq: '9007199254740993' };

@@ -12,6 +12,7 @@ from simplechat.notifications.application.content import (
     security_content,
 )
 from simplechat.notifications.application.delivery import (
+    Client,
     MembershipAlert,
     MessageAlert,
     SecurityAlert,
@@ -24,6 +25,7 @@ PAGE = 256
 class SessionCheck(BaseModel):
     account_id: UUID
     session_id: UUID
+    client: Client = "ios"
     generation: int | None = None
     event_id: int | None = None
 
@@ -45,12 +47,14 @@ class MembershipCheck(BaseModel):
 class SecurityCheck(BaseModel):
     account_id: UUID
     session_id: UUID
+    client: Client = "ios"
     event_id: int
     detailed: bool = False
 
 
 class SessionBatch(BaseModel):
     sessions: list[UUID] = Field(max_length=PAGE)
+    client: Client = "ios"
 
 
 def identity_router(database: Database) -> APIRouter:
@@ -58,7 +62,7 @@ def identity_router(database: Database) -> APIRouter:
 
     @router.post("/session")
     async def session_visible(check: SessionCheck) -> bool:
-        # Binding requires a current generation. Push to a dormant iPhone only
+        # Binding requires a current generation. Push to a dormant client only
         # requires a live session, as its short-lived access token can expire.
         async with database.begin() as db:
             return bool(
@@ -67,7 +71,7 @@ def identity_router(database: Database) -> APIRouter:
                         SELECT EXISTS (
                             SELECT 1 FROM sessions s
                             WHERE s.id=:session_id AND s.account_id=:account_id
-                            AND s.client='ios' AND s.revoked_at IS NULL
+                            AND s.client=:client AND s.revoked_at IS NULL
                             AND s.last_user_activity_at > now()-interval '2160 hours'
                             AND (CAST(:generation AS integer) IS NULL
                                 OR (s.generation=:generation AND s.access_expires_at>now()))
@@ -99,7 +103,7 @@ def identity_router(database: Database) -> APIRouter:
                     JOIN sessions s ON s.id=:session_id AND s.account_id=e.account_id
                     LEFT JOIN security_preferences p ON p.account_id=e.account_id
                     WHERE e.id=:event_id AND e.account_id=:account_id
-                      AND s.client='ios' AND s.revoked_at IS NULL
+                      AND s.client=:client AND s.revoked_at IS NULL
                       AND s.last_user_activity_at>now()-interval '2160 hours'
                       AND e.important AND NOT e.superseded
                       AND e.created_at>now()-interval '2160 hours'
@@ -122,12 +126,12 @@ def identity_router(database: Database) -> APIRouter:
                 text("""
                     SELECT sid FROM unnest(CAST(:ids AS uuid[])) AS sid
                     WHERE NOT EXISTS (
-                        SELECT 1 FROM sessions s WHERE s.id=sid AND s.client='ios'
+                        SELECT 1 FROM sessions s WHERE s.id=sid AND s.client=:client
                         AND s.revoked_at IS NULL
                         AND s.last_user_activity_at>now()-interval '2160 hours'
                     )
                 """),
-                {"ids": check.sessions},
+                {"ids": check.sessions, "client": check.client},
             )
             return list(rows)
 

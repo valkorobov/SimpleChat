@@ -5,6 +5,7 @@ import os
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import (
     BigInteger,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    String,
     UniqueConstraint,
     func,
     select,
@@ -20,8 +22,15 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
-from simplechat.notifications.application.delivery import PushAccess
-from simplechat.notifications.application.use_cases import PreviewSettings, Principal
+from simplechat.notifications.application.delivery import Channel, Client, PushAccess
+from simplechat.notifications.application.use_cases import (
+    PreviewSettings,
+    Principal,
+    WebBinding,
+    WebMode,
+    WebSettings,
+)
+from simplechat.notifications.application.web import WebSubscription
 from simplechat.shared.database import Base, DeferredOperation
 from simplechat.shared.errors import AppError
 
@@ -35,6 +44,13 @@ class PushDevice(Base):
             "(preview_public_key IS NULL OR octet_length(preview_public_key) = 65))",
             name="preview",
         ),
+        CheckConstraint(
+            "(channel='apns' AND web_mode IS NULL AND web_key_id IS NULL) OR "
+            "(channel='web' AND preview_version IS NULL AND preview_public_key IS NULL "
+            "AND web_mode IS NOT NULL AND web_mode IN ('hidden','full') "
+            "AND web_key_id IS NOT NULL AND web_key_id ~ '^[A-Za-z0-9_-]{1,64}$')",
+            name="channel",
+        ),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     account_id: Mapped[UUID] = mapped_column(index=True)
@@ -43,12 +59,31 @@ class PushDevice(Base):
     ciphertext: Mapped[bytes]
     preview_version: Mapped[int | None]
     preview_public_key: Mapped[bytes | None]
+    channel: Mapped[Channel] = mapped_column(String, server_default="apns")
+    web_mode: Mapped[WebMode | None] = mapped_column(String)
+    web_key_id: Mapped[str | None]
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("clock_timestamp()")
     )
     bound_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("clock_timestamp()")
     )
+
+
+class WebPushState(Base):
+    __tablename__ = "web_push_state"
+    session_id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision: Mapped[str]
+
+
+def decrypt_subscription(key: AESGCM, device_id: UUID, ciphertext: bytes) -> WebSubscription:
+    data = key.decrypt(ciphertext[:12], ciphertext[12:], b"web:" + device_id.bytes)
+    return WebSubscription.decode(data)
+
+
+def _web_binding(device: PushDevice) -> WebBinding:
+    assert device.web_key_id is not None and device.web_mode is not None
+    return WebBinding(str(device.id), device.web_key_id, device.web_mode)
 
 
 class VoIPDevice(Base):
@@ -120,6 +155,7 @@ async def schedule(
     membership_id: UUID | None = None,
     membership_seq: int | None = None,
     event_id: int | None = None,
+    allow_web: bool = False,
 ) -> None:
     # No new installations or reassigned tokens may inherit earlier alerts.
     # The caller inserts the inbox marker in this same transaction.
@@ -131,7 +167,8 @@ async def schedule(
             SELECT d.id, :message, :membership, :seq, :event, :created
             FROM push_devices d
             WHERE d.account_id=:account AND d.bound_at<=:created
-              AND (CAST(:seq AS bigint) IS NULL OR d.preview_version = 1)
+              AND ((d.channel='apns' AND (CAST(:seq AS bigint) IS NULL OR d.preview_version=1))
+                   OR (d.channel='web' AND :allow_web))
               AND :created > now()-interval '24 hours'
             ORDER BY d.id FOR KEY SHARE OF d
             ON CONFLICT DO NOTHING
@@ -143,6 +180,7 @@ async def schedule(
             membership=membership_id,
             seq=membership_seq,
             event=event_id,
+            allow_web=allow_web,
         ),
     )
 
@@ -153,12 +191,120 @@ class SqlPushStore:
         self.key = key
         self.access = access
 
-    async def _authorize(self, principal: Principal) -> None:
+    async def _authorize(self, principal: Principal, *, client: Client = "ios") -> None:
         await lock_registration(self.session, principal.session_id)
         if not await self.access.allowed(
-            principal.account_id, principal.session_id, generation=principal.generation
+            principal.account_id,
+            principal.session_id,
+            generation=principal.generation,
+            client=client,
         ):
             raise AppError("unauthorized", 401)
+
+    async def web_binding(self, principal: Principal) -> tuple[str, WebBinding | None]:
+        # Return one consistent view without loading the encrypted credentials.
+        statement = (
+            select(WebPushState.revision, PushDevice.id, PushDevice.web_key_id, PushDevice.web_mode)
+            .outerjoin(
+                PushDevice,
+                (PushDevice.session_id == WebPushState.session_id)
+                & (PushDevice.account_id == principal.account_id)
+                & (PushDevice.channel == "web"),
+            )
+            .where(WebPushState.session_id == principal.session_id)
+        )
+        row = (await self.session.execute(statement)).one_or_none()
+        if row is None:
+            return "initial", None
+        revision, identifier, key_id, mode = row._tuple()
+        if identifier is None:
+            return revision, None
+        assert key_id is not None and mode is not None
+        return revision, WebBinding(str(identifier), key_id, mode)
+
+    def _same_subscription(self, device: PushDevice, settings: WebSettings) -> bool:
+        if device.web_key_id != settings.key_id:
+            return False
+        try:
+            return (
+                decrypt_subscription(self.key, device.id, device.ciphertext)
+                == settings.subscription
+            )
+        except (InvalidTag, ValueError):
+            # A fresh registration can replace an unreadable address, never inherit its jobs.
+            return False
+
+    async def bind_web(
+        self, principal: Principal, revision: str, settings: WebSettings | None, active_key: str
+    ) -> tuple[str, WebBinding | None]:
+        db = self.session
+        owner = principal.session_id
+        selector = PushDevice.session_id == owner
+        if settings is not None:
+            digest = settings.subscription.digest()
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": int.from_bytes(digest[:8], signed=True)},
+            )
+            selector = selector | (PushDevice.digest == digest)
+        await self._authorize(principal, client="web")
+        state = await db.get(WebPushState, owner)
+        previous = state.revision if state is not None else "initial"
+        rows = await db.scalars(
+            select(PushDevice)
+            .where(PushDevice.channel == "web", selector)
+            .order_by(PushDevice.id)
+            .with_for_update()
+        )
+        devices = list(rows)
+        current = next((d for d in devices if d.session_id == owner), None)
+        if revision != previous:
+            if settings is None and current is None:
+                # A lost DELETE response can be retried without advancing the revision twice.
+                return previous, None
+            raise AppError("binding_conflict", 409)
+
+        if settings is not None:
+            if current is not None and self._same_subscription(current, settings):
+                if current.web_mode == settings.mode:
+                    return previous, _web_binding(current)
+                current.web_mode = settings.mode
+                current.registered_at = func.clock_timestamp()
+            else:
+                if active_key != settings.key_id:
+                    raise AppError("vapid_key_changed", 409)
+                for device in devices:
+                    if device.session_id != owner and await self.access.allowed(
+                        device.account_id, device.session_id, client="web"
+                    ):
+                        raise AppError("binding_conflict", 409)
+                    await db.delete(device)
+                await db.flush()
+                identifier, nonce = uuid4(), os.urandom(12)
+                current = PushDevice(
+                    id=identifier,
+                    account_id=principal.account_id,
+                    session_id=owner,
+                    channel="web",
+                    digest=settings.subscription.digest(),
+                    ciphertext=nonce
+                    + self.key.encrypt(
+                        nonce, settings.subscription.encode(), b"web:" + identifier.bytes
+                    ),
+                    web_mode=settings.mode,
+                    web_key_id=settings.key_id,
+                )
+                db.add(current)
+        elif current is not None:
+            await db.delete(current)
+            current = None
+
+        # A DELETE without an existing binding still fences an earlier concurrent first PUT.
+        if state is None:
+            state = WebPushState(session_id=owner)
+            db.add(state)
+        state.revision = str(uuid4())
+        return state.revision, _web_binding(current) if current else None
 
     async def bind_voip(
         self,
@@ -229,7 +375,10 @@ class SqlPushStore:
         public_key = preview.public_key if preview else None
         existing = await db.scalars(
             select(PushDevice)
-            .where((PushDevice.session_id == owner) | (PushDevice.digest == digest))
+            .where(
+                PushDevice.channel == "apns",
+                (PushDevice.session_id == owner) | (PushDevice.digest == digest),
+            )
             .order_by(PushDevice.id)
             .with_for_update()
         )

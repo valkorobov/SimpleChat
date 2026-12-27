@@ -543,7 +543,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     await client.cancelQueries({ queryKey: listKey });
     if (!current(signal)) return false;
     const rows = await syncList(controller.signal);
-    return !!rows && current(signal) && canOpenPush(hint, rows) && canOpenPush(hint, chats());
+    const active = chats();
+    return rows && current(signal) && canOpenPush(hint, rows) && canOpenPush(hint, active)
+      ? active.find(item => item.chat_id === hint.chatId && item.membership_id === hint.membershipId)
+      : undefined;
   }
 
   async function refresh(signal: AbortSignal, includeHistory: boolean, accessChecks: Set<string>, reuseList: boolean) {

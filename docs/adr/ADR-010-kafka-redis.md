@@ -16,7 +16,7 @@
 | Presence | `realtime_db` | `GET /v1/presence`, учёт подключений в Redis и последнего посещения в PostgreSQL. Историческая роль `sc_realtime` передана Presence |
 | Media | `media_db` | Проверка содержимого, обработка, превью и физическое удаление объектов S3 |
 | File Delivery | — | Чтение вложений, превью и аватаров из S3 после проверки доступа у Chat для каждого запроса |
-| Notifications | `notifications_db` | Регистрация устройств, задания доставки, повторы и APNs. Расширение для подписок браузеров описано в [плане Web Push](../web-push-plan.md) |
+| Notifications | `notifications_db` | Регистрация устройств и браузеров, задания доставки, повторы, APNs и [Web Push](../web-push.md) |
 
 ## Как выбираем транспорт
 
