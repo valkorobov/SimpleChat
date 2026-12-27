@@ -1,10 +1,16 @@
-"""Public alert contents and retry policy. No message text or device information."""
+"""Access to current notification content and neutral APNs routing hints."""
 
 import random
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
 from uuid import UUID
+
+from simplechat.notifications.application.content import (
+    MembershipContent,
+    MessageContent,
+    SecurityContent,
+)
 
 MAX_ATTEMPTS = 5
 
@@ -27,35 +33,65 @@ class Sender(Protocol):
     async def send(self, job_id: UUID, token: str, payload: dict[str, object]) -> Outcome: ...
 
 
+@dataclass(frozen=True, slots=True)
+class MessageAlert:
+    chat_id: UUID
+    content: MessageContent | None
+
+
+@dataclass(frozen=True, slots=True)
+class MembershipAlert:
+    chat_id: UUID
+    content: MembershipContent | None
+
+
+@dataclass(frozen=True, slots=True)
+class SecurityAlert:
+    login: bool
+    content: SecurityContent | None
+
+
+type Alert = MessageAlert | MembershipAlert | SecurityAlert
+
+
 class PushAccess(Protocol):
     async def allowed(
-        self,
-        account_id: UUID,
-        session_id: UUID,
-        *,
-        generation: int | None = None,
-        event_id: int | None = None,
+        self, account_id: UUID, session_id: UUID, *, generation: int | None = None
     ) -> bool: ...
 
-    async def message_chat(
-        self, account_id: UUID, message_id: UUID, membership_id: UUID
-    ) -> UUID | None: ...
+    async def message(
+        self, account_id: UUID, message_id: UUID, membership_id: UUID, *, detailed: bool
+    ) -> MessageAlert | None: ...
+
+    async def membership(
+        self, account_id: UUID, membership_id: UUID, seq: int, *, detailed: bool
+    ) -> MembershipAlert | None: ...
+
+    async def security(
+        self, account_id: UUID, session_id: UUID, event_id: int, *, detailed: bool
+    ) -> SecurityAlert | None: ...
 
 
-def alert(
-    chat_id: UUID | None, membership_id: UUID | None, event_id: int | None
+def neutral_payload(
+    alert: Alert, membership_id: UUID | None, event_id: int | None
 ) -> dict[str, object]:
-    if event_id is not None:
+    """Only these fields may be shown without decrypting a device-specific preview."""
+    if isinstance(alert, SecurityAlert):
+        if event_id is None:
+            raise ValueError("Missing security destination")
+        body = "Новый вход в SimpleChat" if alert.login else "Событие безопасности"
         return {
-            "aps": {"alert": {"body": "Событие безопасности"}, "sound": "default"},
+            "aps": {"alert": {"body": body}, "sound": "default"},
             "kind": "security",
             "event_id": event_id,
         }
-    if chat_id is None or membership_id is None:
+    if membership_id is None:
         raise ValueError("Missing chat destination")
+    change = isinstance(alert, MembershipAlert)
+    body = "Состав группы изменился" if change else "Новое сообщение"
     return {
-        "aps": {"alert": {"body": "Новое сообщение"}, "sound": "default"},
-        "kind": "message",
-        "chat_id": str(chat_id),
+        "aps": {"alert": {"body": body}, "sound": "default"},
+        "kind": "membership" if change else "message",
+        "chat_id": str(alert.chat_id),
         "membership_id": str(membership_id),
     }

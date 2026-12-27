@@ -113,3 +113,47 @@ test('a failed Keychain write leaves the previous address intact', async () => {
   await assert.rejects(server.select(custom), { code: 'secure_storage_failed' })
   assert.equal(server.current(), original)
 })
+
+test('only clearing the saved session removes the preview key, with a retry after cold start', async () => {
+  const session = { session_id: 'device-A', refresh_token: 'refresh-A' }
+  const store = keychain({ ...session, origin: original })
+  let attempts = 0
+  const { credentials } = nativeSession(original, {
+    ...store,
+    clearPreviews() {
+      attempts++
+      if (attempts === 1) throw new Error('shared group unavailable')
+    },
+  })
+  await credentials.read()
+  await credentials.write({ ...session, refresh_token: 'rotated' })
+  assert.equal(attempts, 0)
+  await credentials.write(null)
+  assert.equal(attempts, 1)
+  assert.deepEqual(JSON.parse((await store.load())!), { origin: original })
+  const cold = nativeSession(original, { ...store, clearPreviews() { attempts++ } })
+  assert.deepEqual(await cold.credentials.read(), {})
+  assert.equal(attempts, 2)
+})
+
+test('forgetting an unreachable server must clear previews before losing the session', async () => {
+  const record = { session_id: 'device-A', refresh_token: 'refresh-A', origin: custom }
+  const store = keychain(record)
+  let locked = true
+  const actions: string[] = []
+  const { credentials } = nativeSession(custom, {
+    load: store.load,
+    save: async value => { actions.push('session'); await store.save(value) },
+    clearPreviews() {
+      actions.push('previews')
+      if (locked) throw new Error('locked')
+    },
+  })
+  const api = new Transport(credentials, () => 'rotation')
+  await assert.rejects(api.forgetUnrestoredSession(), { code: 'secure_storage_failed' })
+  assert.deepEqual(JSON.parse((await store.load())!), record)
+  locked = false
+  await api.forgetUnrestoredSession()
+  assert.deepEqual(actions, ['previews', 'previews', 'session'])
+  assert.deepEqual(JSON.parse((await store.load())!), { origin: custom })
+})

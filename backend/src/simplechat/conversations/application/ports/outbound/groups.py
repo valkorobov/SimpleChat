@@ -1,5 +1,6 @@
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from simplechat.conversations.domain import DirectEntry, DirectPair, Role
@@ -64,6 +65,21 @@ class Groups(Protocol):
     async def advance(self, chat_id: UUID) -> int: ...
 
 
+@dataclass(frozen=True)
+class MembershipChange:
+    action: Literal["joined", "removed"]
+    subject_membership_id: UUID
+    recipients: dict[UUID, UUID]  # account ID to its membership at the time of the change
+
+
 class GroupChanges(Protocol):
     async def user_changed(self, account_id: UUID) -> None: ...
-    async def append(self, chat_id: UUID, seq: int, kind: str, entity_id: UUID) -> None: ...
+    async def append(
+        self,
+        chat_id: UUID,
+        seq: int,
+        kind: str,
+        entity_id: UUID,
+        *,
+        membership: MembershipChange | None = None,
+    ) -> None: ...

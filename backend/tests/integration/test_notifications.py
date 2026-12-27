@@ -296,7 +296,7 @@ async def test_security_push_for_new_session_even_when_muted(
     )
     [request] = provider.requests
     assert json.loads(request.content) == {
-        "aps": {"alert": {"body": "Событие безопасности"}, "sound": "default"},
+        "aps": {"alert": {"body": "Новый вход в SimpleChat"}, "sound": "default"},
         "kind": "security",
         "event_id": event["id"],
     }

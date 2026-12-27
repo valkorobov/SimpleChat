@@ -44,13 +44,20 @@ def tables(name: str) -> list[str]:
 
 def fingerprint_row_sql(table: str) -> str:
     """Canonical JSONB for row t when comparing a cold snapshot across a schema upgrade."""
-    # A missing reply column in 0018 or Chat 0001 is equivalent to an ordinary
-    # message in Chat 0002. Keep every non-null link in the comparison.
-    if table == "messages":
-        return (
-            "(CASE WHEN to_jsonb(t)->>'reply_to_message_id' IS NULL "
-            "THEN to_jsonb(t) - 'reply_to_message_id' ELSE to_jsonb(t) END)"
+    # Optional columns added after the 0018 split have NULL defaults. Ignore
+    # only those NULLs, preserving existing fields, nested JSON and non-null data.
+    additions = {
+        "messages": ("reply_to_message_id",),
+        "chat_events": ("membership_action", "subject_membership_id"),
+        "push_devices": ("preview_version", "preview_public_key"),
+        "push_jobs": ("membership_seq",),
+    }
+    if table in additions:
+        keys = ", ".join(
+            f"CASE WHEN to_jsonb(t)->>'{name}' IS NULL THEN '{name}' END"
+            for name in additions[table]
         )
+        return f"(to_jsonb(t) - array_remove(ARRAY[{keys}], NULL))"
     return "to_jsonb(t)"
 
 

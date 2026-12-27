@@ -8,6 +8,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   return children
 }
 
+export function useNotificationRecovery() {
+  return undefined
+}
+
 export function NotificationSettings() {
   const { show } = useChats()
   return <View style={{ gap: 12 }}>

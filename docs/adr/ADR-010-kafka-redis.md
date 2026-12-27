@@ -44,6 +44,7 @@
 | `profile.changed` | `username`, `display_name` | Chat |
 | `session.revoked` | `session_id` | Realtime и Notifications |
 | `push.message` | `message_id`, `membership_id` | Notifications |
+| `push.membership` | `membership_id` получателя, `membership_seq` записи о вступлении или исключении | Notifications |
 | `push.security` | `security_event_id` | Notifications |
 | `media.process` | `upload_id`, `kind`, `mime`, `size`, `suffix` | Media |
 | `media.delete`, `media.deleted` | `upload_id` и флаги удаления `private`, `incoming` | Media для команды, Chat для результата |

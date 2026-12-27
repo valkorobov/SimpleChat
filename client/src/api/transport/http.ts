@@ -18,7 +18,7 @@ export interface Credentials {
   deviceHeaders?: { 'X-Device-Name': string; 'X-Device-OS': string; 'X-App-Version': string };
   origin(): string;
   read(): Promise<StoredSession>;
-  write(record: StoredSession | null): Promise<void>;
+  write(record: StoredSession | null, options?: { localOnly: true }): Promise<void>;
   exclusive<T>(job: () => Promise<T>): Promise<T>;
   observe?(callback: (id?: string) => void): () => void;
 }
@@ -306,7 +306,7 @@ export class Transport {
   forgetUnrestoredSession() {
     return this.storage.exclusive(async () => {
       if (this.storage.client !== 'ios' || this.session) throw new ApiError(401, 'session_changed');
-      await this.storage.write(null);
+      await this.storage.write(null, { localOnly: true });
     });
   }
 

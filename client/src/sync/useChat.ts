@@ -14,7 +14,7 @@ import type { Draft } from './mentions';
 import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
 import { PresenceTracker } from './presence';
-import { canOpenPush, type MessageHint } from './push';
+import { canOpenPush, type ChatHint } from './push';
 import { ReactionQueue } from './reactions';
 import { ReplyCache } from './replies';
 import { applyRead, mergeChatList, ReadPositions } from './read';
@@ -345,7 +345,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     return rows;
   }
 
-  async function checkPush(hint: MessageHint, signal: AbortSignal) {
+  async function checkPush(hint: ChatHint, signal: AbortSignal) {
     // A snapshot requested before the tap cannot vouch for a new membership.
     await client.cancelQueries({ queryKey: listKey });
     if (!current(signal)) return false;

@@ -13,6 +13,6 @@ module.exports = ({ config }) => {
     ...config,
     extra: { ...config.extra, passkeyOrigin: site.origin },
     ios: { ...config.ios, associatedDomains: [association] },
-    plugins: [...config.plugins, ['expo-notifications', { mode }]],
+    plugins: [...config.plugins, ['expo-notifications', { mode }], './plugins/withNotificationService'],
   }
 }

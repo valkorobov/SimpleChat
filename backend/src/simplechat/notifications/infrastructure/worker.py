@@ -14,16 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from simplechat.notifications.application.delivery import (
     MAX_ATTEMPTS,
+    Alert,
     Outcome,
     PushAccess,
     Sender,
-    alert,
+    neutral_payload,
 )
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import (
     PushDevice,
     PushJob,
 )
+from simplechat.notifications.infrastructure.preview import with_preview
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
 from simplechat.shared.runtime import SystemClock
@@ -109,9 +111,7 @@ async def finish(
 class Destination:
     ciphertext: bytes
     registered_at: datetime
-    chat_id: UUID | None
-    membership_id: UUID | None
-    event_id: int | None
+    payload: dict[str, object]
 
 
 async def _destination(database: Database, lease: Lease, access: PushAccess) -> Destination | None:
@@ -131,6 +131,9 @@ async def _destination(database: Database, lease: Lease, access: PushAccess) -> 
                     PushJob.message_id,
                     PushJob.membership_id,
                     PushJob.event_id,
+                    PushJob.membership_seq,
+                    PushDevice.preview_version,
+                    PushDevice.preview_public_key.is_not(None),
                 )
                 .join_from(PushJob, PushDevice)
                 .where(*owned)
@@ -140,22 +143,35 @@ async def _destination(database: Database, lease: Lease, access: PushAccess) -> 
         return None
 
     # Do not reserve a database connection while waiting for Identity or Chat.
-    account, session_id, message, membership, event = candidate
-    if not await access.allowed(account, session_id, event_id=event):
-        return None
-    chat = None
-    if message is not None and membership is not None:
-        chat = await access.message_chat(account, message, membership)
-        if chat is None:
+    account, session_id, message, membership, event, seq, version, detailed = candidate
+    alert: Alert | None
+    if event is not None:
+        # Identity checks the live session and visibility of the event in one snapshot.
+        alert = await access.security(account, session_id, event, detailed=detailed)
+    else:
+        if membership is None or not await access.allowed(account, session_id):
             return None
+        if message is not None:
+            alert = await access.message(account, message, membership, detailed=detailed)
+        elif seq is not None and version == 1:
+            alert = await access.membership(account, membership, seq, detailed=detailed)
+        else:
+            return None
+    if alert is None:
+        return None
 
     # Revocation, token reassignment and lease expiry can race the HTTP checks.
     # Read the encrypted token only after confirming we still own this job.
     async with database.begin() as session:
         current = await session.scalar(select(PushDevice).join(PushJob).where(*owned))
-        if current is None:
+        if current is None or (seq is not None and current.preview_version != 1):
             return None
-        return Destination(current.ciphertext, current.registered_at, chat, membership, event)
+        public_key = current.preview_public_key if current.preview_version == 1 else None
+        ciphertext, registered = current.ciphertext, current.registered_at
+    payload = neutral_payload(alert, membership, event)
+    return Destination(
+        ciphertext, registered, with_preview(payload, alert.content, public_key, account)
+    )
 
 
 async def deliver(
@@ -182,9 +198,7 @@ async def deliver(
         return
     try:
         async with asyncio.timeout(20):
-            outcome = await sender.send(
-                lease.job_id, token.hex(), alert(row.chat_id, row.membership_id, row.event_id)
-            )
+            outcome = await sender.send(lease.job_id, token.hex(), row.payload)
     except TimeoutError:
         outcome = Outcome("timeout", retry=True)
     await finish(database, lease, outcome, row.registered_at)

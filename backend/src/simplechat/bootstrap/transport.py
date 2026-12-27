@@ -69,6 +69,9 @@ _READS = {
     "/internal/realtime/readers",
     "/internal/push/session",
     "/internal/push/chat",
+    "/internal/push/message",
+    "/internal/push/membership",
+    "/internal/push/security",
     "/internal/push/inactive",
 }
 
@@ -129,7 +132,7 @@ _KINDS = {
     "identity.events.v1": {"profile.changed", "session.revoked", "user.changed"},
     "media.commands.v1": {"media.process", "media.delete"},
     "media.events.v1": {"media.deleted", "media.rejected", "media.ready"},
-    "notification.commands.v1": {"push.message", "push.security"},
+    "notification.commands.v1": {"push.message", "push.security", "push.membership"},
 }
 
 

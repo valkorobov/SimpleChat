@@ -258,6 +258,8 @@ api=$!
 bash "$qa/run.sh" "$device" server testServerSelection
 bash "$qa/run.sh" "$device" access testAccessForms testRegistration
 bash "$qa/run.sh" "$device" preferences testSettingsJourney testThemeChoice testSettingsAccessibility
+# На iOS 17+ с исходным выбором превью и активной сессией.
+bash "$qa/run.sh" "$device" previews testNotificationPreviews
 bash "$qa/run.sh" "$device" security testDevices testRestrictions testFactorFlow testRecoveryFlow \
   testDismissPendingCodes testEmergency
 # Только на iPhone с индикатором «Домой».

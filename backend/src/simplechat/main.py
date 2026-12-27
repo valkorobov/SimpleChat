@@ -11,7 +11,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
-from simplechat.bootstrap import dead_letters, directory, observability, realtime, transport
+from simplechat.bootstrap import (
+    dead_letters,
+    directory,
+    observability,
+    push_queries,
+    realtime,
+    transport,
+)
 from simplechat.bootstrap import media as media_process
 from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
@@ -232,7 +239,7 @@ def create_app(config: Settings) -> FastAPI:
             [
                 directory.router(graph),
                 realtime.identity_router(graph),
-                push.identity_router(database),
+                push_queries.identity_router(database),
             ]
         )
     elif service == "chat":
@@ -247,7 +254,7 @@ def create_app(config: Settings) -> FastAPI:
                 messaging.actions_router(get_messaging, actor),
             ]
         )
-        internal.extend([realtime.chat_router(graph), push.chat_router(database)])
+        internal.extend([realtime.chat_router(graph), push_queries.chat_router(database)])
     elif service == "notifications":
         public.append(notifications.make_router(get_notifications, current))
     elif service == "realtime":

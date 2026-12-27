@@ -1518,6 +1518,8 @@ export interface components {
         };
         /** DeviceRegistration */
         DeviceRegistration: {
+            /** Preview */
+            preview?: (components["schemas"]["FullPreview"] | components["schemas"]["HiddenPreview"]) | null;
             /** Token */
             token: string;
         };
@@ -1584,6 +1586,21 @@ export interface components {
             /** Seq */
             seq: string;
         };
+        /** FullPreview */
+        FullPreview: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "full";
+            /**
+             * Public Key
+             * @description Standard base64 of the uncompressed X9.63 P-256 public key.
+             */
+            public_key: string;
+            /** Version */
+            version: number;
+        };
         /** Grant */
         Grant: {
             /**
@@ -1620,6 +1637,16 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HiddenPreview */
+        HiddenPreview: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "hidden";
+            /** Version */
+            version: number;
         };
         /** HistoryResponse */
         HistoryResponse: {

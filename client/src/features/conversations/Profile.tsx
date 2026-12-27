@@ -14,6 +14,7 @@ import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
 import { Option, Section } from '../groups/controls'
 import { AvatarEditor } from '../media/Picker'
+import { useNotificationRecovery } from '../notifications'
 import { SettingsGroup } from '../settings/Group'
 
 export function ProfileButton() {
@@ -52,13 +53,14 @@ export function PersonalProfile() {
 
 export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') => void }) {
   const { session: { profile }, show, avatar } = useChats()
+  const restoreNotifications = useNotificationRecovery()
   const { colors, mode } = useTheme()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   async function logout() {
     setBusy(true)
     try { await api.logout() }
-    catch { setError(true); setBusy(false) }
+    catch { restoreNotifications?.(); setError(true); setBusy(false) }
   }
   if (open) return <View style={{ gap: space.xxl }}>
     <Section>

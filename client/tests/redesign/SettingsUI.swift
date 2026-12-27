@@ -28,6 +28,28 @@ extension DesignUI {
         XCTAssertTrue(bar.waitForNonExistence(timeout: 5), title)
     }
 
+    // Run after testLogin on a fresh iOS 17+ simulator. APNs is unavailable
+    // there, but the switch still uses the app's shared Keychain group.
+    func testNotificationPreviews() {
+        openPreferences("Уведомления")
+        let previews = app.switches["Показывать превью"]
+        XCTAssertTrue(previews.waitForExistence(timeout: 8))
+        XCTAssertEqual(previews.value as? String, "1")
+        capture("previews-enabled")
+        previews.tap()
+        expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: previews)
+        waitForExpectations(timeout: 5)
+        app.terminate()
+        app.launch()
+        openPreferences("Уведомления")
+        XCTAssertTrue(previews.waitForExistence(timeout: 8))
+        XCTAssertEqual(previews.value as? String, "0")
+        capture("previews-hidden")
+        previews.tap()
+        expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: previews)
+        waitForExpectations(timeout: 5)
+    }
+
     private func enter(_ value: String, into field: XCUIElement) {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()

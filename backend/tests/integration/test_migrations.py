@@ -160,3 +160,38 @@ async def test_chat_upgrade_keeps_old_messages_and_allows_purging_reply_chains(
             assert await store.latest(chat_id, None, 1) == []
     finally:
         await engine.dispose()
+
+
+async def test_notification_upgrade_preserves_bound_device_and_queued_alerts(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    initial = databases.SCHEMAS / "notifications" / "0001_initial.sql"
+    (tmp_path / "notifications").mkdir()
+    (tmp_path / "notifications" / initial.name).symlink_to(initial.resolve())
+    engine = create_async_engine(settings.database_url)
+    try:
+        async with engine.begin() as conn:
+            raw = (await conn.get_raw_connection()).driver_connection
+            with monkeypatch.context() as patch:
+                patch.setattr(databases, "SCHEMAS", tmp_path)
+                await databases._schema(raw, "notifications", False)
+            await raw.execute("""
+                INSERT INTO push_devices (id, account_id, session_id, digest, ciphertext)
+                VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'digest', 'token');
+                INSERT INTO push_jobs (device_id, event_id) SELECT id, 42 FROM push_devices;
+                INSERT INTO push_jobs (device_id, membership_id, message_id)
+                SELECT id, gen_random_uuid(), gen_random_uuid() FROM push_devices;
+            """)
+            queries = [
+                f"SELECT {databases.fingerprint_row_sql(table)}::text FROM {table} t ORDER BY t.id"
+                for table in ("push_devices", "push_jobs")
+            ]
+            before = [await raw.fetch(query) for query in queries]
+            await databases._schema(raw, "notifications", True)
+            assert [await raw.fetch(query) for query in queries] == before
+            assert await raw.fetchval("SELECT count(preview_version) FROM push_devices") == 0
+            assert await raw.fetchval("SELECT count(membership_seq) FROM push_jobs") == 0
+            await raw.execute("UPDATE push_devices SET preview_version=1")
+            assert await raw.fetch(queries[0]) != before[0]
+    finally:
+        await engine.dispose()

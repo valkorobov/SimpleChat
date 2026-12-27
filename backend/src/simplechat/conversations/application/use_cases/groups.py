@@ -13,12 +13,23 @@ from simplechat.conversations.application.ports.outbound.groups import (
     GroupChanges,
     Groups,
     Invitation,
+    Member,
+    MembershipChange,
 )
 from simplechat.conversations.domain import DirectPair, Role
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
 
 from . import _item
+
+
+def _recipients(members: dict[UUID, Member], initiator: UUID, subject: UUID) -> dict[UUID, UUID]:
+    # Both operations read the group under its write lock before changing the roster.
+    return {
+        account: member.id
+        for account, member in members.items()
+        if account not in (initiator, subject) and not member.muted
+    }
 
 
 @dataclass(frozen=True)
@@ -44,10 +55,16 @@ class GroupService:
     media: Avatars
     prepare_profiles: Callable[[set[UUID]], Awaitable[None]] | None = None
 
-    async def _change(self, chat: UUID, account: UUID | None = None) -> None:
+    async def _change(
+        self, chat: UUID, account: UUID | None = None, membership: MembershipChange | None = None
+    ) -> None:
         seq = await self.store.advance(chat)
         await self.changes.append(
-            chat, seq, "membership.changed" if account else "chat.updated", account or chat
+            chat,
+            seq,
+            "membership.changed" if account else "chat.updated",
+            account or chat,
+            membership=membership,
         )
 
     async def _notify(self, users: set[UUID]) -> None:
@@ -202,7 +219,11 @@ class GroupService:
                 chat, actor, mid, "member", last.message.created_seq if last else 0, now
             )
             invite.accepted_membership_id = mid
-            await self._change(chat, actor)
+            await self._change(
+                chat,
+                actor,
+                MembershipChange("joined", mid, _recipients(members, invite.inviter_id, actor)),
+            )
         invite.resolved_at = now
         await self._notify({actor, invite.inviter_id})
         return chat
@@ -244,6 +265,7 @@ class GroupService:
                 raise AppError("forbidden", 403)
             members = await self.store.members(chat)
             now = self.clock.now()
+            change = None
             if target is not None:
                 if target == actor or grant.role == "member":
                     raise AppError("forbidden", 403)
@@ -252,6 +274,9 @@ class GroupService:
                 role = members[target].role
                 if role == "owner" or (grant.role == "admin" and role != "member"):
                     raise AppError("forbidden", 403)
+                change = MembershipChange(
+                    "removed", members[target].id, _recipients(members, actor, target)
+                )
             elif close:
                 if grant.role != "owner":
                     raise AppError("forbidden", 403)
@@ -266,7 +291,7 @@ class GroupService:
                 now, chat=chat, inviter=None if close else departing
             )
             await self._notify(cancelled | {departing})
-            await self._change(chat, departing)
+            await self._change(chat, departing, change)
 
     async def preferences(
         self,

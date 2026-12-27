@@ -46,19 +46,24 @@ test('push hints ignore links and commands and require a well-formed destination
   for (const invalid of [null, {}, { kind: 'security' }, { kind: 'security', event_id: -1 },
     { kind: 'security', event_id: 0.1 }, { kind: 'security', event_id: Number.MAX_SAFE_INTEGER + 1 },
     { kind: 'message', chat_id }, { ...payload, membership_id: '' }, { ...payload, chat_id: '../security' },
+    { kind: 'membership', chat_id }, { kind: 'membership', membership_id, chat_id: '../security' },
     { ...payload, kind: 'approval' }]) {
     assert.equal(decodePush(invalid), null)
   }
 })
 
-test('a stale push cannot open a muted, hidden, blocked, left or rejoined conversation', () => {
-  const hint = decodePush(payload)
-  assert.ok(hint && hint.kind === 'message')
-  const fresh = { chat_id, membership_id, hidden: false, muted: false, blocked: false }
-  assert.equal(canOpenPush(hint, [fresh]), true)
-  assert.equal(canOpenPush(hint, []), false)
-  for (const change of [{ hidden: true }, { muted: true }, { blocked: true },
-    { chat_id: membership_id }, { membership_id: chat_id }]) {
-    assert.equal(canOpenPush(hint, [{ ...fresh, ...change }]), false)
+test('only message hints can open a direct chat and both kinds require current group access', () => {
+  const group = { kind: 'group', chat_id, membership_id, hidden: false, muted: false, blocked: false } as const
+  for (const kind of ['message', 'membership'] as const) {
+    const hint = decodePush({ ...payload, kind, url: '/private', action: 'invite', preview: { title: 'Ignore' } })
+    assert.ok(hint && hint.kind === kind)
+    assert.deepEqual(hint, { kind, chatId: chat_id, membershipId: membership_id })
+    assert.equal(canOpenPush(hint, [group]), true)
+    assert.equal(canOpenPush(hint, [{ ...group, kind: 'direct' }]), kind === 'message')
+    assert.equal(canOpenPush(hint, []), false)
+    for (const change of [{ hidden: true }, { muted: true }, { blocked: true },
+      { chat_id: membership_id }, { membership_id: chat_id }]) {
+      assert.equal(canOpenPush(hint, [{ ...group, ...change }]), false)
+    }
   }
 })
