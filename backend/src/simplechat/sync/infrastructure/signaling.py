@@ -4,9 +4,9 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal, Self
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError, model_validator
@@ -17,6 +17,7 @@ from simplechat.shared.errors import AppError
 from simplechat.sync.infrastructure.calls import CallStore, Room, Side
 
 PING_INTERVAL = 8
+CONSENT_TIMEOUT = 20
 
 
 class Frame(BaseModel):
@@ -78,6 +79,76 @@ class MediaState(Frame):
         return self
 
 
+class MediaStateV2(Frame):
+    type: Literal["media_v2"]
+    generation: int = Field(gt=0)
+    source: Literal["none", "camera", "screen"]
+    state: Literal["off", "requested", "on", "paused"]
+    request_id: RequestId | None
+    reply_to: RequestId | None
+    receive: bool
+    receive_limit: Literal["auto", "480p", "360p"]
+
+    @model_validator(mode="after")
+    def matching_ids(self) -> Self:
+        off = self.state == "off"
+        if off != (self.source == "none") or off != (self.request_id is None):
+            raise ValueError("An active source requires its own request")
+        if self.receive and self.reply_to is None:
+            raise ValueError("Consent must identify a peer request")
+        return self
+
+
+@dataclass
+class MediaSession:
+    """Validate one sender and replies addressed to it on the same socket.
+
+    The exchange loop serializes both directions. The peer runs its own
+    independent check, even on another replica. No consent survives start.
+    """
+
+    source: str = "none"
+    request_id: UUID | None = None
+    expires: float = 0
+    consent: bool | None = None
+    seen: set[UUID] = field(default_factory=set)
+
+    def sending(self, frame: MediaStateV2, now: float) -> bool:
+        if frame.request_id is None:
+            self.request_id = None
+            self.source = "none"
+            self.consent = None
+            return True
+        key = UUID(frame.request_id)
+        if key != self.request_id:
+            if frame.state != "requested" or key in self.seen:
+                return False
+            self.seen.add(key)
+            self.request_id = key
+            self.source = frame.source
+            self.expires = now + CONSENT_TIMEOUT
+            self.consent = None
+        if self.source != frame.source:
+            return False
+        return self.consent is True or (
+            self.consent is None and frame.state == "requested" and now < self.expires
+        )
+
+    def incoming(self, frame: MediaStateV2, now: float) -> MediaStateV2:
+        if frame.reply_to is None:
+            return frame
+        if (
+            UUID(frame.reply_to) != self.request_id
+            or (self.consent is None and now >= self.expires)
+            or (self.consent is False and frame.receive)
+        ):
+            # A stop or source change can cross an acknowledgement in flight.
+            # Keep the peer's own video and bandwidth limit in that snapshot.
+            return frame.model_copy(update={"reply_to": None, "receive": False})
+        self.consent = frame.receive
+        return frame
+
+
 class VideoFrame(Frame):
     type: Literal["video_frame"]
     generation: int = Field(gt=0)
@@ -85,7 +156,14 @@ class VideoFrame(Frame):
 
 
 type WireFrame = Annotated[
-    PingReply | Restart | Description | Candidate | Connected | MediaState | VideoFrame,
+    PingReply
+    | Restart
+    | Description
+    | Candidate
+    | Connected
+    | MediaState
+    | MediaStateV2
+    | VideoFrame,
     Field(discriminator="type"),
 ]
 
@@ -99,6 +177,10 @@ class SignalConnection:
     socket: WebSocket
     store: CallStore
     check: Callable[[Room], Awaitable[object]]
+    supports_media_v2: Callable[[Room], bool]
+
+    def use_media_v2(self, room: Room) -> bool:
+        return self.socket.query_params.getlist("media") == ["2"] and self.supports_media_v2(room)
 
     async def serve(self, web_origin: str) -> None:
         clients = self.socket.headers.getlist("x-simplechat-client")
@@ -149,7 +231,10 @@ class SignalConnection:
                 raise TimeoutError
             # Subscribe before joining, so neither the start frame nor the
             # first offer can be lost when the two channels race each other.
-            if await self.store.signal(room, side, sid, "join") < 0:
+            joined = await self.store.signal(
+                room, side, sid, "join", media_v2=self.use_media_v2(room)
+            )
+            if joined < 0:
                 raise AppError("call_gone", 409)
             frames: asyncio.Queue[tuple[str, str]] = asyncio.Queue(64)
 
@@ -191,7 +276,15 @@ class SignalConnection:
         self, room: Room, side: Side, sid: str, frames: asyncio.Queue[tuple[str, str]]
     ) -> None:
         async def signal(action: str, gen: int = 0, body: str = "") -> int:
-            return await self.store.signal(room, side, sid, action, gen, body)
+            return await self.store.signal(
+                room,
+                side,
+                sid,
+                action,
+                gen,
+                body,
+                media_v2=action == "restart" and self.use_media_v2(room),
+            )
 
         await self.send('{"type":"ready"}')
         monotonic = asyncio.get_running_loop().time
@@ -202,6 +295,7 @@ class SignalConnection:
         count = restarts = media_count = 0
         connected = decoded = False
         camera = "off"
+        media: MediaSession | None = None
         while True:
             if monotonic() >= ping:
                 if pending:
@@ -237,12 +331,34 @@ class SignalConnection:
                     started = monotonic()
                     connected = decoded = False
                     camera = "off"
-                    await self.send(json.dumps({"type": "start", "generation": generation}))
+                    start = {"type": "start", "generation": generation}
+                    media = None
+                    if message.get("media_version") == 2:
+                        start["media_version"] = 2
+                        media = MediaSession()
+                    await self.send(json.dumps(start))
                 elif message["to"] == side:
+                    leaving = "peer_left" in message
+                    if leaving and (
+                        message["socket"] != sid
+                        or message["peer_left"] != generation
+                        or media is None
+                    ):
+                        continue
                     seq += 1
                     if message["seq"] != seq:
                         raise TimeoutError
-                    await self.send(message["body"])
+                    if leaving:
+                        await self.send(json.dumps({"type": "peer_left", "generation": generation}))
+                        generation = 0
+                        media = None
+                        continue
+                    body = message["body"]
+                    if media is not None:
+                        peer = Incoming.model_validate_json(body).root
+                        if isinstance(peer, MediaStateV2):
+                            body = media.incoming(peer, monotonic()).model_dump_json()
+                    await self.send(body)
                 continue
             if monotonic() - window >= 10:
                 window = monotonic()
@@ -258,7 +374,7 @@ class SignalConnection:
                 continue
             if generation == 0 or frame.generation != generation:
                 continue
-            if isinstance(frame, MediaState | VideoFrame):
+            if isinstance(frame, MediaState | MediaStateV2 | VideoFrame):
                 media_count += 1
                 if not room.video_enabled or media_count > 40 or len(raw.encode()) > 1024:
                     raise ValueError
@@ -269,11 +385,21 @@ class SignalConnection:
                             frame.elapsed_ms / 1000, {"side": side}
                         )
                     continue
-                if frame.camera != camera:
+                if isinstance(frame, MediaStateV2):
+                    if media is None:
+                        raise ValueError
+                    if not media.sending(frame, monotonic()):
+                        continue
+                    state = frame.state if frame.source == "camera" else "off"
+                else:
+                    if media is not None:
+                        raise ValueError
+                    state = frame.camera
+                if state != camera:
                     telemetry.metrics.camera_changes.add(
-                        1, {"previous": camera, "state": frame.camera, "side": side}
+                        1, {"previous": camera, "state": state, "side": side}
                     )
-                    camera = frame.camera
+                    camera = state
             if isinstance(frame, Connected):
                 if not connected:
                     connected = True

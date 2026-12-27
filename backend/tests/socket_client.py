@@ -20,6 +20,7 @@ async def web_socket(
     presence: bool = False,
     calls: bool = False,
     video: bool = False,
+    media_v2: bool = False,
     frames: asyncio.Queue[dict[str, Any]] | None = None,
 ) -> AsyncIterator[asyncio.Queue[dict[str, Any]]]:
     inbound: asyncio.Queue[dict[str, Any]] = frames if frames is not None else asyncio.Queue()
@@ -37,6 +38,7 @@ async def web_socket(
                     b"presence=1" if presence else b"",
                     b"calls=1" if calls else b"",
                     b"video=1" if video else b"",
+                    b"media=2" if media_v2 else b"",
                 ),
             )
         ),

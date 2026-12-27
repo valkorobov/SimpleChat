@@ -8,11 +8,12 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "dev.simplechat.mobile",
-      "buildNumber": "7",
+      "buildNumber": "8",
       "supportsTablet": true,
       "infoPlist": {
         "SimpleChatCallsAccessGroup": "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)",
-        "UIBackgroundModes": ["audio", "voip"]
+        "NSScreenCaptureUsageDescription": "Покажите собеседнику содержимое экрана во время звонка в SimpleChat.",
+        "UIBackgroundModes": ["audio", "voip", "screen-capture"]
       },
       "icon": "./assets/icon-ios.png"
     },

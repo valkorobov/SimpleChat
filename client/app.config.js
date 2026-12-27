@@ -12,7 +12,13 @@ module.exports = ({ config }) => {
   return {
     ...config,
     extra: { ...config.extra, passkeyOrigin: site.origin },
-    ios: { ...config.ios, associatedDomains: [association] },
+    ios: {
+      ...config.ios, associatedDomains: [association],
+      infoPlist: {
+        ...config.ios.infoPlist,
+        ...(process.env.EXPO_PUBLIC_CALL_BLUR === '0' && { SimpleChatDisableCallBlur: true }),
+      },
+    },
     plugins: [...config.plugins, ['expo-sqlite', { ios: { useSQLCipher: true } }],
       ['expo-notifications', { mode }], './plugins/withNotificationService'],
   }

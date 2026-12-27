@@ -1,5 +1,6 @@
 import AVFoundation
 import CallKit
+import Network
 import PushKit
 import UIKit
 import WebRTC
@@ -21,6 +22,19 @@ private final class VoiceCall {
   var requestedVideo = false
   var videoAction: UUID?
   var reportedVideo = false
+  let path = NWPathMonitor()
+  var picture: CallPiP?
+  weak var remoteView: UIView?
+  var canPip: Bool {
+    CallPiP.available && video.source != .screen && video.remoteSource == .camera
+      && video.remoteCamera == "on" && video.remoteTrack != nil
+  }
+  func refreshSavings() {
+    let route = path.currentPath
+    let mode = CallController.shared.savings
+    video.saveTraffic(mode.active(cellular: route.usesInterfaceType(.cellular),
+      expensive: route.isExpensive, constrained: route.isConstrained))
+  }
   lazy var video = CallVideo { [weak self] in
     if let self { CallController.shared.videoChanged(self) }
   }
@@ -40,7 +54,18 @@ private final class VoiceCall {
       "phase": phase, "muted": muted, "speaker": speaker, "connectedAt": connectedAt as Any,
       "requestedVideo": requestedVideo, "videoEnabled": video.enabled,
       "camera": video.camera, "remoteCamera": video.remoteCamera, "front": video.input?.front ?? true,
+      "source": video.source.rawValue, "remoteSource": video.remoteSource.rawValue,
+      "screenReady": video.screenReady, "mediaV2": video.mediaV2,
+      "canShare": video.canShare && ScreenShare.available,
+      "canPip": canPip,
+      "pipActive": picture?.active == true,
+      "canBlur": CallCamera.canBlur, "blurred": CallController.shared.blurred,
+      "savings": CallController.shared.savings.rawValue, "saving": video.quality.saving,
+      "quality": video.quality.manual.rawValue, "qualityReason": video.quality.reason,
     ]
+    if let request = video.remoteRequest { value["remoteRequest"] = request }
+    if let request = video.screenRequest { value["screenRequest"] = request }
+    if video.diagnostics { value["stats"] = video.stats }
     if let notice = video.notice { value["videoNotice"] = notice }
     if let chat { value["chatId"] = chat.wire }
     return value
@@ -89,9 +114,10 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
       UIApplication.didBecomeActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(stopCapture), name:
       UIScene.willDeactivateNotification, object: nil)
-    for event in [UIApplication.protectedDataWillBecomeUnavailableNotification,
-      UIScene.didEnterBackgroundNotification, UIScene.didDisconnectNotification] {
-      NotificationCenter.default.addObserver(self, selector: #selector(background), name: event, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(background), name:
+      UIScene.didEnterBackgroundNotification, object: nil)
+    for event in [UIApplication.protectedDataWillBecomeUnavailableNotification, UIScene.didDisconnectNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(locked), name: event, object: nil)
     }
   }
 
@@ -195,14 +221,27 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
 
   @objc private func stopCapture() {
     active?.videoAction = nil
-    active?.video.stopCamera()
+    // A selected screen can outlive a scene switch. A camera never can.
+    if active?.video.source == .camera { active?.video.stopCamera() }
   }
 
   @objc private func background() {
     stopCapture()
     completeCamera(false)
     preparedVideo = false
-    active?.video.decide(false)
+    if active?.video.remoteCamera == "requested" { active?.video.decide(false) }
+  }
+
+  @objc private func locked() {
+    background()
+    secure()
+  }
+
+  func secure() {
+    guard let call = active else { return }
+    call.video.stopScreen()
+    if call.video.remoteSource == .screen { call.video.decide(false) }
+    call.picture?.stop()
   }
 
   // The permission dialog can temporarily deactivate the scene. Complete only
@@ -245,7 +284,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   }
 
   private func capture(_ call: VoiceCall) {
-    guard active === call, foreground, cameraRequest == nil, call.video.input == nil else { return }
+    guard active === call, foreground, cameraRequest == nil, call.video.source == .none else { return }
     let epoch = call.video.permissionEpoch
     cameraAccess { [weak self, weak call] allowed in
       guard let self, let call, self.active === call,
@@ -253,7 +292,10 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
       guard allowed else {
         return call.video.message("Проверьте доступ к камере в настройках iOS.")
       }
-      let camera = CallCamera { [weak call] camera, error in
+      guard !self.blurred || CallCamera.canBlur else {
+        return call.video.message("Размытие недоступно. Чтобы включить камеру без эффекта, отключите его.")
+      }
+      let camera = CallCamera(blur: self.blurred) { [weak call] camera, error in
         guard let call, call.video.input === camera else { return }
         if let error { call.video.stopCamera(error) }
         else { call.video.message(nil) }
@@ -263,10 +305,10 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     }
   }
 
-  func camera() {
+  func camera(_ enable: Bool) {
     guard let call = active else { return }
-    if call.video.input != nil { call.video.stopCamera() }
-    else if call.video.enabled { capture(call) }
+    if !enable { call.video.stopCamera() }
+    else if call.video.enabled && call.phase == "active" { capture(call) }
   }
 
   func flip() {
@@ -274,19 +316,88 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     if !camera.start(front: !camera.front) { call.video.message("Другая камера недоступна.") }
   }
 
-  func receive(_ allow: Bool) {
+  func receive(_ allow: Bool, remoteRequest: String) {
     guard foreground else { return }
-    active?.video.decide(allow)
+    active?.video.decide(allow, remoteRequest: remoteRequest)
   }
 
-  func videoTrack(callID: String, local: Bool) -> (track: RTCVideoTrack, mirror: Bool)? {
+  var savings: VideoSavings {
+    VideoSavings(rawValue: UserDefaults.standard.string(forKey: "Calls.savings") ?? "") ?? .off
+  }
+
+  var blurred: Bool { UserDefaults.standard.bool(forKey: "Calls.blur") }
+
+  func saveTraffic(_ mode: String) {
+    guard let value = VideoSavings(rawValue: mode) else { return }
+    UserDefaults.standard.set(value.rawValue, forKey: "Calls.savings")
+    active?.refreshSavings()
+    change()
+  }
+
+  func blur(_ enabled: Bool) {
+    guard !enabled || CallCamera.canBlur else { return }
+    UserDefaults.standard.set(enabled, forKey: "Calls.blur")
+    (active?.video.input as? CallCamera)?.setBlur(enabled)
+    change()
+  }
+
+  func quality(_ mode: String) {
+    if let limit = VideoLimit(rawValue: mode) { active?.video.limit(limit) }
+  }
+
+  func diagnostics(_ enabled: Bool) {
+    active?.video.diagnostics = enabled
+    change()
+  }
+
+  func share(_ id: String) {
+    guard foreground, let call = active, call.phase == "active", ScreenShare.available else { return }
+    let video = call.video
+    if video.source != .screen {
+      guard id.isEmpty else { return }
+      call.picture?.stop()
+      return video.requestScreen()
+    }
+    guard video.screenReady, id == video.screenRequest else { return }
+    let screen = ScreenShare { [weak video] error in
+      guard video?.screenRequest == id else { return }
+      video?.stopScreen(error)
+    }
+    guard video.beginPicker(screen) else { return }
+    screen.start { [weak self, weak call, weak screen] ready in
+      guard let screen else { return }
+      guard let self, let call, self.active === call, call.video.screenRequest == id else { return screen.stop() }
+      guard UIApplication.shared.isProtectedDataAvailable else { return call.video.stopScreen() }
+      // The selected application may already be in the foreground.
+      call.video.picked(screen, success: ready)
+    }
+  }
+
+  func pip(_ enabled: Bool) {
+    guard let call = active else { return }
+    guard enabled else { call.picture?.stop(); return }
+    guard foreground, call.canPip,
+      let track = call.video.remoteTrack, let view = call.remoteView, view.window != nil else { return }
+    if call.picture == nil {
+      call.picture = CallPiP { [weak self] in self?.change() }
+    }
+    call.picture?.start(track: track, view: view)
+  }
+
+  func videoTrack(callID: String, local: Bool, view: UIView)
+    -> (track: RTCVideoTrack, mirror: Bool, screen: RemoteScreenFrames?)? {
     guard let call = active, call.id.wire == callID, foreground,
       let track = local ? call.video.localTrack : call.video.remoteTrack else { return nil }
-    return (track, local && call.video.input?.front == true)
+    if !local { call.remoteView = view }
+    return (track, local && call.video.input?.front == true, local ? nil : call.video.remoteScreen)
   }
 
   fileprivate func videoChanged(_ call: VoiceCall) {
     guard active === call else { return }
+    if !call.canPip {
+      call.picture?.stop()
+      call.remoteView = nil
+    }
     let invitation = call.phase == "incoming" || call.phase == "ringing"
     let video = invitation ? call.requestedVideo : (call.video.input != nil || call.video.remoteTrack != nil)
     if call.system, video != call.reportedVideo {
@@ -393,6 +504,9 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     let call = VoiceCall(id: id, binding: binding, title: title, caller: caller, quiet: quiet)
     call.requestedVideo = video
     active = call
+    call.refreshSavings()
+    call.path.pathUpdateHandler = { [weak call] _ in call?.refreshSavings() }
+    call.path.start(queue: .main)
     call.transport = CallTransport(binding: binding, id: id, caller: caller,
       video: call.video) { [weak self, weak call] event in
       guard let self, let call, self.active === call else { return }
@@ -417,7 +531,11 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
           }
         }
         call.phase = "active"
-      case .recovering: call.phase = "reconnecting"
+      case .recovering:
+        // A brief ICE outage can heal without a new signaling generation.
+        // The screen must still require another explicit invitation.
+        self.secure()
+        call.phase = "reconnecting"
       case .answeredElsewhere: return self.finish(call, .answeredElsewhere, notify: false)
       case .ended: return self.finish(call, .remoteEnded, notify: false)
       case .failed: return self.finish(call, .failed, notify: true)
@@ -492,6 +610,8 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   private func finish(_ call: VoiceCall, _ reason: CXCallEndedReason, notify: Bool, report: Bool = true) {
     guard active === call else { return }
     active = nil
+    call.path.cancel()
+    call.picture?.stop()
     completeCamera(false)
     lastCall = call.id
     call.pending?.fail()

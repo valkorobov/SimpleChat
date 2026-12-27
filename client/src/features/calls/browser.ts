@@ -2,8 +2,10 @@ import { connect } from '../../api/transport/events.ts'
 import { ApiError, type Transport } from '../../api/transport/http.ts'
 import type { Chat } from '../../api/chat'
 import { release } from './camera.ts'
-import { callable, callError, CallAPI, type Call, type Calls, type CallState, type CallStatus } from './model.ts'
+import { blurAvailable } from './blur.ts'
+import { callable, callError, CallAPI, type Call, type Calls, type CallState, type CallStatus, type Savings } from './model.ts'
 import { VoicePeer } from './peer.ts'
+import { mobileAvailable, network, saving } from './traffic.ts'
 import { CallVideo } from './video.ts'
 
 function microphoneError(reason: unknown) {
@@ -62,6 +64,14 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
   let reread = false
   let operation = 0
   let pending = false
+  let savings: Savings = 'off'
+  let blurred = false
+  try {
+    const stored = localStorage.getItem('calls.savings')
+    if (stored === 'always' || stored === 'mobile') savings = stored
+    blurred = localStorage.getItem('calls.blur') === 'true'
+  } catch { /* Private browsing may disable storage. */ }
+  const updateNetwork = () => video?.setSavings(savings, saving(savings))
 
   function display(next: CallStatus) {
     view = next
@@ -132,6 +142,7 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
         else patch({ phase: 'reconnecting' })
       },
       playback: playbackBlocked => patch({ playbackBlocked }),
+      stats: stats => patch({ stats }),
       ended: failed => failed ? end('Не удалось восстановить связь.') : finish('Звонок завершён.'),
     }, video)
     peer.start()
@@ -212,6 +223,8 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
       return
     }
     video = new CallVideo(uuid, changes => { if (id === operation) patch(changes) })
+    updateNetwork()
+    video.blur(blurred)
     if (chat && requestedVideo) {
       const ready = await video.open()
       if (id !== operation) return
@@ -288,11 +301,17 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
         }
       })
       visibility()
+      const connection = network()
+      connection?.addEventListener('change', updateNetwork)
+      const lostFocus = () => video?.lostFocus()
+      window.addEventListener('blur', lostFocus)
       document.addEventListener('visibilitychange', visibility)
       window.addEventListener('pagehide', leave)
       return () => {
         live = false
         unsubscribe?.()
+        connection?.removeEventListener('change', updateNetwork)
+        window.removeEventListener('blur', lostFocus)
         document.removeEventListener('visibilitychange', visibility)
         window.removeEventListener('pagehide', leave)
         leave()
@@ -307,9 +326,34 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
       finish()
       void begin(chat)
     },
-    camera: () => video?.toggle(),
+    camera: enable => video?.setCamera(enable),
     flip: () => { void video?.open(true) },
-    receive: allow => video?.receive(allow),
+    receive: (allow, request) => video?.receive(allow, request),
+    quality: value => video?.setQuality(value),
+    savings(value) {
+      savings = value
+      try { localStorage.setItem('calls.savings', value) } catch { /* In-memory only. */ }
+      updateNetwork()
+    },
+    getSavings: () => savings,
+    mobileAvailable,
+    share: request => video?.share(request ?? ''),
+    secure: () => {
+      video?.secure()
+      if (view?.remoteSource === 'screen') video?.receive(false)
+      const current = document.pictureInPictureElement
+      if (view?.remoteStream && current instanceof HTMLVideoElement && current.srcObject === view.remoteStream) {
+        void document.exitPictureInPicture().catch(() => {})
+      }
+    },
+    blur(enabled) {
+      blurred = enabled
+      try { localStorage.setItem('calls.blur', String(enabled)) } catch { /* In-memory only. */ }
+      video?.blur(enabled)
+    },
+    getBlur: () => blurred,
+    getCanBlur: blurAvailable,
+    diagnostics: enabled => peer?.diagnostics(enabled),
     mute() {
       if (!local || !view) return
       for (const track of local.getAudioTracks()) track.enabled = view.muted

@@ -187,12 +187,15 @@ final class CallTransport {
     disconnected = .now
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.check() }
     control = Task { @MainActor in
+      var legacy = false
       while !closed && !Task.isCancelled {
+        var negotiating = false
         do {
           var ticket: CallTicket = try await Self.fetch(requests.request(.ticket))
           var issued = ContinuousClock.now
           guard !closed, !Task.isCancelled else { return }
-          let stream = Self.session.webSocketTask(with: try requests.signal())
+          negotiating = ticket.video_enabled == true && !legacy
+          let stream = Self.session.webSocketTask(with: try requests.signal(mediaV2: negotiating))
           stream.maximumMessageSize = 128 * 1024
           socket = stream
           lastFrame = .now
@@ -209,7 +212,7 @@ final class CallTransport {
             switch type {
             case "ping": send(["type": "pong"])
             case "ended": return emit(.ended)
-            case "ready": break
+            case "ready": negotiating = false
             default:
               if type == "start" {
                 if ticket.refreshICE(after: issued.duration(to: .now)) {
@@ -222,7 +225,7 @@ final class CallTransport {
                 offline = nil
                 requestedRestart = false
               }
-              try await peer?.receive(data, ticket: ticket)
+              try await peer?.receive(data, ticket: ticket, extensions: !legacy)
             }
           }
         } catch CallError.expired {
@@ -234,6 +237,9 @@ final class CallTransport {
           socket?.cancel(with: .goingAway, reason: nil)
           socket = nil
           if offline == nil { offline = .now }
+          // A legacy gateway can reject a versioned URL before ready. Never
+          // replay the first one-use ticket on the unversioned connection.
+          if negotiating { legacy = true; continue }
           try? await Task.sleep(for: .seconds(1))
         }
       }

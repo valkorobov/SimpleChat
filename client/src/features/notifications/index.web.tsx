@@ -1,3 +1,4 @@
+import { CallSettings } from '../calls'
 import { type ReactNode } from 'react'
 import { View } from 'react-native'
 import { ShieldCheck } from 'lucide-react-native'
@@ -19,5 +20,6 @@ export function NotificationSettings() {
     <Note>Новые сообщения появятся в списке чатов. Чтобы отключить оповещения в отдельном чате, откройте сведения о нём.</Note>
     <Note>Важные события безопасности всегда доступны в SimpleChat Security. Фоновые уведомления доступны на iOS.</Note>
     <Option icon={ShieldCheck} label="Журнал безопасности" onPress={() => show('journal')} />
+    <CallSettings />
   </View>
 }

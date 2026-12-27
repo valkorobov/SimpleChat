@@ -156,6 +156,7 @@ services:
       SIMPLECHAT_CALLS_ACCOUNTS: ${SIMPLECHAT_CALLS_ACCOUNTS:-}
       SIMPLECHAT_VIDEO_CALLS: ${SIMPLECHAT_VIDEO_CALLS:-}
       SIMPLECHAT_VIDEO_CALLS_ACCOUNTS: ${SIMPLECHAT_VIDEO_CALLS_ACCOUNTS:-}
+      SIMPLECHAT_CALL_MEDIA_V2: ${SIMPLECHAT_CALL_MEDIA_V2:-0}
       SIMPLECHAT_TURN_URLS: ${SIMPLECHAT_TURN_URLS:-}
       SIMPLECHAT_TURN_SECRET: ${SIMPLECHAT_TURN_SECRET:-}
       SIMPLECHAT_TURN_RELAY_ONLY: ${SIMPLECHAT_TURN_RELAY_ONLY:-}
@@ -259,6 +260,7 @@ services:
       SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
     volumes:
       - .:/app
+      - ../contracts:/contracts:ro
       - devtools:/opt/venv
       - devcache:/root/.cache/uv
     depends_on:

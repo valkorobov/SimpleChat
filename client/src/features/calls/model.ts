@@ -7,6 +7,22 @@ export type Call = Schema['CallView']
 export type Ticket = Schema['CallTicket']
 export type VoipRegistration = Schema['VoIPRegistration']
 export type CameraState = 'off' | 'requested' | 'on' | 'paused'
+export type Source = 'none' | 'camera' | 'screen'
+export type Quality = 'auto' | '480p' | '360p'
+export type Savings = 'off' | 'mobile' | 'always'
+export type StreamStats = {
+  codec?: string; width?: number; height?: number; fps?: number; kbps?: number; loss?: number
+}
+export type CallStats = {
+  route: 'direct' | 'relay' | 'unknown'
+  rtt?: number
+  sent: number
+  received: number
+  audioIn?: StreamStats
+  audioOut?: StreamStats
+  videoIn?: StreamStats
+  videoOut?: StreamStats
+}
 
 export type CallStatus = {
   callId?: string
@@ -21,6 +37,22 @@ export type CallStatus = {
   videoEnabled?: boolean
   camera?: CameraState
   remoteCamera?: CameraState
+  source?: Source
+  remoteSource?: Source
+  remoteRequest?: string
+  mediaV2?: boolean
+  screenReady?: boolean
+  screenRequest?: string
+  canShare?: boolean
+  canPip?: boolean
+  pipActive?: boolean
+  canBlur?: boolean
+  blurred?: boolean
+  quality?: Quality
+  qualityReason?: string
+  savings?: Savings
+  saving?: boolean
+  stats?: CallStats
   front?: boolean
   localStream?: MediaStream
   remoteStream?: MediaStream
@@ -40,9 +72,20 @@ export type Calls = {
   refresh(): void
   dial(chat: Chat, video?: boolean): void
   answer(video?: boolean): void
-  camera(): void
+  camera(enable: boolean): void
   flip(): void
-  receive(allow: boolean): void
+  receive(allow: boolean, request: string): void
+  quality(value: Quality): void
+  savings(value: Savings): void
+  getSavings(): Savings
+  mobileAvailable(): boolean
+  diagnostics(enabled: boolean): void
+  share(request?: string): void
+  secure(): void
+  blur(enabled: boolean): void
+  getBlur(): boolean
+  getCanBlur(): boolean
+  pip?(enabled: boolean): void
   audioOnly?(): void
   mute(): void
   end(): void

@@ -154,6 +154,7 @@ class CallConfig:
     relay_only: bool = False
     video: bool = False
     video_accounts: frozenset[UUID] = frozenset()
+    media_v2: bool = False
 
     @classmethod
     def load(cls) -> "CallConfig":
@@ -203,6 +204,7 @@ class CallConfig:
             relay_only=relay == "1",
             video=video,
             video_accounts=video_accounts,
+            media_v2=video and os.getenv("SIMPLECHAT_CALL_MEDIA_V2") == "1",
         )
 
     def supports(self, uid: UUID) -> bool:
@@ -217,6 +219,13 @@ class CallConfig:
 
     def video_pair(self, caller: UUID, recipient: UUID) -> bool:
         return self.supports_video(caller) and self.supports_video(recipient)
+
+    def supports_media_v2(self, room: Room) -> bool:
+        return (
+            self.media_v2
+            and room.video_enabled
+            and self.video_pair(room.caller.account, room.recipient)
+        )
 
     def ice_servers(self) -> list[IceServer]:
         servers = []
@@ -540,6 +549,8 @@ def router(calls: Calls, current: Callable[..., object], web_origin: str) -> API
 
     @api.websocket("/signal")
     async def signal(socket: WebSocket) -> None:
-        await SignalConnection(socket, calls.store, calls.check).serve(web_origin)
+        await SignalConnection(
+            socket, calls.store, calls.check, lambda room: calls.config.supports_media_v2(room)
+        ).serve(web_origin)
 
     return api

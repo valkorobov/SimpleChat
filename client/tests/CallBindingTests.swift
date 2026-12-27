@@ -51,6 +51,9 @@ struct CallBindingTests {
       precondition(body == expected)
     }
     let socket = try requests.signal()
+    let upgraded = try requests.signal(mediaV2: true)
+    precondition(upgraded.url?.absoluteString == "wss://calls.test:8443/v1/calls/signal?media=2")
+    precondition(upgraded.value(forHTTPHeaderField: "Authorization") == nil)
     precondition(socket.url?.absoluteString == "wss://calls.test:8443/v1/calls/signal")
     precondition(socket.value(forHTTPHeaderField: "Authorization") == nil)
     precondition(socket.value(forHTTPHeaderField: "X-SimpleChat-Client") == "ios")

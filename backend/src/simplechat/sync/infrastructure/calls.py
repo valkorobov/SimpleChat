@@ -107,18 +107,24 @@ return 1
 """
 
 # The socket id fences late frames from a previous connection. Relay payloads
-# are only PUBLISHed. The hash stores socket ids, counters and liveness.
+# are only PUBLISHed. Bind v2 to the exact socket so replacing it on a
+# previous release of Realtime cannot inherit its capability.
 _SIGNAL = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
 local k,op,me,peer,socket = KEYS[4],ARGV[2],ARGV[3],ARGV[4],ARGV[5]
 local gen = tonumber(redis.call('HGET', k, 'generation') or '0')
 local now = tonumber(redis.call('TIME')[1])
 if op == 'join' then
-    redis.call('HSET', k, me, socket)
+    redis.call('HSET', k, me, socket, me..':v2', ARGV[9] == '1' and socket or '')
     redis.call('EXPIRE', k, ARGV[6])
 elseif redis.call('HGET', k, me) ~= socket then return -2
 elseif op == 'leave' then
-    redis.call('HDEL', k, me)
+    redis.call('HDEL', k, me, me..':v2')
+    local recipient = redis.call('HGET', k, peer)
+    if recipient and tonumber(redis.call('HGET', k, 'v2:generation')) == gen then
+        local n = redis.call('HINCRBY', k, me..':seq', 1)
+        redis.call('PUBLISH', k, cjson.encode({to=peer,seq=n,socket=recipient,peer_left=gen}))
+    end
     return 0
 end
 if op == 'pulse' or op == 'join' then
@@ -134,11 +140,22 @@ elseif op == 'frame' then
     local n = redis.call('HINCRBY', k, me..':seq', 1)
     redis.call('PUBLISH', k, cjson.encode({to=peer,seq=n,body=ARGV[8]}))
     return gen
+elseif op == 'restart' and ARGV[9] ~= '1' then
+    redis.call('HDEL', k, me..':v2')
 end
 gen = redis.call('HINCRBY', k, 'generation', 1)
 redis.call('HSET', k, 'caller:seq', 0, 'callee:seq', 0)
-redis.call('PUBLISH', k, cjson.encode({type='start',generation=gen,
-    caller=redis.call('HGET', k, 'caller'),callee=redis.call('HGET', k, 'callee')}))
+local start = {type='start',generation=gen,
+    caller=redis.call('HGET', k, 'caller'),callee=redis.call('HGET', k, 'callee')}
+if ARGV[9] == '1' and start.caller and start.callee
+    and redis.call('HGET', k, 'caller:v2') == start.caller
+    and redis.call('HGET', k, 'callee:v2') == start.callee then
+    start.media_version = 2
+    redis.call('HSET', k, 'v2:generation', gen)
+else
+    redis.call('HDEL', k, 'v2:generation')
+end
+redis.call('PUBLISH', k, cjson.encode(start))
 return gen
 """
 
@@ -315,6 +332,8 @@ class CallStore:
         action: str,
         generation: int = 0,
         payload: str = "",
+        *,
+        media_v2: bool = False,
     ) -> int:
         return int(
             await self.redis.eval(
@@ -329,5 +348,6 @@ class CallStore:
                 LEASE,
                 generation,
                 payload,
+                int(media_v2 and room.video_enabled),
             )
         )

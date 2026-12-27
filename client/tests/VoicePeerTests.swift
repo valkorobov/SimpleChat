@@ -4,8 +4,12 @@ import Foundation
 import WebRTC
 
 private final class FakeCamera: VideoInput {
-  let front = true
-  let source = CallPeer.factory.videoSource()
+  let front: Bool
+  let source: RTCVideoSource
+  init(screen: Bool = false) {
+    front = !screen
+    source = CallPeer.factory.videoSource(forScreenCast: screen)
+  }
   lazy var track = CallPeer.factory.videoTrack(with: source, trackId: UUID().wire)
   private lazy var capturer = RTCVideoCapturer(delegate: source)
   private var shade: UInt8 = 0
@@ -13,16 +17,27 @@ private final class FakeCamera: VideoInput {
 
   func frame() {
     guard !stopped else { return }
-    let buffer = RTCMutableI420Buffer(width: 320, height: 240)
+    let buffer = RTCMutableI420Buffer(width: front ? 320 : 384, height: front ? 240 : 216)
     shade &+= 9
     memset(buffer.mutableDataY, Int32(shade), Int(buffer.strideY * buffer.height))
     memset(buffer.mutableDataU, 128, Int(buffer.strideU * buffer.chromaHeight))
     memset(buffer.mutableDataV, 128, Int(buffer.strideV * buffer.chromaHeight))
+    send(buffer)
+  }
+
+  func send(_ buffer: RTCMutableI420Buffer) {
     let frame = RTCVideoFrame(buffer: buffer, rotation: ._0, timeStampNs: Int64(DispatchTime.now().uptimeNanoseconds))
     source.capturer(capturer, didCapture: frame)
   }
 
   func stop() { stopped = true }
+}
+
+private final class ScreenView: NSObject, RTCVideoRenderer {
+  var size = CGSize.zero
+  var timestamp: Int64?
+  func setSize(_ size: CGSize) { self.size = size }
+  func renderFrame(_ frame: RTCVideoFrame?) { timestamp = frame?.timeStampNs }
 }
 
 private final class Inbox {
@@ -88,6 +103,13 @@ struct VoicePeerTests {
       let frame = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
       switch frame["type"] as? String {
       case "test.camera": video.setInput(FakeCamera())
+      case "test.request": video.requestScreen()
+      case "test.choose":
+        let screen = FakeCamera(screen: true)
+        precondition(video.beginPicker(screen))
+        video.picked(screen, success: true)
+      case "test.limit": video.saveTraffic(true)
+      case "test.release": video.saveTraffic(false)
       case "test.off": video.stopCamera()
       case "test.allow": video.decide(true)
       case "test.end": return
@@ -97,7 +119,9 @@ struct VoicePeerTests {
           $0.type == "inbound-rtp" && $0.values["kind"] as? String == "audio"
         }
         send(["type": "test.stats", "audio": audio?.values["packetsReceived"] as? Int ?? 0,
-          "video": await count(peer), "camera": video.camera, "remote": video.remoteCamera])
+          "video": await count(peer), "camera": video.camera, "remote": video.remoteCamera,
+          "source": video.source.rawValue, "remoteSource": video.remoteSource.rawValue,
+          "screenReady": video.screenReady, "level": video.quality.level])
       default: try await peer.receive(frame, ticket: ticket)
       }
     }
@@ -111,6 +135,48 @@ struct VoicePeerTests {
     }.reduce(0, +)
   }
 
+  // Repeat exactly the same high-detail sequence in both directions. The
+  // simulator's measurements are a stress test, not a cellular data estimate.
+  @MainActor
+  private static func traffic(_ caller: CallPeer, _ callee: CallPeer,
+    _ a: FakeCamera, _ b: FakeCamera, savings: (Bool) async throws -> Void) async throws {
+    let sequence = (0..<24).map { _ in
+      let buffer = RTCMutableI420Buffer(width: 1280, height: 720)
+      arc4random_buf(buffer.mutableDataY, Int(buffer.strideY * buffer.height))
+      memset(buffer.mutableDataU, 128, Int(buffer.strideU * buffer.chromaHeight))
+      memset(buffer.mutableDataV, 128, Int(buffer.strideV * buffer.chromaHeight))
+      return buffer
+    }
+    func play(_ loops: Int) async throws {
+      for _ in 0..<loops {
+        for buffer in sequence {
+          a.send(buffer)
+          b.send(buffer)
+          try await Task.sleep(for: .milliseconds(40))
+        }
+      }
+    }
+    func bytes(_ peer: CallPeer) async -> Int {
+      let report = await peer.pc!.statistics()
+      return report.statistics.values.filter {
+        $0.type == "inbound-rtp" && $0.values["kind"] as? String == "video"
+      }.reduce(0) { $0 + ($1.values["bytesReceived"] as? Int ?? 0) }
+    }
+    func measure(_ limited: Bool) async throws -> (Int, Int) {
+      try await savings(limited)
+      try await play(3)
+      let first = await bytes(caller)
+      let second = await bytes(callee)
+      try await play(5)
+      return (await bytes(caller) - first, await bytes(callee) - second)
+    }
+    let standard = try await measure(false)
+    let limited = try await measure(true)
+    print("RTP video bytes received by caller and callee, 120 input frames: \(standard) → \(limited)")
+    precondition(limited.0 > 0 && limited.1 > 0 && limited.0 < standard.0 && limited.1 < standard.1)
+    try await savings(false)
+  }
+
   @MainActor
   static func video() async throws {
     let ticket = CallTicket(ticket: "test", ice_servers: [], relay_only: false, video_enabled: true)
@@ -121,8 +187,9 @@ struct VoicePeerTests {
     defer { caller.close(); callee.close() }
     caller.mute(true)
     callee.mute(true)
-    func negotiate(_ generation: Int) async throws {
-      let start: [String: Any] = ["type": "start", "generation": generation]
+    func negotiate(_ generation: Int, v2: Bool = false) async throws {
+      var start: [String: Any] = ["type": "start", "generation": generation]
+      if v2 { start["media_version"] = 2 }
       try await callee.receive(start, ticket: ticket)
       try await caller.receive(start, ticket: ticket)
       let sdp = first.messages.first(where: { $0["type"] as? String == "offer" })?["sdp"] as? String
@@ -166,22 +233,124 @@ struct VoicePeerTests {
     precondition(first.offers == 1 && first.frames == [1] && second.frames == [1])
     print("Consent and two-way native video verified, decoded \(received) and \(reverse) frames")
 
-    try await negotiate(2)
+    a.limit(.medium)
+    a.requestScreen()
+    precondition(a.source == .camera, "Screen sharing is disabled on the legacy socket")
+    try await negotiate(2, v2: true)
     precondition(!a.sending && !b.sending && a.remoteTrack == nil && b.remoteTrack == nil)
     try await pump(50)
     precondition(first.frames == [1, 2] && second.frames == [1, 2])
     precondition(a.remoteTrack != nil && b.remoteTrack != nil)
+    precondition(a.quality.manual == .medium)
+    b.saveTraffic(true)
+    try await pump(3)
+    precondition(a.quality.level == 2 && b.quality.level == 2)
+    b.saveTraffic(false)
+    try await pump(3)
+    precondition(a.quality.level == 1)
+    if CommandLine.arguments.contains("--traffic") {
+      a.limit(.auto)
+      try await traffic(caller, callee, a.input as! FakeCamera, b.input as! FakeCamera) { limited in
+        b.saveTraffic(limited)
+        try await pump(3)
+        precondition(a.quality.level == (limited ? 2 : 0) && b.quality.level == a.quality.level)
+      }
+    }
+
+    a.requestScreen()
+    try await pump(8)
+    precondition(b.remoteCamera == "requested" && b.remoteTrack == nil && b.camera == "on")
+    precondition(a.source == .screen && !a.screenReady && !a.sending)
+    let premature = FakeCamera(screen: true)
+    precondition(!a.beginPicker(premature) && premature.stopped)
+    b.decide(true)
+    try await pump(3)
+    precondition(a.screenReady)
+    let screen = FakeCamera(screen: true)
+    precondition(a.beginPicker(screen))
+    a.picked(screen, success: true)
+    // Let the only desktop frame arrive over RTP while signaling is delayed.
+    // The viewer must see nothing until "on", even on an already mounted view.
+    let on = first.messages.first { $0["state"] as? String == "on" }!
+    screen.frame()
+    try await Task.sleep(for: .milliseconds(750))
+    precondition(b.remoteTrack == nil && b.remoteScreen == nil && b.remoteCamera == "off")
+    try await first.drain(into: callee, ticket: ticket)
+    guard let cached = b.remoteScreen else { fatalError("Missing first static screen frame after late on") }
+    let mini = ScreenView(), full = ScreenView()
+    cached.add(mini)
+    cached.remove(mini)
+    cached.add(full)
+    precondition(mini.timestamp != nil && mini.timestamp == full.timestamp && full.size.width > 0)
+    var paused = on
+    paused["state"] = "paused"
+    try await callee.receive(paused, ticket: ticket)
+    precondition(!cached.ready && b.remoteTrack == nil && b.remoteScreen == nil)
+    try await callee.receive(on, ticket: ticket)
+    precondition(b.remoteScreen == nil)
+    try await pump(35)
+    precondition(b.remoteSource == .screen && b.remoteTrack != nil && a.localTrack == nil)
+    precondition(a.remoteTrack != nil && b.camera == "on")
+    let report = await callee.pc!.statistics()
+    var stats = CallStatistics()
+    let snapshot = stats.read(report, network: VideoNetwork.read(report))
+    precondition((snapshot["received"] as? Double ?? 0) > 0)
+    precondition((snapshot["videoIn"] as? [String: Any])?["codec"] != nil)
+    precondition(snapshot["route"] as? String == "direct")
+    let resumed = b.remoteScreen!
+    b.decide(false)
+    precondition(!resumed.ready && b.remoteScreen == nil)
+    try await pump(5)
+    precondition(screen.stopped && !a.sending && b.remoteTrack == nil)
+    a.requestScreen()
+    b.requestScreen()
+    try await pump(5)
+    precondition(a.source == .screen && b.source == .none && b.remoteCamera == "requested")
+    b.decide(true)
+    try await pump(3)
+    let late = FakeCamera(screen: true)
+    precondition(a.beginPicker(late))
+    b.decide(false)
+    try await pump(3)
+    a.picked(late, success: true)
+    precondition(late.stopped && a.input == nil && a.source == .none)
     a.stopCamera()
     b.stopCamera()
+    precondition(a.remoteTrack == nil && b.remoteTrack == nil && !a.sending && !b.sending)
+    // Let queued packets and pending decodes drain before checking that the
+    // counters stopped. WebRTC can expire old inbound SSRCs after a switch.
     try await pump(8)
-    let halted = await count(callee)
+    var halted = await count(callee)
+    for _ in 0..<4 {
+      try await pump(8)
+      let after = await count(callee)
+      if after <= halted { break }
+      halted = after
+    }
     try await pump(8)
     let after = await count(callee)
-    precondition(after == halted && a.remoteTrack == nil && b.remoteTrack == nil)
+    precondition(after <= halted && a.remoteTrack == nil && b.remoteTrack == nil)
     precondition(first.offers == 2 && first.connected && second.connected && pc === caller.pc)
     precondition(pc!.senders.filter({ $0.track is RTCAudioTrack }).count == 1)
     precondition(pc!.senders.allSatisfy { !($0.track is RTCVideoTrack) })
-    print("Native video restart and return to voice verified")
+    a.requestScreen()
+    try await pump(3)
+    b.decide(true)
+    try await pump(3)
+    let interrupted = FakeCamera(screen: true)
+    precondition(a.beginPicker(interrupted))
+    a.picked(interrupted, success: true)
+    try await pump(5)
+    try await caller.receive(["type": "peer_left", "generation": 1], ticket: ticket)
+    precondition(!interrupted.stopped && a.canShare)
+    try await caller.receive(["type": "peer_left", "generation": 2], ticket: ticket)
+    try await callee.receive(["type": "peer_left", "generation": 2], ticket: ticket)
+    a.requestScreen()
+    precondition(interrupted.stopped && !a.canShare && !b.canShare && b.remoteTrack == nil && a.source == .none)
+    try await negotiate(3)
+    try await pump(10)
+    precondition(interrupted.stopped && !a.mediaV2 && !b.mediaV2 && a.source == .none && b.remoteSource == .none)
+    print("Native restart, limits, screen consent, withdrawal and legacy fallback verified")
   }
 
   static func policy() {
@@ -202,6 +371,86 @@ struct VoicePeerTests {
     precondition(!quality.paused && quality.level == 2)
     for _ in 1...10 { _ = quality.update(VideoNetwork(route: "relay", rtt: 0.1)) }
     precondition(quality.level == 1)
+    quality.manual = .medium
+    quality.remote = .low
+    precondition(quality.level == 2)
+    quality.remote = .auto
+    quality.saving = true
+    precondition(quality.level == 2)
+    quality.saving = false
+    _ = quality.update(VideoNetwork(route: "direct", rtt: 0.1))
+    precondition(quality.level == 1)
+    quality.manual = .auto
+    precondition(quality.level == 0)
+    precondition(VideoSavings.mobile.active(cellular: true, expensive: false, constrained: false))
+    precondition(VideoSavings.mobile.active(cellular: false, expensive: true, constrained: false))
+    precondition(VideoSavings.mobile.active(cellular: false, expensive: false, constrained: true))
+    precondition(!VideoSavings.mobile.active(cellular: false, expensive: false, constrained: false))
+    precondition(!VideoSavings.off.active(cellular: true, expensive: true, constrained: true))
+  }
+
+  static func wire() throws {
+    let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+    let samples = try JSONSerialization.jsonObject(with: data) as! [String: [[String: Any]]]
+    for frame in samples["valid"]! {
+      let parsed = CallMediaState.parse(frame, v2: true)!
+      precondition((parsed.frame(v2: true) as NSDictionary).isEqual(to: frame))
+      precondition(CallMediaState.parse(frame, v2: false) == nil)
+    }
+    for frame in samples["invalid"]! {
+      precondition(CallMediaState.parse(frame, v2: true) == nil)
+    }
+  }
+
+  static func counters() {
+    var stats = CallStatistics()
+    func receive(_ time: Double, _ bytes: Double, _ packets: Double, _ lost: Double) -> [String: Double] {
+      stats.update(key: "stream", outbound: false, sample:
+        .init(time: time, bytes: bytes, packets: packets, lost: lost, frames: nil))
+    }
+    precondition(receive(1, 2000, 100, 1).isEmpty)
+    let delta = receive(3, 12000, 195, 6)
+    precondition(delta["kbps"] == 40 && delta["loss"] == 5)
+    precondition(stats.received == 12000 && stats.sent == 0)
+    precondition(receive(4, 500, 20, 0).isEmpty)
+    precondition(stats.received == 12500)
+    stats.resetStreams()
+    precondition(receive(5, 800, 30, 0).isEmpty)
+    precondition(stats.received == 13300)
+  }
+
+  static func screenConsent() {
+    let video = CallVideo {}
+    var sent: [[String: Any]] = []
+    func offer(_ id: String, _ generation: Int) {
+      video.receive(CallMediaState(generation: generation, source: .screen, state: "requested",
+        request: id, reply: nil, receive: false, limit: .auto).frame(v2: true))
+    }
+    let first = UUID().wire, second = UUID().wire
+    video.start(generation: 1, relay: false, v2: true) { sent.append($0) }
+    offer(first, 1)
+    let original = video.remoteRequest!
+    precondition(original == "1:\(first)")
+    offer(second, 1)
+    let replaced = video.remoteRequest!
+    video.decide(true, remoteRequest: original)
+    video.decide(true, remoteRequest: replaced, at: .now.advanced(by: .seconds(21)))
+    precondition(video.remoteCamera == "requested" && sent.last?["receive"] as? Bool == false)
+    video.suspend()
+    precondition(video.remoteRequest == nil)
+    video.start(generation: 2, relay: false, v2: true) { sent.append($0) }
+    offer(second, 2)
+    video.decide(true, remoteRequest: replaced)
+    precondition(video.remoteCamera == "requested")
+    let current = video.remoteRequest!
+    precondition(current == "2:\(second)")
+    video.decide(true, remoteRequest: current)
+    video.decide(false, remoteRequest: replaced)
+    precondition(video.remoteRequest == current && sent.last?["receive"] as? Bool == true)
+    video.decide(false, remoteRequest: current, at: .now.advanced(by: .seconds(21)))
+    video.decide(true, remoteRequest: current)
+    precondition(video.remoteRequest == nil && sent.last?["receive"] as? Bool == false)
+    video.close()
   }
 
   static func consent() {
@@ -213,8 +462,10 @@ struct VoicePeerTests {
     var sent: [[String: Any]] = []
     video.start(generation: 2, relay: false) { sent.append($0) }
     let id = UUID().wire
-    let request: [String: Any] = ["type": "media", "generation": 2, "request_id": id, "camera": "requested"]
-    video.receive(request)
+    func receive(_ state: [String: Any]) {
+      video.receive(["type": "media", "receive": false].merging(state) { _, value in value })
+    }
+    receive(["generation": 2, "request_id": id, "camera": "requested"])
     precondition(video.remoteCamera == "requested" && video.input == nil)
     video.decide(true)
     precondition(video.remoteCamera == "off" && video.input == nil)
@@ -222,18 +473,18 @@ struct VoicePeerTests {
     precondition(sent.last?["receive"] as? Bool == true)
     video.suspend()
     video.start(generation: 3, relay: false) { sent.append($0) }
-    video.receive(["generation": 3, "camera": "off"])
-    video.receive(["generation": 3, "camera": "requested", "request_id": UUID().wire])
+    receive(["generation": 3, "camera": "off"])
+    receive(["generation": 3, "camera": "requested", "request_id": UUID().wire])
     precondition(video.remoteCamera == "requested", "New request after an interrupted stream needs a decision")
     video.decide(false)
     video.setInput(FakeCamera())
     let previous = sent.last?["request_id"] as! String
     video.stopCamera()
     video.setInput(FakeCamera())
-    video.receive(["generation": 3, "camera": "off", "reply_to": previous, "receive": false])
+    receive(["generation": 3, "camera": "off", "reply_to": previous, "receive": false])
     let current = sent.last?["request_id"] as! String
     precondition(current != previous)
-    video.receive(["generation": 1, "camera": "off", "reply_to": current, "receive": false])
+    receive(["generation": 1, "camera": "off", "reply_to": current, "receive": false])
     precondition(video.camera == "requested")
     let epoch = video.permissionEpoch
     video.unavailable()
@@ -247,7 +498,7 @@ struct VoicePeerTests {
     let audio = RTCAudioSession.sharedInstance()
     audio.useManualAudio = true
     audio.isAudioEnabled = false
-    if CommandLine.arguments.count == 3, let url = URL(string: CommandLine.arguments[1]) {
+    if CommandLine.arguments.count == 3, let url = URL(string: CommandLine.arguments[1]), url.scheme == "ws" {
       try await browser(url, caller: CommandLine.arguments[2] == "caller")
       return
     }
@@ -280,8 +531,12 @@ struct VoicePeerTests {
     caller.close()
     callee.close()
     policy()
+    try wire()
+    counters()
     consent()
+    screenConsent()
     try await video()
+    try await CallFrameTests.run()
     precondition(!audio.isAudioEnabled)
   }
 }

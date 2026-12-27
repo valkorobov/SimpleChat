@@ -95,6 +95,8 @@ export function Menu({ onBack, onClose, title, page, anchor, detailInset = 0, ch
 
   function navigate(event: KeyboardEvent<HTMLDialogElement>) {
     const { key, shiftKey, currentTarget: node } = event
+    // A call menu can open a second modal inside this settings dialog.
+    if (event.target instanceof Element && event.target.closest('dialog') !== node) return
     const next = key === 'ArrowDown' || key === 'ArrowRight'
     const previous = key === 'ArrowUp' || key === 'ArrowLeft'
     if (key !== 'Tab' && !(anchor && (next || previous || key === 'Home' || key === 'End'))) return

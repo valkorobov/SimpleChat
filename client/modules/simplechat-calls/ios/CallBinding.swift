@@ -117,10 +117,11 @@ struct CallRequests {
     return request
   }
 
-  func signal() throws -> URLRequest {
+  func signal(mediaV2: Bool = false) throws -> URLRequest {
     guard var parts = URLComponents(string: binding.origin) else { throw CallError.invalidSession }
     parts.scheme = "wss"
     parts.path = "/v1/calls/signal"
+    if mediaV2 { parts.queryItems = [URLQueryItem(name: "media", value: "2")] }
     guard let url = parts.url else { throw CallError.invalidSession }
     var request = URLRequest(url: url, timeoutInterval: 15)
     request.setValue("ios", forHTTPHeaderField: "X-SimpleChat-Client")

@@ -13,6 +13,7 @@ def clear_call_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         "CALLS_ACCOUNTS",
         "VIDEO_CALLS",
         "VIDEO_CALLS_ACCOUNTS",
+        "CALL_MEDIA_V2",
         "TURN_URLS",
         "TURN_SECRET",
         "TURN_RELAY_ONLY",
@@ -27,6 +28,11 @@ def test_video_pilot_only_narrows_existing_access(monkeypatch: pytest.MonkeyPatc
     assert not CallConfig.load().supports_video(a)
     monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS", "1")
     assert CallConfig.load().supports_video(a)
+    assert not CallConfig.load().media_v2
+    monkeypatch.setenv("SIMPLECHAT_CALL_MEDIA_V2", "true")
+    assert not CallConfig.load().media_v2
+    monkeypatch.setenv("SIMPLECHAT_CALL_MEDIA_V2", "1")
+    assert CallConfig.load().media_v2
     monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS", f"{a}, {c}")
     cfg = CallConfig.load()
     assert cfg.supports_video(a) and not cfg.supports_video(c)
@@ -35,6 +41,7 @@ def test_video_pilot_only_narrows_existing_access(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS", "bad-uuid")
     cfg = CallConfig.load()
     assert cfg.supports(a) and not cfg.supports_video(a)
+    assert not cfg.media_v2
 
 
 def test_pilot_and_short_lived_credentials(monkeypatch: pytest.MonkeyPatch) -> None:

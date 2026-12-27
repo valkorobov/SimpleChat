@@ -1,6 +1,7 @@
 import { ApiError } from '../../api/transport/http.ts'
-import type { CallAPI, Ticket } from './model.ts'
-import type { CallVideo, MediaState } from './video.ts'
+import type { CallAPI, CallStats, Ticket } from './model.ts'
+import type { CallVideo, MediaState, MediaV2 } from './video.ts'
+import { Statistics } from './statistics.ts'
 import { selectedRoute } from './videoQuality.ts'
 
 export { selectedRoute }
@@ -9,11 +10,13 @@ type Events = {
   status: (connected: boolean) => void
   playback: (blocked: boolean) => void
   ended: (failure: boolean) => void
+  stats?: (stats?: CallStats) => void
 }
 
 type Signal =
-  | MediaState
-  | { type: 'start'; generation: number }
+  | MediaState | MediaV2
+  | { type: 'peer_left'; generation: number }
+  | { type: 'start'; generation: number; media_version?: number }
   | { type: 'offer' | 'answer'; generation: number; sdp: string }
   | { type: 'ice'; generation: number; candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }
 
@@ -48,6 +51,11 @@ export class VoicePeer {
   private remoteReady = false
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private established = false
+  private legacy = false
+  private stats = new Statistics()
+  private inspecting = false
+  private lastReport = 0
+  private sampling = false
 
   private readonly api: CallAPI
   private readonly id: string
@@ -101,18 +109,24 @@ export class VoicePeer {
       if (signal.aborted) return
       if (!ticket.video_enabled) this.disableVideo()
       this.configure(ticket)
-      const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/v1/calls/signal')
+      const extended = this.video && !this.legacy
+      const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/v1/calls/signal' + (extended ? '?media=2' : ''))
+      let accepted = false
       this.socket = ws
       this.generation = -1
       // SDP changes are asynchronous. Serialize them with candidate delivery
       // and reject late events from a channel replaced during a network change.
       let work = Promise.resolve()
-      this.after('ping', 10_000, () => this.retry())
+      this.after('ping', 8000, () => {
+        if (extended && !accepted) this.legacy = true
+        this.retry()
+      })
       ws.onopen = () => { if (ws === this.socket) this.emit({ ticket: ticket.ticket }) }
       ws.onmessage = event => {
         if (ws !== this.socket) return
         try {
           const message = JSON.parse(event.data)
+          accepted = true
           if (message.type === 'ended') return this.events.ended(false)
           if (message.type === 'ping' || message.type === 'ready') {
             if (message.type === 'ping') this.emit({ type: 'pong' })
@@ -132,7 +146,11 @@ export class VoicePeer {
             })
         } catch { this.events.ended(true) }
       }
-      ws.onerror = ws.onclose = () => { if (ws === this.socket) this.retry() }
+      ws.onerror = ws.onclose = () => {
+        if (ws !== this.socket) return
+        if (extended && !accepted) this.legacy = true
+        this.retry()
+      }
     } catch (reason) {
       if (signal.aborted) return
       if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) this.events.ended(false)
@@ -172,6 +190,7 @@ export class VoicePeer {
   }
 
   private attach(config: RTCConfiguration) {
+    this.stats.resetPeer()
     const pc = new RTCPeerConnection(config)
     this.pc = pc
     for (const track of this.stream.getAudioTracks()) pc.addTrack(track, this.stream)
@@ -199,7 +218,9 @@ export class VoicePeer {
         this.cancel('restart')
         if (!this.timers.has('signaling')) this.events.status(true)
         this.reportConnection()
+        this.poll()
       } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        this.video?.secure()
         this.events.status(false)
         if (!this.timers.has('connection')) this.after('connection', 12_000, () => this.events.ended(true))
         this.after('restart', pc.connectionState === 'failed' ? 0 : 1500, () => {
@@ -219,7 +240,7 @@ export class VoicePeer {
       this.generation = generation
       this.remoteReady = false
       this.candidates = []
-      this.video?.start(generation, frame => this.emit(frame))
+      this.video?.start(generation, frame => this.emit(frame), message.media_version === 2 && !this.legacy, this.caller)
       // The other side can reconnect while this socket stays open longer
       // than coturn's one-hour credentials. Refresh before gathering ICE.
       // The unused, single-use socket ticket expires in Redis after 15s.
@@ -251,7 +272,8 @@ export class VoicePeer {
       return
     }
     if (generation !== this.generation || generation < 0) return
-    if (type === 'media') {
+    if (type === 'peer_left') return this.video?.peerLeft()
+    if (type === 'media' || type === 'media_v2') {
       this.video?.remoteState(message)
       return
     }
@@ -282,7 +304,7 @@ export class VoicePeer {
       if (ws === this.socket) this.emit({ type: 'answer', generation, sdp: answer.sdp })
     }
     if (ws !== this.socket) return
-    if (this.video && this.channel?.currentDirection === 'sendrecv') this.video.connected(pc, this.channel)
+    if (this.video && this.channel?.currentDirection === 'sendrecv') this.video.connected(pc, this.channel, this.poll)
     else this.disableVideo()
     this.reportConnection()
   }
@@ -293,6 +315,42 @@ export class VoicePeer {
     }).catch(() => {
       if (this.pc) this.events.playback(true)
     })
+  }
+
+  diagnostics(enabled: boolean) {
+    this.inspecting = enabled
+    if (enabled) {
+      this.lastReport = 0
+      this.poll()
+    } else this.events.stats?.()
+  }
+
+  // Fast samples only while awaiting the first decoded frame. Use a single
+  // slower interval for adaptation and the connection sheet, including audio.
+  private poll = () => {
+    if (!this.pc || this.sampling) return
+    this.after('stats', 0, () => void this.sample())
+  }
+
+  private async sample() {
+    const pc = this.pc
+    if (!pc || this.sampling) return
+    this.sampling = true
+    const stats = await pc.getStats().catch(() => undefined)
+    this.sampling = false
+    if (!this.pc) return
+    if (this.pc !== pc) return this.poll()
+    if (stats) {
+      this.video?.sample(stats)
+      const now = Date.now()
+      if (now - this.lastReport >= 1900) {
+        this.lastReport = now
+        const snapshot = this.stats.sample(stats, now)
+        if (this.inspecting) this.events.stats?.(snapshot)
+      }
+    }
+    const interval = Math.min(this.video?.sampleInterval ?? 10_000, this.inspecting ? 2000 : 10_000)
+    this.after('stats', interval, () => void this.sample())
   }
 
   private closeSocket() {

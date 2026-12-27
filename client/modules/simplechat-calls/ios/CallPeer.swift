@@ -23,6 +23,7 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
   private let video: CallVideo
   private var audioOnly = false
   private var monitor = ContinuousClock.now
+  private var stats = CallStatistics()
 
   init(caller: Bool, video: CallVideo, output: @escaping ([String: Any]) -> Void,
     state: @escaping (RTCPeerConnectionState) -> Void) {
@@ -44,6 +45,7 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
   }
 
   private func reset() {
+    stats.resetStreams()
     generation = nil
     track?.isEnabled = false
     track = nil
@@ -85,10 +87,10 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
   }
 
   @MainActor
-  func receive(_ frame: [String: Any], ticket: CallTicket) async throws {
+  func receive(_ frame: [String: Any], ticket: CallTicket, extensions: Bool = true) async throws {
     guard let type = frame["type"] as? String, let version = frame["generation"] as? Int else { return }
     do {
-      try await receive(frame, type: type, version: version, ticket: ticket)
+      try await receive(frame, type: type, version: version, ticket: ticket, extensions: extensions)
     } catch {
       guard ticket.video_enabled == true, !audioOnly, generation == version else { throw error }
       // One audio-only retry if the devices cannot negotiate a video m-line.
@@ -100,7 +102,8 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
   }
 
   @MainActor
-  private func receive(_ frame: [String: Any], type: String, version: Int, ticket: CallTicket) async throws {
+  private func receive(_ frame: [String: Any], type: String, version: Int,
+    ticket: CallTicket, extensions: Bool) async throws {
     if type == "start" {
       if let generation, version <= generation { return }
       video.suspend()
@@ -108,7 +111,8 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
       let peer = try setup(ticket)
       generation = version
       if ticket.video_enabled == true, !audioOnly {
-        video.start(generation: version, relay: ticket.relay_only, output: output)
+        video.start(generation: version, relay: ticket.relay_only,
+          v2: extensions && frame["media_version"] as? Int == 2, caller: caller, output: output)
       } else {
         video.unavailable()
       }
@@ -121,7 +125,8 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
       return
     }
     guard let peer = pc, version == generation else { return }
-    if type == "media" { return video.receive(frame) }
+    if type == "peer_left" { return video.peerLeft(generation: version) }
+    if type == "media" || type == "media_v2" { return video.receive(frame) }
     if type == "ice" {
       guard let text = frame["candidate"] as? String, !text.isEmpty else { return }
       let candidate = RTCIceCandidate(sdp: text, sdpMLineIndex: frame["sdpMLineIndex"] as? Int32 ?? 0,
@@ -190,28 +195,29 @@ final class CallPeer: NSObject, RTCPeerConnectionDelegate {
     guard let version = generation, version != reported, !awaitingRemote,
       peer === pc, peer.connectionState == .connected else { return }
     reported = version
-    // Candidate addresses must never leave the device through analytics.
-    peer.statistics { [weak self] report in
-      let sample = VideoNetwork.read(report)
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.pc === peer, self.generation == version else { return }
-        self.output(["type": "connected", "generation": version, "route": sample.route])
-        self.video.adapt(sample)
-      }
-    }
+    measure(peer, version: version, connected: true)
   }
 
   func tick() {
     video.tick()
-    guard video.sending, let peer = pc, let version = generation,
+    guard video.sending || video.diagnostics, let peer = pc, let version = generation,
       monitor.duration(to: .now) >= .seconds(2) else { return }
+    measure(peer, version: version)
+  }
+
+  // One WebRTC report per tick for adaptation and the optional local panel.
+  private func measure(_ peer: RTCPeerConnection, version: Int, connected: Bool = false) {
     monitor = .now
     let paused = video.camera == "paused"
     peer.statistics { [weak self] report in
       let network = VideoNetwork.read(report, paused: paused)
       DispatchQueue.main.async { [weak self] in
         guard let self, self.pc === peer, self.generation == version else { return }
-        self.video.adapt(network)
+        if connected {
+          self.output(["type": "connected", "generation": version, "route": network.route])
+        }
+        let snapshot = self.stats.read(report, network: network)
+        self.video.adapt(network, stats: snapshot)
       }
     }
   }

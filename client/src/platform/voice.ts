@@ -1,7 +1,8 @@
 import { requireOptionalNativeModule } from 'expo'
-import type { CallStatus, VoipRegistration } from '../features/calls/model'
+import type { Calls, CallStatus, VoipRegistration } from '../features/calls/model'
 
-export type NativeVoice = {
+export type NativeVoice = Pick<Calls, 'quality' | 'savings' | 'getSavings' | 'diagnostics' | 'share' | 'secure' |
+  'blur' | 'getBlur' | 'getCanBlur' | 'pip'> & {
   clear(sessionId: string | null): void
   bind(origin: string, sessionId: string): Promise<void>
   enable(): Promise<boolean>
@@ -14,9 +15,9 @@ export type NativeVoice = {
   start(callId: string, title: string, video: boolean): Promise<void>
   incoming(callId: string, title: string, quiet: boolean, video: boolean): Promise<void>
   answer(video: boolean): void
-  camera(): void
+  camera(enable: boolean): void
   flip(): void
-  receive(allow: boolean): void
+  receive(allow: boolean, request: string): void
   end(): void
   mute(muted: boolean): void
   speaker(enabled: boolean): void

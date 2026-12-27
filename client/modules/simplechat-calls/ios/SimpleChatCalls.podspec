@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.platform = :ios, '16.4'
   s.static_framework = true
   s.source_files = '*.swift'
-  s.frameworks = 'PushKit', 'CallKit', 'AVFoundation', 'Security'
+  s.frameworks = 'PushKit', 'CallKit', 'AVFoundation', 'AVKit', 'CoreImage', 'Vision', 'Security'
   s.dependency 'ExpoModulesCore'
   s.dependency 'JitsiWebRTC', '155.0.1'
 end

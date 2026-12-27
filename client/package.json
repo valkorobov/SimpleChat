@@ -8,10 +8,10 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "start": "expo start",
-    "web": "expo start --web",
+    "start": "node prepare-effects.mjs && expo start",
+    "web": "node prepare-effects.mjs && expo start --web",
     "ios": "expo run:ios",
-    "build:web": "expo export --platform web",
+    "build:web": "node prepare-effects.mjs && expo export --platform web",
     "export:ios": "expo export --platform ios --output-dir dist-ios",
     "generate": "openapi-typescript ../contracts/openapi.json -o src/api/generated/schema.ts",
     "check:api": "pnpm generate --check",
@@ -20,6 +20,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0",
     "@noble/curves": "^2.5.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@tanstack/react-query": "5.108.7",

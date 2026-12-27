@@ -1,8 +1,9 @@
 import AVFoundation
+import Vision
 import WebRTC
 
-// Both preview and sender use this one source. A second capture source or a
-// frame processor can be substituted here without changing the negotiation.
+// One outbound source at a time. Camera previews use the sender's exact
+// track, including its effect. Screens have no local preview.
 protocol VideoInput: AnyObject {
   var track: RTCVideoTrack { get }
   var source: RTCVideoSource { get }
@@ -14,6 +15,7 @@ final class CallCamera: VideoInput {
   let track: RTCVideoTrack
   let source: RTCVideoSource
   private let capture: RTCCameraVideoCapturer
+  private let frames: CameraFrames
   private(set) var front = true
   private var running = false
   private var switching = false
@@ -24,11 +26,19 @@ final class CallCamera: VideoInput {
     !RTCCameraVideoCapturer.captureDevices().isEmpty
   }
 
-  init(changed: @escaping (CallCamera, String?) -> Void) {
+  static let canBlur = Bundle.main.object(forInfoDictionaryKey: "SimpleChatDisableCallBlur") as? Bool != true
+    && !VNGeneratePersonSegmentationRequest.supportedRevisions.isEmpty
+
+  init(blur: Bool = false, changed: @escaping (CallCamera, String?) -> Void) {
     self.changed = changed
     source = CallPeer.factory.videoSource()
     track = CallPeer.factory.videoTrack(with: source, trackId: UUID().wire)
-    capture = RTCCameraVideoCapturer(delegate: source)
+    frames = CameraFrames(destination: source, blur: blur)
+    capture = RTCCameraVideoCapturer(delegate: frames)
+    frames.failed = { [weak self] in
+      guard let self, self.running else { return }
+      self.changed(self, "Камера остановлена. Размытие недоступно. Чтобы продолжить без эффекта, отключите его.")
+    }
     // CallKit owns the voice route, including an attached Bluetooth headset.
     capture.captureSession.automaticallyConfiguresApplicationAudioSession = false
     for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
@@ -39,6 +49,8 @@ final class CallCamera: VideoInput {
         })
     }
   }
+
+  func setBlur(_ enabled: Bool) { frames.reset(blur: enabled) }
 
   func start(front: Bool) -> Bool {
     if switching { return true }
@@ -55,11 +67,13 @@ final class CallCamera: VideoInput {
       .filter({ $0.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 } })
       .min(by: { score($0) < score($1) }) else { return false }
     switching = true
+    frames.reset(switching: true)
     running = true
     capture.startCapture(with: device, format: format, fps: 30) { [weak self] error in
       DispatchQueue.main.async {
         guard let self, self.running else { return }
         self.switching = false
+        self.frames.reset(switching: false)
         self.front = device.position == .front
         self.changed(self, error == nil ? nil : "Не удалось включить камеру. Разговор продолжается голосом.")
       }
@@ -68,6 +82,7 @@ final class CallCamera: VideoInput {
   }
 
   func stop() {
+    frames.stop()
     track.isEnabled = false
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers.removeAll()

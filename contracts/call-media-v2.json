@@ -1,0 +1,35 @@
+{
+  "valid": [
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "screen", "state": "requested", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "360p"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": "c1151617-2a6a-4a46-824d-c807f834202e", "receive": true, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "screen", "state": "on", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "360p"},
+    {"type": "media_v2", "generation": 4, "source": "screen", "state": "paused", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "360p"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": "c1151617-2a6a-4a46-824d-c807f834202e", "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "camera", "state": "requested", "request_id": "503228F5-E793-4DCF-AA81-B21B0A7BC5EF", "reply_to": null, "receive": false, "receive_limit": "480p"},
+    {"type": "media_v2", "generation": 4, "source": "camera", "state": "on", "request_id": "503228F5-E793-4DCF-AA81-B21B0A7BC5EF", "reply_to": "c1151617-2a6a-4a46-824d-c807f834202e", "receive": true, "receive_limit": "480p"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "360p"}
+  ],
+  "invalid": [
+    {"type": "media", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 0, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": true, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "camera", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "screen", "state": "off", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "on", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "paused", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "window", "state": "requested", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "360p"},
+    {"type": "media_v2", "generation": 4, "source": "screen", "state": "ended", "request_id": "c1151617-2a6a-4a46-824d-c807f834202e", "reply_to": null, "receive": false, "receive_limit": "360p"},
+    {"type": "media_v2", "generation": 4, "source": "screen", "state": "requested", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "360p"},
+    {"type": "media_v2", "generation": 4, "source": "camera", "state": "requested", "request_id": "not-an-id", "reply_to": null, "receive": false, "receive_limit": "480p"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": "junk", "receive": true, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": true, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": "c1151617-2a6a-4a46-824d-c807f834202e", "receive": 1, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "720p"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false, "receive_limit": "auto", "side": "caller"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "reply_to": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "receive": false, "receive_limit": "auto"},
+    {"type": "media_v2", "generation": 4, "source": "none", "state": "off", "request_id": null, "reply_to": null, "receive": false}
+  ]
+}
