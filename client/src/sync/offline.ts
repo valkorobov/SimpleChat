@@ -3,6 +3,7 @@ import type { Session } from '../api/transport/http'
 import type { Anchor } from '../features/thread/geometry'
 import { CACHE_TTL, type ChatCache, type ListSnapshot, type Owner, type SavedHistory } from '../storage/types.ts'
 import { ApiError } from '../api/transport/http.ts'
+import { restorePosition } from './drafts.ts'
 
 export type Clock = { wall(): number; elapsed(): number }
 
@@ -79,6 +80,7 @@ type Sources = {
   savedOwner(): Promise<Owner | null>
   getList: (session: string, signal: AbortSignal) => Promise<ChatList>
   cache: ChatCache
+  position?(owner: Owner, chat: Chat): Promise<Anchor | undefined>
   clock: Clock
 }
 
@@ -88,7 +90,7 @@ function matches(owner: Owner, session: Session) {
 
 // The disk reader never installs a fake session. Only an authenticated full
 // list can mount side-effectful routes, even if refresh already succeeded.
-export function createAccess({ api, origin, savedOwner, getList, cache, clock }: Sources) {
+export function createAccess({ api, origin, savedOwner, getList, cache, position, clock }: Sources) {
   let state: AccessState = { kind: 'checking' }
   let time = new AccessTime(clock)
   let request: AbortController | undefined
@@ -307,10 +309,11 @@ export function createAccess({ api, origin, savedOwner, getList, cache, clock }:
       const owner = state.owner
       set({ ...state, selected: chat, saved: undefined, loading: !!chat })
       if (!chat) return
-      const saved = await cache.read(owner, chat)
+      const [saved, anchor] = await Promise.all([cache.read(owner, chat), position?.(owner, chat)])
       check()
       if (state.kind !== 'local' || id !== visit) return
       const visible = readableHistory(saved, chat, state.snapshot.checkedAt, time.now())
+      if (visible) restorePosition(positions, chat, visible.history, owner.accountId, anchor)
       set({ ...state, saved: visible, loading: false })
       check()
     },

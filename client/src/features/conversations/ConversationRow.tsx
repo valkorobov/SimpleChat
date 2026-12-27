@@ -38,8 +38,8 @@ export const ConversationRow = memo(function ConversationRow(props: ChatRow) {
   return <ChatPreview {...props} wide={wide} listWidth={listWidth} online={online} />
 })
 
-// Local rows never subscribe to presence or mount the live menu, swipe actions
-// or image loader, even if a session has already been restored in parallel.
+// Local rows never subscribe to presence or mount the live menu or swipe actions.
+// MediaOwner limits avatar reads to the encrypted copy on this device.
 export function SavedConversationRow(props: Size & ChatRow) {
   return <ChatPreview {...props} online={false} local />
 }
@@ -58,7 +58,7 @@ function ChatPreview({ item, accountId, selected, select, wide, listWidth, onlin
       selected={selected} author={author} text={text} time={time} receipt={receipt}
       pinned={!!item.pinned_at} muted={item.muted} unread={item.unread_count}>
       <View>
-        <Avatar name={item.title} size={avatarSize} chat={local ? undefined : item} />
+        <Avatar name={item.title} size={avatarSize} chat={item} local={local} />
         {online && <View aria-hidden pointerEvents="none" testID={'online-' + item.chat_id}
           style={[styles.online, { backgroundColor: colors.accent,
             borderColor: selected ? colors.selected : colors.canvas }]} />}

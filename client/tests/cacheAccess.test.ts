@@ -25,6 +25,7 @@ async function setup(t: TestContext, cached: ListSnapshot | 'expired' | Promise<
   const auth = Promise.withResolvers<Session | null>()
   const fresh = Promise.withResolvers<ChatList>()
   const stored: number[] = []
+  const anchors = new Map<string, { id: string; offset: number }>()
   const checkpoints: Array<{ time: number; locked?: boolean }> = []
   const cache: ChatCache = {
     restore: async () => cached,
@@ -45,15 +46,36 @@ async function setup(t: TestContext, cached: ListSnapshot | 'expired' | Promise<
       async forgetUnrestoredSession() { current = null },
     },
     clock, cache, origin: () => owner.origin, savedOwner,
+    position: async (_, chat) => anchors.get(chat.membership_id),
     getList: () => { lists++; return fresh.promise },
   })
   t.after(access.mount())
   await setImmediate()
-  return { access, cache, auth, fresh, stored, checkpoints, get lists() { return lists },
+  return { access, cache, auth, fresh, stored, anchors, checkpoints, get lists() { return lists },
     advance(wall: number, mono = wall) { now += wall; elapsed += mono },
     revoke() { current = null; publish(null) },
   }
 }
+
+test('a cold read restores the saved offset only for the current unexpired selection', async t => {
+  const { access, anchors, cache } = await setup(t)
+  const anchor = { id: 'm', offset: -30 }
+  anchors.set(chat.membership_id, anchor)
+  const saved = { ...page, history: { ...history, items: [{ message_id: anchor.id }] } } as SavedHistory
+  const delayed = Promise.withResolvers<SavedHistory>()
+  cache.read = () => delayed.promise
+  const old = access.select(chat)
+  await access.select()
+  delayed.resolve(saved)
+  await old
+  assert.equal(access.positions.size, 0)
+  cache.read = async () => ({ ...saved, checkedAt: instant - CACHE_TTL })
+  await access.select(chat)
+  assert.equal(access.positions.size, 0)
+  cache.read = async () => saved
+  await access.select(chat)
+  assert.deepEqual(access.positions.get(chat.membership_id), anchor)
+})
 
 test('the local reader works while both network steps are pending, without treating refresh as a new grant', async t => {
   const { access, auth, fresh, stored, advance } = await setup(t)

@@ -31,18 +31,23 @@ function QuoteText({ author, text }: { author: string; text: string }) {
   </View>
 }
 
-export function ReplyPreview({ quote, author, cancel }: {
-  quote?: Reply; author: string; cancel: () => void
+export function ReplyPreview({ quote, author, cancel, sendWithoutReply }: {
+  quote?: Reply; author: string; cancel: () => void; sendWithoutReply?: () => void
 }) {
   const removed = quote && 'deleted_at' in quote
   return <View testID="reply-preview" accessibilityLiveRegion="polite" style={styles.preview}>
     <QuoteText author={author} text={quoteExcerpt(quote)} />
-    {removed ?
+    {removed && sendWithoutReply ?
+      <Pressable accessibilityRole="button" onPress={sendWithoutReply} style={styles.remove}>
+        <AppText tone="accent" variant="callout" style={{ fontWeight: '600' }}>{strings.sendWithoutReply}</AppText>
+      </Pressable> : removed ?
       <Pressable accessibilityRole="button" accessibilityLabel={strings.removeQuote} onPress={cancel}
         style={styles.remove}>
         <AppText tone="accent" variant="callout" style={{ fontWeight: '600' }}>{strings.removeQuote}</AppText>
       </Pressable> :
       <IconButton icon={X} symbol="xmark.circle.fill" label={strings.cancelReply} onPress={cancel} />}
+    {!!removed && !!sendWithoutReply &&
+      <IconButton icon={X} symbol="xmark.circle.fill" label={strings.removeQuote} onPress={cancel} />}
   </View>
 }
 

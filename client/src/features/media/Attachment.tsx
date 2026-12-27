@@ -9,6 +9,7 @@ import { SymbolIcon } from '../../ui/platform'
 import { nativeActions } from '../../ui/interactions'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
+import { attachmentKey } from './images'
 import { PrivateImage } from './PrivateImage'
 import { bytes, media } from './strings'
 
@@ -21,7 +22,7 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
   const request = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const { detailWidth: width, onMenuVisible } = useChats()
+  const { chat, detailWidth: width, onMenuVisible } = useChats()
   const button = useRef<ViewInstance>(null)
   useEffect(() => () => request.current?.abort(), [])
   const file = row.attachment
@@ -65,6 +66,7 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
     }}>
     {!document && file.has_preview && <View style={{ width: size, height: size * ratio, maxWidth: '100%' }}>
       <PrivateImage sessionId={sessionId} path={`/messages/${row.message_id}/attachment?variant=preview`}
+        cacheKey={attachmentKey(row, chat, 'preview')}
         style={{ width: '100%', height: '100%', borderRadius: 12 }} />
       {row.kind === 'video' && <View style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
         <PlayCircle size={40} color={colors.accent} fill={colors.surface} />

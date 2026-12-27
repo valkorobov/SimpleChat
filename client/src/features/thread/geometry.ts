@@ -66,3 +66,12 @@ export function anchoredOffset(y: number, anchor: Anchor, row: Box, viewport: Bo
   const offset = anchor.offset + height(row) > 0 ? anchor.offset : Math.min(0, 22 - height(row))
   return Math.max(0, y + row.top - viewport.top - offset)
 }
+
+// UIKit can report scrollTop=0 for several frames after a non-animated
+// scroll, or briefly reach the target before the first layout resets it.
+// Verify the same destination in two consecutive native measurements.
+export function initialPlacement(y: number, target: number, end: number, previous?: number) {
+  if (Math.abs(target - y) > 1) return 'move'
+  if (previous === undefined || Math.abs(previous - target) > 1) return 'verify'
+  return end - y <= 1 ? 'pinned' : 'settled'
+}

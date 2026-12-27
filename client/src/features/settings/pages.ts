@@ -1,6 +1,6 @@
 import type { ChatDialog } from '../chatContext'
 
-const panels = ['settings', 'profile', 'appearance', 'notifications', 'devices', 'journal', 'factors', 'recovery', 'emergency', 'blocked'] as const
+const panels = ['settings', 'profile', 'appearance', 'storage', 'notifications', 'devices', 'journal', 'factors', 'recovery', 'emergency', 'blocked'] as const
 export type SettingsPanel = typeof panels[number] | { eventId: number }
 export type SecuritySection = 'loginKeys' | 'trusted'
 export type SettingsPage = SettingsPanel | SecuritySection

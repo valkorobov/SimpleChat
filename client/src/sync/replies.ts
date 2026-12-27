@@ -25,6 +25,21 @@ export class ReplyCache {
   }
 
   get(id: string) { return this.awaitingContext.has(id) ? undefined : this.targets.get(id); }
+  // Only an ID was persisted. A nested preview in a cached reply cannot
+  // authorize sending: require the actual synced original or fresh context.
+  restoreDraft(id: string) {
+    this.draft = id;
+    this.awaitingContext.add(id);
+  }
+
+  confirmDraft(items: readonly Message[]) {
+    const id = this.draft;
+    if (!id || !this.awaitingContext.has(id)) return;
+    const row = items.find(row => row.message_id === id);
+    if (!row) return;
+    this.remember(preview(row));
+    this.awaitingContext.delete(id);
+  }
   contextMessage(id: string) {
     const row = this.window.get(id);
     return row && !this.rejected.has(id) ? this.project(row) : undefined;
@@ -154,7 +169,11 @@ export class ReplyCache {
       this.window.clear();
       this.signal = undefined;
       this.targets.clear();
+      // A fresh snapshot may contain just a quote of the restored target.
+      // Keep requiring a full row or authorized context across this reset.
+      const restored = this.draft && this.awaitingContext.has(this.draft) ? this.draft : undefined;
       this.awaitingContext.clear();
+      if (restored) this.awaitingContext.add(restored);
       for (const target of after) this.remember(target);
       this.observe(page.items);
       this.observe(receipts);

@@ -64,10 +64,13 @@ export function Thread(props: ThreadProps) {
   const navigation = useReplyNavigation()
   const { visit, close, open } = navigation
   const send: ComposerProps['onSend'] = media => {
-    if (!props.onSend(media)) return false
-    // Return to the live feed so the outgoing message and any retry are visible.
-    if (visit && visit.mode !== 'local') navigation.dismiss()
-    return true
+    const sent = props.onSend(media)
+    function finish(ok: boolean) {
+      // Return to the live feed so the outgoing message and any retry are visible.
+      if (ok && visit && visit.mode !== 'local') navigation.dismiss()
+      return ok
+    }
+    return typeof sent === 'boolean' ? finish(sent) : sent.then(finish)
   }
   return (
     <KeyboardAvoidingView

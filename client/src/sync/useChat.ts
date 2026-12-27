@@ -8,9 +8,12 @@ import {
   type Chat, type ChatList, type History, type Message, type MessageAction, type MessageContext,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
-import { acceptInvite, createGroup, incomingInvites } from '../api/groups';
+import { acceptInvite, chatCommands, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory, readContext } from './catchUp';
-import type { Draft } from './mentions';
+import { currentMentions, type Draft } from './mentions';
+import { draftBuffer, restorePosition } from './drafts';
+import { drafts as draftStore } from '../storage/drafts';
+import type { Anchor } from '../features/thread/geometry';
 import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
 import { PresenceTracker } from './presence';
@@ -21,6 +24,7 @@ import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
 import { Live } from '../features/offline/Live';
 import { cache as disk } from '../storage/cache';
+import { mediaCache } from '../storage/media';
 import { CACHE_TTL, type SavedHistory } from '../storage/types';
 import { caughtUp, readableHistory, type LiveCache } from './offline';
 
@@ -47,6 +51,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const presence = new PresenceTracker(signal => getPresence(sessionId, signal));
   const hints = new Map<string, string>();
   const drafts = new Map<string, Draft>();
+  const restored = new Set<string>();
+  const draftErrors = new Map<string, string>();
+  const submitting = new Set<string>();
+  const restoring = new Map<string, Promise<void>>();
   const replies = new Map<string, ReplyCache>();
   const resolving = new Set<string>();
   let replyFocus = 0;
@@ -59,11 +67,19 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     boot.now() < Math.min(boot.checkedAt, verified.get(chat.membership_id)!) + CACHE_TTL && !!historyOf(chat));
   // Keep the unverified copy separate from the query that drives actions,
   // media and read receipts. Only the selected route may preview it.
-  let reading: { id: string; promise: Promise<SavedHistory | undefined>; saved?: SavedHistory } | undefined;
+  type Reading = { id: string; promise: Promise<SavedHistory | undefined>; saved?: SavedHistory; anchor?: Anchor };
+  let reading: Reading | undefined;
   function readLocal(chat: Chat) {
     if (!boot || historyOf(chat) || resetting.has(chat.membership_id)) return;
     if (reading?.id === chat.membership_id) return reading.promise;
-    const promise = disk.read(boot.owner, chat);
+    const promise: Reading['promise'] = Promise.all([disk.read(boot.owner, chat), draftStore.position(boot.owner, chat)])
+      .then(([saved, anchor]) => {
+        if (reading?.promise !== promise || !member(chat) || !current(controller.signal)) return saved;
+        if (saved && readableHistory(saved, chat, boot.checkedAt, boot.now())) {
+          restorePosition(boot.positions, chat, saved.history, accountId, anchor);
+        } else reading.anchor = anchor;
+        return saved;
+      });
     if (selected === chat.chat_id) {
       reading = { id: chat.membership_id, promise };
       void promise.then(saved => {
@@ -110,6 +126,44 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     if (value) drafts.set(id, value);
     else if (!drafts.delete(id)) return;
     for (const notify of draftListeners) notify();
+  }
+  const writes = boot && draftBuffer((chat, value) => draftStore.save(boot.owner, chat, value), (chat, ok) => {
+    if (!current(controller.signal) || !member(chat)) return;
+    if (ok) {
+      if (!draftErrors.delete(chat.membership_id)) return;
+    } else draftErrors.set(chat.membership_id, strings.draftSave);
+    render();
+  });
+  function saveDraft(chat: Chat, immediate = false) {
+    if (!writes) return;
+    const id = chat.membership_id;
+    restored.add(id);
+    const value = drafts.get(id);
+    const replyId = replies.get(id)?.draft;
+    return writes.update(chat, value || replyId ? { text: value?.text ?? '', mentions: value?.mentions, replyId } : undefined,
+      immediate);
+  }
+  function restoreDraft(chat: Chat, signal: AbortSignal) {
+    const id = chat.membership_id;
+    if (!boot || restored.has(id) || boot.now() >= boot.checkedAt + CACHE_TTL) return;
+    const running = restoring.get(id);
+    if (running) return running;
+    const job = draftStore.read(boot.owner, chat).then(value => {
+      if (!current(signal) || !member(chat) || restored.has(id) || boot.now() >= boot.checkedAt + CACHE_TTL) return;
+      if (value === 'unavailable') {
+        draftErrors.set(id, strings.draftLoad);
+        return;
+      }
+      restored.add(id);
+      draftErrors.delete(id);
+      if (value) {
+        writes?.restored(id);
+        updateDraft(id, { text: value.text, mentions: value.mentions });
+        if (value.replyId) cacheFor(chat).restoreDraft(value.replyId);
+      }
+    }).finally(() => { if (restoring.get(id) === job) restoring.delete(id); });
+    restoring.set(id, job);
+    return job;
   }
   const reactions = new ReactionQueue();
   const fetchingMore = new Set<string>();
@@ -293,8 +347,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       const membership = memberSignal(chat.membership_id);
       // Reading from disk may race a live receipt or the user leaving this group.
       // Never publish the saved rows before validating the membership and cursor.
-      const saved = boot ? await readLocal(chat) : undefined;
+      const saved = boot ? (await Promise.all([readLocal(chat), restoreDraft(chat, membership)]))[0] : undefined;
       if (!current(signal) || !member(chat) || membership.aborted) return;
+      const anchor = reading?.id === chat.membership_id ? reading.anchor : undefined;
       const page = await client.fetchQuery({
         ...options, queryKey,
         queryFn: ({ signal }) => {
@@ -354,9 +409,14 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         const latest = chats().find(row => row.membership_id === chat.membership_id)!;
         const complete = BigInt(page.snapshot_seq) >= BigInt(latest.last_event_seq) &&
           BigInt(page.snapshot_seq) >= BigInt(hints.get(chat.chat_id) ?? '0');
-        if (complete) verified.set(chat.membership_id, verifiedAt);
-        // A matching cursor was already confirmed by saveList in one transaction.
-        if (!reused) persist(chat, page, complete ? verifiedAt : undefined);
+        if (complete) {
+          verified.set(chat.membership_id, verifiedAt);
+          cacheFor(chat).confirmDraft(page.items);
+          if (selected === chat.chat_id) restorePosition(boot.positions, latest, page, accountId, anchor);
+        }
+        // A matching disk cursor was confirmed by saveList. On a new visit
+        // an in-memory copy may have outlived manual clearing or LRU eviction.
+        if (!reused || (activity && !saved)) persist(chat, page, complete ? verifiedAt : undefined);
         render();
         if (!complete) return;
       }
@@ -456,7 +516,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
             resetting.delete(old.membership_id);
             verified.delete(old.membership_id);
             client.removeQueries({ queryKey: historyKey(old) });
+            const replyId = replies.get(old.membership_id)?.draft;
             replies.delete(old.membership_id);
+            if (replyId) cacheFor(old).restoreDraft(replyId);
           }
         }
         continue;
@@ -479,7 +541,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const requested = new Set(manual);
     const uncertain = new Set(queue.list().filter(item => item.status === 'uncertain').map(item => item.id));
     manual.clear();
-    const rows = reuseList ? chats() : await syncList(signal).catch(() => undefined);
+    const rows = reuseList && !mediaCache.needsList() ? chats() : await syncList(signal).catch(() => undefined);
     if (!current(signal)) return;
     if (!rows) {
       for (const id of requested) manual.add(id);
@@ -512,6 +574,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     client.removeQueries({ queryKey: ['groups', sessionId, id] });
     reads.forget(id);
     replies.delete(id);
+    writes?.forget(id);
+    restored.delete(id);
+    restoring.delete(id);
+    draftErrors.delete(id);
     updateDraft(id);
     errors.delete(id);
     fetchingMore.delete(id);
@@ -658,6 +724,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         } else reload();
         firstActivation = false;
       } else {
+        writes?.flushAll();
         rechecking = true;
         disconnect();
       }
@@ -715,6 +782,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       }
     });
     return () => {
+      writes?.flushAll();
       unsubscribe();
       controller.abort();
       for (const active of memberships.values()) active.abort();
@@ -738,11 +806,89 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       reading = undefined;
       hints.clear();
       drafts.clear();
+      restored.clear();
+      restoring.clear();
+      draftErrors.clear();
       replies.clear();
       resolving.clear();
       manual.clear();
       errors.clear();
     };
+  }
+
+  function send(chat: Chat, media?: Media) {
+    const id = chat.membership_id;
+    const cache = cacheFor(chat);
+    const replyToId = cache.draft;
+    const original = drafts.get(id);
+    const draft = media?.kind === 'sticker' ? { text: '' } : original ?? emptyDraft;
+    const validReply = () => {
+      if (!replyToId) return true;
+      const target = cache.get(replyToId);
+      return supportsReplies() && !!target && !('deleted_at' in target);
+    };
+    if (!validReply() || submitting.has(id)) return false;
+
+    function enqueue() {
+      const item = queue.enqueue({
+        chatId: chat.chat_id, membershipId: id, ...draft, media, replyToId, id: randomUUID(),
+      }, online());
+      if (!item) {
+        errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
+        saveDraft(chat, true);
+      } else {
+        cache.draft = undefined;
+        if (media?.kind !== 'sticker') updateDraft(id);
+        errors.delete(id);
+        if (item.status === 'sending') void transmit(chat, item);
+      }
+      render();
+      return !!item;
+    }
+
+    // Web keeps its synchronous outbox and browser event handling.
+    if (!writes) return enqueue();
+    const signal = memberSignal(id);
+    const unchanged = () => current(signal) && selected === chat.chat_id && writable(chat) &&
+      drafts.get(id) === original && replies.get(id) === cache && cache.draft === replyToId && validReply();
+    submitting.add(id);
+    const prepare = async () => {
+      if (!media && draft.mentions?.length) {
+        try {
+          const roster = await chatCommands(sessionId, chat).members(signal);
+          if (!unchanged()) return false;
+          const mentions = currentMentions(draft, roster.items);
+          if (mentions.length !== draft.mentions.length) {
+            updateDraft(id, { text: draft.text, mentions });
+            saveDraft(chat);
+            errors.set(id, strings.mentionChanged);
+            render();
+            return false;
+          }
+        } catch {
+          if (unchanged()) {
+            errors.set(id, strings.mentionCheck);
+            render();
+          }
+          return false;
+        }
+      }
+      const removed = await writes.consume(chat, media?.kind === 'sticker' ? original : undefined);
+      if (!unchanged()) {
+        // The user may have edited the field or navigated away during I/O.
+        if (current(signal) && member(chat)) saveDraft(chat, true);
+        return false;
+      }
+      if (!removed) {
+        saveDraft(chat);
+        draftErrors.delete(id);
+        errors.set(id, strings.draftClear);
+        render();
+        return false;
+      }
+      return enqueue();
+    };
+    return prepare().finally(() => submitting.delete(id));
   }
 
   function actions(chat: Chat | undefined, messages: Message[]) {
@@ -765,6 +911,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         const row = cache?.contextMessage(messageId) ??
           historyOf(chat)?.items.find(item => item.message_id === messageId);
         if (!row || !cacheFor(chat).select(row)) return;
+        saveDraft(chat);
         replyFocus++;
         trimReplies(chat);
         render();
@@ -772,6 +919,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       onCancelReply() {
         if (!chat || !cache?.draft) return;
         cache.draft = undefined;
+        saveDraft(chat);
         trimReplies(chat);
         render();
       },
@@ -790,36 +938,18 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       getDraft: () => (id && drafts.get(id)) || emptyDraft,
       subscribeDraft,
       fetchingMore: !!id && fetchingMore.has(id),
-      error: notice ?? (id ? errors.get(id) : undefined),
+      error: notice ?? (id ? draftErrors.get(id) ?? errors.get(id) : undefined),
       onRead(seq: string) {
         if (!chat || !ready(chat) || chat.chat_id !== selected || !foreground || !current(controller.signal)) return;
         const latest = chats().find(row => row.membership_id === id);
         if (latest && canTrackRead(latest) && reads.observe(latest, seq)) void flushRead(latest);
       },
       onDraft(draft: Draft) {
-        if (!chat || !id || !member(chat)) return;
+        if (!chat || !id || !writable(chat)) return;
         updateDraft(id, draft);
+        saveDraft(chat);
       },
-      onSend(media?: Media) {
-        if (!chat || !id || !writable(chat)) return false;
-        const replyCache = cacheFor(chat);
-        const replyToId = replyCache.draft;
-        const target = replyToId ? replyCache.get(replyToId) : undefined;
-        if (replyToId && (!supportsReplies() || !target || 'deleted_at' in target)) return false;
-        const draft = media?.kind === 'sticker' ? { text: '' } : drafts.get(id) ?? { text: '' };
-        const item = queue.enqueue({
-          chatId: chat.chat_id, membershipId: id, ...draft, media, replyToId, id: randomUUID(),
-        }, online());
-        if (!item) errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
-        else {
-          replyCache.draft = undefined;
-          if (media?.kind !== 'sticker') updateDraft(id);
-          errors.delete(id);
-          if (item.status === 'sending') void transmit(chat, item);
-        }
-        render();
-        return !!item;
-      },
+      onSend: (media?: Media) => chat && writable(chat) ? send(chat, media) : false,
       onRetry(key: string) {
         if (!chat || chat.blocked || !queue.list(chat.chat_id).some(item => item.id === key)) return;
         if (!online()) {
@@ -846,7 +976,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       },
       onLoadMore() { if (chat) void loadMore(chat); },
       onReload() {
-        if (id) errors.delete(id);
+        if (id) {
+          errors.delete(id);
+          void writes?.flush(id);
+        }
         notice = undefined;
         render();
         reload();
@@ -858,6 +991,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     start, listKey, historyKey, reload, open, actions, checkPush, presence, checkedAt, ready, preview, canTrackRead,
     select(id?: string) {
       if (selected === id) return;
+      writes?.flushAll();
       selected = id;
       opened = id;
       reading = undefined;

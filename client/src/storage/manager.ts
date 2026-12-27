@@ -1,18 +1,23 @@
 import { repository, type Database } from './repository.ts'
 import type { ChatCache, Owner } from './types.ts'
+import type { MediaFiles } from './mediaIndex.ts'
 
 export interface Driver {
   open(binding: string, create: boolean): Promise<Database | undefined>
   purge(): Promise<void>
 }
 
-function bindingOf(owner: Owner) {
+export function bindingOf(owner: Owner) {
   return JSON.stringify([owner.origin, owner.accountId, owner.sessionId])
 }
 
 // One queue owns all access to this connection, including opening, migrating,
 // invalidating and deleting it. Rebinding fences queued work synchronously.
-export function createCache(driver: Driver): ChatCache {
+type MediaIndex = ReturnType<typeof repository>['media']
+
+export function createCache(driver: Driver, files?: MediaFiles): ChatCache & {
+  media<T>(owner: Owner, job: (index: MediaIndex) => Promise<T>): Promise<T | undefined>
+} {
   let bound: string | null | undefined
   let epoch = 0
   let tail = Promise.resolve()
@@ -37,7 +42,7 @@ export function createCache(driver: Driver): ChatCache {
     blocked = true
     await close()
     try {
-      await driver.purge()
+      try { await driver.purge() } finally { files?.purge() }
       blocked = false
     } catch { /* Retry cleanup before writing a fresh verified list. */ }
   }
@@ -72,7 +77,7 @@ export function createCache(driver: Driver): ChatCache {
         if (!store) {
           database = await driver.open(binding, mode === 'list')
           if (!database) return
-          const opened = repository(database)
+          const opened = repository(database, undefined, files)
           await opened.initialize(binding)
           store = opened
         }
@@ -90,6 +95,9 @@ export function createCache(driver: Driver): ChatCache {
 
   return {
     bind,
+    // Media file errors must never purge the message database. All file and
+    // index operations share its queue so a late download cannot undo a wipe.
+    media: (owner, job) => access(owner, repo => job(repo.media).catch(() => undefined), 'read'),
     restore: (owner, now) => access(owner, repo => repo.restore(now), 'read'),
     checkpoint: (owner, now, lock) => access(owner, repo => repo.checkpoint(now, lock)),
     read: (owner, chat) => access(owner, repo => repo.read(chat), 'read'),

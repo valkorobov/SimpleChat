@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Message } from '../src/api/chat'
 import type { Pending } from '../src/sync/outbox'
-import { anchoredOffset, firstVisible, inlineInput, inputLimits, intersect, readable } from '../src/features/thread/geometry.ts'
+import { anchoredOffset, firstVisible, initialPlacement, inlineInput, inputLimits, intersect, readable } from '../src/features/thread/geometry.ts'
 import { firstUnread, joins, newDay, rowKey, timeline } from '../src/features/thread/timeline.ts'
 
 const viewport = { top: 100, bottom: 500, left: 20, right: 360 }
@@ -53,6 +53,28 @@ test('anchors use message identity and a signed offset, including a partially cl
   cells.delete('first')
   assert.deepEqual(firstVisible(viewport, cells), { id: 'second', offset: 75 })
   assert.equal(firstVisible(bounds(216, 580), cells), undefined)
+})
+
+test('a late native top reset never confirms the first visible row as the saved anchor', () => {
+  const saved = { id: 'm72', offset: -44 }
+  const top = 2300
+  const target = anchoredOffset(0, saved, bounds(top, top + 60), viewport)
+  let previous: number | undefined
+  const trace = [0, 0, 0, 0, 0, target, 0, target, target + 0.33].map(y => {
+    const placement = initialPlacement(y, target, target + 200, previous)
+    previous = placement === 'verify' ? target : undefined
+    return placement
+  })
+  assert.deepEqual(trace, ['move', 'move', 'move', 'move', 'move', 'verify', 'move', 'verify', 'settled'])
+  assert.equal(initialPlacement(target + 52, target + 52, target + 200, target), 'verify')
+  assert.equal(initialPlacement(0, 0, 300, 0), 'settled')
+})
+
+test('a short feed and an unread fallback at the last row resume following new messages', () => {
+  assert.equal(initialPlacement(0, 0, 0), 'verify')
+  assert.equal(initialPlacement(0, 0, 0, 0), 'pinned')
+  assert.equal(initialPlacement(399.67, 400, 400, 400), 'pinned')
+  assert.equal(initialPlacement(399, 399, 410, 399), 'settled')
 })
 
 test('composer reserves space for the actual tray and caps six lines at the current text scale', () => {

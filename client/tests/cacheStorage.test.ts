@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { sqlite } from './sqlite.ts'
 import test from 'node:test'
 import type { Chat, ChatList, History, Message } from '../src/api/chat'
 import { createCache, unlock } from '../src/storage/manager.ts'
-import { repository, type Database } from '../src/storage/repository.ts'
+import { repository } from '../src/storage/repository.ts'
 import { validList } from '../src/sync/validList.ts'
 import { validSnapshot, validHistory } from '../src/sync/validHistory.ts'
 import { CACHE_TTL } from '../src/storage/types.ts'
@@ -32,30 +32,6 @@ function message(seq: string, target = chat): Message {
 }
 function page(target = chat, seq = target.last_event_seq): History {
   return { membership_id: target.membership_id, items: [message(seq, target)], has_more: false, snapshot_seq: seq }
-}
-
-// Run the production SQL against real SQLite; the iOS build verifies SQLCipher.
-function sqlite(path = ':memory:') {
-  const raw = new DatabaseSync(path)
-  const db: Database = {
-    execAsync: async sql => raw.exec(sql),
-    runAsync: async (sql, ...args) => raw.prepare(sql).run(...args),
-    getFirstAsync: async <T>(sql: string, ...args: (string | number)[]) =>
-      raw.prepare(sql).get(...args) as T ?? null,
-    getAllAsync: async <T>(sql: string, ...args: (string | number)[]) => raw.prepare(sql).all(...args) as T[],
-    withTransactionAsync: async job => {
-      raw.exec('BEGIN')
-      try {
-        await job()
-        raw.exec('COMMIT')
-      } catch (error) {
-        raw.exec('ROLLBACK')
-        throw error
-      }
-    },
-    closeAsync: async () => raw.close(),
-  }
-  return db
 }
 
 async function setup() {

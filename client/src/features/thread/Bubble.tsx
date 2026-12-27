@@ -1,5 +1,5 @@
 import { Check, Clock, Ellipsis, RotateCw, TriangleAlert, X } from 'lucide-react-native'
-import { memo, useCallback, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, type AccessibilityActionEvent, type TextInstance,
   type ViewInstance } from 'react-native'
 import type { Message, Reply } from '../../api/chat'
@@ -93,7 +93,7 @@ export const SavedBubble = memo(function SavedBubble({
   row, day, divider, attach, joinedAbove, joinedBelow, mine, author, showAuthor, quoteAuthor, receipt, attachment,
 }: Pick<BubbleProps, 'day' | 'divider' | 'attach' | 'joinedAbove' | 'joinedBelow' | 'mine' | 'author' |
     'showAuthor' | 'quoteAuthor' | 'receipt'> & {
-  row: Message; attachment?: { title: string; note: string }
+  row: Message; attachment?: ReactNode
 }) {
   const { colors } = useTheme()
   const timestamp = sentAt(row)
@@ -103,21 +103,19 @@ export const SavedBubble = memo(function SavedBubble({
   const text = deleted ? strings.deleted : row.text
   const quote = !deleted && row.reply_to
   const reactions = !deleted && row.reactions?.map(value => emoji[value.emoji_id] + ' ' + value.count).join('   ')
-  const description = [author, quote && quoteAuthor, quote && quoteExcerpt(quote), !deleted && attachment?.title,
-    !deleted && attachment?.note, text, !deleted && row.edited_at && strings.edited, timeLabel(timestamp),
+  const description = [author, quote && quoteAuthor, quote && quoteExcerpt(quote),
+    text, !deleted && row.edited_at && strings.edited, timeLabel(timestamp),
     receipt && strings[receipt], reactions].filter(Boolean).join(', ')
   return <View style={[styles.item, { paddingTop: joinedAbove ? 3 : 10 }]}>
     {(day || divider) && <BubbleHeading day={day} timestamp={timestamp} divider={divider} />}
-    <View ref={cellRef} collapsable={false} testID={'message-' + key} accessible accessibilityLabel={description}
+    <View ref={cellRef} collapsable={false} testID={'message-' + key} accessible={!attachment}
+      accessibilityLabel={attachment ? undefined : description}
       style={[styles.message, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
       <View style={[styles.bubble, bubbleShape(mine, joinedAbove, joinedBelow),
         { backgroundColor: mine ? colors.sent : colors.surface }]}>
         {showAuthor && !joinedAbove && <AppText numberOfLines={1} variant="callout" style={styles.author}>{author}</AppText>}
         {quote && <Quote sourceId={key} quote={quote} author={quoteAuthor} />}
-        {!deleted && !!attachment && <View style={{ paddingVertical: space.xs }}>
-          <AppText variant="headline" numberOfLines={2}>{attachment.title}</AppText>
-          <AppText variant="caption" tone="secondary">{attachment.note}</AppText>
-        </View>}
+        {!deleted && attachment}
         <View style={styles.line}>
           {!!text && <AppText tone={deleted ? 'secondary' : 'text'} style={styles.body}>{text}</AppText>}
           <View style={styles.meta}>

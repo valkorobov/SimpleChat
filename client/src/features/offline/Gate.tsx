@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo'
 import * as Network from 'expo-network'
 import { WifiOff } from 'lucide-react-native'
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Alert, AppState, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { getChats } from '../../api/chat'
@@ -9,6 +9,7 @@ import { api } from '../../api/transport'
 import { credentials, server } from '../../platform/credentials'
 import { cacheOwner } from '../../platform/nativeSession'
 import { cache } from '../../storage/cache'
+import { drafts } from '../../storage/drafts'
 import { createAccess } from '../../sync/offline'
 import { Center, ListRow, Loading } from '../../ui/controls'
 import { ru } from '../../ui/strings'
@@ -16,6 +17,7 @@ import { useTheme } from '../../ui/theme'
 import { Access } from '../Access'
 import { Reader } from './Reader'
 import { Live } from './Live'
+import { MediaOwner } from './MediaOwner'
 
 const privacy = requireOptionalNativeModule<{
   elapsedMilliseconds(): number
@@ -26,7 +28,7 @@ const privacy = requireOptionalNativeModule<{
 
 function createGate() {
   return createAccess({
-    api, cache, origin: credentials.origin,
+    api, cache, position: drafts.position, origin: credentials.origin,
     savedOwner: () => credentials.exclusive(async () => {
       const session = await credentials.read()
       return cacheOwner(server?.current(), session)
@@ -91,24 +93,28 @@ export function Gate({ children }: { children: ReactNode }) {
 
   const canForget = !api.current() && !state.refreshing
   const expired = state.kind === 'expired'
+  const owner = state.kind === 'live' ? state.boot.owner : state.kind === 'local' ? state.owner : undefined
+  const media = useMemo(() => owner && ({ owner, readOnly: state.kind !== 'live' }), [owner, state.kind])
   return <SafeAreaView edges={state.kind === 'live' ? ['left', 'right'] : undefined}
     style={{ flex: 1, backgroundColor: colors.canvas }}>
     <View style={{ flex: 1 }} accessibilityElementsHidden={hidden}>
-      {state.kind === 'live'
-        ? <Live.Provider key={state.boot.owner.sessionId} value={state.boot}>{children}</Live.Provider>
-        : state.kind === 'login' ? <Access />
-        : state.kind === 'local' ? <Reader list={state.snapshot.list} selected={state.selected}
-          accountId={state.owner.accountId} history={state.saved?.history} loading={!!state.loading}
-          checkedAt={state.saved?.checkedAt ?? state.snapshot.checkedAt} refreshing={!!state.refreshing}
-          onSelect={gate.select} onRetry={gate.retry} positions={gate.positions}
-          onForget={canForget ? forget : undefined} />
-        : expired || state.kind === 'error' ? <View style={{ flex: 1 }} testID={expired ? 'cache-expired' : undefined}>
-          <Center icon={WifiOff} text={expired ? 'Подключитесь к интернету, чтобы проверить доступ' : ru[state.error]}
-            subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: gate.retry }} />
-          {canForget && (expired || state.error === 'iosConnection') && <View style={{ alignItems: 'center' }}>
-            <ListRow action label="Вернуться ко входу" onPress={forget} />
-          </View>}
-        </View> : <Loading text="Проверяем сессию" fill />}
+      <MediaOwner.Provider value={media}>
+        {state.kind === 'live'
+          ? <Live.Provider key={state.boot.owner.sessionId} value={state.boot}>{children}</Live.Provider>
+          : state.kind === 'login' ? <Access />
+          : state.kind === 'local' ? <Reader list={state.snapshot.list} selected={state.selected}
+            accountId={state.owner.accountId} history={state.saved?.history} loading={!!state.loading}
+            checkedAt={state.saved?.checkedAt ?? state.snapshot.checkedAt} refreshing={!!state.refreshing}
+            onSelect={gate.select} onRetry={gate.retry} positions={gate.positions}
+            onForget={canForget ? forget : undefined} />
+          : expired || state.kind === 'error' ? <View style={{ flex: 1 }} testID={expired ? 'cache-expired' : undefined}>
+            <Center icon={WifiOff} text={expired ? 'Подключитесь к интернету, чтобы проверить доступ' : ru[state.error]}
+              subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: gate.retry }} />
+            {canForget && (expired || state.error === 'iosConnection') && <View style={{ alignItems: 'center' }}>
+              <ListRow action label="Вернуться ко входу" onPress={forget} />
+            </View>}
+          </View> : <Loading text="Проверяем сессию" fill />}
+      </MediaOwner.Provider>
       {hidden && <View accessibilityViewIsModal style={{ position: 'absolute', inset: 0, backgroundColor: colors.canvas }} />}
     </View>
   </SafeAreaView>

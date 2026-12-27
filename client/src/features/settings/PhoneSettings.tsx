@@ -11,6 +11,7 @@ import { Blocked } from '../groups/Manage'
 import { NotificationSettings } from '../notifications'
 import { RecoverySettings } from '../recovery'
 import { SecurityDetail, SecurityJournal } from '../security'
+import { DataStorage } from './DataStorage'
 import { SettingsGroup } from './Group'
 import { isSettingsPanel, openPage, pageKey, type SettingsPage, type SettingsPanel } from './pages'
 
@@ -53,6 +54,7 @@ export function SettingsContent({ page, open, inJournal, scroll }: {
     case 'settings': return <Preferences open={open} />
     case 'profile': return <PersonalProfile />
     case 'appearance': return <SettingsGroup title="Тема приложения"><ThemeSwitch expanded /></SettingsGroup>
+    case 'storage': return <DataStorage />
     case 'devices': return <Devices sessionId={session.session_id} confirmDevice={confirmDevice} />
     case 'factors': return <SecuritySettings scroll={scroll} open={open} />
     case 'loginKeys':

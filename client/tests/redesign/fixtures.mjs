@@ -82,6 +82,7 @@ function quote(message, group) {
 export function createFixture(tls, list = false, threadTests = false, mediaTests = false, settingsTests = false,
   linkTests = false, replyTests = false, cacheTests = false) {
   const start = Date.now()
+  const repliesEnabled = replyTests || cacheTests
   const image = artwork(1536, 1024)
   const preview = artwork(480, 320)
   const photo = { asset_id: id(3), name: 'example.png', mime: 'image/png', size: image.length,
@@ -251,6 +252,15 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
         return singleDelta(200, 88)
       case 'rollback':
         return singleDelta(201, 8)
+      case 'sent-once':
+        return calls.filter(c => c === 'POST /chats/' + id(203) + '/messages').length === 1 &&
+          threads[3].messages.at(-1).reply_to?.message_id === id(400006)
+      case 'reused-preview':
+        return !calls.some(c => c.includes('/attachment'))
+      case 'refetched':
+        return history.includes('GET /chats/' + id(200) + '/messages') &&
+          calls.filter(c => c === 'GET /messages/' + id(100085) + '/attachment?variant=preview').length === 1
+      case 'hold-send':
       case 'hold-refresh':
       case 'hold-list':
       case 'hold-events':
@@ -500,7 +510,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       const items = threads.filter(t => !removed || t !== studio).map(t => t.chat)
       if (list) items.sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''))
       return send({ items, own_avatar_id: list ? id(499) : null, system,
-        capabilities: replyTests ? { replies: true } : undefined })
+        capabilities: repliesEnabled ? { replies: true } : undefined })
     }
     if (avatars.has(path)) {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' })
@@ -535,7 +545,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       return send({ membership_id, last_event_seq, last_read_seq: chat.last_read_seq, unread_count: chat.unread_count })
     }
     if (action === 'messages' && method === 'GET') {
-      if (replyTests && subaction === 'context') {
+      if (repliesEnabled && subaction === 'context') {
         const index = messages.findIndex(message => message.message_id === messageId)
         if (index < 0) return send({ code: 'message_not_found' }, 404)
         if (thread === group && index === 0) contextRequests++
@@ -550,12 +560,14 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
     if (action === 'messages' && method === 'POST' && body.kind === 'text') {
       const prior = messages.find(m => m.client_message_id === body.client_message_id)
       if (prior) return send(prior)
-      const target = replyTests && body.reply_to_message_id
+      const target = repliesEnabled && body.reply_to_message_id
         ? messages.find(message => message.message_id === body.reply_to_message_id) : undefined
-      if (replyTests && body.reply_to_message_id && !target) return send({ code: 'message_not_found' }, 404)
+      if (repliesEnabled && body.reply_to_message_id && !target) return send({ code: 'message_not_found' }, 404)
       const message = append(body.text, true, iso(Date.now()), body.client_message_id)
       if (body.mentions) message.mentions = body.mentions
       if (target) message.reply_to = quote(target, chat.kind === 'group')
+      // Commit on the server and let XCTest kill the client before its receipt.
+      if (cacheTests && connection === 'hold-send') await pending.promise
       send(message, 201)
       notify({ type: 'chat.changed', chat_id: chatId, last_event_seq: chat.last_event_seq })
       return

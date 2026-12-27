@@ -30,7 +30,7 @@ export type ComposerProps = {
   getDraft: () => Draft
   subscribeDraft: (notify: () => void) => () => void
   onDraft: (value: Draft) => void
-  onSend: (media?: Media) => boolean
+  onSend: (media?: Media) => boolean | Promise<boolean>
 }
 
 export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, available, onChoosing }: ComposerProps & {
@@ -160,17 +160,24 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
 
   useLayoutEffect(resizeWeb, [draft.text, minHeight, maxHeight])
 
+  function sendMedia(value: Media, clear: () => void) {
+    const sent = onSend(value)
+    if (typeof sent === 'boolean') {
+      if (sent) clear()
+    } else void sent.then(ok => { if (ok) clear() })
+  }
+
   function submit() {
     if (disabled) return
     if (attempt) {
       if (attempt.phase !== 'ready' || !attempt.ticket || attempt.kind === 'avatar') return
-      if (onSend({ kind: attempt.kind, asset_id: attempt.ticket.asset_id, name: attempt.file.name })) upload.clear(true)
-    } else onSend()
+      sendMedia({ kind: attempt.kind, asset_id: attempt.ticket.asset_id, name: attempt.file.name }, () => upload.clear(true))
+    } else void onSend()
     input.current?.focus()
   }
 
   const stickerPicker = stickers && <StickerPicker disabled={unavailable} send={value => {
-    if (onSend(value)) setStickers(false)
+    sendMedia(value, () => setStickers(false))
   }} />
   const trayLimit = suggestions && !replyId ? Math.min(144, maxTray) : maxTray
   const canExpand = isIOS && !!(suggestions || stickers)
@@ -190,7 +197,11 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             style={{ maxHeight: trayLimit }}
             contentContainerStyle={[!suggestions && styles.trayContent, !!replyId && styles.withReply, inset]}>
             {replyId && chat && <ReplyPreview quote={reply}
-              author={replyAuthor(reply, session.profile.account_id, chat)} cancel={cancelReply} />}
+              author={replyAuthor(reply, session.profile.account_id, chat)} cancel={cancelReply}
+              sendWithoutReply={isIOS && !!draft.text.trim() && !over && !attempt ? () => {
+                cancelReply()
+                void onSend()
+              } : undefined} />}
             {suggestions || <AnnouncementsActive.Provider value={active && !expanded}>
               <UploadCard upload={upload} />{stickerPicker}
             </AnnouncementsActive.Provider>}

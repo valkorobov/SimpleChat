@@ -175,7 +175,7 @@ extension DesignUI {
         split()
     }
 
-    private func startTabletReading() throws -> (XCUIElement, CGFloat) {
+    func scrollForAnchor() throws -> (XCUIElement, CGFloat) {
         let start = history.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.15))
         let end = history.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.78))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
@@ -188,7 +188,7 @@ extension DesignUI {
         return (fixed, fixed.frame.minY - top)
     }
 
-    private func checkAnchor(_ anchor: (XCUIElement, CGFloat)) {
+    func checkAnchor(_ anchor: (XCUIElement, CGFloat)) {
         sleep(1)
         XCTAssertTrue(anchor.0.exists)
         let visible = history.frame
@@ -207,7 +207,7 @@ extension DesignUI {
     func testTabletReading() throws {
         openThread()
         split()
-        let anchor = try startTabletReading()
+        let anchor = try scrollForAnchor()
         composer.tap()
         composer.typeText("Reading above")
         checkAnchor(anchor)
@@ -272,7 +272,7 @@ extension DesignUI {
         device.orientation = .portrait
         openThread()
         XCTAssertFalse(hideList.exists)
-        let anchor = try startTabletReading()
+        let anchor = try scrollForAnchor()
         composer.tap()
         composer.typeText("Across widths")
         defer { device.orientation = .portrait }
@@ -333,7 +333,7 @@ extension DesignUI {
         maximize()
         openThread()
         split()
-        let anchor = try startTabletReading()
+        let anchor = try scrollForAnchor()
         composer.tap()
         composer.typeText("Resized draft")
         resizeWindow()
@@ -434,7 +434,7 @@ extension DesignUI {
         maximize()
         openThread()
         split()
-        let anchor = try startTabletReading()
+        let anchor = try scrollForAnchor()
         pickCover()
         row(201).rightClick()
         let pin = option("Закрепить")

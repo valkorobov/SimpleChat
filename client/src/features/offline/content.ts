@@ -32,11 +32,22 @@ export function savedSelection(list: ChatList, selected?: Chat, page?: History) 
   return { chat, history }
 }
 
-export function savedAttachment(row: Message) {
+export type PhotoSelection = { messageId: string; membershipId: string; assetId: string; revision: number }
+
+export function savedPhoto(chat: Chat, history: History, target: PhotoSelection | undefined, revision: number) {
+  if (!target || revision !== target.revision || chat.hidden ||
+      chat.membership_id !== target.membershipId || history.membership_id !== target.membershipId) return
+  const row = history.items.find(item => item.message_id === target.messageId)
+  if (!row || row.deleted_at || row.kind !== 'photo' || row.chat_id !== chat.chat_id ||
+      row.attachment?.asset_id !== target.assetId) return
+  return { ...row, attachment: row.attachment }
+}
+
+export function savedAttachment(row: Message, available = false) {
   if (row.deleted_at || row.kind === 'text') return
   const file = row.attachment
   return {
     title: file ? media[row.kind] + ' · ' + file.name : media[row.kind],
-    note: file ? bytes(file.size) + ' · ' + local.missing : local.missing,
+    note: file ? bytes(file.size) + (available ? '' : ' · ' + local.missing) : local.missing,
   }
 }

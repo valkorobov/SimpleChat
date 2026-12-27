@@ -3,6 +3,7 @@ import { ReplyCache } from '../sync/replies.ts'
 import { sequence, validList } from '../sync/validList.ts'
 import { validHistory } from '../sync/validHistory.ts'
 import { CACHE_TTL, type SavedHistory } from './types.ts'
+import { mediaIndex, type MediaFiles } from './mediaIndex.ts'
 
 // All SQL, including transactions, runs on one private, keyed connection. Another
 // connection (e.g. withExclusiveTransactionAsync) would need its own cipher key.
@@ -24,7 +25,7 @@ const HISTORY_BYTES = 100 * 1024 * 1024
 const profile = ['account_id', 'username', 'display_name']
 const common = ['items', 'membership_id', 'chat_id', 'kind', 'created_at', 'message_id', 'sender_id',
   'text', 'created_seq', 'deleted_at', 'author', ...profile]
-const listFields = [...common, 'title', 'description', 'peer', 'members_count', 'role', 'avatar_id',
+const listFields = [...common, 'title', 'description', 'peer', 'members_count', 'role', 'avatar_id', 'own_avatar_id',
   'archived', 'hidden', 'pinned_at', 'muted', 'blocked', 'blocked_by_me', 'last_message', 'unread_count',
   'last_event_seq', 'last_read_seq', 'read_receipts', 'after_seq', 'through_seq']
 const historyFields = [...common, 'snapshot_seq', 'has_more', 'updated_seq', 'edited_at', 'content_version',
@@ -61,7 +62,8 @@ function redact(history: History, chat: Chat): History {
 type State = { listing: string | null; checked: number; high: number; locked: number }
 type Window = { id: string; membership: string; cursor: string; checked: number; body: string }
 
-export function repository(db: Database, byteLimit = HISTORY_BYTES) {
+export function repository(db: Database, byteLimit = HISTORY_BYTES, files?: MediaFiles, now = Date.now) {
+  const media = mediaIndex(db, files, now)
   async function initialize(binding: string) {
     await db.withTransactionAsync(async () => {
       const version = (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))?.user_version
@@ -80,10 +82,12 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES) {
           PRAGMA user_version=1;
         `)
         await db.runAsync('INSERT INTO state(singleton,binding) VALUES(1,?)', binding)
-      } else if (version !== 1) throw new Error('Unsupported cache schema')
+      } else if (version !== 1 && version !== 2) throw new Error('Unsupported cache schema')
       const row = await db.getFirstAsync<{ binding: string }>('SELECT binding FROM state')
       if (row?.binding !== binding) throw new Error('Cache owner mismatch')
+      if (version !== 2) await media.migrate()
     })
+    await media.scan().catch(() => {})
   }
 
   async function state() {
@@ -153,6 +157,7 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES) {
         return deletion ? { ...chat, last_message: { ...last, text: '', deleted_at: deletion } } : chat
       })
       const current = new Map(items.map(item => [item.chat_id, item]))
+      await media.reconcileList({ ...list, items })
       const verified: string[] = []
       const windows = await db.getAllAsync<Pick<Window, 'id' | 'membership' | 'cursor'>>('SELECT id,membership,cursor FROM histories')
       for (const row of windows) {
@@ -175,8 +180,10 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES) {
       if (verified.length) await db.runAsync(`UPDATE histories SET checked=? WHERE id IN (SELECT value FROM json_each(?))`,
         checkedAt, JSON.stringify(verified))
       await db.runAsync('UPDATE state SET listing=?, checked=?, high=?, locked=0',
-        JSON.stringify({ items }, listFields), checkedAt, reset ? checkedAt : Math.max(checkedAt, before.high))
+        JSON.stringify({ items, own_avatar_id: list.own_avatar_id }, listFields),
+        checkedAt, reset ? checkedAt : Math.max(checkedAt, before.high))
     })
+    await media.cleanup()
   }
 
   async function saveHistory(chat: Chat, page: History, checkedAt?: number) {
@@ -204,15 +211,20 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES) {
           await db.runAsync('UPDATE state SET listing=?', JSON.stringify(list, listFields))
         }
       }
-      await db.runAsync(`INSERT OR REPLACE INTO histories(id,membership,cursor,checked,used,body)
-        VALUES(?,?,?,?,(SELECT coalesce(max(used),0)+1 FROM histories),?)`, chat.chat_id, chat.membership_id,
+      await media.reconcileHistory(chat.chat_id, history)
+      await db.runAsync(`INSERT INTO histories(id,membership,cursor,checked,used,body)
+        VALUES(?,?,?,?,(SELECT coalesce(max(used),0)+1 FROM histories),?)
+        ON CONFLICT(id) DO UPDATE SET membership=excluded.membership, cursor=excluded.cursor,
+          checked=excluded.checked, used=excluded.used, body=excluded.body`, chat.chat_id, chat.membership_id,
         history.snapshot_seq, checked, JSON.stringify(history, historyFields))
       // Evict entire least-recent windows. No cursor may survive without its rows.
       await db.runAsync(`DELETE FROM histories WHERE id IN (
         SELECT id FROM (SELECT id, sum(bytes) OVER (ORDER BY used DESC) AS total FROM histories) WHERE total > ?
       )`, byteLimit)
     })
+    await media.cleanup()
   }
 
-  return { initialize, checkpoint, restore, read, saveList, saveHistory, dropHistory }
+  return { initialize, checkpoint, restore, read, saveList, saveHistory, media,
+    async dropHistory(chat: Chat) { await dropHistory(chat); await media.cleanup() } }
 }

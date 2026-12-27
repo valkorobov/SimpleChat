@@ -6,6 +6,21 @@ export type Suggestion = { start: number; end: number; query: string }
 
 const nameCharacter = (char?: string) => !!char && /^[a-zA-Z0-9_]$/.test(char)
 
+// A username can change hands between launches. Both the exact code-point
+// range and the account originally selected must still match the roster.
+export function currentMentions(draft: Draft, members: Pick<Profile, 'account_id' | 'username'>[]) {
+  const names = new Map(members.map(member => [member.account_id, member.username]))
+  const points = [...draft.text]
+  let end = 0
+  return (draft.mentions ?? []).filter(mention => {
+    const name = names.get(mention.account_id)
+    if (!name || mention.start < end || mention.end > points.length || nameCharacter(points[mention.start - 1]) ||
+        nameCharacter(points[mention.end]) || points.slice(mention.start, mention.end).join('') !== '@' + name) return false
+    end = mention.end
+    return true
+  })
+}
+
 // Server offsets count Unicode code points in LF-normalized text. An edit that
 // touches a linked name turns it into plain text, never an implicit new mention.
 export function changeDraft(draft: Draft, value: string): Draft {

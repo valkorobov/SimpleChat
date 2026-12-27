@@ -1,4 +1,4 @@
-import { Ban, Bell, ChevronRight, KeyRound, LifeBuoy, LogOut, MonitorSmartphone, Moon, ShieldAlert, ShieldCheck } from 'lucide-react-native'
+import { Ban, Bell, ChevronRight, HardDrive, KeyRound, LifeBuoy, LogOut, MonitorSmartphone, Moon, ShieldAlert, ShieldCheck } from 'lucide-react-native'
 import { useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { api } from '../../api/transport'
@@ -80,6 +80,8 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
     <SettingsGroup>
       <ListRow label={ru.theme} icon={Moon} symbol="circle.lefthalf.filled" value={ru[mode]}
         disabled={busy} disclosure onPress={() => open('appearance')} />
+      {isIOS && <ListRow label={ru.storage} icon={HardDrive} symbol="internaldrive" disabled={busy}
+        disclosure onPress={() => show('storage')} />}
       <ListRow label={ru.notifications} icon={Bell} symbol="bell" disabled={busy} disclosure onPress={() => show('notifications')} />
     </SettingsGroup>
     <SettingsGroup title="Аккаунт">

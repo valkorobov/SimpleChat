@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Camera, CheckCircle, FileText, RotateCw, X } from 'lucide-react-native'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Image, Platform, Pressable, View } from 'react-native'
 import type { Chat } from '../../api/chat'
 import { stickerPacks, uploads } from '../../api/media'
 import { credentials } from '../../platform/credentials'
+import { mediaCache } from '../../storage/media'
 import { transferred, type Media } from '../../sync/media'
 import { Action, AppText, IconButton, Spinner, StatusText } from '../../ui/controls'
 import { layout, radius, space } from '../../ui/metrics'
@@ -12,38 +13,54 @@ import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { ErrorText, LoadState, Note, Option } from '../groups/controls'
+import { MediaOwner } from '../offline/MediaOwner'
 import { Player } from './Player'
+import { PrivateImage } from './PrivateImage'
 import { bytes, media } from './strings'
 import { useUpload } from './useUpload'
 
-export function StickerImage({ id, size, version, label }: {
-  id: string; size: number; version?: number; label: string
+export function StickerImage({ id, size, version, label, pending }: {
+  id: string; size: number; version?: number; label: string; pending?: boolean
 }) {
-  const uri = credentials.origin() + '/v1/stickers/' + encodeURIComponent(id) + (version ? '?v=' + version : '')
+  const access = useContext(MediaOwner)
+  const path = '/stickers/' + encodeURIComponent(id) + (version ? '?v=' + version : '')
   const [failed, setFailed] = useState<string>()
-  if (failed === uri) return <View aria-hidden
+  const fallback = <View aria-hidden
     style={{ width: size, maxWidth: '100%', minHeight: size, justifyContent: 'center' }}>
     <AppText variant="callout" style={{ textAlign: 'center' }}>{label}</AppText>
   </View>
+  if (access) return <PrivateImage cacheKey={{ kind: 'sticker', stickerId: id, version }}
+    sessionId={pending || access.readOnly ? undefined : access.owner.sessionId} path={path}
+    fallback={fallback} style={{ width: size, height: size, maxWidth: '100%' }} />
+  const uri = credentials.origin() + '/v1' + path
+  if (failed === uri) return fallback
   return <Image aria-hidden source={{ uri }} resizeMode="contain" onError={() => setFailed(uri)}
     style={{ width: size, height: size, maxWidth: '100%' }} />
 }
 
 function useStickerPacks(sessionId: string) {
+  const access = useContext(MediaOwner)
   return useQuery({
-    queryKey: ['stickers', sessionId], queryFn: ({ signal }) => stickerPacks(sessionId, signal),
+    queryKey: ['stickers', sessionId], enabled: !access?.readOnly,
+    queryFn: async ({ signal }) => {
+      const packs = await stickerPacks(sessionId, signal)
+      if (!signal.aborted && access && access.owner.sessionId === sessionId) {
+        await mediaCache.versions(access.owner, packs.items)
+      }
+      return packs
+    },
     staleTime: 300_000, retry: false,
   })
 }
 
 export function useSticker(sessionId: string, id: string, pendingLabel?: string) {
-  const { data } = useStickerPacks(sessionId)
+  const { data, isPending } = useStickerPacks(sessionId)
   for (const pack of data?.items ?? []) {
     const sticker = pack.stickers.find(item => item.sticker_id === id)
     if (sticker) return { id, label: media.stickerName(sticker.label), version: pack.version }
   }
   // Retired stickers remain addressable even after leaving the active pack.
-  return { id, label: pendingLabel ? media.stickerName(pendingLabel) : media.sticker }
+  return { id, pending: isPending, label: pendingLabel ? media.stickerName(pendingLabel) : media.sticker }
 }
 
 export function StickerPicker({ send, disabled = false }: { send: (media: Media) => void; disabled?: boolean }) {

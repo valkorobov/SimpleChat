@@ -25,18 +25,22 @@ extension DesignUI {
         fixture("cache/" + mode)
     }
 
-    private func startCold(_ mode: String) {
-        openThread()
-        XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
+    private func restartCached(_ mode: String) {
         app.terminate()
         hold(mode)
         app.launch()
         XCTAssertTrue(cachedRow.waitForExistence(timeout: 9))
         XCTAssertFalse(settings.exists)
+    }
+
+    private func startCold(_ mode: String) {
+        openThread()
+        XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
+        restartCached(mode)
         cachedRow.tap()
         XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
         XCTAssertFalse(composer.exists)
-        XCTAssertFalse(app.buttons["Открыть example.png"].exists)
+        XCTAssertFalse(app.buttons["Сведения о чате"].exists)
     }
 
     // Works on the baseline as well. Start with the same warm Metro and
@@ -78,6 +82,145 @@ extension DesignUI {
         XCTAssertFalse(photo.exists)
         XCTAssertFalse(cachedText.exists)
         capture("cache-after-background")
+    }
+
+    func testCacheDrafts() {
+        let text = "Local draft 42"
+        let cancel = app.buttons["Отменить ответ"]
+        XCTAssertTrue(row(203).waitForExistence(timeout: 15))
+        row(203).tap()
+        XCTAssertTrue(bubble(400006).waitForExistence(timeout: 6))
+        bubble(400006).press(forDuration: 0.8)
+        option("Ответить").tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        composer.typeText(text)
+        XCTAssertEqual(composer.value as? String, text)
+        sleep(1)
+
+        restartCached("hold-refresh")
+        app.buttons["offline-chat-00000000-0000-4000-8000-000000000203"].tap()
+        XCTAssertTrue(bubble(400006).waitForExistence(timeout: 5))
+        XCTAssertFalse(composer.exists)
+        XCTAssertFalse(message(text).exists)
+        fixture("cache/session-only")
+        fixture("cache/hold-list")
+        sleep(1)
+        XCTAssertFalse(composer.exists)
+        XCTAssertFalse(cancel.exists)
+        fixture("cache/list-only")
+        fixture("cache/online")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        XCTAssertEqual(composer.value as? String, text)
+
+        // The text and reply belong to the outbox from this point on.
+        // Terminate while the server is withholding the acknowledgement.
+        fixture("cache/hold-send")
+        app.buttons["Отправить"].tap()
+        sleep(1)
+        fixture("cache/sent-once")
+        app.terminate()
+        fixture("cache/online")
+        app.launch()
+        XCTAssertTrue(row(203).waitForExistence(timeout: 10))
+        row(203).tap()
+        XCTAssertTrue(bubble(400008).waitForExistence(timeout: 6))
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        XCTAssertNotEqual(composer.value as? String, text)
+        XCTAssertFalse(cancel.exists)
+        fixture("cache/sent-once")
+    }
+
+    func testCacheMedia() {
+        let file = "00000000-0000-4000-8000-000000100085"
+        let preview = app.descendants(matching: .any)["offline-preview-" + file]
+        let full = app.buttons["offline-photo-" + file]
+        let viewer = app.descendants(matching: .any)["viewer-image"]
+        startCold("hold-refresh")
+        // A previous run may already have viewed this photo.
+        XCTAssertTrue(preview.waitForExistence(timeout: 5) || full.exists)
+        fixture("cache/session-only")
+        fixture("cache/online")
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        fixture("cache/reused-preview")
+        app.buttons["Открыть example.png"].tap()
+        XCTAssertTrue(viewer.waitForExistence(timeout: 6))
+        sleep(1)
+
+        restartCached("offline")
+        cachedRow.tap()
+        XCTAssertTrue(full.waitForExistence(timeout: 5))
+        full.tap()
+        XCTAssertTrue(viewer.waitForExistence(timeout: 5))
+        XCTAssertFalse(composer.exists)
+        fixture("cache/session-only")
+        capture("cache-photo")
+    }
+
+    func testCachePosition() throws {
+        openThread()
+        let anchor = try scrollForAnchor()
+        restartCached("hold-refresh")
+        fixture("cache/online")
+        XCTAssertTrue(row(200).waitForExistence(timeout: 10))
+        row(200).tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        checkAnchor(anchor)
+        fixture("cache/unchanged")
+        app.buttons["К последнему сообщению"].tap()
+        sleep(1)
+    }
+
+    func testCacheStorage() throws {
+        openThread()
+        composer.tap()
+        // A prior clear deliberately retains the previous draft.
+        let previous = composer.value as? String
+        composer.typeText("Keep draft 17")
+        let text = try XCTUnwrap(composer.value as? String)
+        XCTAssertNotEqual(text, previous)
+        XCTAssertTrue(text.contains("Keep draft 17"))
+        sleep(1)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let data = app.buttons["Данные и память"]
+        XCTAssertTrue(data.waitForExistence(timeout: 6))
+        data.tap()
+        let clear = app.buttons["Очистить кэш"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 6))
+        for label in ["Чаты и сообщения", "Превью", "Аватары"] {
+            XCTAssertTrue(message(label + ", ").label.contains("КиБ"), label)
+        }
+        let limit = app.buttons["Лимит медиа"]
+        limit.tap()
+        option("512 МиБ").tap()
+        XCTAssertEqual(limit.value as? String, "512 МиБ")
+        let days = app.buttons["Срок хранения"]
+        days.tap()
+        option("7 дней").tap()
+        XCTAssertEqual(days.value as? String, "7 дней")
+        capture("cache-storage")
+        hold("offline") // No periodic poll can replenish the list during clear.
+        if !clear.isHittable { app.swipeUp() }
+        clear.tap()
+        app.alerts.buttons["Очистить"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cache-cleared"].waitForExistence(timeout: 6))
+        app.terminate()
+        fixture("cache/hold-refresh")
+        app.launch()
+        XCTAssertFalse(cachedRow.waitForExistence(timeout: 3))
+        XCTAssertFalse(message(text).exists)
+        fixture("cache/session-only")
+        fixture("cache/online")
+        XCTAssertTrue(row(200).waitForExistence(timeout: 10))
+        row(200).tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        expectation(for: NSPredicate(format: "value == %@", text), evaluatedWith: composer)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
+        fixture("cache/refetched")
     }
 
     func testCacheExpiry() {

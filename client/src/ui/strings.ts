@@ -6,7 +6,7 @@ export const ru = {
   toThread: 'Перейти к переписке', toComposer: 'Перейти к вводу сообщения', chatActions: 'Действия с чатом',
   devices: 'Устройства', journal: 'Журнал безопасности', event: 'Запись журнала',
   factors: 'Безопасность', recovery: 'Восстановление доступа',
-  emergency: 'Экстренная защита', notifications: 'Уведомления',
+  emergency: 'Экстренная защита', notifications: 'Уведомления', storage: 'Данные и память',
   backSettings: 'К настройкам',
   theme: 'Оформление', system: 'Системная', dark: 'Тёмная', light: 'Светлая',
   logout: 'Выйти из аккаунта', logoutFailed: 'Не удалось выйти. Проверьте соединение и повторите попытку.',

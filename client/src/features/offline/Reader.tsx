@@ -1,9 +1,10 @@
 import { Archive, ChevronLeft, RefreshCw, Search, WifiOff } from 'lucide-react-native'
 import { useHeaderHeight } from 'expo-router/react-navigation'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { FlatList, Pressable, StyleSheet, View, useWindowDimensions, type ViewInstance } from 'react-native'
 import type { Chat, ChatList, History } from '../../api/chat'
 import { isIPad } from '../../platform/apple'
+import { mediaCache } from '../../storage/media'
 import { outgoingStatus } from '../../sync/read'
 import { AppText, Center, Field, IconButton, Loading, Separator, Spinner } from '../../ui/controls'
 import { layout, space, target } from '../../ui/metrics'
@@ -13,13 +14,16 @@ import { useTheme } from '../../ui/theme'
 import { sidebarWidth } from '../chatLayout'
 import { SavedConversationRow } from '../conversations/ConversationRow'
 import { groups } from '../groups/strings'
+import { SavedViewer } from '../media/Viewer'
 import { SavedBubble } from '../thread/Bubble'
 import type { Anchor } from '../thread/geometry'
 import { replyAuthor } from '../thread/Quote'
 import { strings } from '../thread/strings'
 import { firstUnread, joins, newDay, rowKey } from '../thread/timeline'
 import { useFeedPosition } from '../thread/useFeedPosition'
-import { local, savedAttachment, savedChats, savedSelection } from './content'
+import { local, savedChats, savedPhoto, savedSelection, type PhotoSelection } from './content'
+import { MediaOwner } from './MediaOwner'
+import { SavedAttachment } from './SavedAttachment'
 
 type Props = {
   list: ChatList
@@ -113,6 +117,7 @@ const noop = () => {}
 export function WaitingHistory({ chat, accountId, history, positions, checkedAt, refreshing, onRetry }:
   Pick<Props, 'accountId' | 'positions' | 'checkedAt' | 'refreshing' | 'onRetry'> & { chat: Chat; history: History }) {
   const top = useHeaderHeight()
+  const access = useContext(MediaOwner)
   return <View style={[styles.fill, { paddingTop: top }]} testID="waiting-history">
     <View style={styles.status}>
       <View style={styles.grow}>
@@ -122,7 +127,9 @@ export function WaitingHistory({ chat, accountId, history, positions, checkedAt,
       {!refreshing && <IconButton label={local.retry} icon={RefreshCw} symbol="arrow.clockwise" onPress={onRetry} />}
     </View>
     <Separator />
-    <SavedFeed chat={chat} accountId={accountId} history={history} positions={positions} />
+    <MediaOwner.Provider value={access && { owner: access.owner, readOnly: true }}>
+      <SavedFeed chat={chat} accountId={accountId} history={history} positions={positions} />
+    </MediaOwner.Provider>
   </View>
 }
 
@@ -131,6 +138,10 @@ function SavedFeed({ chat, accountId, history, positions }: Pick<Props, 'account
 }) {
   const viewport = useRef<ViewInstance>(null)
   const { items } = history
+  const [target, setTarget] = useState<PhotoSelection>()
+  const revision = useSyncExternalStore(mediaCache.subscribe, mediaCache.revision, mediaCache.revision)
+  const photo = savedPhoto(chat, history, target, revision)
+  const close = useCallback(() => setTarget(undefined), [])
   // Share the live feed's scroll anchor, never its measurement of read receipts.
   const { list, divider, attach, align, beginDrag, onScroll } = useFeedPosition({
     membershipId: chat.membership_id, positions, rows: items,
@@ -157,8 +168,10 @@ function SavedFeed({ chat, accountId, history, positions }: Pick<Props, 'account
           author={mine ? strings.me : item.author?.display_name || chat.peer?.display_name || groups.member}
           quoteAuthor={replyAuthor(item.reply_to ?? undefined, accountId, chat)}
           receipt={outgoingStatus(chat, item, accountId)} showAuthor={!mine && chat.kind === 'group'}
-          attachment={savedAttachment(item)} />
+          attachment={!item.deleted_at && item.kind !== 'text' &&
+            <SavedAttachment row={item} chat={chat} revision={revision} open={setTarget} />} />
       }} />
+    {photo && <SavedViewer chat={chat} accountId={accountId} row={photo} close={close} />}
   </View>
 }
 
