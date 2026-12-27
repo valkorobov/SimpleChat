@@ -44,11 +44,12 @@ export class AccessTime {
 export type LiveCache = {
   owner: Owner
   initial: ChatList
+  droppedChatId?: string
   selected?: Chat
   positions: Map<string, Anchor>
   checkedAt: number
   confirmList(list: ChatList, checkedAt: number): void
-  watchHistory(checkedAt?: number): void
+  watchHistory(checkedAt?: number, chatId?: string): void
   now(): number
 }
 
@@ -57,6 +58,7 @@ type Local = {
   snapshot: ListSnapshot
   owner: Owner
   selected?: Chat
+  droppedChatId?: string
   saved?: SavedHistory
   loading?: boolean
 }
@@ -101,6 +103,9 @@ export function createAccess({ api, origin, savedOwner, getList, cache, position
   let retry: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   let watching: number | undefined
+  // Expo can retain the route even while the gate hides an expired snapshot.
+  // Remember only the id to dismiss, never its title, messages or permissions.
+  let route: string | undefined
   let positions = new Map<string, Anchor>()
   const listeners = new Set<() => void>()
 
@@ -117,6 +122,7 @@ export function createAccess({ api, origin, savedOwner, getList, cache, position
     clearTimeout(deadline)
     clearTimeout(retry)
     watching = undefined
+    route = undefined
     positions = new Map()
   }
 
@@ -151,7 +157,8 @@ export function createAccess({ api, origin, savedOwner, getList, cache, position
           // Unmount its navigation stack, including any sheets or viewers.
           const { boot } = state
           watching = undefined
-          set({ kind: 'local', snapshot: { list: { items: boot.initial.items }, checkedAt: checked }, owner })
+          set({ kind: 'local', snapshot: { list: { items: boot.initial.items }, checkedAt: checked },
+            owner, droppedChatId: route })
           if (active) void connect()
         } else set({ ...state, saved: undefined })
       } else next = Math.min(next, history + CACHE_TTL)
@@ -166,16 +173,18 @@ export function createAccess({ api, origin, savedOwner, getList, cache, position
       c.membership_id === chat.membership_id)
     if (!selected) positions.clear()
     const boot: LiveCache = {
-      owner, initial: list, checkedAt, selected, positions, now: () => time.now(),
+      owner, initial: list, checkedAt, selected, droppedChatId: selected ? undefined : route,
+      positions, now: () => time.now(),
       confirmList(list, at) {
         if (state.kind !== 'live' || state.boot !== boot) return
         boot.initial = list
         boot.checkedAt = at
         check()
       },
-      watchHistory(at) {
+      watchHistory(at, chatId) {
         if (state.kind !== 'live' || state.boot !== boot) return
         watching = at
+        route = chatId
         check()
       },
     }
@@ -291,7 +300,19 @@ export function createAccess({ api, origin, savedOwner, getList, cache, position
       else if (state.kind !== 'login' && state.kind !== 'live') void retryAccess()
     },
     retry: retryAccess,
-    async forget() {
+    cleared(snapshot: ListSnapshot) {
+      // A late sheet callback must not remove a newer validated session.
+      if (state.kind !== 'local' || state.snapshot !== snapshot) return
+      const previous = state.selected?.chat_id
+      cancel()
+      route = previous
+      set({ kind: 'checking' })
+      if (active) void connect()
+    },
+    async forget(expected: AccessState = state) {
+      // The confirmation may outlive its snapshot or a successful retry.
+      if (api.current() || expected.kind !== state.kind ||
+          (expected.kind === 'local' && (state.kind !== 'local' || expected.snapshot !== state.snapshot))) return
       cancel()
       set({ kind: 'checking' })
       try {
@@ -305,9 +326,16 @@ export function createAccess({ api, origin, savedOwner, getList, cache, position
     async select(chat?: Chat) {
       check(true)
       if (state.kind !== 'local') return
+      if (chat) {
+        const requested = chat
+        chat = state.snapshot.list.items.find(row => !row.hidden && row.chat_id === requested.chat_id &&
+          row.membership_id === requested.membership_id)
+        if (!chat) return
+      }
       const id = ++visit
       const owner = state.owner
-      set({ ...state, selected: chat, saved: undefined, loading: !!chat })
+      route = chat?.chat_id
+      set({ ...state, selected: chat, droppedChatId: undefined, saved: undefined, loading: !!chat })
       if (!chat) return
       const [saved, anchor] = await Promise.all([cache.read(owner, chat), position?.(owner, chat)])
       check()

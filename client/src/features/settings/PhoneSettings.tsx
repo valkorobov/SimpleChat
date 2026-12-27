@@ -1,7 +1,7 @@
 import { useCallback, useState, type ComponentProps } from 'react'
+import { isIPad } from '../../platform/apple'
 import { PhoneSheet } from '../../ui/Sheet'
 import { ru } from '../../ui/strings'
-import { ThemeSwitch } from '../../ui/ThemeSwitch'
 import { Emergency } from '../approvals/Emergency'
 import { ChatContext, useChats, type ChatDialog } from '../chatContext'
 import { PersonalProfile, Preferences } from '../conversations/Profile'
@@ -12,7 +12,7 @@ import { NotificationSettings } from '../notifications'
 import { RecoverySettings } from '../recovery'
 import { SecurityDetail, SecurityJournal } from '../security'
 import { DataStorage } from './DataStorage'
-import { SettingsGroup } from './Group'
+import { AppearanceSettings } from './PreferenceList'
 import { isSettingsPanel, openPage, pageKey, type SettingsPage, type SettingsPanel } from './pages'
 
 const titles = {
@@ -23,7 +23,8 @@ const titles = {
 export function PhoneSettings({ start, hidden }: { start: SettingsPanel; hidden: boolean }) {
   const state = useChats()
   const { show } = state
-  const [stack, setStack] = useState<SettingsPage[]>([start])
+  const [stack, setStack] = useState<SettingsPage[]>(() =>
+    isIPad && (start === 'storage' || start === 'appearance') ? ['settings', start] : [start])
   const open = useCallback((page: SettingsPage) => setStack(previous => openPage(previous, page)), [])
   const navigate = useCallback((panel: ChatDialog) => {
     if (isSettingsPanel(panel)) open(panel)
@@ -53,7 +54,7 @@ export function SettingsContent({ page, open, inJournal, scroll }: {
   switch (page) {
     case 'settings': return <Preferences open={open} />
     case 'profile': return <PersonalProfile />
-    case 'appearance': return <SettingsGroup title="Тема приложения"><ThemeSwitch expanded /></SettingsGroup>
+    case 'appearance': return <AppearanceSettings />
     case 'storage': return <DataStorage />
     case 'devices': return <Devices sessionId={session.session_id} confirmDevice={confirmDevice} />
     case 'factors': return <SecuritySettings scroll={scroll} open={open} />

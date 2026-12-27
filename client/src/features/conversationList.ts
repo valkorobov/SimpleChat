@@ -65,6 +65,13 @@ export function previewFor(chat: Chat, accountId: string) {
   return { author, text: last.text.replace(/\s+/g, ' ').trim() }
 }
 
+// The local snapshot supplies the same conversation rows, without a
+// security preview. Only the dedicated Search tab includes archived matches.
+export function visibleConversations(chats: Chat[], latest: string | undefined, query: string,
+  archive: boolean, searchTab: boolean) {
+  return searchTab ? searchTabResults(chats, latest, query) : searchChats(withSecurity(chats, latest, archive), query)
+}
+
 // The phone's Search tab also finds archived chats, after the main results.
 // Keep them out of the suggestions until the user actually enters a query.
 export function searchTabResults(chats: Chat[], latest: string | undefined, query: string) {

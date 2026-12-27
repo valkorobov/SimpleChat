@@ -1,8 +1,8 @@
 import type { Chat, ChatList, History, Message } from '../../api/chat'
-import { searchChats, searchTabResults, withSecurity } from '../conversationList.ts'
-import { bytes, media } from '../media/strings.ts'
+import { fileDetails, media } from '../media/strings.ts'
 
 export const local = {
+  connecting: 'Подключение…',
   refreshing: 'Обновляем…',
   offline: 'Нет соединения · Только чтение',
   missing: 'Для загрузки нужно подключение',
@@ -12,12 +12,6 @@ export const local = {
   checked: (at: number) => 'Последняя проверка ' + new Date(at).toLocaleString('ru-RU', {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   }),
-}
-
-export function savedChats(list: ChatList, archive: boolean, query: string) {
-  const rows = archive ? searchChats(withSecurity(list.items, undefined, true), query)
-    : searchTabResults(list.items, undefined, query)
-  return rows.filter((item): item is Chat => item.kind !== 'system')
 }
 
 // A newer list can replace a membership before a pending disk read finishes.
@@ -48,6 +42,6 @@ export function savedAttachment(row: Message, available = false) {
   const file = row.attachment
   return {
     title: file ? media[row.kind] + ' · ' + file.name : media[row.kind],
-    note: file ? bytes(file.size) + (available ? '' : ' · ' + local.missing) : local.missing,
+    note: file ? fileDetails(file) + (available ? '' : ' · ' + local.missing) : local.missing,
   }
 }

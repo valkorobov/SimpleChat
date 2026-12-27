@@ -988,7 +988,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
-    start, listKey, historyKey, reload, open, actions, checkPush, presence, checkedAt, ready, preview, canTrackRead,
+    start, listKey, historyKey, reload, open, actions, checkPush, presence, checkedAt, ready, preview, canTrackRead, online,
     select(id?: string) {
       if (selected === id) return;
       writes?.flushAll();
@@ -1031,15 +1031,16 @@ export function useChat(session: Session, selectedId?: string) {
   const preview = chat && sync.preview(chat);
   const historyTime = chat && (sync.checkedAt(chat) ?? preview?.checkedAt);
   useEffect(() => {
-    boot?.watchHistory(historyTime);
+    boot?.watchHistory(historyTime, selectedId);
     return () => boot?.watchHistory();
-  }, [boot, historyTime]);
+  }, [boot, historyTime, selectedId]);
   const locked = !!chat && !sync.ready(chat);
   const actions = sync.actions(locked ? undefined : chat, locked ? [] : feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
   return {
     chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError,
+    reconnecting: !!boot && (!sync.online() || (list.error instanceof ApiError && list.error.status === 0)),
     reloadChats: sync.reload, checkPush: sync.checkPush, incoming,
     openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),
     createGroup: (title: string, description: string | null) =>

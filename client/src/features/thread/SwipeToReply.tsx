@@ -1,15 +1,21 @@
 import { Reply } from 'lucide-react-native'
 import { useRef, useState, type ReactNode } from 'react'
 import { Animated, View, type GestureResponderEvent } from 'react-native'
+import { isIOS } from '../../platform/apple'
 import { layout } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { useTheme } from '../../ui/theme'
 import { replySwipe, replyThreshold } from './replySwipe'
 
+const frame = { flexShrink: 1, maxWidth: '100%', overflow: 'hidden', justifyContent: 'center' } as const
+
 // Let nested links, attachment buttons and UIKit's context menu handle taps
 // and holds. Take the responder only after a deliberate horizontal movement.
 export function SwipeToReply({ children, reply }: { children: ReactNode; reply?: () => void }) {
-  return reply ? <Swipe reply={reply}>{children}</Swipe> : children
+  if (reply) return <Swipe reply={reply}>{children}</Swipe>
+  // Preserve iOS line wrapping (including the timestamp) when the same
+  // row is shown without a gesture, e.g. before the session is verified.
+  return isIOS ? <View style={frame}><View>{children}</View></View> : children
 }
 
 function Swipe({ children, reply }: { children: ReactNode; reply: () => void }) {
@@ -32,7 +38,7 @@ function Swipe({ children, reply }: { children: ReactNode; reply: () => void }) 
     if (reduceMotion) return offset.setValue(0)
     Animated.timing(offset, { toValue: 0, duration: 150, useNativeDriver: true }).start()
   }
-  return <View style={{ flexShrink: 1, maxWidth: '100%', overflow: 'hidden', justifyContent: 'center' }}
+  return <View style={frame}
     onStartShouldSetResponderCapture={({ nativeEvent: { pageX, pageY, timestamp, touches } }) => {
       start.current = touches.length === 1 ? { x: pageX, y: pageY, time: timestamp } : null
       return false

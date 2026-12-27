@@ -139,20 +139,20 @@ export function IconButton({ label, icon, symbol, onPress, selected, disabled = 
 }
 
 export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, danger, busy = false, disabled = false,
-  disclosure, checked, action, ref }: ButtonProps & {
+  disclosure, checked, action, ref, testID }: ButtonProps & {
   subtitle?: string; value?: string; hint?: string; disclosure?: boolean; checked?: boolean; action?: boolean
-  ref?: Ref<ViewInstance>
+  ref?: Ref<ViewInstance>; testID?: string
 }) {
   const { colors } = useTheme()
   const tone = disabled ? 'onDisabled' : danger ? 'danger' : action ? 'accent' : 'text'
   const iconColor = colors[tone]
-  return <Pressable ref={ref} accessibilityLabel={label} accessibilityHint={hint ?? subtitle}
+  return <Pressable ref={ref} testID={testID} accessibilityLabel={label} accessibilityHint={hint ?? subtitle}
     tabIndex={Platform.OS === 'web' && checked === false ? -1 : undefined}
     {...(Platform.OS === 'web' && { dataSet: { sc: 'row' } })}
     accessibilityValue={value ? { text: value } : undefined}
     accessibilityRole={checked === undefined ? 'button' : 'radio'}
     aria-checked={checked} aria-busy={busy} disabled={disabled || busy} onPress={onPress}
-    style={({ pressed }) => [layout.row, styles.option, { backgroundColor: disabled ? colors.disabled :
+    style={({ pressed }) => [layout.row, styles.option, { backgroundColor: disabled && !isIOS ? colors.disabled :
       pressed ? colors.pressed : checked && !isIOS ? colors.selected : 'transparent' }]}>
     {icon && <SymbolIcon icon={icon} symbol={symbol} size={20} color={iconColor} />}
     <View style={styles.grow}>

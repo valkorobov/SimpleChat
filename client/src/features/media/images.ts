@@ -3,6 +3,13 @@ import type { ImageBytes } from '../../api/transport/http'
 import type { mediaCache, MediaKey } from '../../storage/media'
 import type { Owner } from '../../storage/types'
 
+export function previewSize(width: number, file: NonNullable<Message['attachment']>, ios: boolean) {
+  const size = ios ? Math.min(320, Math.floor((width - 24) * .82) - 26)
+    : Math.max(100, Math.min(280, Math.floor(width * .65) - 48))
+  const ratio = file.height && file.width ? Math.max(.5, Math.min(1.25, file.height / file.width)) : .72
+  return { width: size, height: size * ratio }
+}
+
 export function avatarKey(chat?: Chat, ownAvatarId?: string | null): MediaKey | undefined {
   const avatarId = chat ? chat.avatar_id : ownAvatarId
   if (!avatarId) return

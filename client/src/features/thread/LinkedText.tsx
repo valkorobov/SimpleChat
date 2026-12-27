@@ -25,7 +25,9 @@ function webLink(part: Link, index: number, color: string, separate: boolean) {
       }) }}>{part.text}</a>
 }
 
-export function LinkedText({ parts, onLongPress }: { parts: MessagePart[]; onLongPress?: () => void }) {
+export function LinkedText({ parts, onLongPress, readOnly }: {
+  parts: MessagePart[]; onLongPress?: () => void; readOnly?: boolean
+}) {
   const { colors: { accent } } = useTheme()
   const content: ReactNode[] = []
   for (let index = 0; index < parts.length; index++) {
@@ -33,6 +35,8 @@ export function LinkedText({ parts, onLongPress }: { parts: MessagePart[]; onLon
     if (part.kind === 'text') content.push(part.text)
     else if (part.kind === 'mention') {
       content.push(<Text key={index} style={{ color: accent, fontWeight: '600' }}>{part.text}</Text>)
+    } else if (readOnly) {
+      content.push(<Text key={index} style={{ color: accent, textDecorationLine: 'underline' }}>{part.text}</Text>)
     } else if (Platform.OS !== 'web') {
       content.push(<NativeLink key={index + ':' + part.href} href={part.href} text={part.text} color={accent}
         onLongPress={onLongPress} />)

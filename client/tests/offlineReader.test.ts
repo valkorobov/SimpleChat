@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chat, ChatList, History, Message } from '../src/api/chat'
 import type { ImageBytes } from '../src/api/transport/http'
-import { attachmentKey, avatarKey, resolveImage } from '../src/features/media/images.ts'
-import { local, savedAttachment, savedChats, savedPhoto, savedSelection } from '../src/features/offline/content.ts'
+import { attachmentKey, avatarKey, previewSize, resolveImage } from '../src/features/media/images.ts'
+import { visibleConversations } from '../src/features/conversationList.ts'
+import { local, savedAttachment, savedPhoto, savedSelection } from '../src/features/offline/content.ts'
 
 const created = '2026-12-27T13:02:00Z'
 const direct: Chat = {
@@ -30,15 +31,18 @@ const file: Message = {
 const history: History = { items: [file], has_more: true, snapshot_seq: '9', membership_id: direct.membership_id }
 
 test('local search stays inside visible titles and usernames, includes archive and never lists Security', () => {
-  assert.deepEqual(savedChats(list, false, ''), [direct])
-  assert.deepEqual(savedChats(list, true, ''), [archived])
-  assert.deepEqual(savedChats(list, true, '@petya'), [])
-  assert.deepEqual(savedChats(list, false, '  ПЕТР '), [direct])
-  assert.deepEqual(savedChats(list, false, '@pe'), [direct])
-  assert.deepEqual(savedChats(list, false, 'театр'), [archived])
-  assert.deepEqual(savedChats(list, false, 'тр'), [direct, archived])
-  assert.deepEqual(savedChats(list, false, 'субботу'), [])
-  assert.deepEqual(savedChats(list, false, 'security'), [])
+  const rows = (query: string, searchTab = false, archive = false) =>
+    visibleConversations(list.items, undefined, query, archive, searchTab)
+  assert.deepEqual(rows(''), [direct])
+  assert.deepEqual(rows('', false, true), [archived])
+  assert.deepEqual(rows('@petya', false, true), [])
+  assert.deepEqual(rows('  ПЕТР ', true), [direct])
+  assert.deepEqual(rows('@pe', true), [direct])
+  assert.deepEqual(rows('театр'), [])
+  assert.deepEqual(rows('театр', true), [archived])
+  assert.deepEqual(rows('тр', true), [direct, archived])
+  assert.deepEqual(rows('субботу', true), [])
+  assert.deepEqual(rows('security', true), [])
 })
 
 test('a late read never crosses membership or chat boundaries, including hidden and rejoined rows', () => {
@@ -63,6 +67,22 @@ const photo: Message = { ...file, kind: 'photo', attachment: { ...file.attachmen
 const key = { kind: 'photo', chatId: 'a', membershipId: 'a1', messageId: 'a9', assetId: 'asset' } as const
 const owner = { origin: 'https://example.test', accountId: 'a', sessionId: 's' }
 const image: ImageBytes = { mime: 'image/png', data: new ArrayBuffer(16) }
+
+test('previews use the conversation pane width on phone and tablet, independent of cached bytes', () => {
+  const landscape = { ...photo.attachment!, width: 1200, height: 400 }
+  const portrait = { ...photo.attachment!, width: 400, height: 1200 }
+  assert.deepEqual(previewSize(390, landscape, true), { width: 274, height: 137 })
+  assert.deepEqual(previewSize(820, portrait, true), { width: 320, height: 400 })
+  assert.deepEqual(previewSize(820, photo.attachment!, true), { width: 320, height: 320 * .72 })
+  assert.deepEqual(previewSize(820, landscape, false), { width: 280, height: 140 })
+})
+
+test('a saved video shows its duration alongside the connection hint, without offering playback', () => {
+  const video: Message = { ...file, kind: 'video', attachment: { ...file.attachment!,
+    name: 'Clip.mp4', mime: 'video/mp4', duration: 64.8 } }
+  assert.equal(savedAttachment(video)?.note, '1 КиБ · 1:05 · ' + local.missing)
+  assert.equal(attachmentKey(video, direct, 'photo'), undefined)
+})
 
 test('avatar and preview keys bind the current file, chat and membership. Videos and documents never get full-image keys', () => {
   assert.equal(avatarKey(direct), undefined)

@@ -60,7 +60,8 @@ export function Quote({ sourceId, quote, author, jump, onLongPress }: {
   const content = <QuoteText author={author} text={text} />
   const testID = 'reply-quote-' + sourceId
   if (!jump || !quote || 'deleted_at' in quote) {
-    return <View testID={testID} style={styles.quote}>{content}</View>
+    return <View testID={testID} style={[styles.quote,
+      quote && !('deleted_at' in quote) && { backgroundColor: colors.reaction }]}>{content}</View>
   }
   return <Pressable nativeID={testID} testID={testID} accessibilityRole="button" accessibilityLabel={strings.jumpToReply(author, text)}
     onPress={() => jump(quote.message_id, sourceId)} onLongPress={onLongPress}

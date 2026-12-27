@@ -183,11 +183,19 @@ extension DesignUI {
     // Stop the fixture after signing in on the disposable simulator.
     func testUnreachableServer() {
         let back = "Вернуться ко входу"
-        XCTAssertTrue(app.buttons[back].waitForExistence(timeout: 45))
-        tapSetting(back)
+        // A valid snapshot keeps the chat tabs mounted. Only an expired or
+        // missing snapshot offers local sign-out directly on the retry screen.
+        let cached = settings.waitForExistence(timeout: 6)
+        if cached { openPreferences() }
+        let forget = app.buttons[cached ? "offline-forget" : back]
+        XCTAssertTrue(forget.waitForExistence(timeout: 45))
+        if cached && !forget.isHittable { app.swipeUp() }
+        XCTAssertTrue(forget.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        forget.tap()
         app.alerts.buttons["Отмена"].tap()
-        XCTAssertTrue(app.buttons["Попробовать снова"].exists)
-        tapSetting(back)
+        XCTAssertTrue(app.buttons[cached ? "Данные и память" : "Попробовать снова"].exists)
+        XCTAssertTrue(forget.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        forget.tap()
         app.alerts.buttons[back].tap()
         XCTAssertTrue(app.buttons["Сервер"].waitForExistence(timeout: 8))
         app.terminate()

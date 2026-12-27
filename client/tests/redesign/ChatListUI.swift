@@ -12,7 +12,7 @@ extension DesignUI {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
-    private func openSearch() -> XCUIElement {
+    func openSearch() -> XCUIElement {
         let tab = app.buttons["tab-search"]
         XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 5))
         tab.tap()
@@ -22,7 +22,7 @@ extension DesignUI {
         return search
     }
 
-    private func returnToChats() {
+    func returnToChats() {
         // The native close symbol uses the simulator's language on iOS 26+.
         let close = NSPredicate(format: "label IN %@", ["Отмена", "Закрыть", "Close", "Cancel"])
         let cancel = app.buttons.matching(close).firstMatch
@@ -30,6 +30,21 @@ extension DesignUI {
         XCTAssertTrue(chatsTab.wait(for: \.isHittable, toEqual: true, timeout: 5))
         if !chatsTab.isSelected { chatsTab.tap() }
         XCTAssertTrue(app.buttons["Новый чат"].waitForExistence(timeout: 5))
+    }
+
+    @discardableResult
+    func checkChatsHeader() -> CGRect {
+        let bar = app.navigationBars.firstMatch
+        let title = bar.staticTexts["Чаты"].firstMatch
+        let create = bar.buttons["Новый чат"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(create.isHittable)
+        let left = title.frame
+        let right = create.frame
+        print("chats-header", bar.frame, left, right)
+        XCTAssertLessThan(left.maxX, right.minX)
+        XCTAssertEqual(left.midY, right.midY, accuracy: 1)
+        return bar.frame
     }
 
     @MainActor
@@ -53,13 +68,13 @@ extension DesignUI {
         XCTAssertTrue(row(200).label.contains("Закреплено"))
         XCTAssertTrue(second.label.contains("Непрочитанных: 2"))
         XCTAssertGreaterThanOrEqual(row(200).frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
-        let largeHeader = app.navigationBars.firstMatch.frame.height
+        let header = checkChatsHeader()
         let start = second.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: 0.18))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         sleep(1)
         capture("collapsed")
-        XCTAssertLessThan(app.navigationBars.firstMatch.frame.height, largeHeader - 30)
+        XCTAssertEqual(checkChatsHeader(), header)
         XCTAssertFalse(composer.exists)
         XCTAssertFalse(option("Закрепить").exists)
         XCTAssertFalse(second.label.contains("Закреплено"))

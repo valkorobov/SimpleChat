@@ -1,5 +1,5 @@
 import { Clock, HardDrive, Trash2 } from 'lucide-react-native'
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, View } from 'react-native'
 import { mediaCache } from '../../storage/media'
 import { lifetimes, limits, MiB, type MediaPreferences, type Usage } from '../../storage/mediaIndex'
@@ -9,6 +9,7 @@ import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { bytes } from '../media/strings'
 import { Live } from '../offline/Live'
+import { MediaOwner } from '../offline/MediaOwner'
 import { SettingsGroup } from './Group'
 
 const categories = [
@@ -19,9 +20,16 @@ const size = (n: number) => n >= 1024 * MiB
   ? (n / (1024 * MiB)).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ГиБ' : bytes(n)
 const daysLabel = (days: number) => days ? days + ' дней' : 'Без ограничения'
 
-export function DataStorage() {
+export function DataStorage({ onCleared }: { onCleared?: () => void }) {
   const { colors } = useTheme()
-  const owner = useContext(Live)?.owner
+  const live = useContext(Live)
+  const access = useContext(MediaOwner)
+  const owner = onCleared ? (access?.readOnly ? access.owner : undefined) : live?.owner
+  const current = useRef(owner)
+  useLayoutEffect(() => {
+    current.current = owner
+    return () => { current.current = undefined }
+  }, [owner])
   const [usage, setUsage] = useState<Usage>()
   const [busy, setBusy] = useState(true)
   const [cleared, setCleared] = useState(false)
@@ -52,7 +60,11 @@ export function DataStorage() {
   function clear() {
     Alert.alert('Очистить кэш?', 'Приложение удалит с устройства копии чатов и медиа. Для повторной загрузки потребуется интернет. Черновики и позиция чтения сохранятся.', [
       { text: 'Отмена', style: 'cancel' },
-      { text: 'Очистить', style: 'destructive', onPress: () => { void update('clear') } },
+      { text: 'Очистить', style: 'destructive', onPress: () => {
+        // An alert can outlive the local reader. A completed clear can also
+        // report failure after committing the removal of the list and index.
+        if (owner && current.current === owner) void update('clear').finally(onCleared)
+      } },
     ])
   }
   const used = usage.avatar + usage.sticker + usage.photo + usage.preview

@@ -1,4 +1,4 @@
-import { ArrowUp, FileUp, Maximize2, Smile } from 'lucide-react-native'
+import { ArrowUp, FileUp, Maximize2, Paperclip, Smile } from 'lucide-react-native'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ScrollViewInstance, type ViewInstance } from 'react-native'
@@ -12,6 +12,7 @@ import { isIOS, isIPad } from '../../platform/apple'
 import type { Media } from '../../sync/media'
 import type { Draft } from '../../sync/mentions'
 import { useChats } from '../chatContext'
+import { groups } from '../groups/strings'
 import { AttachButton } from '../media/AttachButton'
 import { StickerPicker, UploadCard } from '../media/Picker'
 import { media } from '../media/strings'
@@ -31,6 +32,48 @@ export type ComposerProps = {
   subscribeDraft: (notify: () => void) => () => void
   onDraft: (value: Draft) => void
   onSend: (media?: Media) => boolean | Promise<boolean>
+}
+
+export function BlockedComposer() {
+  const { colors } = useTheme()
+  return <AppText tone="secondary" style={{ textAlign: 'center', backgroundColor: colors.surface, padding: space.lg }}>
+    {groups.noSending}
+  </AppText>
+}
+
+// Reserve the same row as an empty iOS composer. No input, responder,
+// picker, draft subscription or keyboard command exists before verification.
+export function ReadOnlyComposer({ available = 0, width, blocked }: {
+  available?: number; width?: number; blocked?: boolean
+}) {
+  const { colors } = useTheme()
+  const screen = useWindowDimensions()
+  if (blocked) return <BlockedComposer />
+  const line = LINE_HEIGHT * screen.fontScale
+  const inline = inlineInput(width || screen.width, available, line)
+  const inset = inline && { paddingVertical: inline.inset }
+  const { minHeight } = inline ?? inputLimits(available || screen.height, line, 0)
+  return <View testID="offline-composer" accessible accessibilityRole="text" accessibilityLabel={strings.readOnly}
+    pointerEvents="none" style={[styles.phoneFooter, inset]}>
+    <View style={[styles.content, inline && styles.horizontal]}>
+      <Panel floating style={[styles.row, inset, inline && { flex: 1 }]}>
+        <View style={layout.icon}>
+          <SymbolIcon icon={Paperclip} symbol="plus" color={colors.placeholder} size={22} />
+        </View>
+        <View style={styles.field}>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.input, {
+            minHeight, paddingVertical: inline?.padding ?? 11, color: colors.placeholder,
+          }]}>{strings.readOnly}</Text>
+        </View>
+        <View style={layout.icon}>
+          <SymbolIcon icon={Smile} symbol="face.smiling" color={colors.placeholder} size={22} />
+        </View>
+        <View style={[layout.icon, { backgroundColor: colors.disabled }]}>
+          <SymbolIcon icon={ArrowUp} symbol="arrow.up" size={22} bold color={colors.onDisabled} />
+        </View>
+      </Panel>
+    </View>
+  </View>
 }
 
 export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, available, onChoosing }: ComposerProps & {

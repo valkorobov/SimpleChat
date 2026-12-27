@@ -38,3 +38,8 @@ export function bytes(size: number) {
   const [amount, suffix] = size >= MiB ? [size / MiB, ' МиБ'] : [size / 1024, ' КиБ']
   return amount.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + suffix
 }
+
+export function fileDetails(file: { size: number; duration?: number | null }) {
+  const time = Math.round(file.duration ?? 0)
+  return bytes(file.size) + (time ? ' · ' + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : '')
+}

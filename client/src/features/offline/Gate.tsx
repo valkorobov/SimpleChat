@@ -15,7 +15,7 @@ import { Center, ListRow, Loading } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { Access } from '../Access'
-import { Reader } from './Reader'
+import { Local } from './Local'
 import { Live } from './Live'
 import { MediaOwner } from './MediaOwner'
 
@@ -88,25 +88,26 @@ export function Gate({ children }: { children: ReactNode }) {
     Alert.alert('Вернуться ко входу?',
       'Данные входа и сохранённая переписка будут удалены с этого устройства. На недоступном сервере сессия останется активной.',
       [{ text: 'Отмена', style: 'cancel' }, { text: 'Вернуться ко входу', style: 'destructive',
-        onPress: () => { void gate.forget() } }])
+        onPress: () => { void gate.forget(state) } }])
   }
 
   const canForget = !api.current() && !state.refreshing
   const expired = state.kind === 'expired'
   const owner = state.kind === 'live' ? state.boot.owner : state.kind === 'local' ? state.owner : undefined
   const media = useMemo(() => owner && ({ owner, readOnly: state.kind !== 'live' }), [owner, state.kind])
-  return <SafeAreaView edges={state.kind === 'live' ? ['left', 'right'] : undefined}
+  const local = state.kind === 'local' ? {
+    ...state, positions: gate.positions, select: gate.select, retry: gate.retry,
+    onForget: canForget ? forget : undefined, onCleared: () => gate.cleared(state.snapshot),
+  } : undefined
+  return <SafeAreaView edges={owner ? ['left', 'right'] : undefined}
     style={{ flex: 1, backgroundColor: colors.canvas }}>
     <View style={{ flex: 1 }} accessibilityElementsHidden={hidden}>
       <MediaOwner.Provider value={media}>
-        {state.kind === 'live'
-          ? <Live.Provider key={state.boot.owner.sessionId} value={state.boot}>{children}</Live.Provider>
+        {owner
+          ? <Live.Provider key={owner.sessionId} value={state.kind === 'live' ? state.boot : undefined}>
+            <Local.Provider value={local}>{children}</Local.Provider>
+          </Live.Provider>
           : state.kind === 'login' ? <Access />
-          : state.kind === 'local' ? <Reader list={state.snapshot.list} selected={state.selected}
-            accountId={state.owner.accountId} history={state.saved?.history} loading={!!state.loading}
-            checkedAt={state.saved?.checkedAt ?? state.snapshot.checkedAt} refreshing={!!state.refreshing}
-            onSelect={gate.select} onRetry={gate.retry} positions={gate.positions}
-            onForget={canForget ? forget : undefined} />
           : expired || state.kind === 'error' ? <View style={{ flex: 1 }} testID={expired ? 'cache-expired' : undefined}>
             <Center icon={WifiOff} text={expired ? 'Подключитесь к интернету, чтобы проверить доступ' : ru[state.error]}
               subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: gate.retry }} />

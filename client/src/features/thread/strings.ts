@@ -9,6 +9,7 @@ export const strings = {
   jump: 'К новым сообщениям',
   bottom: 'К последнему сообщению',
   composer: 'Сообщение',
+  readOnly: 'Только чтение',
   send: 'Отправить',
   me: 'Вы',
   menu: 'Меню сообщения',

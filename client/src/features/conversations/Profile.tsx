@@ -1,31 +1,26 @@
-import { Ban, Bell, ChevronRight, HardDrive, KeyRound, LifeBuoy, LogOut, MonitorSmartphone, Moon, ShieldAlert, ShieldCheck } from 'lucide-react-native'
+import { Ban, Bell, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react-native'
 import { useState } from 'react'
-import { Pressable, View } from 'react-native'
+import { View } from 'react-native'
 import { api } from '../../api/transport'
-import { isIOS, isIPad } from '../../platform/apple'
+import { isIOS } from '../../platform/apple'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, ListRow, Notice, Separator } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
-import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
-import { useTheme } from '../../ui/theme'
 import { ThemeSwitch } from '../../ui/ThemeSwitch'
 import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
-import { Option, Section } from '../groups/controls'
+import { Option } from '../groups/controls'
 import { AvatarEditor } from '../media/Picker'
 import { useNotificationRecovery } from '../notifications'
 import { SettingsGroup } from '../settings/Group'
+import { PreferenceList, SettingsButton } from '../settings/PreferenceList'
 
 export function ProfileButton() {
-  const { colors } = useTheme()
   const { session: { profile }, show, avatar } = useChats()
-  return <Pressable onPress={() => show('settings')} accessibilityRole="button"
-    accessibilityLabel={ru.settings}
-    {...(!isIOS && { dataSet: { sc: 'icon' } })}
-    style={({ pressed }) => [layout.icon, isIPad && { cursor: 'pointer' }, pressed && { backgroundColor: colors.accent }]}>
+  return <SettingsButton onPress={() => show('settings')}>
     <Avatar name={profile.display_name} size={isIOS ? 38 : 40} accountId={profile.account_id} revision={avatar} />
-  </Pressable>
+  </SettingsButton>
 }
 
 const titles = { ...ru, ...groups }
@@ -54,7 +49,6 @@ export function PersonalProfile() {
 export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') => void }) {
   const { session: { profile }, show, avatar } = useChats()
   const restoreNotifications = useNotificationRecovery()
-  const { colors, mode } = useTheme()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   async function logout() {
@@ -62,45 +56,18 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
     try { await api.logout() }
     catch { restoreNotifications?.(); setError(true); setBusy(false) }
   }
-  if (open) return <View style={{ gap: space.xxl }}>
-    <Section>
-      <Pressable accessibilityRole="button" accessibilityLabel={ru.profile}
-        accessibilityValue={{ text: profile.display_name + ', @' + profile.username }}
-        disabled={busy} onPress={() => open('profile')}
-        style={({ pressed }) => [layout.row, { padding: space.md, borderRadius: 16,
-          backgroundColor: pressed ? colors.pressed : colors.surface }]}>
-        <Avatar name={profile.display_name} size={64} accountId={profile.account_id} revision={avatar} />
-        <View style={{ flex: 1, gap: space.xs }}>
-          <AppText variant="title">{profile.display_name}</AppText>
-          <AppText tone="secondary">@{profile.username}</AppText>
-        </View>
-        <SymbolIcon icon={ChevronRight} symbol="chevron.forward" color={colors.secondary} size={17} />
-      </Pressable>
-    </Section>
-    <SettingsGroup>
-      <ListRow label={ru.theme} icon={Moon} symbol="circle.lefthalf.filled" value={ru[mode]}
-        disabled={busy} disclosure onPress={() => open('appearance')} />
-      {isIOS && <ListRow label={ru.storage} icon={HardDrive} symbol="internaldrive" disabled={busy}
-        disclosure onPress={() => show('storage')} />}
-      <ListRow label={ru.notifications} icon={Bell} symbol="bell" disabled={busy} disclosure onPress={() => show('notifications')} />
-    </SettingsGroup>
-    <SettingsGroup title="Аккаунт">
-      <ListRow label={ru.factors} subtitle="Пароль, TOTP и ключи доступа" icon={KeyRound} symbol="lock.shield"
-        disabled={busy} disclosure onPress={() => show('factors')} />
-      <ListRow label={ru.devices} icon={MonitorSmartphone} symbol="desktopcomputer" disabled={busy} disclosure onPress={() => show('devices')} />
-      <ListRow label={ru.recovery} icon={LifeBuoy} symbol="lifepreserver" disabled={busy} disclosure onPress={() => show('recovery')} />
-      <ListRow label={ru.journal} icon={ShieldCheck} symbol="clock.arrow.circlepath" disabled={busy} disclosure onPress={() => show('journal')} />
-      <ListRow label={groups.blocked} icon={Ban} symbol="nosign" disabled={busy} disclosure onPress={() => show('blocked')} />
-    </SettingsGroup>
-    <SettingsGroup>
-      <ListRow label={ru.emergency} icon={ShieldAlert} symbol="exclamationmark.shield" danger disclosure
-        disabled={busy} onPress={() => show('emergency')} />
-      <Option label={ru.logout} icon={LogOut} symbol="rectangle.portrait.and.arrow.right" danger disabled={busy}
-        confirmation="Вы выйдете из аккаунта на этом устройстве. Для доступа к чатам понадобится новый вход."
-        confirmLabel="Выйти" onPress={logout} />
-    </SettingsGroup>
-    {error && <Notice text={ru.logoutFailed} />}
-  </View>
+  if (open) return <PreferenceList
+    account={{
+      name: profile.display_name, username: profile.username, busy,
+      avatar: <Avatar name={profile.display_name} size={64} accountId={profile.account_id} revision={avatar} />,
+      open: page => page === 'profile' ? open(page) : show(page),
+    }}
+    open={page => page === 'appearance' ? open(page) : show(page)}
+    exit={<Option label={ru.logout} icon={LogOut} symbol="rectangle.portrait.and.arrow.right" danger disabled={busy}
+      confirmation="Вы выйдете из аккаунта на этом устройстве. Для доступа к чатам понадобится новый вход."
+      confirmLabel="Выйти" onPress={logout} />}
+    error={error && <Notice text={ru.logoutFailed} />}
+  />
   return <View style={{ gap: space.lg }}>
     <View style={layout.row}>
       <Avatar name={profile.display_name} size={56} accountId={profile.account_id} revision={avatar} />

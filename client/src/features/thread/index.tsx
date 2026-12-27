@@ -1,8 +1,8 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
-import { ArrowDown, ChevronLeft, Info, MessagesSquare } from 'lucide-react-native'
+import { ChevronLeft, Info, MessagesSquare } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
-  FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
+  KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
 } from 'react-native'
 import type { Chat, Message } from '../../api/chat'
 import type { Pending } from '../../sync/outbox'
@@ -29,7 +29,8 @@ import { ReplyContext, ReplyNavigation, useReplyNavigation } from './ReplyNaviga
 import type { Anchor } from './geometry'
 import { firstUnread, joins, newDay, rowKey, timeline, type Row } from './timeline'
 import { useFeedPosition } from './useFeedPosition'
-import { Composer, type ComposerProps } from './Composer'
+import { Feed } from './Feed'
+import { BlockedComposer, Composer, type ComposerProps } from './Composer'
 import { strings } from './strings'
 import { useReadPosition } from './useReadPosition'
 
@@ -109,8 +110,7 @@ export function Thread(props: ThreadProps) {
         <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
           <History {...props} navigation={navigation} footer={footer} active={props.active && (!choosing || chat.blocked)} />
           <View ref={footer} collapsable={false} testID="thread-footer">
-            {chat.blocked ? <AppText tone="secondary" style={[styles.text, { backgroundColor: colors.surface,
-              padding: space.lg }]}>{groups.noSending}</AppText> :
+            {chat.blocked ? <BlockedComposer /> :
               <Composer active={props.active} available={available} onChoosing={setChoosing} getDraft={props.getDraft}
                 subscribeDraft={props.subscribeDraft} onDraft={props.onDraft} onSend={send} />}
           </View>
@@ -142,10 +142,11 @@ function History({
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
   const read = useReadPosition(thread.trackRead && active && caughtUp && !seeking && !loading && (!visit || visit.mode === 'local'),
     onRead, footer)
-  const { list, divider, pinned, away, attach, capture, align, latest, beginDrag, seek, onScroll } = useFeedPosition({
+  const position = useFeedPosition({
     membershipId: chat.membership_id, positions, rows, read, destination,
     loadEarlier: !visit && hasMore && !fetchingMore && !error ? onLoadMore : undefined,
   })
+  const { divider, pinned, away, attach, capture, seek } = position
   const handlers = useRef({ onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open })
   useLayoutEffect(() => {
     handlers.current = { onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open }
@@ -250,52 +251,20 @@ function History({
                 <AppText variant="callout" tone="accent" style={styles.link}>{strings.firstUnread}</AppText>}
             </Pressable>
           )}
-          <View style={styles.root} ref={read.viewport} collapsable={false} testID="message-history">
-            <FlatList
-              ref={list}
-              data={rows}
-              keyExtractor={rowKey}
-              initialNumToRender={52}
-              maxToRenderPerBatch={50}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="interactive"
-              contentContainerStyle={styles.feed}
-              scrollEventThrottle={16}
-              onScrollBeginDrag={() => { beginDrag() }}
-              onScroll={onScroll}
-              onScrollToIndexFailed={({ index, averageItemLength }) =>
-                list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })}
-              onLayout={align}
-              onContentSizeChange={align}
-              maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : { minIndexForVisible: 1 }}
-              ListHeaderComponent={hasMore ? (
-                <Pressable
-                  onPress={onLoadMore}
-                  disabled={fetchingMore} aria-busy={fetchingMore}
-                  accessibilityRole="button"
-                  accessibilityLabel={strings.earlier}
-                  style={styles.action}
-                >
-                  {fetchingMore ? <Spinner color={colors.accent} /> :
-                    <AppText variant="callout" tone="accent" style={styles.link}>{strings.earlier}</AppText>}
-                </Pressable>
-              ) : undefined}
-              renderItem={({ item, index }) => bubble(item, index)}
-            />
-          </View>
-          {away && (
-            <Pressable
-              ref={read.jump}
-              onPress={latest}
-              accessibilityRole="button"
-              accessibilityLabel={arrivals ? `${strings.jump}, ${arrivals}` : strings.bottom}
-              style={({ pressed }) => [styles.jump, { backgroundColor: pressed ? colors.pressed : colors.surface,
-                borderColor: colors.outline }]}
-            >
-              <SymbolIcon icon={ArrowDown} symbol="arrow.down" bold color={colors.accent} size={20} />
-              {arrivals > 0 && <AppText variant="caption" tone="accent" style={styles.count}>{arrivals}</AppText>}
-            </Pressable>
-          )}
+          <Feed rows={rows} position={position} viewport={read.viewport} jump={read.jump} arrivals={arrivals}
+            earlier={hasMore ? (
+              <Pressable
+                onPress={onLoadMore}
+                disabled={fetchingMore} aria-busy={fetchingMore}
+                accessibilityRole="button"
+                accessibilityLabel={strings.earlier}
+                style={styles.action}
+              >
+                {fetchingMore ? <Spinner color={colors.accent} /> :
+                  <AppText variant="callout" tone="accent" style={styles.link}>{strings.earlier}</AppText>}
+              </Pressable>
+            ) : undefined}
+            renderItem={({ item, index }) => bubble(item, index)} />
         </View>
         {context && visit && <ReplyContext key={visit.target} rows={context} targetId={visit.target}
           renderRow={(item, index, attachCell) => bubble(item, index, context, attachCell)} />}
@@ -325,17 +294,10 @@ const styles = StyleSheet.create({
   peer: { minWidth: 0, flexShrink: 1, minHeight: target, flexDirection: 'row', alignItems: 'center',
     gap: space.sm, paddingHorizontal: space.sm, borderRadius: space.md },
   compactPeer: { gap: space.xs, paddingHorizontal: 0 },
-  feed: { paddingVertical: space.md, paddingHorizontal: isIOS ? space.md : space.lg },
   empty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xxl, gap: space.lg },
   badge: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
   text: { textAlign: 'center' },
   error: { paddingHorizontal: space.lg, paddingTop: space.sm, alignItems: 'center' },
   action: { minHeight: target, justifyContent: 'center', alignSelf: 'center', alignItems: 'center' },
   link: { textAlign: 'center', fontWeight: '600' },
-  jump: {
-    ...layout.row, position: 'absolute', right: space.lg, bottom: space.sm, gap: space.xs,
-    justifyContent: 'center', minWidth: target, minHeight: target, paddingHorizontal: 10,
-    borderRadius: target / 2, borderWidth: StyleSheet.hairlineWidth,
-  },
-  count: { fontWeight: '600', fontVariant: ['tabular-nums'] },
 })

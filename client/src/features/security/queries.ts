@@ -2,7 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { useIsFocused } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { getSecurityEvents, markSecurityRead } from '../../api/security'
-import { useChats } from '../chatContext'
+import { useChatPane, useChats } from '../chatContext'
 import { useReadPosition } from '../thread/useReadPosition'
 import { eventsFor, SecurityReadCursor } from './events'
 
@@ -27,7 +27,7 @@ export function useEvents(important: boolean) {
 }
 
 export function useSecurityPreview() {
-  const { system } = useChats()
+  const { system } = useChatPane()
   return { latest: system?.last_event, unreadCount: system?.unread_count ?? 0 }
 }
 

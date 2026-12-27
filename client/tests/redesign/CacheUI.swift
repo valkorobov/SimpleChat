@@ -1,11 +1,14 @@
+import UIKit
 import XCTest
 
 // Use a disposable install, --cache fixture and a Metro copy with a 30 s
 // lifetime. Each cold start below kills the app process, including QueryClient.
 extension DesignUI {
-    private var cachedRow: XCUIElement {
-        app.buttons["offline-chat-00000000-0000-4000-8000-000000000200"]
+    private func localRow(_ number: Int) -> XCUIElement {
+        app.buttons[String(format: "offline-chat-00000000-0000-4000-8000-%012d", number)]
     }
+
+    private var cachedRow: XCUIElement { localRow(200) }
 
     private var cachedText: XCUIElement {
         // Never check the list preview in place of a persisted message.
@@ -15,6 +18,10 @@ extension DesignUI {
     private var expired: XCUIElement {
         app.descendants(matching: .any)["cache-expired"]
     }
+
+    private var connection: XCUIElement { app.buttons["offline-retry"] }
+    private var readOnly: XCUIElement { app.staticTexts["offline-composer"] }
+    private var viewport: XCUIElement { app.descendants(matching: .any)["message-history"] }
 
     private func bubble(_ id: Int) -> XCUIElement {
         app.descendants(matching: .any)[String(format: "message-00000000-0000-4000-8000-%012d", id)]
@@ -30,7 +37,9 @@ extension DesignUI {
         hold(mode)
         app.launch()
         XCTAssertTrue(cachedRow.waitForExistence(timeout: 9))
-        XCTAssertFalse(settings.exists)
+        XCTAssertTrue(connection.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.isHittable)
+        XCTAssertFalse(row(200).exists)
     }
 
     private func startCold(_ mode: String) {
@@ -40,7 +49,189 @@ extension DesignUI {
         cachedRow.tap()
         XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
         XCTAssertFalse(composer.exists)
-        XCTAssertFalse(app.buttons["Сведения о чате"].exists)
+        XCTAssertTrue(readOnly.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Сведения о чате"].isHittable)
+        XCTAssertFalse(app.buttons["Отправить"].exists)
+    }
+
+    private func checkOfflineAction(_ label: String) {
+        app.buttons[label].tap()
+        let alert = app.alerts["Нет соединения"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Закрыть"].tap()
+        XCTAssertFalse(composer.exists)
+    }
+
+    private var tablet: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    func testCacheNavigation() {
+        openThread()
+        let live = viewport.frame
+        let last = bubble(100087).frame
+        restartCached("offline")
+        checkChatsHeader()
+        capture("offline-list")
+        checkOfflineAction("Новый чат")
+        cachedRow.tap()
+        XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
+        XCTAssertTrue(readOnly.waitForExistence(timeout: 5))
+        XCTAssertEqual(readOnly.label, "Только чтение")
+        XCTAssertFalse(composer.exists)
+        sleep(1)
+        capture("offline-thread")
+        let saved = viewport.frame
+        XCTAssertEqual(saved.minY, live.minY, accuracy: 1)
+        XCTAssertEqual(saved.maxY, live.maxY, accuracy: 1)
+        XCTAssertEqual(bubble(100087).frame.midY, last.midY, accuracy: 1)
+        XCTAssertEqual(readOnly.frame.minY, saved.maxY, accuracy: 1)
+        checkOfflineAction("Сведения о чате")
+        if tablet {
+            XCTAssertTrue(cachedRow.isSelected)
+            XCTAssertLessThan(cachedRow.frame.maxX, saved.minX)
+            XCTAssertTrue(app.buttons["Скрыть список чатов"].isHittable)
+        } else {
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(cachedRow.waitForExistence(timeout: 5))
+            XCTAssertFalse(readOnly.exists)
+            XCTAssertTrue(chatsTab.isSelected)
+        }
+        fixture("cache/session-only")
+        fixture("cache/hold-refresh")
+        connection.tap()
+        fixture("cache/session-only")
+        fixture("cache/online")
+        XCTAssertTrue(row(200).waitForExistence(timeout: 12))
+        XCTAssertFalse(connection.exists)
+        if tablet {
+            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            XCTAssertTrue(row(200).isSelected)
+        } else {
+            XCTAssertFalse(composer.exists)
+            XCTAssertTrue(chatsTab.isSelected)
+        }
+    }
+
+    private func warmList() {
+        XCTAssertTrue(row(200).waitForExistence(timeout: 15))
+        sleep(2) // The first list render does not wait for the SQLite commit.
+    }
+
+    func testCacheArchive() {
+        warmList()
+        let header = checkChatsHeader()
+        capture("online-list")
+        restartCached("hold-refresh")
+        XCTAssertEqual(checkChatsHeader(), header)
+        XCTAssertTrue(app.buttons["Архив"].isHittable)
+        app.buttons["Архив"].tap()
+        XCTAssertTrue(localRow(229).waitForExistence(timeout: 5))
+        XCTAssertFalse(cachedRow.exists)
+        capture("offline-archive")
+        app.buttons["К чатам"].tap()
+        XCTAssertTrue(cachedRow.waitForExistence(timeout: 5))
+        fixture("cache/session-only")
+    }
+
+    func testCacheTabs() {
+        warmList()
+        restartCached("hold-refresh")
+        if !tablet { XCTAssertTrue(chatsTab.isSelected) }
+        let search = tablet ? app.descendants(matching: .any)["sidebar-search"] : openSearch()
+        if tablet { search.tap() }
+        search.typeText("friend2")
+        XCTAssertTrue(cachedRow.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(localRow(201).isHittable)
+        XCTAssertFalse(app.buttons["Найти собеседника"].exists)
+        capture("offline-search")
+        if tablet { app.buttons["Очистить поиск"].tap() }
+        else { returnToChats() }
+        XCTAssertTrue(cachedRow.waitForExistence(timeout: 5))
+
+        settings.tap()
+        let devices = app.buttons["Устройства"]
+        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+        XCTAssertFalse(devices.isEnabled)
+        XCTAssertTrue(app.buttons["Данные и память"].isEnabled)
+        XCTAssertTrue(app.buttons["Оформление"].isEnabled)
+        XCTAssertFalse(app.buttons["Выйти"].exists)
+        capture("offline-settings")
+        if tablet { app.buttons["Закрыть"].tap() }
+        else { chatsTab.tap() }
+        XCTAssertTrue(cachedRow.waitForExistence(timeout: 5))
+        fixture("cache/session-only")
+    }
+
+    func testCacheSettingsReconnect() {
+        warmList()
+        restartCached("hold-refresh")
+        settings.tap()
+        let devices = app.buttons["Устройства"]
+        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+        XCTAssertFalse(devices.isEnabled)
+        fixture("cache/session-only")
+        fixture("cache/hold-list")
+        sleep(1)
+        if tablet { XCTAssertTrue(app.buttons["Закрыть"].isHittable) }
+        else { XCTAssertTrue(settings.isSelected) }
+        XCTAssertFalse(devices.isEnabled)
+        fixture("cache/list-only")
+        fixture("cache/online")
+        XCTAssertTrue(devices.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        if tablet { XCTAssertTrue(app.buttons["Закрыть"].isHittable) }
+        else { XCTAssertTrue(settings.isSelected) }
+        XCTAssertFalse(connection.exists)
+        capture("settings-reconnected")
+        if tablet { app.buttons["Закрыть"].tap() }
+        else { chatsTab.tap() }
+        XCTAssertTrue(row(200).waitForExistence(timeout: 5))
+    }
+
+    func testCacheSearchReconnect() {
+        warmList()
+        restartCached("hold-refresh")
+        let search = openSearch()
+        search.typeText("friend2")
+        XCTAssertTrue(cachedRow.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(localRow(201).isHittable)
+        fixture("cache/session-only")
+        fixture("cache/hold-list")
+        sleep(1)
+        XCTAssertEqual(search.value as? String, "friend2")
+        fixture("cache/list-only")
+        fixture("cache/online")
+        XCTAssertTrue(row(201).waitForExistence(timeout: 8))
+        capture("search-reconnected")
+        XCTAssertEqual(search.value as? String, "friend2")
+        XCTAssertFalse(row(200).exists)
+    }
+
+    func testCacheOfflineClear() {
+        startCold("offline")
+        if !tablet { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        settings.tap()
+        app.buttons["Данные и память"].tap()
+        let clear = app.buttons["Очистить кэш"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        if !clear.isHittable { app.swipeUp() }
+        clear.tap()
+        app.alerts.buttons["Очистить"].tap()
+        XCTAssertTrue(app.buttons["Попробовать снова"].waitForExistence(timeout: 8))
+        XCTAssertFalse(cachedRow.exists)
+        XCTAssertFalse(cachedText.exists)
+        XCTAssertFalse(readOnly.exists)
+        fixture("cache/session-only")
+        app.terminate()
+        fixture("cache/hold-refresh")
+        app.launch()
+        XCTAssertFalse(cachedRow.waitForExistence(timeout: 3))
+        fixture("cache/session-only")
+        fixture("cache/online")
+        XCTAssertTrue(row(200).waitForExistence(timeout: 10))
+        row(200).tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
+        fixture("cache/refetched")
     }
 
     // Works on the baseline as well. Start with the same warm Metro and
@@ -99,7 +290,7 @@ extension DesignUI {
         sleep(1)
 
         restartCached("hold-refresh")
-        app.buttons["offline-chat-00000000-0000-4000-8000-000000000203"].tap()
+        localRow(203).tap()
         XCTAssertTrue(bubble(400006).waitForExistence(timeout: 5))
         XCTAssertFalse(composer.exists)
         XCTAssertFalse(message(text).exists)
@@ -184,6 +375,7 @@ extension DesignUI {
         app.terminate()
         app.launch()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(row(200).waitForExistence(timeout: 10))
         settings.tap()
         let data = app.buttons["Данные и память"]
         XCTAssertTrue(data.waitForExistence(timeout: 6))
@@ -251,7 +443,7 @@ extension DesignUI {
         app.terminate()
         hold("hold-refresh")
         app.launch()
-        let row = app.buttons["offline-chat-00000000-0000-4000-8000-000000000201"]
+        let row = localRow(201)
         XCTAssertTrue(row.waitForExistence(timeout: 9))
         row.tap()
         XCTAssertTrue(bubble(200007).waitForExistence(timeout: 5))
@@ -275,6 +467,13 @@ extension DesignUI {
         XCTAssertTrue(cachedText.waitForExistence(timeout: 5))
         fixture("cache/unchanged")
         capture("cache-online")
+        if !tablet {
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(row(200).waitForExistence(timeout: 5))
+            XCTAssertTrue(chatsTab.isSelected)
+            XCTAssertTrue(settings.isHittable)
+            XCTAssertTrue(app.buttons["tab-search"].isHittable)
+        }
 
         app.terminate()
         fixture("cache/hold-refresh")

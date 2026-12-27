@@ -5,7 +5,7 @@ import { isIPhone } from '../../platform/apple'
 import { paletteFor } from '../../ui/colors'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
-import { useChats } from '../chatContext'
+import { useChatPane } from '../chatContext'
 import { unreadBadge } from '../conversationList'
 
 // Metro resolves the keyboard navigation and browser history helpers only on Web.
@@ -14,7 +14,7 @@ export function SkipToComposer() { return null }
 
 export function ChatTabs() {
   const { highContrast } = useTheme()
-  const { chats, system } = useChats()
+  const { chats, system } = useChatPane()
   if (!isIPhone) return <Slot />
 
   const badge = unreadBadge(chats, system?.unread_count)

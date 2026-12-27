@@ -3,14 +3,16 @@ import { Archive, ChevronLeft, ChevronRight, Mail, SquarePen, X } from 'lucide-r
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Platform, Pressable, StyleSheet, View, type ViewInstance } from 'react-native'
 import { ScreenStack, ScreenStackHeaderLeftView, ScreenStackItem, type SearchBarCommands } from 'react-native-screens'
-import { isIOS, isIPad } from '../../platform/apple'
+import { isIOS, isIPad, isIPhone } from '../../platform/apple'
 import { AppText, IconButton } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
 import { useProminentTint, useTheme } from '../../ui/theme'
 import { usePageTitle } from '../../ui/usePageTitle'
-import { useChats } from '../chatContext'
+import { useChatPane } from '../chatContext'
+import { Connection, explainOffline } from '../offline/Connection'
+import { SettingsButton as LocalSettingsButton } from '../settings/PreferenceList'
 import { groups } from '../groups/strings'
 import { ProfileButton } from './Profile'
 
@@ -18,18 +20,28 @@ type ListActions = {
   archive: boolean; back: () => void; onSearch: (text: string) => void
 }
 
+function SettingsButton() {
+  const pane = useChatPane()
+  return 'local' in pane ? <LocalSettingsButton onPress={() => pane.show('settings')} /> : <ProfileButton />
+}
+
+function newChat(pane: ReturnType<typeof useChatPane>) {
+  if ('local' in pane) explainOffline(pane.local)
+  else pane.show('write')
+}
+
 // The iPad list has its own navigation bar. Mounting Stack.Toolbar here would
 // write to the selected conversation's navigation item in Expo Router.
 export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch'> & { children: ReactNode }) {
   const { colors, scheme } = useTheme()
   const prominentTint = useProminentTint()
-  const { show } = useChats()
+  const pane = useChatPane()
   return <ScreenStack style={{ flex: 1 }}>
     <ScreenStackItem screenId="sidebar" style={StyleSheet.absoluteFill} activityState={2}
       contentStyle={{ flex: 1, backgroundColor: colors.canvas }}
       headerConfig={{
         title: archive ? groups.archive : ru.chats, color: colors.text, titleColor: colors.text,
-        largeTitle: true, largeTitleColor: colors.text, largeTitleHideShadow: true, hideShadow: true,
+        largeTitle: false, hideShadow: true,
         experimental_userInterfaceStyle: scheme, translucent: true, backgroundColor: 'transparent',
         headerLeftBarButtonItems: archive ? [{
           type: 'button', icon: { type: 'sfSymbol', name: 'chevron.backward' },
@@ -37,9 +49,14 @@ export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch
         }] : undefined,
         headerRightBarButtonItems: [{
           type: 'button', icon: { type: 'sfSymbol', name: 'square.and.pencil' }, variant: 'prominent',
-          tintColor: prominentTint, accessibilityLabel: ru.write, onPress: () => show('write'),
+          tintColor: prominentTint, accessibilityLabel: ru.write, onPress: () => newChat(pane),
         }],
-        children: !archive && <ScreenStackHeaderLeftView hidesSharedBackground><ProfileButton /></ScreenStackHeaderLeftView>,
+        children: (!archive || 'local' in pane || pane.reconnecting) && <ScreenStackHeaderLeftView hidesSharedBackground>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {!archive && <SettingsButton />}
+            <Connection compact />
+          </View>
+        </ScreenStackHeaderLeftView>,
       }}>
       {children}
     </ScreenStackItem>
@@ -49,11 +66,13 @@ export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch
 export function ListHeader({ archive, back, onSearch, searchTab, query }: ListActions & { searchTab: boolean; query: string }) {
   const { colors } = useTheme()
   const prominentTint = useProminentTint()
-  const { show, chat, securitySelected } = useChats()
+  const pane = useChatPane()
+  const { chat } = pane
+  const securitySelected = 'local' in pane ? false : pane.securitySelected
   const searchBar = useRef<SearchBarCommands>(null)
   const initialQuery = useRef(query)
   useEffect(() => {
-    if (!isIPad || !initialQuery.current) return
+    if ((!isIPad && !searchTab) || !initialQuery.current) return
     // Expo installs the native header after the screen mounts. Seed it once
     // so subsequent keystrokes and cursor placement stay under UIKit's control.
     const frame = requestAnimationFrame(() => searchBar.current?.setText(initialQuery.current))
@@ -69,7 +88,7 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     if (archive) backButton.current?.focus()
     else (document.getElementById('archive-link') ?? document.getElementById('chat-search'))?.focus()
   }, [archive])
-  const write = () => show('write')
+  const write = () => newChat(pane)
   const search = isIOS && (isIPad || searchTab) && <Stack.SearchBar ref={searchBar} placement={searchTab ? 'automatic' : 'stacked'}
     placeholder={searchTab ? ru.searchPlaceholder : ru.chatSearch} autoCapitalize="none"
     tintColor={colors.accent} textColor={colors.text} cancelButtonText={groups.cancel}
@@ -77,13 +96,24 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     onCancelButtonPress={() => onSearch('')} />
   if (searchTab) return search
   if (isIOS) return <>
-    <Stack.Screen options={{ title }} />
-    {(archive || isIPad) && <Stack.Toolbar placement="left">
+    {/* UIKit places its large title below toolbar items. Keep the bold phone
+        title and the system compose button in the same navigation bar row. */}
+    <Stack.Screen options={{ title: isIPhone && !archive ? '' : title }} />
+    <Stack.Toolbar placement="left">
       {archive
         ? <Stack.Toolbar.Button icon="chevron.backward" accessibilityLabel={ru.back} onPress={back} />
-        : <Stack.Toolbar.View hidesSharedBackground><ProfileButton /></Stack.Toolbar.View>}
-    </Stack.Toolbar>}
+        : <Stack.Toolbar.View hidesSharedBackground>
+          <View style={styles.leading}>
+            {isIPad ? <SettingsButton /> :
+              <AppText accessibilityRole="header" testID="chats-title" variant="title" numberOfLines={1}
+                maxFontSizeMultiplier={1.15} style={styles.phoneTitle}>{title}</AppText>}
+            <Connection compact={isIPad} />
+          </View>
+        </Stack.Toolbar.View>}
+    </Stack.Toolbar>
     <Stack.Toolbar placement="right">
+      {archive && ('local' in pane || pane.reconnecting) &&
+        <Stack.Toolbar.View hidesSharedBackground><Connection compact /></Stack.Toolbar.View>}
       <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={ru.write}
         variant="prominent" tintColor={prominentTint} onPress={write} />
     </Stack.Toolbar>
@@ -102,16 +132,18 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
 }
 
 export function ListNotices({ showLinks, openArchive }: { showLinks: boolean; openArchive: () => void }) {
-  const { chats, accessLost, dismissNotice, incoming, show } = useChats()
-  const invitations = incoming.data?.items.length ?? 0
+  const pane = useChatPane()
+  const { chats } = pane
+  const live = 'local' in pane ? undefined : pane
+  const invitations = live?.incoming.data?.items.length ?? 0
   const archived = showLinks ? chats.filter(row => row.archived && !row.hidden) : []
   return <>
-    {accessLost && <View style={[layout.row, { paddingLeft: space.lg }]}>
+    {live?.accessLost && <View style={[layout.row, { paddingLeft: space.lg }]}>
       <AppText tone="danger" accessibilityRole="alert" style={{ flex: 1 }}>{groups.accessLost}</AppText>
-      <IconButton label={ru.close} icon={X} symbol="xmark" onPress={dismissNotice} />
+      <IconButton label={ru.close} icon={X} symbol="xmark" onPress={live.dismissNotice} />
     </View>}
-    {showLinks && (invitations > 0 || incoming.isError) &&
-      <ListLink inbox count={invitations} onPress={() => show('incoming')} />}
+    {showLinks && live && (invitations > 0 || live.incoming.isError) &&
+      <ListLink inbox count={invitations} onPress={() => live.show('incoming')} />}
     {archived.length > 0 && <ListLink count={archived.reduce((sum, item) => sum + item.unread_count, 0)}
       onPress={openArchive} />}
   </>
@@ -119,7 +151,7 @@ export function ListNotices({ showLinks, openArchive }: { showLinks: boolean; op
 
 function ListLink({ inbox, count, onPress }: { inbox?: boolean; count: number; onPress: () => void }) {
   const { colors } = useTheme()
-  const { wide } = useChats()
+  const { wide } = useChatPane()
   const label = inbox ? groups.incoming : groups.archive
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
     nativeID={Platform.OS === 'web' && !inbox ? 'archive-link' : undefined}
@@ -137,6 +169,8 @@ function ListLink({ inbox, count, onPress }: { inbox?: boolean; count: number; o
 }
 
 const styles = StyleSheet.create({
+  leading: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  phoneTitle: { fontSize: 32, fontWeight: '700', lineHeight: 38, letterSpacing: -.6 },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, gap: space.md,
     paddingTop: space.md, paddingBottom: space.xs },
   title: { flex: 1, fontSize: 26, lineHeight: 32, fontWeight: '700', letterSpacing: -.55 },

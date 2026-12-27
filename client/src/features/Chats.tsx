@@ -8,10 +8,11 @@ import { space } from '../ui/metrics'
 import { ru } from '../ui/strings'
 import { useKeyboardInset } from '../ui/tablet'
 import { useTheme } from '../ui/theme'
-import { useChats, useSelectChat } from './chatContext'
-import { searchChats, searchTabResults, withSecurity } from './conversationList'
-import { ConversationRow, SecurityRow } from './conversations/ConversationRow'
+import { useChatPane, useSelectChat } from './chatContext'
+import { visibleConversations } from './conversationList'
+import { ConversationRow, SavedConversationRow, SecurityRow } from './conversations/ConversationRow'
 import { ListHeader, ListNotices, Sidebar } from './conversations/Header'
+import { explainOffline } from './offline/Connection'
 import { groups } from './groups/strings'
 import { useSecurityPreview } from './security/queries'
 
@@ -21,13 +22,18 @@ function useListFilters() {
   return { archive, setArchive, query, setQuery }
 }
 
-// Only iPad swaps list instances on resize. Keep these filters above both
-// routes, separate from the thread so typing doesn't update the whole chat.
-const TabletFilters = createContext<ReturnType<typeof useListFilters> | null>(null)
+// Keep the two tabs' filters distinct across revalidation and iPad resizing.
+// The provider is scoped to the current session above both screen trees.
+type Filters = ReturnType<typeof useListFilters>
+const ListFilters = createContext<Filters | null>(null)
+const SearchFilters = createContext<Filters | null>(null)
 
-export function TabletListProvider({ children }: PropsWithChildren) {
-  const filters = useListFilters()
-  return <TabletFilters.Provider value={filters}>{children}</TabletFilters.Provider>
+export function ListFiltersProvider({ children }: PropsWithChildren) {
+  const list = useListFilters()
+  const search = useListFilters()
+  return <ListFilters.Provider value={list}>
+    <SearchFilters.Provider value={search}>{children}</SearchFilters.Provider>
+  </ListFilters.Provider>
 }
 
 function EmptySearch({ searchTab, findPerson }: { searchTab: boolean; findPerson: () => void }) {
@@ -48,24 +54,28 @@ function EmptySearch({ searchTab, findPerson }: { searchTab: boolean; findPerson
 export function Chats({ searchTab = false }: { searchTab?: boolean }) {
   const { colors } = useTheme()
   const focused = useIsFocused()
-  const { chats, chat, session, loadingChats, chatsError, reloadChats, show, securitySelected, wide } = useChats()
+  const pane = useChatPane()
+  const { chats, chat, wide, listWidth } = pane
+  const live = 'local' in pane ? undefined : pane
+  const { loadingChats, securitySelected = false } = live ?? {}
+  const chatsError = live?.reconnecting ? undefined : live?.chatsError
+  const reloadChats = 'local' in pane ? pane.local.retry : pane.reloadChats
   const keyboardInset = useKeyboardInset()
   const local = useListFilters()
-  const { archive, setArchive, query, setQuery } = useContext(TabletFilters) ?? local
+  const { archive, setArchive, query, setQuery } = useContext(searchTab ? SearchFilters : ListFilters) ?? local
   const search = useRef<ComponentRef<typeof TextInput>>(null)
   const { latest, unreadCount } = useSecurityPreview()
   const select = useSelectChat()
-  const accountId = session.profile.account_id
-  const rows = useMemo(() => searchTab
-    ? searchTabResults(chats, latest?.created_at, query)
-    : searchChats(withSecurity(chats, latest?.created_at, archive), query),
+  const accountId = 'local' in pane ? pane.local.owner.accountId : pane.session.profile.account_id
+  const rows = useMemo(() => visibleConversations(chats, latest?.created_at, query, archive, searchTab),
     [chats, latest?.created_at, archive, query, searchTab])
   const archiveStart = searchTab ? rows.findIndex(row => row.kind !== 'system' && row.archived) : -1
   const sidebar = isIOS && wide
   const searching = !!query.trim()
   const findPerson = () => {
     const name = query.trim()
-    show(name ? { lookup: name } : 'write')
+    if ('local' in pane) explainOffline(pane.local)
+    else pane.show(name ? { lookup: name } : 'write')
   }
   const actions = { archive, back: () => setArchive(false), onSearch: setQuery }
   const header = <ListHeader {...actions} searchTab={searchTab} query={query} />
@@ -85,7 +95,7 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
         onPress={() => { setQuery(''); if (web) search.current?.focus() }} />} />
   </View>
 
-  const list = <FlatList key={archive ? 'archive' : 'chats'} data={rows}
+  const list = <FlatList testID={'local' in pane ? 'offline-list' : undefined} key={archive ? 'archive' : 'chats'} data={rows}
     contentInsetAdjustmentBehavior={isIOS ? 'automatic' : 'never'}
     keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
     // The native large title uses a negative scroll offset. RN otherwise clamps it
@@ -101,8 +111,11 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
       : <>
         {index === archiveStart && <AppText accessibilityRole="header" variant="headline"
           style={{ padding: space.lg, paddingBottom: space.xs }}>{groups.archive}</AppText>}
-        <ConversationRow item={item} accountId={accountId} selected={chat?.membership_id === item.membership_id}
-          select={select} />
+        {'local' in pane
+          ? <SavedConversationRow item={item} accountId={accountId} wide={wide} listWidth={listWidth}
+            selected={chat?.membership_id === item.membership_id} select={select} />
+          : <ConversationRow item={item} accountId={accountId} selected={chat?.membership_id === item.membership_id}
+            select={select} />}
       </>}
     ListHeaderComponent={<>
       {sidebar && searchField}

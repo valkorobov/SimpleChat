@@ -109,7 +109,23 @@ test('dismissed, hidden or replaced participation cannot receive the old route o
   const after = access.snapshot()
   assert.ok(after.kind === 'live')
   assert.equal(after.boot.selected, undefined)
+  assert.equal(after.boot.droppedChatId, chat.chat_id)
   assert.equal(after.boot.positions.size, 0)
+})
+
+test('a route left behind an expired list cannot reopen a new membership with the same id', async t => {
+  const { access, advance, auth, fresh } = await setup(t)
+  await access.select(chat)
+  advance(CACHE_TTL)
+  access.check()
+  assert.equal(access.snapshot().kind, 'expired')
+  auth.resolve(session)
+  fresh.resolve({ items: [{ ...chat, membership_id: 'next' }] })
+  await setImmediate()
+  const after = access.snapshot()
+  assert.ok(after.kind === 'live')
+  assert.equal(after.boot.selected, undefined)
+  assert.equal(after.boot.droppedChatId, chat.chat_id)
 })
 
 test('24 hours is an exclusive boundary even during a list timeout after refresh', async t => {
@@ -166,13 +182,14 @@ test('active history expiry leaves only the most recent membership list and clos
   await setImmediate()
   const active = access.snapshot()
   assert.ok(active.kind === 'live')
-  active.boot.watchHistory(instant)
+  active.boot.watchHistory(instant, chat.chat_id)
   advance(5000)
   active.boot.confirmList({ items: [] }, instant + 5000)
   advance(CACHE_TTL - 5000)
   access.check()
   const local = access.snapshot()
   assert.ok(local.kind === 'local')
+  assert.equal(local.droppedChatId, chat.chat_id)
   assert.deepEqual(local.snapshot.list.items, [])
 })
 
@@ -274,4 +291,48 @@ test('a list response suspended for a full day cannot revive expired data on wak
   await setImmediate()
   assert.equal(access.snapshot().kind, 'expired')
   assert.deepEqual(stored, [])
+})
+
+test('navigation only reads visible snapshot memberships and clears the target on Back', async t => {
+  const hidden = { ...chat, chat_id: 'b', membership_id: 'second', hidden: true }
+  const { access, cache, auth, fresh } = await setup(t, { list: { items: [chat, hidden] }, checkedAt: instant })
+  let reads = 0
+  cache.read = async () => { reads++; return page }
+  await access.select({ ...hidden, hidden: false })
+  await access.select({ ...chat, membership_id: 'replaced' })
+  assert.equal(reads, 0)
+  await access.select(chat)
+  await access.select()
+  assert.equal(reads, 1)
+  auth.resolve(session)
+  fresh.resolve(list)
+  await setImmediate()
+  const state = access.snapshot()
+  assert.ok(state.kind === 'live')
+  assert.equal(state.boot.selected, undefined)
+  assert.equal(state.boot.droppedChatId, undefined)
+})
+
+test('offline storage cleanup drops the mounted snapshot and pending reads until a new list is verified', async t => {
+  const { access, auth, fresh, cache } = await setup(t)
+  const pending = Promise.withResolvers<SavedHistory>()
+  cache.read = () => pending.promise
+  const selecting = access.select(chat)
+  const before = access.snapshot()
+  assert.ok(before.kind === 'local')
+  access.cleared(before.snapshot)
+  assert.equal(access.snapshot().kind, 'checking')
+  pending.resolve(page)
+  await selecting
+  assert.equal(access.snapshot().kind, 'checking')
+  auth.resolve(session)
+  fresh.resolve(list)
+  await setImmediate()
+  const state = access.snapshot()
+  assert.ok(state.kind === 'live')
+  assert.equal(state.boot.selected, undefined)
+  assert.equal(state.boot.droppedChatId, chat.chat_id)
+  access.cleared(before.snapshot)
+  await access.forget(before)
+  assert.equal(access.snapshot(), state)
 })
