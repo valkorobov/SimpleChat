@@ -210,7 +210,7 @@ docker compose -f backend/compose.yaml run --rm -T dev uv run --frozen python -m
 
 - [Нагрузка и проверка прав](ops/load/README.md) и [результаты стенда](ops/load/REPORT.md).
 - [Снимки БД и вложений, сверка прав и восстановление](ops/backup/README.md). [Архивирование WAL и восстановление на заданный момент](ops/wal/README.md).
-- [Прямые уведомления APNs](docs/apns.md) и [проверки CI](.github/workflows/ci.yml).
+- [Прямые уведомления APNs](docs/apns.md), [план Web Push](docs/web-push-plan.md) и [проверки CI](.github/workflows/ci.yml).
 
 Локальный Compose по умолчанию не включает непрерывное резервирование или внешнюю доставку push. Запуск закрытой беты требует настройки этих служб и проверки на реальных устройствах.
 
