@@ -8,6 +8,8 @@ test('settings accepts journal deep links and leaves conversation actions in the
   assert.equal(isSettingsPanel('blocked'), true)
   assert.equal(isSettingsPanel('notifications'), true)
   assert.equal(isSettingsPanel('profile'), true)
+  assert.equal(isSettingsPanel('serviceInvites'), true)
+  assert.equal(isSettingsPanel('invite'), false)
   assert.equal(isSettingsPanel('storage'), true)
   assert.equal(isSettingsPanel('appearance'), true)
   for (const other of [null, 'write', 'editGroup', { messageId: 'message' }, { rowMembershipId: 'row' }] as const) {

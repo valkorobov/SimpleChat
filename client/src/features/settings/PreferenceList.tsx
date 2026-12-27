@@ -1,5 +1,5 @@
 import { Ban, Bell, ChevronRight, HardDrive, KeyRound, LifeBuoy, MonitorSmartphone, Moon, ShieldAlert,
-  ShieldCheck, UserRound } from 'lucide-react-native'
+  ShieldCheck, UserPlus, UserRound } from 'lucide-react-native'
 import { useContext, type ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import { isIOS, isIPad } from '../../platform/apple'
@@ -30,7 +30,8 @@ type Account = {
   name: string
   username: string
   busy: boolean
-  open(page: 'profile' | 'notifications' | 'emergency' | typeof accountRows[number]['page']): void
+  serviceInvites: boolean
+  open(page: 'profile' | 'notifications' | 'emergency' | 'serviceInvites' | typeof accountRows[number]['page']): void
 }
 
 function Placeholder({ size }: { size: number }) {
@@ -94,6 +95,8 @@ export function PreferenceList({ account, open, exit, error }: {
         onPress={() => account?.open('notifications')} />
     </SettingsGroup>
     <SettingsGroup title="Аккаунт">
+      {account?.serviceInvites && <ListRow label={ru.serviceInvites} icon={UserPlus} symbol="person.badge.plus"
+        disabled={disabled} disclosure onPress={() => account.open('serviceInvites')} />}
       {accountRows.map(({ page, ...props }) => <ListRow key={page} {...props}
         disabled={disabled} disclosure onPress={() => account?.open(page)} />)}
     </SettingsGroup>

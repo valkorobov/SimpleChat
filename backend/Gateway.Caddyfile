@@ -8,7 +8,7 @@
 		Cache-Control no-store
 		X-Content-Type-Options nosniff
 	}
-	@identity path /.well-known/apple-app-site-association /v1/registrations /v1/invites /v1/sessions /v1/sessions/* /v1/passkeys/* /v1/factors /v1/factors/* /v1/approvals /v1/approvals/* /v1/recovery /v1/recovery/* /v1/security/* /v1/me/profile /v1/profiles/*
+	@identity path /.well-known/apple-app-site-association /v1/registrations /v1/invites /v1/invites/* /v1/sessions /v1/sessions/* /v1/passkeys/* /v1/factors /v1/factors/* /v1/approvals /v1/approvals/* /v1/recovery /v1/recovery/* /v1/security/* /v1/me/profile /v1/profiles/*
 	@realtime path /v1/events /v1/calls /v1/calls/*
 	@presence path /v1/presence
 	@profile path /v1/me /v1/profiles/by-username/*

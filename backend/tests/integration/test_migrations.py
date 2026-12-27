@@ -369,3 +369,56 @@ async def test_identity_split_populates_claims_and_preserves_legacy_fingerprint(
         assert await target.fetchval(
             "SELECT started_at FROM username_history"
         ) == await source.fetchval("SELECT created_at FROM accounts")
+
+
+async def test_invite_upgrade_preserves_codes_and_rejects_bad_counters(settings: Settings):
+    db = await asyncpg.connect(
+        make_url(settings.database_url)
+        .set(drivername="postgresql")
+        .render_as_string(hide_password=False)
+    )
+    try:
+        scripts = databases.SCHEMAS / "identity"
+        for script in ("0001_initial.sql", "0002_profile_version.sql", "0003_profile_edit.sql"):
+            await db.execute((scripts / script).read_text())
+        issuer, member, iid = uuid4(), uuid4(), uuid4()
+        await db.execute(
+            """
+            INSERT INTO accounts (id,login,created_at,is_admin)
+            VALUES ($1,'admin',now(),true), ($2,'guest',now(),false)
+        """,
+            issuer,
+            member,
+        )
+        await db.execute(
+            """
+            INSERT INTO invites (id,issuer_id,code_hash,max_uses,uses,created_at,expires_at)
+            VALUES ($1,$2,sha256('old'::bytea),4,1,now(),now()+interval '2 days')
+        """,
+            iid,
+            issuer,
+        )
+        upgrade = (scripts / "0004_service_invites.sql").read_text()
+        with pytest.raises(asyncpg.RaiseError, match=str(iid)):
+            await db.execute(upgrade)
+        await db.execute(
+            """
+            INSERT INTO invite_redemptions (invite_id,account_id,redeemed_at)
+            VALUES ($1,$2,now())
+        """,
+            iid,
+            member,
+        )
+        query = f"SELECT {databases.fingerprint_row_sql('invites')}::text FROM invites t"
+        before = await db.fetchval(query)
+        await db.execute(upgrade)
+        assert before == await db.fetchval(query)
+        assert await db.fetchval("SELECT issuance_enabled FROM invite_policy") is True
+        assert await db.fetchval("SELECT count(*) FROM invite_grants") == 0
+        await db.execute("UPDATE invites SET request_id=gen_random_uuid()")
+        assert before != await db.fetchval(query)
+        await db.execute("UPDATE invites SET issuer_id=$1", member)
+        with pytest.raises(asyncpg.RaiseError, match=str(member)):
+            await db.execute("SELECT sc_verify_invites()")
+    finally:
+        await db.close()

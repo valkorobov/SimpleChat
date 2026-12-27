@@ -41,6 +41,7 @@ class Login(Credentials):
 
 
 class Registration(Credentials):
+    invite_id: Annotated[UUID, Field(strict=False)] | None = None
     code: str = Field(max_length=128, repr=False)
     username: str = Field(max_length=33)
     display_name: str = Field(max_length=80)
@@ -255,7 +256,7 @@ def make_router(
         sessions: Sessions = Depends(get_sessions),
     ) -> IssuedSession:
         profile = await accounts.register(
-            data.code, data.login, data.password, data.username, data.display_name
+            data.code, data.login, data.password, data.username, data.display_name, data.invite_id
         )
         pair = await sessions.create(profile.account_id, client, device=device, registration=True)
         return _issue(response, client, pair, profile)

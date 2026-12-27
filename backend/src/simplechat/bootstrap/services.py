@@ -93,6 +93,7 @@ class Services:
                 ids,
                 security=self.security,
                 policy=ProfilePolicy.load(),
+                changes=journal,
             )
             self.sessions = SessionService(
                 uow,

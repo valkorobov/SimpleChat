@@ -14,7 +14,7 @@ export type MemberMode = 'transfer' | 'remove'
 export type ChatPanel = 'write' | { lookup: string } | 'settings' | 'profile' | 'appearance' | 'storage'
   | { handle: string } | { profileId: string }
   | 'devices' | 'journal' | { eventId: number }
-  | 'factors' | 'recovery' | 'emergency' | 'notifications'
+  | 'factors' | 'recovery' | 'emergency' | 'notifications' | 'serviceInvites'
   | { messageId: string; mode?: MessageMode; anchor?: MenuAnchor } | { attachmentId: string }
   | 'createGroup' | 'chatInfo' | 'invite' | 'editGroup' | 'incoming' | 'blocked'
   | { memberId: string; mode?: MemberMode } | null

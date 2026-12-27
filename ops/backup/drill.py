@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import asyncpg
 from archive import AESGCM, Archive, capture, checkpoint, database_url, require, restore
+from cutover import table_fingerprints
 from simplechat.bootstrap import databases
 from simplechat.bootstrap.databases import TABLES, connect, migrate, tables
 from simplechat.media.infrastructure.storage import Storage
@@ -213,11 +214,16 @@ async def run(port: int, root: Path, load: bool):
             await seed(db, db)
         else:
             await db.execute("""
-            INSERT INTO accounts(id,login,created_at) VALUES(gen_random_uuid(),'test_login',now());
+            INSERT INTO accounts(id,login,created_at) VALUES
+                (gen_random_uuid(),'test_login',now()), (gen_random_uuid(),'other_login',now());
             INSERT INTO profiles(account_id,username,display_name) SELECT id,login,login FROM accounts;
             INSERT INTO chat_profiles(account_id,username,display_name,updated_at) SELECT id,login,login,now() FROM accounts;
             """)
         await db.execute("""
+        UPDATE accounts SET is_admin=true WHERE id=(SELECT id FROM accounts ORDER BY id LIMIT 1);
+        INSERT INTO invites(id,issuer_id,code_hash,max_uses,created_at,expires_at)
+        SELECT gen_random_uuid(),id,sha256('legacy'::bytea),1,now(),now()+interval '7 days'
+        FROM accounts WHERE is_admin;
         INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES ('sc_chat','chat.events.v1',gen_random_uuid(),'user.changed','{}');
         INSERT INTO service_inbox(consumer,event_id,owner) VALUES ('chat-media',gen_random_uuid(),'sc_chat');
         """)
@@ -248,8 +254,9 @@ async def run(port: int, root: Path, load: bool):
         patch.object(databases, "SCHEMAS", initial),
     ):
         await migrate(split=True)
-        old_snapshot = await capture(archive, url, source)
-        old_receipt = await checkpoint(archive, url, old_snapshot)
+    # Read the old schema with today's inventory, as an operator would before rollout.
+    old_snapshot = await capture(archive, url, source)
+    old_receipt = await checkpoint(archive, url, old_snapshot)
     async with connect() as db:
         original = dict(
             await db.fetch("SELECT service,created_at FROM simplechat_databases")
@@ -261,10 +268,12 @@ async def run(port: int, root: Path, load: bool):
     # The cold archive uses this same comparison across the new default column.
     fingerprint = databases.fingerprint_row_sql("profiles")
     query = f"SELECT {fingerprint}::text FROM profiles t ORDER BY account_id"
+    pg = ["docker", "exec", "-i", os.environ["SIMPLECHAT_PG_CONTAINER"]]
+    cold_before = table_fingerprints(pg, ["identity"], split=True)
     async with connect("identity_db") as db:
         before = await db.fetch(query)
         require(
-            len(before) == (1000 if load else 1), "Missing profiles before migration"
+            len(before) == (1000 if load else 2), "Missing profiles before migration"
         )
     # Restore a real pre-registry dump with the old schema before upgrading the
     # live fixture. The new reader must recreate ownership without an edit.
@@ -281,6 +290,10 @@ async def run(port: int, root: Path, load: bool):
             "Missing restored claims",
         )
         await db.execute("SELECT sc_verify_usernames()")
+        require(
+            await db.fetchval("SELECT revoked_at IS NOT NULL FROM invites"),
+            "Legacy code survived a disaster restore",
+        )
     await expect_failure(migrate(split=True), "unsplit")
     await migrate()
     await migrate()
@@ -299,6 +312,17 @@ async def run(port: int, root: Path, load: bool):
             await db.fetchval("SELECT bool_and(profile_version=1) FROM profiles"),
             "Unexpected initial profile version",
         )
+        require(
+            table_fingerprints(pg, ["identity"], split=True) == cold_before,
+            "Cold upgrade changed Identity data or invalidated a code",
+        )
+        await db.execute("""
+            INSERT INTO invite_grants(account_id,enabled,quota,updated_at)
+            SELECT id,true,5,now() FROM accounts WHERE NOT is_admin LIMIT 1;
+            INSERT INTO invites(id,issuer_id,code_hash,max_uses,created_at,expires_at,request_id)
+            SELECT gen_random_uuid(),account_id,sha256('delegate'::bytea),3,now(),
+                   now()+interval '7 days',gen_random_uuid() FROM invite_grants;
+        """)
     for owner in TABLES:
         await verify_role(owner, port)
     print(
@@ -361,6 +385,15 @@ async def run(port: int, root: Path, load: bool):
             not await db.fetchval("SELECT EXISTS(SELECT FROM sessions)"),
             "Live sessions restored",
         )
+        require(
+            await db.fetchval("SELECT bool_and(revoked_at IS NOT NULL) FROM invites")
+            and await db.fetchval(
+                "SELECT count(*) FROM invite_audit WHERE action='revoked' AND actor_id IS NULL "
+                "AND details->>'reason'='restore'"
+            )
+            == 2,
+            "Missing system revocations",
+        )
     async with connect(prefix + "_chat") as db:
         require(
             await db.fetchval("SELECT count(*) FROM service_inbox") == 1,
@@ -381,8 +414,32 @@ async def run(port: int, root: Path, load: bool):
                 "Stale profile projection",
             )
     await expect_failure(restore(archive, address, target, sid, receipt), "empty")
+
+    # A newer checkpoint cannot authorize an old grant, even if restore would
+    # revoke all corresponding links. Import must roll back in the first owner.
+    async with connect("identity_db") as db:
+        await db.execute("""
+            UPDATE invites SET revoked_at=now() WHERE issuer_id IN (SELECT account_id FROM invite_grants);
+            UPDATE invite_grants SET enabled=false,version=version+1,updated_at=now();
+        """)
+    receipt = await checkpoint(archive, url, sid)
+    prefix = "simplechat_restore_" + uuid4().hex[:16]
+    async with connect() as admin:
+        for owner in TABLES:
+            await admin.execute(f"CREATE DATABASE {prefix}_{owner} TEMPLATE template0")
+    target = replace(source, bucket="simplechat-restore-" + uuid4().hex)
+    await expect_failure(
+        restore(archive, database_url(url, prefix), target, sid, receipt),
+        "restore rejected for identity",
+    )
+    async with connect(prefix + "_identity") as db:
+        require(
+            await db.fetchval("SELECT to_regclass('public.accounts') IS NULL"),
+            "Rejected invitation checkpoint leaked a partial restore",
+        )
     print(
-        "Seven logical dumps, profile rebuild, access ledger, object revocation and empty-target guards verified"
+        "Seven logical dumps, profile rebuild, access ledger, invitation and object revocation, "
+        "and empty-target guards verified"
     )
 
 

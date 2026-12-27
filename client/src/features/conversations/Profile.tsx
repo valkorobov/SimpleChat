@@ -1,4 +1,4 @@
-import { Ban, Bell, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, UserRound } from 'lucide-react-native'
+import { Ban, Bell, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, UserPlus, UserRound } from 'lucide-react-native'
 import { useState } from 'react'
 import { View } from 'react-native'
 import { api } from '../../api/transport'
@@ -13,6 +13,7 @@ import { groups } from '../groups/strings'
 import { Option } from '../groups/controls'
 import { AvatarEditor } from '../media/Picker'
 import { useNotificationRecovery } from '../notifications'
+import { useInviteAccess } from '../serviceInvites/queries'
 import { PreferenceList, SettingsButton } from '../settings/PreferenceList'
 export { PersonalProfile } from '../settings/ProfileEditor'
 
@@ -35,6 +36,7 @@ const sections = [
 export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') => void }) {
   const { session: { profile }, show, avatar } = useChats()
   const restoreNotifications = useNotificationRecovery()
+  const { allowed: serviceInvites } = useInviteAccess()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   async function logout() {
@@ -44,7 +46,7 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
   }
   if (open) return <PreferenceList
     account={{
-      name: profile.display_name, username: profile.username, busy,
+      name: profile.display_name, username: profile.username, busy, serviceInvites,
       avatar: <Avatar name={profile.display_name} size={64} accountId={profile.account_id} revision={avatar} />,
       open: page => page === 'profile' ? open(page) : show(page),
     }}
@@ -70,6 +72,8 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
     <ThemeSwitch expanded />
     <Separator />
     <View>
+      {serviceInvites && <ListRow label={ru.serviceInvites} icon={UserPlus} symbol="person.badge.plus"
+        disclosure disabled={busy} onPress={() => show('serviceInvites')} />}
       {sections.map(({ key, icon, symbol }) => <ListRow key={key} label={titles[key]} icon={icon} symbol={symbol}
         subtitle={key === 'factors' ? 'TOTP, Passkey и пароль' : undefined}
         disclosure disabled={busy} onPress={() => show(key)} />)}

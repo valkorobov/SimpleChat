@@ -313,6 +313,20 @@ test('a different account after HTTP 401 cannot receive an old pending command',
   assert.equal(attempts, 1);
 });
 
+test('linked registration sends the ID and code together to the selected server, never retries a mismatch', async t => {
+  const { api, requests } = environment(t, 'ios', () => Response.json({ code: 'invalid_invite' }, { status: 400 }));
+  const body = { ...login, username: 'alica', display_name: 'Алиса', code: 'private' };
+  const link = { origin: 'https://chat.test', id: crypto.randomUUID() };
+  await assert.rejects(api.register(body, { ...link, origin: 'https://other.test' }), { code: 'invite_server_changed' });
+  assert.equal(requests.length, 0);
+  await assert.rejects(api.register(body, link), { code: 'invalid_invite' });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://chat.test/v1/registrations');
+  assert.deepEqual(await requests[0].json(), { ...body, invite_id: link.id });
+  await assert.rejects(api.register(body), { code: 'invalid_invite' });
+  assert.deepEqual(await requests[1].json(), body);
+});
+
 test('forbidden chat and offline errors preserve session, logout clears secrets', async t => {
   const { api, storage, requests } = environment(t, 'ios', path => {
     if (path === '/v1/registrations') return Response.json(grant);

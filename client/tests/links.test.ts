@@ -2,6 +2,40 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { messageParts } from '../src/features/thread/links.ts'
 import { profileIntent, profilePath } from '../src/platform/profilePath.ts'
+import { invitation, registrationLinks } from '../src/platform/invitePath.ts'
+
+test('only an exact HTTPS invite on the associated site can open a registration', () => {
+  const site = 'https://chat.example.org'
+  const id = 'a55baf01-e818-4bc4-a8c7-989fdf3be035'
+  const path = '/invite/' + id
+  assert.deepEqual(invitation(site + path, site), { id, origin: site })
+  assert.deepEqual(invitation(site + path + '/', site), { id, origin: site })
+  for (const prefix of ['', 'simplechat:', 'http://chat.example.org', site + ':4040',
+    site + '.other', site + '@example.org', site + '/redirect']) {
+    assert.equal(invitation(prefix + path, site), undefined)
+  }
+  for (const value of ['/invite/foo', '/invite/' + id.slice(1), path + '/other', path + '?code=private',
+    path + '#private', '/invite/%2f' + id, '/invites/' + id]) {
+    assert.equal(invitation(site + value, site), undefined)
+  }
+  assert.equal(invitation(site + path), undefined)
+  assert.equal(invitation('http://chat.test' + path, 'http://chat.test'), undefined)
+})
+
+test('login receives only the latest public ID and discards it on cancellation or sign-in', () => {
+  const origin = 'https://chat.example.org'
+  const first = { id: crypto.randomUUID(), origin }
+  const next = { id: crypto.randomUUID(), origin }
+  registrationLinks.set(first)
+  assert.equal(registrationLinks.current(), first)
+  const updates: unknown[] = []
+  const stop = registrationLinks.subscribe(() => updates.push(registrationLinks.current()))
+  registrationLinks.set(next)
+  registrationLinks.set()
+  stop()
+  assert.deepEqual(updates, [next, undefined])
+  assert.equal(registrationLinks.current(), undefined)
+})
 
 test('profile links accept one handle on the associated server and never forward a redirect', () => {
   const site = 'https://chat.example.org'

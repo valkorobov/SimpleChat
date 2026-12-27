@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -12,11 +13,13 @@ from simplechat.identity.application.ports.inbound import (
 )
 from simplechat.identity.domain import MAX_INVITE_DAYS, MAX_INVITE_USES
 
+from .invites import management_router as management_router
 from .profile import editor_router as editor_router
 
 
 class InviteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    request_id: Annotated[UUID, Field(strict=False)] | None = None
     max_uses: int = Field(default=1, ge=1, le=MAX_INVITE_USES)
     ttl_days: int = Field(default=7, ge=1, le=MAX_INVITE_DAYS)
 
@@ -35,7 +38,9 @@ def make_router(
         actor: UUID = Depends(get_actor),
         service: ProfileService = Depends(get_service),
     ) -> IssuedInvite:
-        return await service.issue_invite(actor, payload.max_uses, payload.ttl_days)
+        return await service.issue_invite(
+            actor, payload.max_uses, payload.ttl_days, payload.request_id
+        )
 
     if include_profiles:
         router.include_router(profile_router(get_service, get_actor))

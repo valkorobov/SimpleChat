@@ -9,6 +9,7 @@ import { Devices } from '../devices'
 import { SecuritySettings } from '../factors'
 import { Blocked } from '../groups/Manage'
 import { NotificationSettings } from '../notifications'
+import { ServiceInvites } from '../serviceInvites'
 import { RecoverySettings } from '../recovery'
 import { SecurityDetail, SecurityJournal } from '../security'
 import { DataStorage } from './DataStorage'
@@ -63,6 +64,7 @@ export function SettingsContent({ page, open, inJournal, scroll }: {
     case 'recovery': return <RecoverySettings />
     case 'emergency': return <Emergency confirmDevice={confirmDevice} />
     case 'notifications': return <NotificationSettings />
+    case 'serviceInvites': return <ServiceInvites />
     case 'journal': return <SecurityJournal />
     case 'blocked': return <Blocked />
   }

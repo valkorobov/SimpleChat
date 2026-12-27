@@ -166,7 +166,9 @@ def create_app(config: Settings) -> FastAPI:
         apps = [config.apple_app_id] if config.apple_app_id else []
         return {
             "webcredentials": {"apps": apps},
-            "applinks": {"details": [{"appID": app, "paths": ["/@*"]} for app in apps]},
+            "applinks": {
+                "details": [{"appID": app, "paths": ["/@*", "/invite/*"]} for app in apps]
+            },
         }
 
     if service == "identity":
@@ -275,6 +277,7 @@ def create_app(config: Settings) -> FastAPI:
                 recovery.make_router(get_recovery, current, config.web_origin, limits.check_social),
                 identity.make_router(get_accounts, actor, include_profiles=config.legacy_profiles),
                 identity.editor_router(get_accounts, actor, passive),
+                identity.management_router(get_accounts, actor, passive),
             ]
         )
         internal.extend(

@@ -395,6 +395,91 @@ async def test_profile_checkpoint(
                 ).scalar() == 2
 
 
+@pytest.mark.parametrize("later", ["none", "pause", "quota", "spent"])
+async def test_invite_checkpoint(
+    later, registry, stores, settings, tmp_path, admin, api, users, identity_engine
+):
+    import archive
+
+    alice, bob = users
+    source, target = stores
+    vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
+
+    async def grant(user, version, enabled=True, quota=5):
+        body = {
+            "expected_version": version,
+            "enabled": enabled,
+            "quota": quota,
+            "username": user["profile"]["username"],
+        }
+        response = await api.put("invites/grants/" + account(user), headers=auth(admin), json=body)
+        return response.raise_for_status().json()["version"]
+
+    async def pause():
+        response = await api.put(
+            "invites/policy",
+            headers=auth(admin),
+            json={"issuance_enabled": False, "expected_version": 1},
+        )
+        response.raise_for_status()
+
+    alice_version = await grant(alice, 0)
+    bob_version = await grant(bob, 0)
+    await grant(bob, bob_version, enabled=False)
+    issued = await api.post(
+        "invites", headers=auth(alice), json={"max_uses": 3, "request_id": str(uuid4())}
+    )
+    invitation = issued.raise_for_status().json()
+    (await test_api.register(api, invitation["code"], "carol")).raise_for_status()
+    if later == "none":
+        await pause()
+
+    sid = await archive.capture(vault, settings.database_url, source)
+    if later == "pause":
+        await pause()
+    elif later == "quota":
+        await grant(alice, alice_version, quota=4)
+    elif later == "spent":
+        # Isolate seat accounting from the separate guard on changed profiles.
+        # Both DB states are internally consistent but differ on who spent a seat.
+        async with identity_engine.begin() as db:
+            await db.exec_driver_sql(
+                "UPDATE invite_redemptions SET invite_id=$1 WHERE account_id=$2",
+                (invitation["invite_id"], account(bob)),
+            )
+            await db.exec_driver_sql(
+                "UPDATE invites SET uses=(SELECT count(*) FROM invite_redemptions "
+                "WHERE invite_id=invites.id)"
+            )
+            await db.exec_driver_sql("UPDATE invite_grants SET used=2 WHERE enabled")
+
+    receipt = await archive.checkpoint(vault, settings.database_url, sid)
+    async with targets(registry, settings) as (address, restored):
+        if later != "none":
+            with pytest.raises(ValueError, match="restore rejected for identity"):
+                await archive.restore(vault, address, target, sid, receipt)
+            return
+        await archive.restore(vault, address, target, sid, receipt)
+        async with restored.engines["identity"].connect() as db:
+            assert (
+                await db.exec_driver_sql("SELECT issuance_enabled,version FROM invite_policy")
+            ).one() == (False, 2)
+            assert (
+                await db.exec_driver_sql(
+                    "SELECT enabled,used,quota FROM invite_grants ORDER BY enabled"
+                )
+            ).all() == [(False, 0, 5), (True, 1, 5)]
+            assert (
+                await db.exec_driver_sql(
+                    "SELECT i.uses, i.revoked_at IS NOT NULL, a.actor_id, a.details->>'reason' "
+                    "FROM invites i JOIN invite_audit a ON a.invite_id=i.id "
+                    "WHERE i.id=$1 AND a.action='revoked'",
+                    (invitation["invite_id"],),
+                )
+            ).one() == (1, True, None, "restore")
+            await db.exec_driver_sql("SELECT sc_verify_invites()")
+
+
 async def test_credentials_changed_since_backup_roll_back_import(
     registry,
     stores: tuple[Storage, Storage],

@@ -730,10 +730,130 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List Invites */
+        get: operations["list_invites_v1_invites_get"];
         put?: never;
         /** Issue Invite */
         post: operations["issue_invite_v1_invites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invite Access */
+        get: operations["invite_access_v1_invites_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invite Audit */
+        get: operations["invite_audit_v1_invites_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invite Grants */
+        get: operations["invite_grants_v1_invites_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/grants/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Invite Grant */
+        put: operations["set_invite_grant_v1_invites_grants__account_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Invite Policy */
+        put: operations["set_invite_policy_v1_invites_policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{invite_id}/redemptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invite Redemptions */
+        get: operations["invite_redemptions_v1_invites__invite_id__redemptions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{invite_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Invite */
+        post: operations["revoke_invite_v1_invites__invite_id__revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2006,6 +2126,173 @@ export interface components {
             account_id: string;
             proof: components["schemas"]["Proof"];
         };
+        /** InviteAccess */
+        InviteAccess: {
+            /** Available */
+            available: number | null;
+            /** Issuance Enabled */
+            issuance_enabled: boolean;
+            /** Next Expiry */
+            next_expiry: string | null;
+            /** Policy Version */
+            policy_version: number;
+            /** Quota */
+            quota: number | null;
+            /** Reserved */
+            reserved: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "delegate" | "none";
+            /** Used */
+            used: number;
+        };
+        /** InviteAuditEntry */
+        InviteAuditEntry: {
+            /** Action */
+            action: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /** Actor Username */
+            actor_username: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /** Invite Id */
+            invite_id: string | null;
+            /** Target Id */
+            target_id: string | null;
+            /** Target Username */
+            target_username: string | null;
+        };
+        /** InviteGrant */
+        InviteGrant: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Active Count */
+            active_count: number;
+            /** Available */
+            available: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Quota */
+            quota: number;
+            /** Reserved */
+            reserved: number;
+            /** Used */
+            used: number;
+            /** Username */
+            username: string;
+            /** Version */
+            version: number;
+        };
+        /** InviteGrantUpdate */
+        InviteGrantUpdate: {
+            /** Enabled */
+            enabled: boolean;
+            /** Expected Version */
+            expected_version: number;
+            /** Quota */
+            quota: number;
+            /** Username */
+            username?: string | null;
+        };
+        /** InviteInfo */
+        InviteInfo: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Invite Id
+             * Format: uuid
+             */
+            invite_id: string;
+            /**
+             * Issuer Id
+             * Format: uuid
+             */
+            issuer_id: string;
+            /** Issuer Username */
+            issuer_username: string;
+            /** Max Uses */
+            max_uses: number;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "expired" | "exhausted" | "revoked";
+            /** Uses */
+            uses: number;
+        };
+        /** InvitePage */
+        InvitePage_InviteAuditEntry_: {
+            /** Items */
+            items: components["schemas"]["InviteAuditEntry"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** InvitePage */
+        InvitePage_InviteGrant_: {
+            /** Items */
+            items: components["schemas"]["InviteGrant"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** InvitePage */
+        InvitePage_InviteInfo_: {
+            /** Items */
+            items: components["schemas"]["InviteInfo"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** InvitePage */
+        InvitePage_InviteRedemption_: {
+            /** Items */
+            items: components["schemas"]["InviteRedemption"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** InvitePolicyUpdate */
+        InvitePolicyUpdate: {
+            /** Expected Version */
+            expected_version: number;
+            /** Issuance Enabled */
+            issuance_enabled: boolean;
+        };
+        /** InviteRedemption */
+        InviteRedemption: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /**
+             * Redeemed At
+             * Format: date-time
+             */
+            redeemed_at: string;
+            /** Username */
+            username: string;
+        };
         /** InviteRequest */
         InviteRequest: {
             /**
@@ -2013,6 +2300,8 @@ export interface components {
              * @default 1
              */
             max_uses: number;
+            /** Request Id */
+            request_id?: string | null;
             /**
              * Ttl Days
              * @default 7
@@ -2549,6 +2838,8 @@ export interface components {
             code: string;
             /** Display Name */
             display_name: string;
+            /** Invite Id */
+            invite_id?: string | null;
             /** Login */
             login: string;
             /** Password */
@@ -4731,6 +5022,44 @@ export interface operations {
             };
         };
     };
+    list_invites_v1_invites_get: {
+        parameters: {
+            query?: {
+                status?: ("active" | "expired" | "exhausted" | "revoked") | null;
+                issuer_id?: string | null;
+                request_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePage_InviteInfo_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     issue_invite_v1_invites_post: {
         parameters: {
             query?: never;
@@ -4754,6 +5083,257 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedInvite"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_access_v1_invites_access_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteAccess"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_audit_v1_invites_audit_get: {
+        parameters: {
+            query?: {
+                actor_id?: string | null;
+                target_id?: string | null;
+                action?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePage_InviteAuditEntry_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_grants_v1_invites_grants_get: {
+        parameters: {
+            query?: {
+                account_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePage_InviteGrant_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_invite_grant_v1_invites_grants__account_id__put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteGrantUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteGrant"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_invite_policy_v1_invites_policy_put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitePolicyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteAccess"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_redemptions_v1_invites__invite_id__redemptions_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePage_InviteRedemption_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_invite_v1_invites__invite_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteInfo"];
                 };
             };
             /** @description Validation Error */

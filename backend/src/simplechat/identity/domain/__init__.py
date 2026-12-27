@@ -57,6 +57,7 @@ class Invitation:
     max_uses: int
     uses: int = 0
     revoked_at: datetime | None = None
+    request_id: UUID | None = None
 
     def can_redeem(self, now: datetime) -> bool:
         return self.revoked_at is None and self.uses < self.max_uses and now < self.expires_at

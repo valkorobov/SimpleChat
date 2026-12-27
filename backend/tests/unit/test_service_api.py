@@ -54,7 +54,7 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
     assert route_owner("POST", "/internal/files/resolve") is None
 
 
-async def test_profile_links_share_the_passkey_domain() -> None:
+async def test_profile_and_invitation_links_share_the_passkey_domain() -> None:
     app_id = "ABCDEFGHIJ.chat.simple"
     app = create_app(replace(CONFIG, apple_app_id=app_id))
     async with httpx.AsyncClient(
@@ -63,7 +63,7 @@ async def test_profile_links_share_the_passkey_domain() -> None:
         response = await client.get("/.well-known/apple-app-site-association")
         assert response.raise_for_status().json() == {
             "webcredentials": {"apps": [app_id]},
-            "applinks": {"details": [{"appID": app_id, "paths": ["/@*"]}]},
+            "applinks": {"details": [{"appID": app_id, "paths": ["/@*", "/invite/*"]}]},
         }
 
 

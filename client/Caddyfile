@@ -6,6 +6,10 @@
 https://localhost:8443 {
 	tls internal
 	encode gzip
+	header /invite/* {
+		Referrer-Policy no-referrer
+		Cache-Control no-store
+	}
 	@upload {
 		method PUT
 		path /simplechat-media/incoming/*

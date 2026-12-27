@@ -38,6 +38,18 @@ LAYOUTS = {
     3: (*LEGACY_TABLES, "profile", "inbox"),
 }
 
+# The current backup tool must also be able to take the pre-upgrade snapshot.
+ADDITIONAL_TABLES = {
+    "identity": {
+        "0003_profile_edit.sql": {"username_claims", "username_history"},
+        "0004_service_invites.sql": {"invite_policy", "invite_grants", "invite_audit"},
+    },
+    "notifications": {
+        "0003_voip_devices.sql": {"voip_devices"},
+        "0004_web_push.sql": {"web_push_state"},
+    },
+}
+
 
 def require(condition: bool, reason: str) -> None:
     if not condition:
@@ -200,6 +212,22 @@ PROFILE_LEDGER = """
     ) fingerprints
 """
 
+# The quota ledger covers permanent consumption and the authority behind it.
+# Outstanding reservations never survive a disaster restore. No invitation
+# code, hash of a code or link needs to leave the database for this proof.
+INVITE_LEDGER = """
+    SELECT jsonb_build_object(
+        'policy', to_jsonb(p),
+        'grants', (SELECT coalesce(jsonb_agg(g ORDER BY account_id), '[]'::jsonb)
+                   FROM invite_grants g),
+        'redemptions', (SELECT encode(sha256(coalesce(string_agg(
+            sha256(convert_to(jsonb_build_array(
+                r.account_id, r.invite_id, r.redeemed_at, i.issuer_id
+            )::text, 'UTF8')), ''::bytea ORDER BY r.account_id), ''::bytea)), 'hex')
+            FROM invite_redemptions r JOIN invites i ON i.id=r.invite_id)
+    ) FROM invite_policy p WHERE id=1
+"""
+
 
 def database_url(url: str, name: str) -> str:
     return make_url(url).set(database=name).render_as_string(hide_password=False)
@@ -268,14 +296,19 @@ async def consistent(url: str):
                 await barrier.enter_async_context(guard.transaction())
                 await guard.execute("SET LOCAL lock_timeout='3s'")
                 inventory = set(tables(owner))
-                if owner == "identity" and not await guard.fetchval(
-                    "SELECT EXISTS(SELECT FROM simplechat_schema WHERE version='0003_profile_edit.sql')"
-                ):
-                    inventory -= {"username_claims", "username_history"}
+                await guard.execute("LOCK TABLE simplechat_schema IN SHARE MODE")
+                if owner in ADDITIONAL_TABLES:
+                    versions = {
+                        row[0]
+                        for row in await guard.fetch(
+                            "SELECT version FROM simplechat_schema"
+                        )
+                    }
+                    for revision, added in ADDITIONAL_TABLES[owner].items():
+                        if revision not in versions:
+                            inventory -= added
                 await guard.execute(
-                    "LOCK TABLE simplechat_schema, "
-                    + ", ".join(sorted(inventory))
-                    + " IN SHARE MODE"
+                    "LOCK TABLE " + ", ".join(sorted(inventory)) + " IN SHARE MODE"
                 )
             for owner, db in readers.items():
                 await snapshots.enter_async_context(
@@ -319,10 +352,10 @@ async def checkpoint(archive: Archive, url: str, sid: str) -> str:
             "SELECT transaction_timestamp()"
         )
         identity = owner_connection(databases, "identity")
+        await identity.execute("SET LOCAL TIME ZONE 'UTC'")
         if await identity.fetchval(
             "SELECT to_regclass('public.username_claims') IS NOT NULL"
         ):
-            await identity.execute("SET LOCAL TIME ZONE 'UTC'")
             await identity.execute("SELECT sc_verify_usernames()")
             state["profile_cutoff"] = at.isoformat()
             state["profile_ledger"] = json.loads(
@@ -331,6 +364,13 @@ async def checkpoint(archive: Archive, url: str, sid: str) -> str:
                 )
                 or "{}"
             )
+        if await identity.fetchval(
+            "SELECT to_regclass('public.invite_policy') IS NOT NULL"
+        ):
+            await identity.execute("SELECT sc_verify_invites()")
+            ledger = await identity.fetchval(INVITE_LEDGER)
+            require(ledger is not None, "Missing or inconsistent invitation policy")
+            state["invite_ledger"] = json.loads(ledger)
     records = sorted(archive.path("access/" + sid).glob("*.sealed"))
     previous = digest(records[-1].read_bytes()) if records else manifest["snapshot"]
     number = len(records) + 1
@@ -449,6 +489,7 @@ def reconciliation(owner: str) -> bytes:
     sql = sql.replace(
         "__PROFILE_LEDGER__", PROFILE_LEDGER.replace("__CUTOFF__", "cutoff")
     )
+    sql = sql.replace("__INVITE_LEDGER__", INVITE_LEDGER)
     if owner == "legacy":
         return sql.replace("__ACCOUNT_TABLE__", "accounts").encode()
     require(owner in TABLES, "Unknown database owner")
@@ -503,7 +544,7 @@ $guard$;
             raise
         require(
             p.wait() == 0,
-            f"Database restore rejected for {owner}. Check permissions and access checkpoint, including credential and profile changes.",
+            f"Database restore rejected for {owner}. Check permissions and access checkpoint, including credential, profile and invitation changes.",
         )
 
 

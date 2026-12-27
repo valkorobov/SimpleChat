@@ -11,6 +11,7 @@ from getpass import GetPassWarning, getpass
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.bootstrap.settings import database_url
 from simplechat.identity.application.use_cases import AccountService
 from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
@@ -60,6 +61,7 @@ async def _run(url: str, args: argparse.Namespace, password: str) -> None:
                 InviteSecrets(),
                 SystemClock(),
                 RandomIds(),
+                changes=ServiceJournal(session, "identity"),
             )
             if args.command == "demo-invites":
                 invites = await accounts.demo_invites(password)

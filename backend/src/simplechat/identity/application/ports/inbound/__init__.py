@@ -80,7 +80,13 @@ class ProfileLookup(Protocol):
 
 class Accounts(Protocol):
     async def register(
-        self, code: str, login: str, password: str, username: str, display_name: str
+        self,
+        code: str,
+        login: str,
+        password: str,
+        username: str,
+        display_name: str,
+        invite_id: UUID | None = None,
     ) -> Profile: ...
 
     async def bootstrap_admin(
@@ -96,5 +102,5 @@ class ProfileReader(Protocol):
 
 class ProfileService(ProfileReader, Protocol):
     async def issue_invite(
-        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7
+        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7, request_id: UUID | None = None
     ) -> IssuedInvite: ...

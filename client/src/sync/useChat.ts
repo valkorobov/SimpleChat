@@ -1,7 +1,7 @@
 import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import * as Network from 'expo-network';
-import { useContext, useEffect, useMemo, useReducer } from 'react';
+import { useContext, useEffect, useMemo, useReducer, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
   changeMessage, getChats, getEvents, getHistory, getMessageContext, getPresence, markRead, openDirect, sendMessage,
@@ -44,7 +44,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const owner = { accountId, sessionId };
   const prefix = ['chat', accountId, sessionId] as const;
   const personalKeys = [['security', sessionId], ['devices', sessionId], ['groups', sessionId],
-    ['factors', sessionId], ['approvals', sessionId], ['public-profile', sessionId]];
+    ['factors', sessionId], ['approvals', sessionId], ['public-profile', sessionId], ['service-invites', sessionId]];
   const listKey = [...prefix, 'list'];
   const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
   const queue = new Outbox(owner);
@@ -759,7 +759,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       if (signal.aborted) return;
       const previous = reachable;
       reachable = network.isConnected !== false && network.isInternetReachable !== false;
-      if (boot && reachable !== previous) render();
+      if (reachable !== previous) render();
       if (!reachable) {
         rechecking = true;
         disconnect();
@@ -1044,6 +1044,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
 export function useChat(session: Session, selectedId?: string) {
   const client = useQueryClient();
+  // Keep the unresolved request ID for this authenticated session, even
+  // when the user closes Settings. Never retain the server's invitation code.
+  const inviteAttempt = useState<string>();
   const boot = useContext(Live);
   const [, render] = useReducer(value => value + 1, 0);
   const accountId = session.profile.account_id;
@@ -1076,6 +1079,7 @@ export function useChat(session: Session, selectedId?: string) {
     chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,
     reconnecting: !!boot && (!sync.online() || (list.error instanceof ApiError && list.error.status === 0)),
+    online: sync.online(), inviteAttempt,
     reloadChats: sync.reload, checkPush: sync.checkPush, incoming,
     openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),
     createGroup: (title: string, description: string | null) =>

@@ -22,6 +22,7 @@ from simplechat.identity.domain import (
     validate_invite_limits,
     validate_password,
 )
+from simplechat.identity.domain.invites import Grant, IssuancePolicy, Reservation
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
 
@@ -71,6 +72,7 @@ class TestAccountScenarios(IsolatedAsyncioTestCase):
         self.uow = create_autospec(UnitOfWork, instance=True)
         self.uow.transaction.side_effect = lambda **kwargs: nullcontext()
         self.store = create_autospec(AccountStore, instance=True)
+        self.store.invite_policy.return_value = IssuancePolicy(True, 1)
         self.passwords = create_autospec(Passwords, instance=True)
         self.passwords.hash.return_value = "hashed-password"
         self.secrets = create_autospec(InvitationSecrets, instance=True)
@@ -122,8 +124,9 @@ class TestAccountScenarios(IsolatedAsyncioTestCase):
         self.store.add_account.assert_not_awaited()
         self.store.add_invite.assert_not_awaited()
 
-    async def test_admin_only_invite_exposes_code_once(self) -> None:
-        self.store.lock_admin.side_effect = [False, True]
+    async def test_unprivileged_account_denied_and_admin_receives_code_once(self) -> None:
+        self.store.invite_grant.return_value = None
+        self.store.admin.side_effect = [False, True]
         with self.assertRaises(AppError) as raised:
             await self.service.issue_invite(USER_ID)
         self.assertEqual(raised.exception.status, 403)
@@ -133,6 +136,32 @@ class TestAccountScenarios(IsolatedAsyncioTestCase):
         self.assertNotIn(result.code, repr(result))
         expected = Invitation(USER_ID, ADMIN_ID, NOW, NOW + timedelta(days=7), 1)
         self.store.add_invite.assert_awaited_once_with(expected, b"digest")
+
+    async def test_delegate_can_only_reserve_available_places(self) -> None:
+        self.store.admin.return_value = False
+        self.store.invite_grant.return_value = Grant(USER_ID, True, 5, 2, 1)
+        self.store.reservation.return_value = Reservation(1, 1, NOW + timedelta(days=1))
+        with self.assertRaisesRegex(AppError, "invite_quota_exceeded"):
+            await self.service.issue_invite(USER_ID, 3)
+        self.secrets.generate.assert_not_called()
+        self.store.audit_invite.assert_not_awaited()
+        result = await self.service.issue_invite(USER_ID, 2)
+        self.assertEqual(result.max_uses, 2)
+        self.store.invite_policy.assert_awaited_with("read")
+        self.store.invite_grant.assert_awaited_with(USER_ID, lock=True)
+        self.store.audit_invite.assert_awaited_once_with(
+            NOW, USER_ID, USER_ID, result.invite_id, "issued", {"max_uses": 2, "ttl_days": 7}
+        )
+
+    async def test_wrong_public_id_cannot_spend_a_valid_code(self) -> None:
+        self.store.lock_invite.return_value = INVITE
+        with self.assertRaisesRegex(AppError, "invalid_invite"):
+            await self.service.register(
+                "test-code", "Private", PASSWORD, "Maria_K", "Мария", UUID(int=4)
+            )
+        self.store.add_account.assert_not_awaited()
+        self.store.redeem.assert_not_awaited()
+        self.store.invite_policy.assert_not_awaited()
 
     async def test_register_creates_a_regular_user_before_redeeming(self) -> None:
         self.store.lock_invite.return_value = INVITE

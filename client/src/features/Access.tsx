@@ -8,6 +8,7 @@ import { api, ApiError, type Registration, type LoginApproval } from '../api/tra
 import { passkeyLogin } from '../api/factors'
 import { isIOS } from '../platform/apple'
 import { server } from '../platform/credentials'
+import type { RegistrationLink } from '../platform/invitePath'
 import { getPasskeyNotice } from '../platform/passkeys'
 import { username, validDisplayName } from '../sync/profile'
 import { Action, AppText, Field as FormField, IconButton, ListRow, Notice, Separator } from '../ui/controls'
@@ -27,7 +28,7 @@ import { SettingsGroup } from './settings/Group'
 import { RecoveryAccess } from './recovery'
 import { WaitForApproval } from './approvals/WaitForApproval'
 
-type Field = keyof Registration
+type Field = Exclude<keyof Registration, 'invite_id'>
 type Problem = { field?: Field; message: string }
 const credentials: Field[] = ['login', 'password']
 const registration: Field[] = ['code', ...credentials, 'username', 'display_name']
@@ -111,13 +112,14 @@ function ServerForm({ origin, done }: { origin?: string; done: (value: string) =
   </View>
 }
 
-export function Access() {
+export function Access({ link, dismissLink }: { link?: RegistrationLink; dismissLink: () => void }) {
   const { colors } = useTheme()
   const { width, height } = useWindowDimensions()
   const wide = width >= 520
   const short = height < 660
-  const [page, setPage] = useState<'join' | 'recover' | 'server'>()
   const [origin, setOrigin] = useState(() => server?.current())
+  const [page, setPage] = useState<'join' | 'recover' | 'server' | undefined>(() =>
+    link && (isIOS && origin !== link.origin ? 'server' : 'join'))
   const register = page === 'join'
   const recover = page === 'recover'
   const heading = recover ? s.recover : register ? s.join : s.signIn
@@ -130,9 +132,13 @@ export function Access() {
     return () => sub.remove()
   }, [])
   if (isIOS) {
-    const close = () => setPage(undefined)
+    const close = () => link ? dismissLink() : setPage(undefined)
     const open = (next: typeof page) => { Keyboard.dismiss(); setPage(next) }
-    const saved = (value: string) => { setOrigin(value); close() }
+    const saved = (value: string) => {
+      setOrigin(value)
+      if (link?.origin === value) setPage('join')
+      else close()
+    }
     return <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <FormScroll key={approval ? 'pending' : 'sign-in'} keyboardDismissMode="interactive" style={{ flex: 1 }}
         accessibilityElementsHidden={!!page || hidden}
@@ -153,9 +159,12 @@ export function Access() {
       </FormScroll>
       <View style={styles.theme}><Panel floating><ThemeSwitch /></Panel></View>
       {page && <PhoneSheet size={page === 'server' ? 'medium' : 'large'} hidden={hidden} back={close} close={close}
-        pages={[page === 'server' ? { key: page, title: 'Сервер', content: <ServerForm origin={origin} done={saved} /> } :
+        pages={[page === 'server' ? { key: page, title: 'Сервер', content: <View style={{ gap: space.md }}>
+          {link && <Notice text={s.inviteServer(link.origin)} />}
+          <ServerForm origin={link?.origin ?? origin} done={saved} />
+        </View> } :
           register ? { key: 'join', title: 'Регистрация',
-          content: <AccessForm register toggle={close} recover={close} pending={setApproval} /> } :
+          content: <AccessForm register link={link} toggle={close} recover={close} pending={setApproval} /> } :
           { key: 'recover', title: 'Восстановление', content: <RecoveryAccess onBack={close} /> }]} />}
     </View>
   }
@@ -183,16 +192,18 @@ export function Access() {
         </AppText>
         {approval ? <WaitForApproval pending={approval} back={() => setApproval(undefined)} /> :
           recover ? <RecoveryAccess onBack={() => setPage(undefined)} /> :
-          <AccessForm key={register ? 'join' : 'login'} register={register} short={short}
-            pending={setApproval} recover={() => setPage('recover')} toggle={() => setPage(register ? undefined : 'join')} />}
+          <AccessForm key={register ? 'join' : 'login'} register={register} short={short} link={link}
+            pending={setApproval} recover={() => setPage('recover')}
+            toggle={() => link ? dismissLink() : setPage(register ? undefined : 'join')} />}
       </View>
       <View style={[styles.theme, short && { top: space.xs }]}><ThemeSwitch /></View>
     </ScrollView>
   )
 }
 
-function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
+function AccessForm({ register, toggle, recover, pending, serverRow, short, link }: {
   register: boolean; toggle: () => void; recover: () => void; pending: (approval: LoginApproval) => void
+  link?: RegistrationLink
   short?: boolean
   serverRow?: { host: string; edit: () => void }
 }) {
@@ -238,7 +249,7 @@ function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
     setBusy(true)
     submitting.current = true
     try {
-      if (register) await api.register(data)
+      if (register) await api.register(data, link)
       else {
         const result = await api.login({ login: data.login, password: data.password, totp })
         if ('request_id' in result) pending(result)
@@ -251,6 +262,13 @@ function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
         return setTotp('')
       }
       if (totp !== undefined) setTotp('')
+      if (register && error instanceof ApiError) {
+        if (error.code === 'invite_server_changed') return report({ message: s.origin })
+        if (error.code === 'network_error' || error.code === 'invalid_session_response' ||
+          error.code === 'secure_storage_failed' || error.status >= 500) {
+          return report({ message: s.registrationUnconfirmed })
+        }
+      }
       report(problem(error))
     }
   }
@@ -274,7 +292,8 @@ function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
     const id = (isIOS && register ? 'join-' : 'access-') + field
     const password = field === 'password'
     const invalid = issue?.field === field
-    const hint = register && (field === 'login' ? s.privateLogin : field === 'username' ? s.publicName : undefined)
+    const hint = register && (field === 'code' && link ? s.inviteCode :
+      field === 'login' ? s.privateLogin : field === 'username' ? s.publicName : undefined)
     const placeholder = register && password ? s.createPassword :
       register && field === 'login' ? s.createLogin : s.placeholders[field]
     return (

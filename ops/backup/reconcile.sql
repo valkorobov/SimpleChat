@@ -85,7 +85,37 @@ BEGIN
 END
 $queue$;
 -- @identity
-UPDATE invites SET revoked_at=now() WHERE revoked_at IS NULL;
+-- Validate the original counters before releasing any reservation. Never
+-- re-enable a grant, resume issuance or return spent places from an old dump.
+DO $invitations$
+DECLARE
+    expected jsonb;
+    actual jsonb;
+BEGIN
+    SELECT data->'invite_ledger' INTO expected FROM restore_policy;
+    IF to_regclass('public.invite_policy') IS NOT NULL THEN
+        PERFORM sc_verify_invites();
+        actual := (__INVITE_LEDGER__);
+        IF actual IS NULL OR expected IS DISTINCT FROM actual THEN
+            RAISE EXCEPTION 'Stale invitation authority or consumption';
+        END IF;
+        WITH revoked AS (
+            UPDATE invites SET revoked_at=now()
+            WHERE revoked_at IS NULL AND expires_at>now() AND uses<max_uses
+            RETURNING id, issuer_id
+        )
+        INSERT INTO invite_audit(id, created_at, actor_id, target_id, invite_id, action, details)
+        SELECT gen_random_uuid(), now(), NULL, issuer_id, id, 'revoked', '{"reason":"restore"}'
+        FROM revoked;
+    ELSIF expected IS NOT NULL THEN
+        RAISE EXCEPTION 'Missing invitation policy';
+    ELSE
+        -- Pre-delegation archives have neither a policy nor an audit table.
+        UPDATE invites SET revoked_at=now()
+        WHERE revoked_at IS NULL AND expires_at>now() AND uses<max_uses;
+    END IF;
+END
+$invitations$;
 DELETE FROM security_events WHERE created_at<now()-interval '90 days';
 
 -- @chat

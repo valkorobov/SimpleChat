@@ -6,6 +6,8 @@ from uuid import UUID
 from simplechat.identity.application.ports.inbound import Profile, PublicProfile, PublishedProfile
 from simplechat.identity.domain import Invitation
 
+from .invites import InviteStore
+
 
 @dataclass(frozen=True, slots=True)
 class Credentials:
@@ -31,12 +33,10 @@ class InvitationSecrets(Protocol):
     def digest(self, code: str) -> bytes: ...
 
 
-class AccountStore(Protocol):
+class AccountStore(InviteStore, Protocol):
     async def lock_empty_registry(self) -> bool: ...
 
     async def lock_first_admin(self) -> UUID | None: ...
-
-    async def lock_admin(self, account_id: UUID) -> bool: ...
 
     async def lock_usernames(self, first: str, second: str | None = None) -> None: ...
 

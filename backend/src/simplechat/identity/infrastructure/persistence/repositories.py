@@ -3,17 +3,14 @@ from uuid import UUID
 
 from sqlalchemy import delete, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.identity.application.ports.inbound import Profile, PublishedProfile
 from simplechat.identity.application.ports.outbound import Credentials, StoredProfile
-from simplechat.identity.domain import Invitation
 from simplechat.shared.errors import AppError
 
+from .invites import SqlInvitations
 from .models import (
     AccountRow,
-    InviteRedemptionRow,
-    InviteRow,
     ProfileRow,
     UsernameClaimRow,
     UsernameHistoryRow,
@@ -39,10 +36,7 @@ def _stored(row: ProfileRow) -> StoredProfile:
     )
 
 
-class SqlAccountStore:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
-
+class SqlAccountStore(SqlInvitations):
     async def lock_empty_registry(self) -> bool:
         # Only the bootstrap command needs to serialize creation in an empty table.
         await self.session.execute(text("LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE"))
@@ -57,10 +51,6 @@ class SqlAccountStore:
             .with_for_update()
         )
         return (await self.session.execute(query)).scalar_one_or_none()
-
-    async def lock_admin(self, account_id: UUID) -> bool:
-        query = select(AccountRow.is_admin).where(AccountRow.id == account_id).with_for_update()
-        return await self.session.scalar(query) is True
 
     async def lock_usernames(self, first: str, second: str | None = None) -> None:
         await self.session.execute(
@@ -201,50 +191,3 @@ class SqlAccountStore:
         if after is not None:
             query = query.where(ProfileRow.account_id > after)
         return [_published(row) for row in await self.session.scalars(query)]
-
-    async def add_invite(self, invite: Invitation, digest: bytes) -> None:
-        self.session.add(
-            InviteRow(
-                id=invite.invite_id,
-                issuer_id=invite.issuer_id,
-                code_hash=digest,
-                max_uses=invite.max_uses,
-                uses=invite.uses,
-                created_at=invite.created_at,
-                expires_at=invite.expires_at,
-            )
-        )
-
-    async def lock_invite(self, digest: bytes) -> Invitation | None:
-        # Lock the issuing authority before the invitation. Never trust a stale use count.
-        issuer = await self.session.scalar(
-            select(InviteRow.issuer_id).where(InviteRow.code_hash == digest)
-        )
-        if issuer is None or not await self.lock_admin(issuer):
-            return None
-        query = (
-            select(InviteRow)
-            .where(InviteRow.code_hash == digest, InviteRow.issuer_id == issuer)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        row = await self.session.scalar(query)
-        if row is None:
-            return None
-        return Invitation(
-            invite_id=row.id,
-            issuer_id=row.issuer_id,
-            created_at=row.created_at,
-            expires_at=row.expires_at,
-            max_uses=row.max_uses,
-            uses=row.uses,
-            revoked_at=row.revoked_at,
-        )
-
-    async def redeem(self, invite_id: UUID, account_id: UUID, redeemed_at: datetime) -> None:
-        await self.session.execute(
-            update(InviteRow).where(InviteRow.id == invite_id).values(uses=InviteRow.uses + 1)
-        )
-        self.session.add(
-            InviteRedemptionRow(invite_id=invite_id, account_id=account_id, redeemed_at=redeemed_at)
-        )

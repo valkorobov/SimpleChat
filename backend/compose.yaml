@@ -277,6 +277,7 @@ services:
     volumes:
       - .:/app
       - ../contracts:/contracts:ro
+      - ../ops/backup:/ops/backup:ro
       - devtools:/opt/venv
       - devcache:/root/.cache/uv
     depends_on:

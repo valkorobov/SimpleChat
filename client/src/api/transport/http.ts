@@ -1,4 +1,5 @@
 import type { components } from '../generated/schema';
+import type { RegistrationLink } from '../../platform/invitePath';
 type Schema = components['schemas'];
 export type Login = Schema['Login'];
 export type Registration = Schema['Registration'];
@@ -254,8 +255,9 @@ export class Transport {
     return this.authenticate('/sessions', body);
   }
 
-  register(body: Registration) {
-    return this.authenticate('/registrations', body);
+  async register(body: Registration, link?: RegistrationLink) {
+    if (link && this.storage.origin() !== link.origin) throw new ApiError(400, 'invite_server_changed');
+    return this.authenticate('/registrations', link ? { ...body, invite_id: link.id } : body);
   }
 
   // Credential changes may rotate both tokens. Hold the same lock as refresh

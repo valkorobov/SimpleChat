@@ -76,9 +76,7 @@ def registered_owners(db):
     return LAYOUTS[layout(registered)] if registered else ()
 
 
-def fingerprint(db, s3, owners, *, split=None, complete=True):
-    if split is None:
-        split = bool(registered_owners(db))
+def table_fingerprints(db, owners, *, split, complete=True):
     checks = []
     for owner in owners:
         database = owner + "_db" if split else "simplechat"
@@ -92,6 +90,9 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
                     "web_push_state",
                     "username_claims",
                     "username_history",
+                    "invite_policy",
+                    "invite_grants",
+                    "invite_audit",
                 }
                 if optional and (
                     not split
@@ -104,6 +105,19 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
                 predicate = (
                     f" WHERE owner='sc_{owner}'" if name.startswith("service_") else ""
                 )
+                if name == "invite_policy":
+                    # Ignore only the singleton seeded by the migration. A missing
+                    # policy must not compare equal to the original enabled state.
+                    require(
+                        sql(
+                            db,
+                            "SELECT count(*) FROM invite_policy WHERE id=1",
+                            database,
+                        )
+                        == "1",
+                        "Missing invitation policy",
+                    )
+                    predicate = " WHERE NOT (id=1 AND issuance_enabled AND version=1)"
                 # The initial active claim and open period can be derived
                 # exactly from a pre-registry dump. Include every later change.
                 if name in {"username_claims", "username_history"}:
@@ -129,6 +143,13 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
                 FROM {name} t""")
         if queries:
             checks.extend(sql(db, " UNION ALL ".join(queries), database).splitlines())
+    return sorted(checks)
+
+
+def fingerprint(db, s3, owners, *, split=None, complete=True):
+    if split is None:
+        split = bool(registered_owners(db))
+    checks = table_fingerprints(db, owners, split=split, complete=complete)
     objects = json.loads(read(*s3, *OBJECTS, "audit"))
     for row in sql(
         db,
@@ -141,7 +162,7 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
         if preview == "t":
             require(objects[base + "preview"][0] > 0, "Missing preview")
     print("Verified", len(checks), "tables and", len(objects), "S3 objects", flush=True)
-    return {"tables": sorted(checks), "objects": digest(encode(objects))}
+    return {"tables": checks, "objects": digest(encode(objects))}
 
 
 def store(archive, name, cmd):

@@ -6,6 +6,18 @@
 
 Все HTTP-запросы используют заголовок X-SimpleChat-Client со значением web или ios. При изменяющем запросе Web отправляет X-CSRF-Protection со значением 1. Сервер сверяет Origin с настройкой SIMPLECHAT_WEB_ORIGIN. Браузер принимает cookie по HTTPS. iOS вместо cookie получает поля access_token и refresh_token и отправляет Authorization с префиксом Bearer. Идентификатор сессии X-Session-Id обязателен для защищённых запросов, кроме проверки текущей сессии и обновления токенов.
 
+## Приглашения в SimpleChat
+
+Сессия нужна для управления приглашениями. `GET /v1/invites/access` возвращает `role` (`none`, `delegate`, `admin`), состояние выпуска, версию политики и расчёт мест. Делегат видит общий лимит `quota`, расход `used`, резерв `reserved` и остаток `available`. Ближайший срок освобождения резерва задаёт `next_expiry`. После сигнала `user.changed` перечитайте права и открытые списки.
+
+- `POST /v1/invites` принимает, например, `{"ttl_days":7,"max_uses":3,"request_id":"b7a954bf-8457-4a2d-b3c5-62c1867960be"}`. Пустой объект по-прежнему создаёт одно место на семь суток. Только ответ `201` содержит секретный `code`. Публичный путь строится из `/invite/` и `invite_id`. При потере ответа найдите своё приглашение через `GET /v1/invites?request_id=…`. Повтор одного UUID у того же автора даёт `409 invite_request_repeated` без второго резерва. Получить секрет повторно нельзя.
+- `GET /v1/invites` поддерживает `issuer_id` и `status` со значениями `active`, `exhausted`, `expired`, `revoked`. `POST /v1/invites/{invite_id}/revoke` возвращает текущее состояние, в том числе при повторном отзыве. Делегат видит и отзывает свои записи. История не содержит коды и хеши.
+- Администратор читает `GET /v1/invites/{invite_id}/redemptions` и `GET /v1/invites/audit`. У аудита есть фильтры `actor_id`, `target_id`, `action`. Для всех списков действуют `limit` от 1 до 100 (по умолчанию 30) и `cursor`. Передавайте значение `next_cursor` следующей страницы в URL-кодировке с теми же фильтрами, пока сервер не вернёт `null`.
+- `GET /v1/invites/grants?account_id=…` показывает администратору действующее или отозванное право. Для первой выдачи отправьте `PUT /v1/invites/grants/{account_id}` с `{"enabled":true,"username":"maria_art","quota":5,"expected_version":0}`. Далее используйте версию из ответа. При выдаче и изменении лимита сервер сверяет имя с UUID. При отзыве отправьте `enabled=false`, текущий лимит и версию. Расход сохраняется при повторной выдаче.
+- `PUT /v1/invites/policy` принимает `{"issuance_enabled":false,"expected_version":1}` с актуальной `policy_version` администратора. Пауза блокирует только новый выпуск. При `409 invite_conflict` перечитайте состояние и заново подтвердите действие. Ошибки `invite_quota_exceeded`, `invite_quota_too_low`, `invite_issuance_paused` и `invite_target_changed` также возвращают `409`.
+
+Для регистрации без сессии отправьте `POST /v1/registrations` с полями `code`, `login`, `password`, `username`, `display_name`. При открытии ссылки добавьте `invite_id` из пути. Несовпадение ID и кода, отзыв, истечение срока или исчерпание мест дают общий ответ `400 invalid_invite`. Автоматически повторять запрос без ID нельзя. Открытие страницы активацию не расходует.
+
 ## Профиль
 
 Все операции требуют сессии. `GET /v1/me`, регистрация, вход и поиск сохраняют прежний формат профиля. У расширенной карточки `GET /v1/me/profile` есть `account_id`, `username`, `display_name`, `bio`, `profile_version`, `can_edit_profile`, `can_change_username` и `username_change_available_at`. Флаги описывают доступ, дата в UTC задаёт конец ожидания между переименованиями. Когда ждать не нужно, сервер возвращает `null`.

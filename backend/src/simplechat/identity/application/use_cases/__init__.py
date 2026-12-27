@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from simplechat.identity.application.ports.inbound import (
@@ -18,20 +18,21 @@ from simplechat.identity.application.ports.outbound import (
     Passwords,
     StoredProfile,
 )
+from simplechat.identity.application.ports.outbound.invites import InviteChanges
 from simplechat.identity.application.ports.outbound.security import SecurityRecorder
 from simplechat.identity.domain import (
     InvalidField,
-    Invitation,
     normalize_display_name,
     normalize_login,
     normalize_username,
-    validate_invite_limits,
     validate_password,
 )
 from simplechat.identity.domain.profile import ProfilePolicy, available_at, normalize_bio
 from simplechat.identity.domain.sessions import DeviceInfo
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
+
+from .invites import InviteService
 
 
 @dataclass(slots=True)
@@ -44,6 +45,11 @@ class AccountService:
     ids: Ids
     security: SecurityRecorder | None = None
     policy: ProfilePolicy = ProfilePolicy()
+    changes: InviteChanges | None = None
+
+    @property
+    def invites(self) -> InviteService:
+        return InviteService(self.uow, self.store, self.secrets, self.clock, self.ids, self.changes)
 
     def _new_account(
         self, login: str, password: str, username: str, display_name: str
@@ -72,16 +78,9 @@ class AccountService:
         return profile
 
     async def issue_invite(
-        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7
+        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7, request_id: UUID | None = None
     ) -> IssuedInvite:
-        try:
-            validate_invite_limits(max_uses, ttl_days)
-        except InvalidField as exc:
-            raise AppError(str(exc), 422) from None
-        async with self.uow.transaction():
-            if not await self.store.lock_admin(actor_id):
-                raise AppError("forbidden", 403)
-            return await self._save_invite(actor_id, max_uses, ttl_days)
+        return await self.invites.issue(actor_id, max_uses, ttl_days, request_id)
 
     async def demo_invites(self, random_password: str) -> tuple[IssuedInvite, IssuedInvite]:
         """Operator-only local fixture. No HTTP entry point, no password retrieval."""
@@ -90,6 +89,8 @@ class AccountService:
         )
         password_hash = await self.passwords.hash(random_password)
         async with self.uow.transaction():
+            if not (await self.store.invite_policy("read")).enabled:
+                raise AppError("invite_issuance_paused", 409)
             issuer = await self.store.lock_first_admin()
             if issuer is None:
                 if await self.store.lock_empty_registry():
@@ -103,25 +104,23 @@ class AccountService:
                     issuer = await self.store.lock_first_admin()
                     if issuer is None:
                         raise AppError("admin_required", 409)
-            return await self._save_invite(issuer), await self._save_invite(issuer)
-
-    async def _save_invite(
-        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7
-    ) -> IssuedInvite:
-        now = self.clock.now()
-        code = self.secrets.generate()
-        invite = Invitation(
-            invite_id=self.ids.new(),
-            issuer_id=actor_id,
-            created_at=now,
-            expires_at=now + timedelta(days=ttl_days),
-            max_uses=max_uses,
-        )
-        await self.store.add_invite(invite, self.secrets.digest(code))
-        return IssuedInvite(invite.invite_id, code, max_uses, invite.expires_at)
+            now = self.clock.now()
+            service = self.invites
+            pair = (
+                await service.create_locked(issuer, now),
+                await service.create_locked(issuer, now),
+            )
+            await service.changed(issuer)
+            return pair
 
     async def register(
-        self, code: str, login: str, password: str, username: str, display_name: str
+        self,
+        code: str,
+        login: str,
+        password: str,
+        username: str,
+        display_name: str,
+        invite_id: UUID | None = None,
     ) -> Profile:
         login, profile = self._new_account(login, password, username, display_name)
         if not code or len(code) > 128:
@@ -135,10 +134,13 @@ class AccountService:
                 raise AppError("invalid_invite", 400)
             await self.store.lock_usernames(profile.username)
             now = self.clock.now()
-            if not invite.can_redeem(now):
+            if not invite.can_redeem(now) or (
+                invite_id is not None and invite.invite_id != invite_id
+            ):
                 raise AppError("invalid_invite", 400)
             await self.store.add_account(profile, login, password_hash, now, is_admin=False)
             await self.store.redeem(invite.invite_id, profile.account_id, now)
+            await self.invites.changed(invite.issuer_id)
         return profile
 
     async def verify_password(

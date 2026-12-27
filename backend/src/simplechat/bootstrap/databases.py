@@ -31,7 +31,14 @@ LEGACY_TABLES = {
 }
 TABLES = {
     **LEGACY_TABLES,
-    "identity": [*LEGACY_TABLES["identity"], "username_claims", "username_history"],
+    "identity": [
+        *LEGACY_TABLES["identity"],
+        "username_claims",
+        "username_history",
+        "invite_policy",
+        "invite_grants",
+        "invite_audit",
+    ],
     "notifications": [*LEGACY_TABLES["notifications"], "voip_devices", "web_push_state"],
     "profile": ["public_profiles"],
     "inbox": ["inbox_counts"],
@@ -55,6 +62,7 @@ def fingerprint_row_sql(table: str) -> str:
     """Canonical JSONB for row t when comparing a cold snapshot across a schema upgrade."""
     # Ignore only post-0018 defaults, preserving non-default values and nested JSON.
     additions = {
+        "invites": ("request_id",),
         "profiles": ("bio", "username_changed_at"),
         "messages": ("reply_to_message_id",),
         "chat_events": ("membership_action", "subject_membership_id"),
@@ -354,6 +362,8 @@ async def migrate(
                             await _transfer(admin, conn, name, table, resume=exists)
                     if name == "identity" and "username_claims" in TABLES[name]:
                         await conn.execute("SELECT sc_seed_usernames()")
+                    if name == "identity" and split and "invite_grants" in TABLES[name]:
+                        await conn.execute("SELECT sc_verify_invites()")
                     if restore:
                         await conn.execute(f"COMMENT ON DATABASE {name}_db IS 'SimpleChat/{name}'")
                     await _grant(conn, name)

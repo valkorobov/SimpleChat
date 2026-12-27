@@ -74,7 +74,8 @@ function DialogContent({ dialog: panel, rowAnchor }: { dialog: ChatPanel; rowAnc
   const message = typeof dialog === 'object' && 'messageId' in dialog
   const anchor = message ? dialog.anchor : rowAnchor
   const parent = dialog === 'recovery' || dialog === 'emergency' ? 'factors'
-    : dialog === 'profile' || dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' || dialog === 'factors' || dialog === 'notifications' ? 'settings'
+    : dialog === 'profile' || dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' ||
+      dialog === 'factors' || dialog === 'notifications' || dialog === 'serviceInvites' ? 'settings'
     : dialog === 'createGroup' ? 'write'
     : editingGroup ? 'chatInfo' : null
   const title = card ? ru.profile : typeof dialog === 'object' ? member ? groups.member : message

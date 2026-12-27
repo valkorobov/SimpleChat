@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { getChats } from '../../api/chat'
 import { api } from '../../api/transport'
 import { credentials, server } from '../../platform/credentials'
+import { registrationLinks } from '../../platform/invitePath'
 import { cacheOwner } from '../../platform/nativeSession'
 import { cache } from '../../storage/cache'
 import { drafts } from '../../storage/drafts'
@@ -42,6 +43,10 @@ export function Gate({ children }: { children: ReactNode }) {
   const { colors } = useTheme()
   const [gate] = useState(createGate)
   const state = useSyncExternalStore(gate.subscribe, gate.snapshot)
+  const link = useSyncExternalStore(registrationLinks.subscribe, registrationLinks.current)
+  useEffect(() => {
+    if (link && (state.kind === 'live' || state.kind === 'local')) registrationLinks.set()
+  }, [link, state.kind])
   const [ticket, setTicket] = useState<number>()
   const [hidden, setHidden] = useState(AppState.currentState === 'background')
   useEffect(() => {
@@ -107,7 +112,7 @@ export function Gate({ children }: { children: ReactNode }) {
           ? <Live.Provider key={owner.sessionId} value={state.kind === 'live' ? state.boot : undefined}>
             <Local.Provider value={local}>{children}</Local.Provider>
           </Live.Provider>
-          : state.kind === 'login' ? <Access />
+          : state.kind === 'login' ? <Access key={link?.id} link={link} dismissLink={() => registrationLinks.set()} />
           : expired || state.kind === 'error' ? <View style={{ flex: 1 }} testID={expired ? 'cache-expired' : undefined}>
             <Center icon={WifiOff} text={expired ? 'Подключитесь к интернету, чтобы проверить доступ' : ru[state.error]}
               subtitle={server?.current()} action={{ label: ru.tryAgain, onPress: gate.retry }} />
