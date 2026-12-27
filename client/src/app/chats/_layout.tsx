@@ -19,6 +19,7 @@ import { CachedPane, ChatContext, type ChatDialog, type LocalPanel, type PaneLay
 import { Chats, ListFiltersProvider } from '../../features/Chats'
 import { ChatDialogHost } from '../../features/conversations/ChatDialogs'
 import { NotificationProvider } from '../../features/notifications'
+import { CallProvider } from '../../features/calls'
 import { useChat } from '../../sync/useChat'
 import { useTheme } from '../../ui/theme'
 
@@ -192,10 +193,12 @@ function LiveScreens({ session, id, layout, children, closingSheet }: Screens & 
   return <ChatContext.Provider value={{ ...state, ...layout, session, positions, dialog, show, focusOnOpen,
     onMenuVisible, menu,
     leaving, accessLost, dismissNotice }}>
-    <NotificationProvider>
-      {children}
-      {!closingSheet && <ChatDialogHost />}
-    </NotificationProvider>
+    <CallProvider>
+      <NotificationProvider>
+        {children}
+        {!closingSheet && <ChatDialogHost />}
+      </NotificationProvider>
+    </CallProvider>
   </ChatContext.Provider>
 }
 

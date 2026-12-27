@@ -50,6 +50,17 @@ class DeviceRegistration(BaseModel):
     preview: FullPreview | HiddenPreview | None = Field(default=None, discriminator="mode")
 
 
+class VoIPRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    token: str | None = Field(
+        default=None,
+        pattern=r"^(?:[a-fA-F0-9]{2}){16,256}$",
+        repr=False,
+        description="Hex PushKit token. Omit while pending to preserve this device's registration. Null disables push.",
+    )
+    device_secret: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+
+
 def make_router(get_service: Callable[..., object], current: Callable[..., object]) -> APIRouter:
     router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -75,5 +86,25 @@ def make_router(get_service: Callable[..., object], current: Callable[..., objec
         service: Annotated[NotificationService, Depends(get_service)],
     ) -> None:
         await service.bind(principal, None)
+
+    @router.put("/voip-device", status_code=204)
+    async def register_voip_device(
+        body: VoIPRegistration,
+        principal: Annotated[Principal, Depends(current)],
+        service: Annotated[NotificationService, Depends(get_service)],
+    ) -> None:
+        await service.bind_voip(
+            principal,
+            body.token,
+            body.device_secret,
+            token_pending="token" not in body.model_fields_set,
+        )
+
+    @router.delete("/voip-device", status_code=204)
+    async def remove_voip_device(
+        principal: Annotated[Principal, Depends(current)],
+        service: Annotated[NotificationService, Depends(get_service)],
+    ) -> None:
+        await service.bind_voip(principal, None, None)
 
     return router

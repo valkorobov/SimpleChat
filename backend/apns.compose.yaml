@@ -1,0 +1,12 @@
+# Optional read-only mount for the APNs provider signing key.
+services:
+  notifications:
+    environment:
+      SIMPLECHAT_APNS_KEY_FILE: /run/secrets/apns.p8
+    volumes:
+      - type: bind
+        source: ${SIMPLECHAT_APNS_KEY_SOURCE:?Set the host path to the APNs signing key}
+        target: /run/secrets/apns.p8
+        read_only: true
+        bind:
+          create_host_path: false

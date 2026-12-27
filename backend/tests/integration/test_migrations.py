@@ -174,6 +174,7 @@ async def test_notification_upgrade_preserves_bound_device_and_queued_alerts(
             raw = (await conn.get_raw_connection()).driver_connection
             with monkeypatch.context() as patch:
                 patch.setattr(databases, "SCHEMAS", tmp_path)
+                patch.setattr(databases, "TABLES", databases.LEGACY_TABLES)
                 await databases._schema(raw, "notifications", False)
             await raw.execute("""
                 INSERT INTO push_devices (id, account_id, session_id, digest, ciphertext)
@@ -188,6 +189,7 @@ async def test_notification_upgrade_preserves_bound_device_and_queued_alerts(
             ]
             before = [await raw.fetch(query) for query in queries]
             await databases._schema(raw, "notifications", True)
+            assert await raw.fetchval("SELECT count(*) FROM voip_devices") == 0
             assert [await raw.fetch(query) for query in queries] == before
             assert await raw.fetchval("SELECT count(preview_version) FROM push_devices") == 0
             assert await raw.fetchval("SELECT count(membership_seq) FROM push_jobs") == 0

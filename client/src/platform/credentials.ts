@@ -5,12 +5,14 @@ import type { Credentials } from '../api/transport/http'
 import { nativeSession } from './nativeSession'
 import { iosOrigin } from './origin'
 import { pushPreviews } from './pushPreviews'
+import { voice } from './voice'
 import { cache } from '../storage/cache'
 
 const key = 'simplechat.session.v1'
 const native = nativeSession(iosOrigin(process.env.EXPO_PUBLIC_API_URL, __DEV__), {
   load: () => SecureStore.getItemAsync(key),
   clearPreviews: () => pushPreviews?.clear(null),
+  clearCalls: () => voice?.clear(null),
   bindCache: owner => cache.bind(owner),
   save: value => SecureStore.setItemAsync(key, value, {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,

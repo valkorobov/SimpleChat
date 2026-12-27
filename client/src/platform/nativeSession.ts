@@ -6,6 +6,7 @@ type Keychain = {
   load(): Promise<string | null>
   save(value: string): Promise<void>
   clearPreviews?(): void
+  clearCalls?(): void
   bindCache?(owner: Owner | null): Promise<void>
 }
 
@@ -21,12 +22,14 @@ export function nativeSession(initial: string | undefined, keychain: Keychain) {
   let loaded = false
   let queue = Promise.resolve()
 
-  function clearPreviews(localOnly = false) {
-    try { keychain.clearPreviews?.() } catch {
-      // When forgetting an unreachable server, the session may still receive
-      // pushes. Don't acknowledge local removal while its key is usable.
-      if (localOnly) throw new ApiError(0, 'secure_storage_failed')
+  function clearDeviceKeys(localOnly = false) {
+    let failed = false
+    for (const clear of [keychain.clearPreviews, keychain.clearCalls]) {
+      try { clear?.() } catch { failed = true }
     }
+    // When forgetting an unreachable server, the session may still receive
+    // pushes. Don't acknowledge local removal while either key is usable.
+    if (failed && localOnly) throw new ApiError(0, 'secure_storage_failed')
   }
 
   function exclusive<T>(action: () => Promise<T>) {
@@ -52,7 +55,7 @@ export function nativeSession(initial: string | undefined, keychain: Keychain) {
       loaded = true
     }
     if (selected !== bound) throw new ApiError(401, 'session_changed')
-    if (!bound || !session.session_id || !session.refresh_token) clearPreviews()
+    if (!bound || !session.session_id || !session.refresh_token) clearDeviceKeys()
     // Queue the binding before any caller can read the cache. Keychain access
     // remains independent of database open time on a cold launch.
     void keychain.bindCache?.(cacheOwner(bound, session))
@@ -62,7 +65,7 @@ export function nativeSession(initial: string | undefined, keychain: Keychain) {
   async function persist(origin: string, session: StoredSession | null, localOnly = false) {
     if (!session) {
       await keychain.bindCache?.(null)
-      clearPreviews(localOnly)
+      clearDeviceKeys(localOnly)
     }
     try {
       await keychain.save(JSON.stringify({ ...session, origin }))

@@ -111,8 +111,8 @@ export class Transport {
     for (const listener of this.listeners) listener(value);
   }
 
-  openSocket() {
-    const url = this.storage.origin().replace(/^http/, 'ws') + '/v1/events?presence=1';
+  openSocket(presence = true) {
+    const url = this.storage.origin().replace(/^http/, 'ws') + '/v1/events?' + (presence ? 'presence=1&' : '') + 'calls=1';
     if (this.storage.client === 'web') return new WebSocket(url);
     // React Native supports a third argument for native handshake headers.
     const NativeSocket: new (url: string, protocols: undefined,

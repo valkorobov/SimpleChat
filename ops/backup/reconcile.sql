@@ -32,6 +32,13 @@ WHERE n.id=k.id;
 
 -- @notifications
 TRUNCATE public.push_jobs, public.push_devices;
+DO $calls$
+BEGIN
+    IF to_regclass('public.voip_devices') IS NOT NULL THEN
+        TRUNCATE public.voip_devices;
+    END IF;
+END
+$calls$;
 -- @identity
 DELETE FROM recovery_requests;
 DELETE FROM recovery_codes WHERE session_id IS NOT NULL;

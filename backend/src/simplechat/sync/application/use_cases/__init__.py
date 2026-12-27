@@ -1,12 +1,13 @@
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import nullcontext
 from typing import Literal
+from uuid import UUID
 
 from simplechat.shared.errors import AppError
 from simplechat.sync.application.ports.outbound import SignalSource, SocketAccess
 from simplechat.sync.application.use_cases.presence import Heartbeat
-from simplechat.sync.domain import Change, PresenceChange, UserChange
+from simplechat.sync.domain import CallChange, Change, PresenceChange, UserChange
 
 
 class WatchChanges:
@@ -15,14 +16,20 @@ class WatchChanges:
         self._access = access
 
     async def stream(
-        self, ticket: str, web: bool, heartbeat: Heartbeat | None = None
-    ) -> AsyncGenerator[Change | Literal["ping"] | None]:
+        self,
+        ticket: str,
+        web: bool,
+        heartbeat: Heartbeat | None = None,
+        calls: Callable[[UUID], bool] | None = None,
+    ) -> AsyncGenerator[Change | Literal["ping", "calls"] | None]:
         grant = await self._access.consume(ticket, web)
         if not await self._access.active(grant):
             raise AppError("session_expired", 401)
         async with heartbeat.online(grant.account_id) if heartbeat else nullcontext():
             with self._source.subscribe(grant.account_id) as signals:
-                yield None  # Subscribe before acknowledging the ticket.
+                # Negotiate only after verifying the ticket and subscribing.
+                enabled = calls is not None and calls(grant.account_id)
+                yield "calls" if enabled else None
                 while True:
                     change = None
                     try:
@@ -35,6 +42,9 @@ class WatchChanges:
                             raise AppError("session_expired", 401)
                         if isinstance(change, PresenceChange):
                             if heartbeat and change.account_id == grant.account_id:
+                                yield change
+                        elif isinstance(change, CallChange):
+                            if enabled and change.account_id == grant.account_id:
                                 yield change
                         elif isinstance(change, UserChange):
                             if change.account_id == grant.account_id:

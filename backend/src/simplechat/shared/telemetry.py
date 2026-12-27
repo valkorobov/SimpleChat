@@ -59,6 +59,8 @@ class Instruments:
         self.retries = meter.create_counter("simplechat.retries")
         self.connections = meter.create_up_down_counter("simplechat.websockets")
         self.sent = meter.create_counter("simplechat.websocket.sent")
+        self.calls = meter.create_counter("simplechat.calls")
+        self.call_connect = meter.create_histogram("simplechat.call.connect.duration", unit="s")
 
 
 metrics = Instruments(NoOpMeterProvider().get_meter("simplechat"))

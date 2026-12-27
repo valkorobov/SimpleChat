@@ -29,7 +29,12 @@ LEGACY_TABLES = {
     "notifications": ["push_devices", "push_jobs"],
     "realtime": ["account_presence"],
 }
-TABLES = {**LEGACY_TABLES, "profile": ["public_profiles"], "inbox": ["inbox_counts"]}
+TABLES = {
+    **LEGACY_TABLES,
+    "notifications": [*LEGACY_TABLES["notifications"], "voip_devices"],
+    "profile": ["public_profiles"],
+    "inbox": ["inbox_counts"],
+}
 OUTBOX = {"identity", "chat", "media"}
 INBOX = {"chat", "media", "notifications", "profile"}
 SCHEMAS = Path(__file__).resolve().parents[3] / "migrations/services"
@@ -37,9 +42,9 @@ if not SCHEMAS.is_dir():  # Non-editable install in the migration image.
     SCHEMAS = Path("migrations/services")
 
 
-def tables(name: str) -> list[str]:
+def tables(name: str, *, legacy: bool = False) -> list[str]:
     return [
-        *TABLES[name],
+        *(LEGACY_TABLES if legacy else TABLES)[name],
         *(["service_outbox"] if name in OUTBOX else []),
         *(["service_inbox"] if name in INBOX else []),
     ]
@@ -259,7 +264,7 @@ async def _freeze(source: asyncpg.Connection) -> None:
     """),
         "Stop writers and disconnect remaining clients before splitting",
     )
-    names = {t for s in LEGACY_TABLES for t in tables(s)}
+    names = {t for s in LEGACY_TABLES for t in tables(s, legacy=True)}
     await source.execute(f"LOCK TABLE {', '.join(sorted(names))} IN SHARE MODE NOWAIT")
     for table, owners in (("service_inbox", INBOX), ("service_outbox", OUTBOX)):
         require(
@@ -330,7 +335,7 @@ async def migrate(
                         conn, name, name in registered or (restore and name in LEGACY_TABLES)
                     )
                     if split and name in LEGACY_TABLES:
-                        for table in tables(name):
+                        for table in tables(name, legacy=True):
                             await _transfer(admin, conn, name, table, resume=exists)
                     if restore:
                         await conn.execute(f"COMMENT ON DATABASE {name}_db IS 'SimpleChat/{name}'")

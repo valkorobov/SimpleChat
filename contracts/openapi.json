@@ -183,6 +183,151 @@
         "title": "BlocksResponse",
         "type": "object"
       },
+      "CallCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint_id": {
+            "format": "uuid",
+            "title": "Endpoint Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_id",
+          "request_id"
+        ],
+        "title": "CallCommand",
+        "type": "object"
+      },
+      "CallEndpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint_id": {
+            "format": "uuid",
+            "title": "Endpoint Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_id"
+        ],
+        "title": "CallEndpoint",
+        "type": "object"
+      },
+      "CallSnapshot": {
+        "properties": {
+          "call": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "call"
+        ],
+        "title": "CallSnapshot",
+        "type": "object"
+      },
+      "CallTicket": {
+        "properties": {
+          "ice_servers": {
+            "items": {
+              "$ref": "#/components/schemas/IceServer"
+            },
+            "title": "Ice Servers",
+            "type": "array"
+          },
+          "relay_only": {
+            "title": "Relay Only",
+            "type": "boolean"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "ice_servers",
+          "relay_only"
+        ],
+        "title": "CallTicket",
+        "type": "object"
+      },
+      "CallView": {
+        "properties": {
+          "call_id": {
+            "format": "uuid",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "chat_id": {
+            "format": "uuid",
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "incoming",
+              "outgoing"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "muted": {
+            "title": "Muted",
+            "type": "boolean"
+          },
+          "peer_name": {
+            "title": "Peer Name",
+            "type": "string"
+          },
+          "selected": {
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "ringing",
+              "accepted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "chat_id",
+          "direction",
+          "state",
+          "selected",
+          "muted",
+          "expires_at",
+          "peer_name"
+        ],
+        "title": "CallView",
+        "type": "object"
+      },
       "Change": {
         "additionalProperties": false,
         "properties": {
@@ -587,6 +732,39 @@
           "last_seen_at"
         ],
         "title": "ContactPresence",
+        "type": "object"
+      },
+      "CreateCall": {
+        "additionalProperties": false,
+        "properties": {
+          "chat_id": {
+            "format": "uuid",
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "format": "uuid",
+            "title": "Endpoint Id",
+            "type": "string"
+          },
+          "membership_id": {
+            "format": "uuid",
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_id",
+          "request_id",
+          "chat_id",
+          "membership_id"
+        ],
+        "title": "CreateCall",
         "type": "object"
       },
       "CurrentSession": {
@@ -1010,6 +1188,44 @@
           "has_more"
         ],
         "title": "HistoryResponse",
+        "type": "object"
+      },
+      "IceServer": {
+        "properties": {
+          "credential": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential"
+          },
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Urls",
+            "type": "array"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "urls"
+        ],
+        "title": "IceServer",
         "type": "object"
       },
       "Initiator": {
@@ -3352,6 +3568,34 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VoIPRegistration": {
+        "additionalProperties": false,
+        "properties": {
+          "device_secret": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Device Secret",
+            "type": "string"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[a-fA-F0-9]{2}){16,256}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hex PushKit token. Omit while pending to preserve this device's registration. Null disables push.",
+            "title": "Token"
+          }
+        },
+        "required": [
+          "device_secret"
+        ],
+        "title": "VoIPRegistration",
+        "type": "object"
+      },
       "simplechat__identity__application__use_cases__factors__Status": {
         "properties": {
           "codes_ready": {
@@ -4255,6 +4499,581 @@
         "summary": "Block",
         "tags": [
           "groups"
+        ]
+      }
+    },
+    "/v1/calls": {
+      "post": {
+        "operationId": "place_call_v1_calls_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/current": {
+      "get": {
+        "operationId": "current_call_v1_calls_current_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-call-endpoint",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Call-Endpoint"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Current Call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}": {
+      "get": {
+        "operationId": "call_state_v1_calls__call_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-call-endpoint",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Call-Endpoint"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Call State",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/accept": {
+      "post": {
+        "operationId": "accept_call_v1_calls__call_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/decline": {
+      "post": {
+        "operationId": "decline_call_v1_calls__call_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/end": {
+      "post": {
+        "operationId": "end_call_v1_calls__call_id__end_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End Call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/ticket": {
+      "post": {
+        "operationId": "call_ticket_v1_calls__call_id__ticket_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallEndpoint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallTicket"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Call Ticket",
+        "tags": [
+          "calls"
         ]
       }
     },
@@ -7189,6 +8008,126 @@
           }
         },
         "summary": "Register Device",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/v1/notifications/voip-device": {
+      "delete": {
+        "operationId": "remove_voip_device_v1_notifications_voip_device_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Voip Device",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "put": {
+        "operationId": "register_voip_device_v1_notifications_voip_device_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoIPRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Voip Device",
         "tags": [
           "notifications"
         ]

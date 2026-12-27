@@ -159,6 +159,8 @@ def install(
     app: FastAPI,
     web_origin: str,
     redis_url: str,
+    *,
+    calls: Callable[[UUID], bool] | None = None,
 ) -> AbstractAsyncContextManager[None]:
     redis = Redis.from_url(
         redis_url,
@@ -171,7 +173,8 @@ def install(
     app.state.redis = redis
     app.state.runtime = runtime
     app.include_router(
-        make_router(runtime, RemoteAccess(), web_origin, RemotePresence()), prefix="/v1"
+        make_router(runtime, RemoteAccess(), web_origin, RemotePresence(), calls=calls),
+        prefix="/v1",
     )
 
     async def publish(event: Event) -> None:

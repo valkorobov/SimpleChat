@@ -8,6 +8,7 @@ import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import type { Chat } from '../../api/chat'
 import { useChatPane, useChats } from '../chatContext'
+import { useDial } from '../calls'
 import { explainOffline } from '../offline/Connection'
 import { local } from '../offline/content'
 import { groups } from '../groups/strings'
@@ -38,8 +39,10 @@ function ThreadTitle({ chat, detailWidth, subtitle, onPress, readOnly }: {
 }) {
   const { colors } = useTheme()
   const { fontScale } = useWindowDimensions()
-  const maxWidth = Math.max(target, detailWidth - 152)
-  const available = Math.max(0, maxWidth - 36 - space.sm)
+  const dial = useDial(readOnly ? undefined : chat)
+  const maxWidth = Math.max(target, detailWidth - (dial ? 218 : 152))
+  const showAvatar = !dial || maxWidth >= 190
+  const available = Math.max(0, maxWidth - (showAvatar ? 36 + space.sm : 0))
   const scale = Math.min(fontScale, 1.08)
   const compact = available / scale < 162
   // Reserve the widest caption while counting, including on iPhone SE.
@@ -48,7 +51,7 @@ function ThreadTitle({ chat, detailWidth, subtitle, onPress, readOnly }: {
     onPress={onPress}
     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.sm, cursor: isIPad ? 'pointer' : undefined,
       maxWidth, minHeight: target, borderRadius: space.md, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
-    <Avatar name={chat.title} size={36} chat={chat} local={readOnly} />
+    {showAvatar && <Avatar name={chat.title} size={36} chat={chat} local={readOnly} />}
     <View style={{ flexShrink: 1 }}>
       <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={subtitle.hasStatus ? 1.12 : 1.5}>
         {chat.title}
@@ -65,6 +68,7 @@ export function PhoneToolbar({ back }: { back?: () => void }) {
   const canGoBack = useCanGoBack()
   const pane = useChatPane()
   const { wide, toggleSidebar, sidebarHidden } = pane
+  const dial = useDial('local' in pane || pane.thread.locked || pane.reconnecting ? undefined : pane.chat)
   const info = 'local' in pane ? () => explainOffline(pane.local)
     : pane.thread.locked ? pane.thread.onReload : () => pane.show('chatInfo')
   const { colors } = useTheme()
@@ -78,6 +82,8 @@ export function PhoneToolbar({ back }: { back?: () => void }) {
         tintColor={colors.text} onPress={back} />
     </Stack.Toolbar>}
     <Stack.Toolbar placement="right">
+      {dial && <Stack.Toolbar.Button icon="phone" accessibilityLabel="Позвонить"
+        tintColor={colors.text} onPress={dial} />}
       <Stack.Toolbar.Button icon="info.circle" accessibilityLabel={groups.chatInfo}
         tintColor={colors.text} onPress={info} />
     </Stack.Toolbar>

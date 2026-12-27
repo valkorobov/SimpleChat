@@ -164,6 +164,12 @@ async def test_restore_with_live_revocations(
 
     alice, bob = users
     source, target = stores
+    response = await api.put(
+        "notifications/voip-device",
+        headers=auth(bob),
+        json={"token": None, "device_secret": os.urandom(32).hex()},
+    )
+    assert response.status_code == 204
     room = await group(api, alice)
     owner = membership(alice, room)
     member = await join(api, alice, room, bob)
@@ -258,7 +264,7 @@ async def test_restore_with_live_revocations(
                 )
             ).scalar()
         async with recovered.engines["notifications"].connect() as db:
-            for table in ["push_jobs", "push_devices"]:
+            for table in ["push_jobs", "push_devices", "voip_devices"]:
                 assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
         async with recovered.engines["chat"].connect() as db:
             assert not (

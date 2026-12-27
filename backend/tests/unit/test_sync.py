@@ -14,7 +14,7 @@ from simplechat.shared.errors import AppError
 from simplechat.sync.api.http import make_router
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired, SocketAccess
 from simplechat.sync.application.use_cases import WatchChanges
-from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
+from simplechat.sync.domain import CallChange, Change, ChatChange, PresenceChange, UserChange
 from simplechat.sync.infrastructure.notifications import CHANNEL, encode
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from simplechat.sync.infrastructure.runtime import ChangeBuffer
@@ -113,7 +113,13 @@ async def test_personal_hints_coalesce_separately_from_chat_with_same_uuid() -> 
 
 
 @pytest.mark.parametrize(
-    "change", [ChatChange(CHAT, 1), UserChange(GRANT.account_id), PresenceChange(GRANT.account_id)]
+    "change",
+    [
+        ChatChange(CHAT, 1),
+        UserChange(GRANT.account_id),
+        PresenceChange(GRANT.account_id),
+        CallChange(GRANT.account_id),
+    ],
 )
 async def test_revoked_session_receives_no_further_signal(change: Change) -> None:
     source = Source()
@@ -152,6 +158,30 @@ async def test_websocket_filters_nonmembers_and_sends_only_decimal_cursor() -> N
     access.consume.assert_awaited_once_with("test-ticket", True)
     assert access.member.await_args_list == [call(GRANT, OTHER), call(GRANT, CHAT)]
     assert not source.connected
+
+
+@pytest.mark.parametrize("requested,eligible", [(True, True), (True, False), (False, True)])
+async def test_call_hint_requires_private_subscription_and_pilot_access(
+    requested: bool, eligible: bool
+) -> None:
+    source = Source()
+    access = create_autospec(SocketAccess, instance=True)
+    access.consume.return_value = GRANT
+    access.active.return_value = True
+    app = FastAPI()
+    allowed = GRANT.account_id if eligible else OTHER
+    app.include_router(make_router(source, access, ORIGIN, calls=lambda uid: uid == allowed))
+    async with web_socket(app, "test-ticket", path="/events", calls=requested) as events:
+        ready = json.loads((await events.get())["text"])
+        enabled = requested and eligible
+        assert ready == {"v": 1, "type": "ready", **({"calls": True} if enabled else {})}
+        for uid in (OTHER, GRANT.account_id):
+            source.buffer.put(CallChange(uid))
+        source.buffer.put(UserChange(GRANT.account_id))
+        if enabled:
+            assert json.loads((await events.get())["text"]) == {"v": 1, "type": "call.changed"}
+        assert json.loads((await events.get())["text"]) == {"v": 1, "type": "user.changed"}
+    access.member.assert_not_called()
 
 
 async def test_personal_hint_is_private_and_contains_no_id_position_or_chat() -> None:

@@ -50,7 +50,10 @@ export function browserStyles(c: Palette) {
       z-index: 1;
       top: 8px;
       left: 8px;
-      transform: translateY(-150%);
+      /* The call bar can occupy the space above the chat. Keep unfocused
+         keyboard shortcuts clipped in place, outside the pointer hit area. */
+      clip-path: inset(50%);
+      pointer-events: none;
       background: ${c.surface};
       color: ${c.accent};
       font: 600 16px/22px system-ui, sans-serif;
@@ -58,7 +61,7 @@ export function browserStyles(c: Palette) {
       border: 0;
       border-radius: 12px;
     }
-    .sc-skip:focus { transform: none }
+    .sc-skip:focus { clip-path: none; pointer-events: auto }
     .sc-dialog {
       position: fixed;
       inset: auto;

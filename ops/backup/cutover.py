@@ -86,13 +86,21 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
         for name in tables(owner):
             row = fingerprint_row_sql(name)
             if complete:
+                # Legacy and pre-VoIP archives have no token table. Adding an empty
+                # table on upgrade must preserve their fingerprint.
+                if name == "voip_devices":
+                    if not split or sql(
+                        db, "SELECT to_regclass('public.voip_devices') IS NOT NULL", database
+                    ) != "t":
+                        continue
                 predicate = (
                     f" WHERE owner='sc_{owner}'" if name.startswith("service_") else ""
                 )
+                having = " HAVING count(*) > 0" if name == "voip_devices" else ""
                 queries.append(f"""
                     SELECT '{owner}/{name}',count(*),encode(sha256(coalesce(
                         string_agg(h,''::bytea ORDER BY h),''::bytea)),'hex')
-                    FROM (SELECT sha256(convert_to({row}::text,'UTF8')) h FROM {name} t{predicate}) s
+                    FROM (SELECT sha256(convert_to({row}::text,'UTF8')) h FROM {name} t{predicate}) s{having}
                 """)
             elif name in TABLES:
                 # Match archives made before service migrations were introduced.

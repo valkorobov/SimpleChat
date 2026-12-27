@@ -228,7 +228,13 @@ async def run(port: int, root: Path, load: bool):
     initial = root / "initial"
     (initial / "identity").mkdir(parents=True)
     for name in databases.LEGACY_TABLES:
-        relative = Path(name) / "0001_initial.sql" if name == "identity" else Path(name)
+        if name == "notifications":
+            (initial / name).mkdir()
+        relative = (
+            Path(name) / "0001_initial.sql"
+            if name in {"identity", "notifications"}
+            else Path(name)
+        )
         (initial / relative).symlink_to((databases.SCHEMAS / relative).resolve())
     with (
         patch.object(databases, "TABLES", databases.LEGACY_TABLES),

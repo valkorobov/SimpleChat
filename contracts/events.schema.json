@@ -8,7 +8,7 @@
       "required": ["v", "type"],
       "properties": {
         "v": { "const": 1 },
-        "type": { "enum": ["user.changed", "presence.changed", "ping"] }
+        "type": { "enum": ["call.changed", "user.changed", "presence.changed", "ping"] }
       }
     },
     {
@@ -25,6 +25,7 @@
         "type": {
           "const": "ready"
         },
+        "calls": { "const": true },
         "presence": {
           "const": true
         }

@@ -10,6 +10,7 @@ import { Menu, Panel } from '../../ui/platform'
 import type { MenuAnchor } from '../../ui/platformTypes'
 import type { PhoneSheet } from '../../ui/Sheet'
 import { ru } from '../../ui/strings'
+import { CallBar } from '../calls'
 
 type Props = ComponentProps<typeof PhoneSheet> & {
   anchor?: MenuAnchor
@@ -42,6 +43,7 @@ export function DialogFrame({ pages, back, close, anchor, row, backLabel, detail
         </AppText>
         <IconButton onPress={close} icon={X} label={ru.close} />
       </View>
+      <CallBar inside />
       <ScrollView key={key} ref={scroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}
         contentContainerStyle={{ padding: anchor ? space.xs : space.md }}>
         <DialogBack.Provider value={register}>{content}</DialogBack.Provider>

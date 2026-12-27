@@ -1,6 +1,8 @@
 import asyncio
+from collections.abc import Callable
 from contextlib import aclosing, suppress
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -18,7 +20,7 @@ from simplechat.sync.application.use_cases.presence import (
     Heartbeat,
     Renewals,
 )
-from simplechat.sync.domain import PresenceChange, UserChange
+from simplechat.sync.domain import CallChange, PresenceChange, UserChange
 
 
 class TicketFrame(BaseModel):
@@ -33,13 +35,20 @@ class PongFrame(BaseModel):
 
 
 async def _send(
-    socket: WebSocket, watch: WatchChanges, ticket: str, web: bool, heartbeat: Heartbeat | None
+    socket: WebSocket,
+    watch: WatchChanges,
+    ticket: str,
+    web: bool,
+    heartbeat: Heartbeat | None,
+    calls: Callable[[UUID], bool] | None,
 ) -> None:
-    async with aclosing(watch.stream(ticket, web, heartbeat)) as stream:
+    async with aclosing(watch.stream(ticket, web, heartbeat, calls)) as stream:
         async for change in stream:
             async with asyncio.timeout(5):
-                if change is None:
+                if change is None or change == "calls":
                     ready: dict[str, object] = {"v": 1, "type": "ready"}
+                    if change == "calls":
+                        ready["calls"] = True
                     if heartbeat:
                         ready["presence"] = True
                     await socket.send_json(ready)
@@ -47,7 +56,9 @@ async def _send(
                     await socket.send_json({"v": 1, "type": "ping"})
                 else:
                     with telemetry.span("websocket.send", linked=True):
-                        if isinstance(change, PresenceChange):
+                        if isinstance(change, CallChange):
+                            await socket.send_json({"v": 1, "type": "call.changed"})
+                        elif isinstance(change, PresenceChange):
                             await socket.send_json({"v": 1, "type": "presence.changed"})
                         elif isinstance(change, UserChange):
                             await socket.send_json({"v": 1, "type": "user.changed"})
@@ -78,7 +89,11 @@ async def _receive(socket: WebSocket, heartbeat: Heartbeat | None) -> None:
 
 
 async def _serve(
-    socket: WebSocket, watch: WatchChanges, web: bool, heartbeat: Heartbeat | None
+    socket: WebSocket,
+    watch: WatchChanges,
+    web: bool,
+    heartbeat: Heartbeat | None,
+    calls: Callable[[UUID], bool] | None,
 ) -> None:
     async with asyncio.timeout(5):
         frame = await socket.receive()
@@ -89,7 +104,7 @@ async def _serve(
         await socket.close(code=1009 if isinstance(body, str) else 1003)
         return
     ticket = TicketFrame.model_validate_json(body).ticket
-    sender = asyncio.create_task(_send(socket, watch, ticket, web, heartbeat))
+    sender = asyncio.create_task(_send(socket, watch, ticket, web, heartbeat, calls))
     receiver = asyncio.create_task(_receive(socket, heartbeat))
     try:
         # The client may disconnect while the server is waiting for its first notification.
@@ -109,6 +124,8 @@ def make_router(
     access: SocketAccess,
     web_origin: str,
     presence: PresenceClient | None = None,
+    *,
+    calls: Callable[[UUID], bool] | None = None,
 ) -> APIRouter:
     router = APIRouter()
     watch = WatchChanges(runtime, access)
@@ -136,7 +153,13 @@ def make_router(
                     if renewals and socket.query_params.get("presence") == "1"
                     else None
                 )
-                await _serve(socket, watch, web, heartbeat)
+                await _serve(
+                    socket,
+                    watch,
+                    web,
+                    heartbeat,
+                    calls if socket.query_params.get("calls") == "1" else None,
+                )
             except (AppError, ValidationError):
                 await socket.close(code=1008)
             except (ResyncRequired, TimeoutError):

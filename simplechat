@@ -3,6 +3,9 @@ set -eu
 cd "$(dirname "$0")"
 
 compose() {
+  if [ -n "${SIMPLECHAT_APNS_KEY_SOURCE:-}" ]; then
+    set -- -f backend/apns.compose.yaml "$@"
+  fi
   docker compose --project-directory backend -f backend/compose.yaml "$@"
 }
 
@@ -18,7 +21,8 @@ for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHA
                       "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD",
                       "PROFILE_PASSWORD", "INBOX_PASSWORD", "PROFILE_DLQ_KEY",
                       "INBOX_RPC_KEY", "FILES_RPC_KEY", "PROFILE_RPC_KEY",
-                      "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY", "S3_READER_KEY",
+                      "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY", "CALLS_CHAT_RPC_KEY",
+                      "CALLS_IDENTITY_RPC_KEY", "VOIP_RPC_KEY", "S3_READER_KEY",
                       "S3_UPLOAD_KEY", "INBOX_IDENTITY_RPC_KEY", "FILES_IDENTITY_RPC_KEY",
                       "PRESENCE_IDENTITY_RPC_KEY",
                       "CHAT_DLQ_KEY", "NOTIFICATIONS_DLQ_KEY", "REALTIME_DLQ_KEY", "MEDIA_DLQ_KEY"]) {

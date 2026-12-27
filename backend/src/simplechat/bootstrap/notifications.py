@@ -8,7 +8,8 @@ from datetime import timedelta
 from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from fastapi import APIRouter
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,11 +27,13 @@ from simplechat.notifications.application.delivery import (
     MessageAlert,
     SecurityAlert,
 )
+from simplechat.notifications.infrastructure import voip
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import (
     PushDevice,
     PushJob,
     SqlPushStore,
+    VoIPDevice,
     lock_registration,
     schedule,
 )
@@ -107,6 +110,48 @@ def store(session: AsyncSession, key: bytes) -> SqlPushStore:
     return SqlPushStore(session, AESGCM(key), RemoteAccess())
 
 
+class VoIPCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: UUID
+    device_secret: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+
+
+class VoIPRing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: UUID
+    call_id: UUID
+    expires_at: AwareDatetime
+    exclude_sessions: list[UUID] = Field(max_length=PAGE)
+
+
+def voip_router(database: Database, apns: APNs | None, key: bytes) -> APIRouter:
+    router = APIRouter(prefix="/internal/voip")
+    access = RemoteAccess()
+
+    @router.post("/verify")
+    async def verify(check: VoIPCheck) -> dict[str, UUID]:
+        owner = await voip.verify(
+            database, access, check.session_id, bytes.fromhex(check.device_secret)
+        )
+        return {"session_id": check.session_id, "account_id": owner}
+
+    @router.post("/ring", status_code=204)
+    async def ring(check: VoIPRing) -> None:
+        if apns is not None:
+            await voip.ring(
+                database,
+                access,
+                apns,
+                AESGCM(key),
+                check.account_id,
+                check.call_id,
+                check.expires_at,
+                check.exclude_sessions,
+            )
+
+    return router
+
+
 async def handle(session: AsyncSession, event: Event) -> None:
     """Run inside the consumer's inbox transaction. Never send APNs inline."""
     data = event.payload
@@ -116,6 +161,11 @@ async def handle(session: AsyncSession, event: Event) -> None:
         await session.execute(
             delete(PushDevice).where(
                 PushDevice.session_id == sid, PushDevice.account_id == event.key
+            )
+        )
+        await session.execute(
+            delete(VoIPDevice).where(
+                VoIPDevice.session_id == sid, VoIPDevice.account_id == event.key
             )
         )
     elif event.topic == COMMANDS and event.kind == "push.message":
@@ -151,9 +201,12 @@ async def prune(database: Database) -> None:
     # Expiry through inactivity does not necessarily generate a revocation.
     cursor: UUID | None = None
     while True:
-        query = select(PushDevice.session_id).order_by(PushDevice.session_id).limit(PAGE)
+        alerts = select(PushDevice.session_id)
+        calls = select(VoIPDevice.session_id)
         if cursor is not None:
-            query = query.where(PushDevice.session_id > cursor)
+            alerts = alerts.where(PushDevice.session_id > cursor)
+            calls = calls.where(VoIPDevice.session_id > cursor)
+        query = alerts.union(calls).order_by("session_id").limit(PAGE)
         async with database.begin() as db:
             ids = list(await db.scalars(query))
         if not ids:
@@ -167,6 +220,7 @@ async def prune(database: Database) -> None:
         if expired:
             async with database.begin() as db:
                 await db.execute(delete(PushDevice).where(PushDevice.session_id.in_(expired)))
+                await db.execute(delete(VoIPDevice).where(VoIPDevice.session_id.in_(expired)))
         cursor = ids[-1]
         if len(ids) < PAGE:
             return

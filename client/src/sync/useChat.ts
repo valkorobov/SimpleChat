@@ -49,6 +49,14 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const queue = new Outbox(owner);
   const reads = new ReadPositions();
   const presence = new PresenceTracker(signal => getPresence(sessionId, signal));
+  let callRevision = 0;
+  const callsChanged = (enabled = true) => {
+    const next = enabled ? callRevision + 1 : 0;
+    if (next !== callRevision) {
+      callRevision = next;
+      render();
+    }
+  };
   const hints = new Map<string, string>();
   const drafts = new Map<string, Draft>();
   const restored = new Set<string>();
@@ -693,12 +701,14 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       stop = watchEvents(change => {
         if (!change) reload();
         else if (change === 'presence.changed') presence.refresh();
+        else if (change === 'call.changed') callsChanged();
         else if (change === 'user.changed') {
           refreshPersonal(true);
           requestRefresh(false);
         } else changed(change.chatId, change.lastEventSeq);
-      }, (ready, supportsPresence) => {
+      }, (ready, supportsPresence, supportsCalls) => {
         presence.connected(ready && supportsPresence);
+        if (ready) callsChanged(supportsCalls);
         if (connected && !ready) reload();
         connected = ready;
       });
@@ -989,6 +999,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   return {
     start, listKey, historyKey, reload, open, actions, checkPush, presence, checkedAt, ready, preview, canTrackRead, online,
+    get callRevision() { return callRevision; },
     select(id?: string) {
       if (selected === id) return;
       writes?.flushAll();
@@ -1039,7 +1050,7 @@ export function useChat(session: Session, selectedId?: string) {
   const chatsError = describe(list.error, strings.chats);
   return {
     chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
-    loadingChats: list.isPending, chatsError,
+    loadingChats: list.isPending, chatsError, callRevision: sync.callRevision,
     reconnecting: !!boot && (!sync.online() || (list.error instanceof ApiError && list.error.status === 0)),
     reloadChats: sync.reload, checkPush: sync.checkPush, incoming,
     openDirect: (id: string) => sync.open(() => openDirect(sessionId, id)),

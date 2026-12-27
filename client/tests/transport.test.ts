@@ -294,8 +294,10 @@ test('only versioned, bounded WSS signals can target a single chat', () => {
   const chatId = '94862582-aa73-4be9-8aaf-8277ffde911e';
   const event = { v: 1, type: 'chat.changed', chat_id: chatId, last_event_seq: '9007199254740993' };
   assert.deepEqual(decodeEvent(JSON.stringify(event)), { chatId, lastEventSeq: event.last_event_seq });
-  assert.deepEqual(decodeEvent('{"v":1,"type":"ready"}'), { presence: false });
-  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","presence":true}'), { presence: true });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready"}'), { presence: false, calls: false });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","presence":true}'), { presence: true, calls: false });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","calls":true}'), { presence: false, calls: true });
+  assert.equal(decodeEvent('{"v":1,"type":"call.changed"}'), 'call.changed');
   assert.equal(decodeEvent('{"v":1,"type":"presence.changed"}'), 'presence.changed');
   assert.equal(decodeEvent('{"v":1,"type":"ping"}'), 'ping');
   assert.equal(decodeEvent(JSON.stringify({ ...event, v: 2 })), 'resync');
@@ -331,11 +333,12 @@ test('a socket authenticates with a fresh ticket after disconnection and stops o
   const first = sockets[0];
   first.onopen?.(new Event('open'));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ping"}' }));
-  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ready","presence":true}' }));
+  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ready","presence":true,"calls":true}' }));
+  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"call.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"user.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"presence.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ping"}' }));
-  assert.deepEqual(updates, [undefined, 'user.changed', 'presence.changed']);
+  assert.deepEqual(updates, [undefined, 'call.changed', 'user.changed', 'presence.changed']);
   // A silent half-open socket is replaced even if the OS never delivers close.
   t.mock.timers.tick(30001);
   t.mock.timers.tick(1300);
@@ -350,9 +353,12 @@ test('a socket authenticates with a fresh ticket after disconnection and stops o
   await new Promise<void>(resolve => setImmediate(resolve));
   sockets[2].onopen?.(new Event('open'));
   sockets[2].onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ready"}' }));
+  sockets[2].onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"call.changed"}' }));
+  assert.equal(updates.filter(event => event === 'call.changed').length, 1);
   // A legacy server never promised heartbeats. Keep chat delivery connected.
   t.mock.timers.tick(60000);
-  assert.deepEqual(states, [[true, true], [false, false], [true, true], [false, false], [true, false]]);
+  assert.deepEqual(states, [[true, true, true], [false, false, false], [true, true, false],
+    [false, false, false], [true, false, false]]);
   await api.logout();
   t.mock.timers.tick(60000);
   await new Promise<void>(resolve => setImmediate(resolve));

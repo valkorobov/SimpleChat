@@ -9,6 +9,7 @@ import { AppText } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
+import { CallSettings } from '../calls'
 import { Label, Note, Option, Section } from '../groups/controls'
 import { SettingsGroup } from '../settings/Group'
 import { useRegistration } from './useRegistration'
@@ -100,6 +101,7 @@ export function NotificationSettings() {
             trackColor={{ true: colors.accent }} />
         </View>
       </SettingsGroup>}
+    <CallSettings />
     <Note>Уведомления отдельного чата можно выключить в его настройках. Оповещения о входе в аккаунт останутся включены.</Note>
   </View>
 }

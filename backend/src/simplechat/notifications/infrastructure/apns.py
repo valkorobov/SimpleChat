@@ -82,14 +82,26 @@ class APNs:
         await self.transport.aclose()
 
     async def send(self, job_id: UUID, token: str, payload: dict[str, object]) -> Outcome:
+        return await self._send(job_id, token, payload, voip=False)
+
+    async def send_voip(
+        self, delivery_id: UUID, token: str, call_id: UUID, expires_at: str
+    ) -> Outcome:
+        # VoIP is only for live invitations. Keep even the caller's name off the wire.
+        payload: dict[str, object] = {"aps": {}, "call_id": str(call_id), "expires_at": expires_at}
+        return await self._send(delivery_id, token, payload, voip=True)
+
+    async def _send(
+        self, job_id: UUID, token: str, payload: dict[str, object], *, voip: bool
+    ) -> Outcome:
         request = httpx.Request(
             "POST",
             f"https://{self.host}/3/device/{token}",
             headers={
                 "authorization": f"bearer {self._jwt()}",
                 "apns-id": str(job_id),
-                "apns-topic": self.topic,
-                "apns-push-type": "alert",
+                "apns-topic": self.topic + ".voip" if voip else self.topic,
+                "apns-push-type": "voip" if voip else "alert",
                 "apns-priority": "10",
                 "apns-expiration": "0",
             },

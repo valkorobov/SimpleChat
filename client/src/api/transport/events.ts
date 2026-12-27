@@ -2,8 +2,8 @@ import type { Transport } from './http';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-export type Change = 'user.changed' | 'presence.changed' | { chatId: string; lastEventSeq: string };
-type Ready = { presence: boolean };
+export type Change = 'user.changed' | 'presence.changed' | 'call.changed' | { chatId: string; lastEventSeq: string };
+type Ready = { presence: boolean; calls: boolean };
 
 export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
   if (typeof data !== 'string' || data.length > 4096
@@ -11,9 +11,10 @@ export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
   try {
     const event = JSON.parse(data);
     if (event?.v !== 1) return 'resync';
-    if (event.type === 'ready') return { presence: event.presence === true };
+    if (event.type === 'ready') return { presence: event.presence === true, calls: event.calls === true };
     if (event.type === 'ping') return 'ping';
     if (event.type === 'presence.changed') return 'presence.changed';
+    if (event.type === 'call.changed') return 'call.changed';
     if (event.type === 'user.changed') return 'user.changed';
     if (event.type === 'chat.changed' && typeof event.chat_id === 'string'
       && uuid.test(event.chat_id) && typeof event.last_event_seq === 'string'
@@ -30,7 +31,8 @@ export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
 export function connect(
   api: Transport,
   onChange: (change?: Change) => void,
-  onStatus?: (connected: boolean, presence: boolean) => void,
+  onStatus?: (connected: boolean, presence: boolean, calls: boolean) => void,
+  presence = true,
 ): () => void {
   const sessionId = api.current()?.session_id;
   if (!sessionId) return () => {};
@@ -44,7 +46,7 @@ export function connect(
     if (signal.aborted) return;
     clearTimeout(timer);
     socket = undefined;
-    onStatus?.(false, false);
+    onStatus?.(false, false, false);
     timer = setTimeout(start, Math.min(30000, delay * (1 + Math.random() / 4)));
     delay = Math.min(30000, delay * 2);
   }
@@ -55,7 +57,7 @@ export function connect(
         method: 'POST', signal, sessionId,
       });
       if (signal.aborted) return;
-      const ws = api.openSocket();
+      const ws = api.openSocket(presence);
       socket = ws;
       let ready: Ready | undefined;
       function reconnect() {
@@ -81,7 +83,7 @@ export function connect(
           ready = event;
           if (ready.presence) expectPing();
           delay = 1000;
-          onStatus?.(true, ready.presence);
+          onStatus?.(true, ready.presence, ready.calls);
           onChange();
         } else if (event === 'ping') {
           if (!ready?.presence) return;
@@ -90,7 +92,7 @@ export function connect(
           catch { reconnect(); }
         } else if (event === 'resync') {
           onChange();
-        } else if (ready) {
+        } else if (ready && (event !== 'call.changed' || ready.calls)) {
           onChange(event);
         }
       };

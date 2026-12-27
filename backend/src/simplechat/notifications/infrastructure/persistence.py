@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     UniqueConstraint,
+    func,
     select,
     text,
 )
@@ -48,6 +49,25 @@ class PushDevice(Base):
     bound_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("clock_timestamp()")
     )
+
+
+class VoIPDevice(Base):
+    __tablename__ = "voip_devices"
+    __table_args__ = (CheckConstraint("(digest IS NULL) = (ciphertext IS NULL)", name="token"),)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(index=True)
+    session_id: Mapped[UUID] = mapped_column(unique=True)
+    secret_digest: Mapped[bytes]
+    digest: Mapped[bytes | None] = mapped_column(unique=True)
+    ciphertext: Mapped[bytes | None]
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("clock_timestamp()")
+    )
+    last_ring: Mapped[bytes | None]
+
+
+def voip_digest(session_id: UUID, secret: bytes) -> bytes:
+    return hashlib.sha256(b"voip-secret:" + session_id.bytes + secret).digest()
 
 
 class PushJob(DeferredOperation, Base):
@@ -139,6 +159,58 @@ class SqlPushStore:
             principal.account_id, principal.session_id, generation=principal.generation
         ):
             raise AppError("unauthorized", 401)
+
+    async def bind_voip(
+        self,
+        principal: Principal,
+        token: bytes | None,
+        device_secret: bytes | None,
+        *,
+        token_pending: bool,
+    ) -> None:
+        db = self.session
+        owner = principal.session_id
+        selector = VoIPDevice.session_id == owner
+        digest = None
+        if token is not None:
+            digest = hashlib.sha256(b"voip-token:" + token).digest()
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": int.from_bytes(digest[:8], signed=True)},
+            )
+            selector = selector | (VoIPDevice.digest == digest)
+        await self._authorize(principal)
+        rows = await db.scalars(
+            select(VoIPDevice).where(selector).order_by(VoIPDevice.id).with_for_update()
+        )
+        current = None
+        for device in rows:
+            if device.session_id == owner and device_secret is not None:
+                current = device
+            else:
+                # Do not let a token keep receiving calls for its previous account.
+                await db.delete(device)
+        if device_secret is None:
+            return
+        secret_digest = voip_digest(owner, device_secret)
+        if token_pending and current is not None and current.secret_digest == secret_digest:
+            # Cold launch can precede PushKit's first callback. Preserve the
+            # previous token and its timestamp until iOS reports a change.
+            return
+        await db.flush()
+        if current is None:
+            current = VoIPDevice(id=uuid4(), account_id=principal.account_id, session_id=owner)
+            db.add(current)
+        else:
+            # A late 410 for an earlier registration must not clear a current token.
+            current.registered_at = func.clock_timestamp()
+        current.secret_digest = secret_digest
+        current.digest = digest
+        if token is None:
+            current.ciphertext = None
+        else:
+            nonce = os.urandom(12)
+            current.ciphertext = nonce + self.key.encrypt(nonce, token, b"voip:" + current.id.bytes)
 
     async def bind(
         self, principal: Principal, token: bytes | None, preview: PreviewSettings | None = None

@@ -162,6 +162,9 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
     async with AsyncExitStack() as stack:
         patch = stack.enter_context(monkeypatch.context())
         patch.setenv("SIMPLECHAT_INTERNAL_TOKEN", token)
+        patch.setenv("SIMPLECHAT_CALLS_CHAT_RPC_KEY", secrets.token_hex(32))
+        patch.setenv("SIMPLECHAT_CALLS_IDENTITY_RPC_KEY", secrets.token_hex(32))
+        patch.setenv("SIMPLECHAT_VOIP_RPC_KEY", secrets.token_hex(32))
         for key in ("PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
             patch.setenv("SIMPLECHAT_" + key + "_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_DLQ_KEY", secrets.token_hex(32))

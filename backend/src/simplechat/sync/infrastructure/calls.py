@@ -1,0 +1,295 @@
+"""Cross-replica reservations. Only short-lived control state is kept in Redis."""
+
+import hashlib
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel
+from redis.asyncio import Redis
+
+from simplechat.shared import telemetry
+from simplechat.shared.errors import AppError
+from simplechat.sync.domain import CallChange
+from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
+
+RING = 30
+LEASE = 25
+type Side = Literal["caller", "callee"]
+
+
+class Endpoint(BaseModel):
+    account: UUID
+    session: UUID
+    client: Literal["web", "ios"]
+    binding: str
+
+    @classmethod
+    def bind(cls, account: UUID, session: UUID, web: bool, endpoint: UUID) -> "Endpoint":
+        return cls(
+            account=account,
+            session=session,
+            client="web" if web else "ios",
+            binding=hashlib.sha256(endpoint.bytes).hexdigest(),
+        )
+
+
+class Room(BaseModel):
+    id: UUID
+    chat: UUID
+    membership: UUID
+    caller: Endpoint
+    recipient: UUID
+    callee: Endpoint | None = None
+    expires_at: datetime
+    started: datetime
+    accepted: datetime | None = None
+
+    def side(self, account: UUID) -> Side:
+        if account == self.caller.account:
+            return "caller"
+        if account == self.recipient:
+            return "callee"
+        raise AppError("call_gone", 409)
+
+    def selected(self, endpoint: Endpoint) -> bool:
+        return endpoint == self.caller or endpoint == self.callee
+
+
+# Room and the two busy markers always expire together. Replaying a create after
+# hangup must not ring again. Quotas are shared by all Realtime processes.
+_CREATE = """
+local prior = redis.call('GET', KEYS[4])
+if prior then return prior end
+if redis.call('EXISTS', KEYS[6]) > 0 then return 'draining' end
+if redis.call('EXISTS', KEYS[2], KEYS[3]) > 0 then return 'busy' end
+local count = redis.call('INCR', KEYS[5])
+if count == 1 then redis.call('EXPIRE', KEYS[5], 60) end
+if count > 10 then return 'limited' end
+redis.call('SET', KEYS[4], ARGV[1], 'EX', 300)
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+for i=2,3 do redis.call('SET', KEYS[i], ARGV[1], 'EX', ARGV[3]) end
+return ARGV[1]
+"""
+
+# Compare the entire immutable version read before authorization. A late
+# decline cannot end an already accepted call, even on the same account.
+_CHANGE = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+for i=2,3 do
+    if redis.call('GET', KEYS[i]) ~= ARGV[2] then return 0 end
+end
+if ARGV[3] == '' then
+    redis.call('DEL', KEYS[1], KEYS[2], KEYS[3], KEYS[4])
+    redis.call('PUBLISH', KEYS[4], '{"type":"ended"}')
+else
+    if redis.call('EXISTS', KEYS[5]) > 0 then return 0 end
+    redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[4])
+    for i=2,3 do redis.call('EXPIRE', KEYS[i], ARGV[4]) end
+end
+return 1
+"""
+
+# The socket id fences late frames from a previous connection. Relay payloads
+# are only PUBLISHed. The hash stores socket ids, counters and liveness.
+_SIGNAL = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
+local k,op,me,peer,socket = KEYS[4],ARGV[2],ARGV[3],ARGV[4],ARGV[5]
+local gen = tonumber(redis.call('HGET', k, 'generation') or '0')
+local now = tonumber(redis.call('TIME')[1])
+if op == 'join' then
+    redis.call('HSET', k, me, socket)
+    redis.call('EXPIRE', k, ARGV[6])
+elseif redis.call('HGET', k, me) ~= socket then return -2
+elseif op == 'leave' then
+    redis.call('HDEL', k, me)
+    return 0
+end
+if op == 'pulse' or op == 'join' then
+    redis.call('HSET', k, me..':at', now)
+    local last = redis.call('HGET', k, peer..':at')
+    if not last or not redis.call('HGET', k, peer) then return 0 end
+    local ttl = tonumber(ARGV[6]) - (now - tonumber(last))
+    if ttl <= 0 then return 0 end
+    for i=1,4 do redis.call('EXPIRE', KEYS[i], ttl) end
+    if op == 'pulse' then return gen end
+elseif tonumber(ARGV[7]) ~= gen or gen == 0 then return 0
+elseif op == 'frame' then
+    local n = redis.call('HINCRBY', k, me..':seq', 1)
+    redis.call('PUBLISH', k, cjson.encode({to=peer,seq=n,body=ARGV[8]}))
+    return gen
+end
+gen = redis.call('HINCRBY', k, 'generation', 1)
+redis.call('HSET', k, 'caller:seq', 0, 'callee:seq', 0)
+redis.call('PUBLISH', k, cjson.encode({type='start',generation=gen,
+    caller=redis.call('HGET', k, 'caller'),callee=redis.call('HGET', k, 'callee')}))
+return gen
+"""
+
+
+@dataclass
+class CallStore:
+    redis: Redis
+    runtime: RedisRuntime
+
+    @property
+    def prefix(self) -> str:
+        return self.runtime.channel + ":{calls}:"
+
+    @property
+    def drain_key(self) -> str:
+        return self.prefix + "drain"
+
+    def keys(self, room: Room) -> tuple[str, str, str, str]:
+        base = self.prefix
+        return (
+            f"{base}room:{room.id}",
+            f"{base}busy:{room.caller.account}",
+            f"{base}busy:{room.recipient}",
+            f"{base}signal:{room.id}",
+        )
+
+    async def current(self, account: UUID) -> Room | None:
+        cid = await self.redis.get(f"{self.prefix}busy:{account}")
+        return await self.get(UUID(str(cid))) if cid else None
+
+    async def get(self, cid: UUID) -> Room | None:
+        raw = await self.redis.get(f"{self.prefix}room:{cid}")
+        return Room.model_validate_json(raw) if raw else None
+
+    async def notify(self, room: Room, event: str) -> None:
+        telemetry.metrics.calls.add(1, {"event": event})
+        for uid in (room.caller.account, room.recipient):
+            await self.runtime.publish(CallChange(uid))
+
+    async def create(
+        self, endpoint: Endpoint, recipient: UUID, chat: UUID, membership: UUID, request: UUID
+    ) -> tuple[Room, bool]:
+        now = datetime.now(UTC)
+        room = Room(
+            id=uuid4(),
+            caller=endpoint,
+            recipient=recipient,
+            chat=chat,
+            membership=membership,
+            started=now,
+            expires_at=now + timedelta(seconds=RING),
+        )
+        cid = await self.redis.eval(
+            _CREATE,
+            6,
+            *self.keys(room)[:3],
+            f"{self.prefix}request:{endpoint.account}:{request}",
+            f"{self.prefix}limit:{endpoint.account}",
+            self.drain_key,
+            str(room.id),
+            room.model_dump_json(),
+            RING,
+        )
+        if cid == "draining":
+            raise AppError("call_unavailable", 403)
+        if cid == "busy":
+            raise AppError("call_busy", 409)
+        if cid == "limited":
+            raise AppError("rate_limited", 429)
+        if cid != str(room.id):
+            prior = await self.get(UUID(str(cid)))
+            if (
+                not prior
+                or prior.caller != endpoint
+                or prior.chat != chat
+                or prior.membership != membership
+            ):
+                raise AppError("call_gone", 409)
+            return prior, False
+        await self.notify(room, "created")
+        return room, True
+
+    async def change(self, room: Room, replacement: Room | None, reason: str) -> bool:
+        changed = await self.redis.eval(
+            _CHANGE,
+            5,
+            *self.keys(room),
+            self.drain_key,
+            room.model_dump_json(),
+            str(room.id),
+            replacement.model_dump_json() if replacement else "",
+            LEASE,
+        )
+        if changed:
+            await self.notify(room, reason)
+        return bool(changed)
+
+    async def accept(self, room: Room, endpoint: Endpoint) -> Room:
+        if room.recipient != endpoint.account:
+            raise AppError("call_unavailable", 403)
+        if room.callee is None:
+            now = datetime.now(UTC)
+            updated = room.model_copy(
+                update={
+                    "callee": endpoint,
+                    "accepted": now,
+                    "expires_at": now + timedelta(seconds=LEASE),
+                }
+            )
+            if await self.change(room, updated, "accepted"):
+                return updated
+        latest = await self.get(room.id)
+        if not latest or latest.callee != endpoint:
+            raise AppError("call_gone", 409)
+        return latest
+
+    async def acknowledge(self, room: Room, sid: UUID) -> None:
+        key = f"{self.prefix}ack:{room.id}"
+        async with self.redis.pipeline() as pipe:
+            await pipe.sadd(key, str(sid))
+            await pipe.expire(key, RING)
+            await pipe.execute()
+
+    async def acknowledged(self, room: Room) -> list[UUID]:
+        return [UUID(str(s)) for s in await self.redis.smembers(f"{self.prefix}ack:{room.id}")]
+
+    async def issue(self, room: Room, side: Side) -> str:
+        raw = secrets.token_urlsafe(32)
+        key = hashlib.sha256(raw.encode()).hexdigest()
+        await self.redis.set(f"{self.prefix}ticket:{key}", f"{room.id}:{side}", ex=15)
+        return raw
+
+    async def consume(self, ticket: str, web: bool) -> tuple[Room, Side]:
+        key = hashlib.sha256(ticket.encode()).hexdigest()
+        raw = await self.redis.getdel(f"{self.prefix}ticket:{key}")
+        if raw:
+            cid, _, side = str(raw).partition(":")
+            room = await self.get(UUID(str(cid)))
+            if room and room.callee:
+                owner = room.caller if side == "caller" else room.callee
+                if web == (owner.client == "web"):
+                    return room, room.side(owner.account)
+        raise AppError("call_gone", 409)
+
+    async def signal(
+        self,
+        room: Room,
+        side: Side,
+        socket: str,
+        action: str,
+        generation: int = 0,
+        payload: str = "",
+    ) -> int:
+        return int(
+            await self.redis.eval(
+                _SIGNAL,
+                4,
+                *self.keys(room),
+                room.model_dump_json(),
+                action,
+                side,
+                "callee" if side == "caller" else "caller",
+                socket,
+                LEASE,
+                generation,
+                payload,
+            )
+        )

@@ -9,6 +9,10 @@
     "ios": {
       "bundleIdentifier": "dev.simplechat.mobile",
       "supportsTablet": true,
+      "infoPlist": {
+        "SimpleChatCallsAccessGroup": "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)",
+        "UIBackgroundModes": ["audio", "voip"]
+      },
       "icon": "./assets/icon-ios.png"
     },
     "web": {
@@ -21,7 +25,7 @@
       ["expo-image-picker", {
         "photosPermission": "Выберите фото или видео для сообщения или аватара.",
         "cameraPermission": false,
-        "microphonePermission": false
+        "microphonePermission": "Микрофон нужен, чтобы собеседник слышал вас во время звонка в SimpleChat."
       }]
     ]
   }

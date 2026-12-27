@@ -10,7 +10,7 @@ from opentelemetry import context
 
 from simplechat.shared import telemetry
 from simplechat.sync.application.ports.outbound import Changes, ResyncRequired
-from simplechat.sync.domain import Change, ChatChange, PresenceChange, UserChange
+from simplechat.sync.domain import CallChange, Change, ChatChange, PresenceChange, UserChange
 from simplechat.sync.infrastructure.notifications import decode
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class ChangeBuffer:
 
     def __init__(self) -> None:
         self._pending: OrderedDict[
-            UUID | UserChange | PresenceChange, tuple[Change, str | None]
+            UUID | UserChange | PresenceChange | CallChange, tuple[Change, str | None]
         ] = OrderedDict()
         self._parent: str | None = None
         self._ready = asyncio.Event()

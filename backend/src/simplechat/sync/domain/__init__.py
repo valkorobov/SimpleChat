@@ -24,4 +24,9 @@ class PresenceChange:
     account_id: UUID
 
 
-type Change = ChatChange | UserChange | PresenceChange
+@dataclass(frozen=True, slots=True)
+class CallChange:
+    account_id: UUID
+
+
+type Change = ChatChange | UserChange | PresenceChange | CallChange

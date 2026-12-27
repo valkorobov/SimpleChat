@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
 from simplechat.bootstrap import (
+    calls,
     dead_letters,
     directory,
     files,
@@ -55,6 +56,7 @@ from simplechat.notifications.api import http as notifications
 from simplechat.notifications.application.use_cases import NotificationService
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.shared.errors import AppError
+from simplechat.sync.infrastructure.calls import CallStore
 
 
 def create_service() -> FastAPI:
@@ -105,6 +107,8 @@ def create_app(config: Settings) -> FastAPI:
                 await _verify_database(database, owner)
             if service in {"realtime", "presence"}:
                 await stack.enter_async_context(socket_lifespan)
+            if service == "realtime":
+                stack.push_async_callback(call_service.close)
             if database is None:
                 yield
                 return
@@ -277,6 +281,7 @@ def create_app(config: Settings) -> FastAPI:
                 directory.router(graph),
                 profile.identity_router(graph),
                 realtime.identity_router(graph),
+                calls.identity_router(database),
                 push_queries.identity_router(database),
             ]
         )
@@ -298,6 +303,7 @@ def create_app(config: Settings) -> FastAPI:
         internal.extend(
             [
                 realtime.chat_router(graph),
+                calls.chat_router(database),
                 push_queries.chat_router(database),
                 files.chat_router(get_media),
                 inbox.chat_router(graph),
@@ -312,9 +318,20 @@ def create_app(config: Settings) -> FastAPI:
         assert database is not None
         public.append(inbox.router(database, actor))
     elif service == "notifications":
+        assert database is not None
+        internal.append(push.voip_router(database, apns, config.push_key))
         public.append(notifications.make_router(get_notifications, current))
     elif service == "realtime":
-        socket_lifespan = realtime.install(app, config.web_origin, config.redis_url)
+        call_config = calls.CallConfig.load()
+        socket_lifespan = realtime.install(
+            app, config.web_origin, config.redis_url, calls=call_config.supports
+        )
+        call_service = calls.Calls(CallStore(app.state.redis, app.state.runtime), call_config)
+        public.append(calls.router(call_service, current, config.web_origin))
+
+        @app.exception_handler(RedisError)
+        async def redis_unavailable(request: Request, error: RedisError) -> JSONResponse:
+            return await app_error(request, AppError("realtime_unavailable", 503))
     elif service == "presence":
         assert database is not None
         socket_lifespan = presence.install(app, database, passive, config.redis_url)
