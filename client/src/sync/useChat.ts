@@ -17,7 +17,8 @@ import { drafts as draftStore } from '../storage/drafts';
 import type { Anchor } from '../features/thread/geometry';
 import type { Media } from './media';
 import { mergeHistory, Outbox, type Pending } from './outbox';
-import { PresenceTracker } from './presence';
+import { TypingTracker } from './typing';
+import { eligible, PresenceTracker } from './presence';
 import { canOpenPush, type ChatHint } from './push';
 import { ReactionQueue } from './reactions';
 import { ReplyCache } from './replies';
@@ -49,6 +50,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
   const queue = new Outbox(owner);
   const reads = new ReadPositions();
+  const typing = new TypingTracker();
   const presence = new PresenceTracker(signal => getPresence(sessionId, signal));
   let callRevision = 0;
   let videoCalls = false;
@@ -722,9 +724,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         }
         if (connected && !ready) reload();
         connected = ready;
-      });
+      }, typing);
     }
     function disconnect() {
+      typing.reset();
       stop?.();
       stop = undefined;
       connected = false;
@@ -860,6 +863,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         errors.set(id, queue.list().length >= 20 ? strings.full : strings.invalid);
         saveDraft(chat, true);
       } else {
+        typing.stop(chat);
         cache.draft = undefined;
         if (media?.kind !== 'sticker') updateDraft(id);
         errors.delete(id);
@@ -1021,7 +1025,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
-    start, listKey, historyKey, reload, open, actions, checkPush, presence, checkedAt, ready, preview, canTrackRead, online,
+    start, listKey, historyKey, reload, open, actions, checkPush, presence, typing, checkedAt, ready, preview, canTrackRead, online,
     get callRevision() { return callRevision; },
     get videoCalls() { return videoCalls; },
     select(id?: string) {
@@ -1073,10 +1077,12 @@ export function useChat(session: Session, selectedId?: string) {
     return () => boot?.watchHistory();
   }, [boot, historyTime, selectedId]);
   const locked = !!chat && !sync.ready(chat);
+  const target = !locked && chat && !chat.hidden && eligible(chat) ? chat : undefined;
+  useEffect(() => { sync.typing.select(target); }, [sync, target]);
   const actions = sync.actions(locked ? undefined : chat, locked ? [] : feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
   return {
-    chats, chat, presence: sync.presence, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
+    chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,
     reconnecting: !!boot && (!sync.online() || (list.error instanceof ApiError && list.error.status === 0)),
     online: sync.online(), inviteAttempt,

@@ -47,6 +47,7 @@ class Stack:
             "FILES_RPC_KEY",
             "PROFILE_RPC_KEY",
             "CHAT_PROFILE_RPC_KEY",
+            "TYPING_RPC_KEY",
             "PRESENCE_RPC_KEY",
             "HEARTBEAT_RPC_KEY",
             "S3_READER_KEY",
@@ -206,8 +207,10 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
 
 
 @asynccontextmanager
-async def environment(ratio):
+async def environment(ratio, *, typing=False):
     stack = Stack(ratio)
+    if typing:
+        stack.env["SIMPLECHAT_TYPING"] = "1"
     print("Creating", stack.name, flush=True)
     try:
         extra = ["collector", "prometheus"] if ratio is not None else []

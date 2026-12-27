@@ -31,9 +31,12 @@ def summary(values, scale=1000):
 
 
 class Load:
-    def __init__(self, http, data, tls, endpoint, presence=False):
+    def __init__(self, http, data, tls, endpoint, presence=False, *, typing=False):
         self.http, self.tls, self.endpoint = http, tls, endpoint
-        self.presence = presence
+        self.presence = presence or typing
+        self.typing = typing
+        self.writers = {}
+        self.indications = Counter()
         self.pulses = Counter()
         self.headers, self.chats, self.users, self.members = data
         self.index = {chat: i for i, chat in enumerate(self.chats)}
@@ -76,7 +79,11 @@ class Load:
         if not ticket:
             raise RuntimeError("ticket unavailable")
         ws = await websockets.connect(
-            "wss://" + self.endpoint + "/v1/events" + ("?presence=1" if self.presence else ""),
+            "wss://"
+            + self.endpoint
+            + "/v1/events"
+            + ("?presence=1" if self.presence else "")
+            + ("&typing=1" if self.typing else ""),
             ssl=self.tls,
             additional_headers={"X-SimpleChat-Client": "ios"},
             proxy=None,
@@ -87,6 +94,10 @@ class Load:
             ready = json.loads(await ws.recv())
             if ready["type"] != "ready" or ready.get("presence", False) != self.presence:
                 raise RuntimeError("WSS unavailable")
+        if self.typing:
+            if ready.get("typing") is not True:
+                raise RuntimeError("Typing was not negotiated")
+            self.writers[user] = ws
         if catchup:
             begin = clock()
             page = await self.events(user, 0, 100000)
@@ -107,6 +118,13 @@ class Load:
                 if item["type"] == "ping" and self.presence:
                     await ws.send(json.dumps({"v": 1, "type": "pong"}))
                     self.pulses[user] += 1
+                    continue
+                if item["type"] == "typing":
+                    i = self.index[item["chat_id"]]
+                    if not self.typing or not 1 <= i <= 50 or user != self.users[i][1]:
+                        self.errors["unrelated_typing"] += 1
+                    elif item["active"]:
+                        self.indications[i] += 1
                     continue
                 if item["type"] != "chat.changed":
                     continue
@@ -202,6 +220,8 @@ class Load:
                 jobs.create_task(self.send(phase, seq, i, deadline, seq % rate == 1))
                 if seq % rate == 0:
                     jobs.create_task(self.samples(phase, seq // rate))
+                if self.typing and phase != "warmup" and seq % (2 * rate) == 0:
+                    jobs.create_task(self.indicate(True))
                 if seq and seq % (rate * 60) == 0:
                     print(
                         seq,
@@ -227,6 +247,20 @@ class Load:
         else:
             self.errors["reconciliation"] += 1
 
+    async def indicate(self, active):
+        # Exercise all 50 direct pairs. The 200 group-only sockets are controls.
+        async with asyncio.TaskGroup() as jobs:
+            for i in range(1, 51):
+                author = self.users[i][0]
+                data = {
+                    "v": 1,
+                    "type": "typing",
+                    "chat_id": self.chats[i],
+                    "membership_id": str(self.members[i, author]),
+                    "active": active,
+                }
+                jobs.create_task(self.writers[author].send(json.dumps(data)))
+
     async def run(self, smoke):
         stagger = self.presence and not smoke
         for pos in range(0, 300, 20):
@@ -243,6 +277,8 @@ class Load:
                 jobs.create_task(self.lost_signal())
             await self.phase("steady", 20, 5 if smoke else 900)
             await self.phase("burst", 60, 3 if smoke else 60)
+        if self.typing:
+            await self.indicate(False)
         # Keep the clients reading after the last scheduled write. This time is
         # included in each delivery latency, never in the request arrival rate.
         for _ in range(3000 if not smoke else 100):
@@ -318,6 +354,9 @@ class Load:
             ),
             "wss": len(self.sockets),
             "presence": self.presence,
+            "typing": self.typing,
+            "typing_pairs": len(self.indications),
+            "typing_received": sum(self.indications.values()),
             "pongs": sum(self.pulses.values()),
             "frames": self.frames,
             "denied": self.denied,
@@ -335,6 +374,9 @@ class Load:
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument(
+        "--typing", action="store_true", help="Enable presence and typing for 50 pairs"
+    )
     parser.add_argument("--presence", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
@@ -343,11 +385,17 @@ async def main():
     options = parser.parse_args()
     if options.trace_ratio is not None and not 0 <= options.trace_ratio <= 1:
         parser.error("--trace-ratio must be between 0 and 1")
-    async with environment(options.trace_ratio) as (db, data, tls, endpoint, stack):
+    async with environment(options.trace_ratio, typing=options.typing) as (
+        db,
+        data,
+        tls,
+        endpoint,
+        stack,
+    ):
         async with httpx.AsyncClient(
             base_url="https://" + endpoint, verify=tls, trust_env=False, timeout=10
         ) as http:
-            load = Load(http, data, tls, endpoint, options.presence)
+            load = Load(http, data, tls, endpoint, options.presence, typing=options.typing)
             try:
                 for _ in range(30):
                     started = clock()

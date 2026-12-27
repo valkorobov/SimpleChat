@@ -32,6 +32,10 @@ function useStatus(chat?: Chat) {
 
 export function useThreadSubtitle(chat?: Chat) {
   const status = useStatus(chat)
+  const { typing } = useChats()
+  const writing = useSyncExternalStore(typing.subscribe, () => typing.visible(chat), () => false)
+  if (writing) return { full: 'Печатает…', compact: 'Печатает…', online: status?.online,
+    hasStatus: true, typing: true }
   const fallback = chat?.kind === 'group' ? groups.people(chat.members_count) :
     chat?.peer ? '@' + chat.peer.username.replace(/^@/, '') : ''
   return { full: status?.full ?? fallback, compact: status?.compact ?? fallback,
@@ -43,7 +47,7 @@ export function WebSubtitle({ chat, compact }: { chat: Chat; compact: boolean })
   // Keep the centered avatar and name still as the digit count and endings change.
   const width = label.online === false ? 192 : undefined
   return <AppText nativeID="thread-subtitle" testID="thread-subtitle" variant="caption"
-    style={{ fontVariant: ['tabular-nums'], width, maxWidth: '100%' }} tone={label.online ? 'accent' : 'secondary'}
+    style={{ fontVariant: ['tabular-nums'], width, maxWidth: '100%' }} tone={label.typing || label.online ? 'accent' : 'secondary'}
     accessibilityLabel={label.full} numberOfLines={1}>
     {compact ? label.compact : label.full}
   </AppText>

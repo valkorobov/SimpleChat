@@ -175,6 +175,11 @@ class ConversationService:
     async def readers(self, chat_id: UUID) -> set[UUID]:
         return await self.repository.readers(chat_id)
 
+    async def typing_peer(
+        self, account_id: UUID, chat_id: UUID, membership_id: UUID
+    ) -> UUID | None:
+        return await self.repository.typing_peer(account_id, chat_id, membership_id)
+
     async def presence_peers(self, account_id: UUID) -> dict[UUID, UUID]:
         return await self.repository.presence_peers(account_id)
 

@@ -243,6 +243,10 @@ extension DesignUI {
         XCTAssertTrue(composer.waitForExistence(timeout: 6))
         checkTitle("Онлайн")
         capture("presence-online")
+        fixture("typing-start")
+        checkTitle("Печатает…")
+        fixture("typing-stop")
+        checkTitle("Онлайн")
         app.buttons["Сведения о чате"].tap()
         let info = app.staticTexts["info-presence"]
         XCTAssertTrue(info.waitForExistence(timeout: 6))

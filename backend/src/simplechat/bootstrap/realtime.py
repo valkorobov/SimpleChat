@@ -1,8 +1,10 @@
 """Wire the public Realtime endpoints and the private checks on their owners."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from time import monotonic
 from typing import Literal
 from uuid import UUID
 
@@ -19,6 +21,7 @@ from simplechat.shared.errors import AppError
 from simplechat.shared.runtime import SystemClock
 from simplechat.sync.api.http import make_router
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired
+from simplechat.sync.application.use_cases.typing import TypingRelay
 from simplechat.sync.domain import ChatChange, UserChange
 from simplechat.sync.infrastructure.integrations import BatchedAccess
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
@@ -61,6 +64,16 @@ def chat_router(graph: Callable[..., object]) -> APIRouter:
         async with services.uow.transaction(snapshot=True):
             return await services.conversations.readers(chat_id)
 
+    @router.post("/typing-peer")
+    async def typing_peer(
+        account_id: UUID = Body(),
+        chat_id: UUID = Body(),
+        membership_id: UUID = Body(),
+        services: Services = Depends(graph),
+    ) -> UUID | None:
+        async with services.uow.transaction(snapshot=True):
+            return await services.conversations.typing_peer(account_id, chat_id, membership_id)
+
     @router.post("/peers")
     async def peers(
         account_id: UUID = Body(embed=True), services: Services = Depends(graph)
@@ -94,6 +107,21 @@ class RemoteAccess(BatchedAccess):
     async def _readers(self, chat_id: UUID) -> set[UUID]:
         data = await post("chat", PREFIX + "/readers", {"chat_id": chat_id})
         return _ids.validate_python(data)
+
+
+async def typing_peer(account: UUID, chat: UUID, membership: UUID) -> UUID | None:
+    started = monotonic()
+    try:
+        data = await post(
+            "chat",
+            PREFIX + "/typing-peer",
+            {"account_id": account, "chat_id": chat, "membership_id": membership},
+        )
+        return UUID(data) if isinstance(data, str) else None
+    except ValueError:
+        return None
+    finally:
+        telemetry.metrics.typing_check.record(monotonic() - started)
 
 
 class RemotePresence:
@@ -177,11 +205,21 @@ def install(
         retry=Retry(NoBackoff(), 0),
     )
     runtime = RedisRuntime(redis)
+    access = RemoteAccess()
+    typing = None
+    if os.getenv("SIMPLECHAT_TYPING") == "1":
+        typing = TypingRelay(
+            access,
+            typing_peer,
+            runtime.publish_typing,
+            lambda result: telemetry.metrics.typing.add(1, {"result": result}),
+        )
+        runtime.on_typing = typing.dispatch
     app.state.redis = redis
     app.state.runtime = runtime
     app.include_router(
         make_router(
-            runtime, RemoteAccess(), web_origin, RemotePresence(), calls=calls, video=video
+            runtime, access, web_origin, RemotePresence(), calls=calls, video=video, typing=typing
         ),
         prefix="/v1",
     )

@@ -5,6 +5,18 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["v", "type", "chat_id", "source", "active"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": { "const": "typing" },
+        "chat_id": { "type": "string", "format": "uuid" },
+        "source": { "type": "string", "format": "uuid" },
+        "active": { "type": "boolean" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["v", "type"],
       "properties": {
         "v": { "const": 1 },
@@ -26,6 +38,7 @@
         "type": {
           "const": "ready"
         },
+        "typing": { "const": true },
         "calls": { "const": true },
         "video": { "const": true },
         "presence": {

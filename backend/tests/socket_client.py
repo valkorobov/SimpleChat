@@ -17,6 +17,7 @@ async def web_socket(
     path: str = "/v1/events",
     headers: dict[str, str] | None = None,
     raw: str | None = None,
+    typing: bool = False,
     presence: bool = False,
     calls: bool = False,
     video: bool = False,
@@ -35,6 +36,7 @@ async def web_socket(
             filter(
                 None,
                 (
+                    b"typing=1" if typing else b"",
                     b"presence=1" if presence else b"",
                     b"calls=1" if calls else b"",
                     b"video=1" if video else b"",

@@ -57,7 +57,7 @@ function ThreadTitle({ chat, detailWidth, subtitle, onPress, readOnly }: {
         {chat.title}
       </AppText>
       {(fontScale <= 1.15 || subtitle.hasStatus) &&
-        <AppText variant="caption" testID="thread-subtitle" tone={subtitle.online ? 'accent' : 'secondary'}
+        <AppText variant="caption" testID="thread-subtitle" tone={subtitle.typing || subtitle.online ? 'accent' : 'secondary'}
           numberOfLines={1} maxFontSizeMultiplier={1.08} adjustsFontSizeToFit minimumFontScale={0.85}
           style={{ fontVariant: ['tabular-nums'], width }}>{compact ? subtitle.compact : subtitle.full}</AppText>}
     </View>

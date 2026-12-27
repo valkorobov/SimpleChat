@@ -66,6 +66,8 @@ class Instruments:
         self.retries = meter.create_counter("simplechat.retries")
         self.connections = meter.create_up_down_counter("simplechat.websockets")
         self.sent = meter.create_counter("simplechat.websocket.sent")
+        self.typing = meter.create_counter("simplechat.typing")
+        self.typing_check = meter.create_histogram("simplechat.typing.check", unit="s")
         self.calls = meter.create_counter("simplechat.calls")
         self.web_invites = meter.create_counter("simplechat.call.web.invites")
         self.web_invite_delay = meter.create_histogram(

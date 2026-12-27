@@ -452,3 +452,36 @@ test('a socket authenticates with a fresh ticket after disconnection and stops o
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(sockets.length, 3);
 });
+
+test('typing is negotiated, does not trigger HTTP resync and cannot cross sockets', async t => {
+  const { api, requests } = environment(t, 'web', path => path === '/v1/sessions'
+    ? Response.json(session) : Response.json({ ticket: 'ticket' }));
+  await api.login(login);
+  const sent: string[] = [];
+  const ws = { readyState: 1, send(data: string) { sent.push(data); }, close() {} } as WebSocket;
+  t.mock.method(api, 'openSocket', () => ws);
+  const incoming: unknown[] = [];
+  let writer: import('../src/api/transport/events.ts').TypingWriter | undefined;
+  let updates = 0;
+  const stop = connect(api, () => updates++, undefined, true, {
+    connected(send) { writer = send; }, receive(event) { incoming.push(event); },
+  });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const emit = (event: object) => ws.onmessage?.(new MessageEvent('message', { data: JSON.stringify(event) }));
+  const signal = { v: 1, type: 'typing', chat_id: crypto.randomUUID(), source: crypto.randomUUID(), active: true };
+  emit(signal);
+  emit({ v: 1, type: 'ready', typing: true });
+  emit({ ...signal, active: 1 });
+  emit({ ...signal, extra: true });
+  emit(signal);
+  const send = writer!;
+  send(signal.chat_id, 'own', true);
+  stop();
+  send(signal.chat_id, 'own', false);
+  emit(signal);
+  assert.equal(updates, 1);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(incoming, [{ chatId: signal.chat_id, source: signal.source, active: true }]);
+  assert.deepEqual(sent.map(data => JSON.parse(data)),
+    [{ v: 1, type: 'typing', chat_id: signal.chat_id, membership_id: 'own', active: true }]);
+});

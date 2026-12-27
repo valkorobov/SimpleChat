@@ -413,6 +413,10 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       }
       if (method === 'POST' && path.startsWith('/fixture/')) {
         switch (path.slice(9)) {
+          case 'typing-start':
+          case 'typing-stop':
+            notify({ type: 'typing', chat_id: threads[1].chat.chat_id, source: id(990), active: path.endsWith('start') })
+            return send(null, 204)
           case 'arrive': arrive(); return send(null, 204)
           case 'receipt-pair': {
             const { chat, append } = threads[1]
@@ -599,10 +603,11 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   }
   const server = tls ? createServer(tls, handle) : createHttpServer(handle)
   const sockets = new WebSocket.Server({ server, path: '/v1/events', maxPayload: 4096 })
-  sockets.on('connection', socket => {
+  sockets.on('connection', (socket, request) => {
+    const typing = new URL(request.url, 'https://localhost').searchParams.get('typing') === '1'
     socket.on('error', () => socket.terminate())
     socket.once('message', () => {
-      socket.send(JSON.stringify({ v: 1, type: 'ready', presence: true }))
+      socket.send(JSON.stringify({ v: 1, type: 'ready', presence: true, ...(typing && { typing: true }) }))
       const timer = setInterval(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ v: 1, type: 'ping' }))
       }, 10000)

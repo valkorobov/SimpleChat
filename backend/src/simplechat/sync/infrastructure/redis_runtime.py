@@ -2,16 +2,21 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 
 from opentelemetry.trace import SpanKind
+from pydantic import TypeAdapter, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from simplechat.shared import telemetry
+from simplechat.shared.errors import AppError
+from simplechat.sync.application.use_cases.typing import Typing
 from simplechat.sync.domain import Change
 from simplechat.sync.infrastructure.notifications import CHANNEL, encode
 from simplechat.sync.infrastructure.runtime import SignalHub
 
+_typing = TypeAdapter(Typing)
 logger = logging.getLogger(__name__)
 
 
@@ -20,6 +25,23 @@ class RedisRuntime(SignalHub):
         super().__init__()
         self.redis = redis
         self.channel = channel
+
+    on_typing: Callable[[Typing], None] | None = None
+
+    async def publish_typing(self, event: Typing) -> None:
+        try:
+            await self.redis.publish(self.channel, b"typing:" + _typing.dump_json(event))
+        except RedisError:
+            raise AppError("typing_unavailable", 503) from None
+
+    def _dispatch(self, payload: str) -> None:
+        if not payload.startswith("typing:"):
+            return super()._dispatch(payload)
+        if self.on_typing is not None and len(payload) <= 1024:
+            try:
+                self.on_typing(_typing.validate_json(payload[7:], strict=True))
+            except ValidationError:
+                return
 
     async def publish(self, change: Change) -> None:
         with telemetry.span("redis.publish", SpanKind.PRODUCER):

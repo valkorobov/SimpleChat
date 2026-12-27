@@ -95,7 +95,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const [trayHeight, setTrayHeight] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const restoreFocus = useRef(false)
-  const { chat, detailWidth, session, thread } = useChats()
+  const { chat, detailWidth, session, thread, typing } = useChats()
   const { reply, replyId, replyFocus, canReply, onCancelReply } = thread
   const lastFocus = useRef(replyFocus)
   const unavailable = !!replyId && (!canReply || !reply || 'deleted_at' in reply)
@@ -120,6 +120,13 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const inputStyle = { minHeight, maxHeight, paddingVertical: inline?.padding ?? (22 - labelHeight) / 2 }
   const inset = inline && { paddingVertical: inline.inset }
   const mentions = useMentions(draft, onDraft, input)
+  const membership = chat?.membership_id
+  const chatId = chat?.chat_id
+  useLayoutEffect(() => {
+    if (!active || !membership || !chatId) return
+    return () => typing.stop({ chat_id: chatId, membership_id: membership })
+  }, [typing, active, membership, chatId])
+
   const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
   const hasTray = !!(replyId || stickers || attempt || upload.error || upload.replacement || suggestions)
   const choosing = !!(picking || expanded || stickers || (suggestions && mentions.hasMatches) || upload.replacement)
@@ -296,7 +303,10 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 ref={input}
                 nativeID={web ? 'message-input' : undefined}
                 value={draft.text}
-                onChangeText={mentions.onChangeText}
+                onChangeText={text => {
+                  mentions.onChangeText(text)
+                  if (active && chat && input.current?.isFocused()) typing.input(chat, !!text.trim())
+                }}
                 onSelectionChange={mentions.onSelectionChange}
                 {...(web ? { multiline: true, 'aria-invalid': over, 'aria-describedby': counter ? 'message-limit' : undefined }
                   : multilinePrompt(label, draft.text))}
@@ -304,7 +314,10 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 selectionColor={colors.accent}
                 numberOfLines={Platform.OS === 'web' ? 1 : undefined}
                 onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
+                onBlur={() => {
+                  setFocused(false)
+                  if (chat) typing.stop(chat)
+                }}
                 onLayout={() => { resizeWeb(true); measure() }}
                 onKeyPress={event => {
                   if (Platform.OS !== 'web') return

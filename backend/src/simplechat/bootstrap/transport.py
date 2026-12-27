@@ -36,6 +36,7 @@ _presence_http: httpx.AsyncClient | None = None
 
 # Only the caller and its target receive the credential for a new RPC.
 _SCOPED = {
+    "/internal/realtime/typing-peer": ("chat", "TYPING_RPC_KEY"),
     "/internal/calls/peers": ("chat", "CALLS_CHAT_RPC_KEY"),
     "/internal/calls/live": ("identity", "CALLS_IDENTITY_RPC_KEY"),
     "/internal/voip/verify": ("notifications", "VOIP_RPC_KEY"),

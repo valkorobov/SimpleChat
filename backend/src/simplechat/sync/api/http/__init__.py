@@ -1,11 +1,12 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import aclosing, suppress
+from time import time
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
@@ -20,6 +21,7 @@ from simplechat.sync.application.use_cases.presence import (
     Heartbeat,
     Renewals,
 )
+from simplechat.sync.application.use_cases.typing import Typing, TypingConnection, TypingRelay
 from simplechat.sync.domain import CallChange, PresenceChange, UserChange
 
 
@@ -30,8 +32,20 @@ class TicketFrame(BaseModel):
 
 class PongFrame(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    v: Literal[1]
+    v: int = Field(ge=1, le=1)
     type: Literal["pong"]
+
+
+class TypingFrame(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    v: int = Field(ge=1, le=1)
+    type: Literal["typing"]
+    chat_id: UUID
+    membership_id: UUID
+    active: bool
+
+
+_inbound: TypeAdapter[PongFrame | TypingFrame] = TypeAdapter(PongFrame | TypingFrame)
 
 
 async def _send(
@@ -42,10 +56,12 @@ async def _send(
     heartbeat: Heartbeat | None,
     calls: Callable[[UUID], bool] | None,
     video: Callable[[UUID], bool] | None,
+    typing: TypingConnection | None,
+    lock: asyncio.Lock,
 ) -> None:
-    async with aclosing(watch.stream(ticket, web, heartbeat, calls, video)) as stream:
+    async with aclosing(watch.stream(ticket, web, heartbeat, calls, video, typing)) as stream:
         async for change in stream:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(5), lock:
                 if change is None or change == "calls" or change == "video":
                     ready: dict[str, object] = {"v": 1, "type": "ready"}
                     if change is not None:
@@ -54,7 +70,11 @@ async def _send(
                         ready["video"] = True
                     if heartbeat:
                         ready["presence"] = True
+                    if typing:
+                        ready["typing"] = True
                     await socket.send_json(ready)
+                    if typing:
+                        typing.ready.set()
                 elif change == "ping":
                     await socket.send_json({"v": 1, "type": "ping"})
                 else:
@@ -77,7 +97,9 @@ async def _send(
                         telemetry.metrics.sent.add(1)
 
 
-async def _receive(socket: WebSocket, heartbeat: Heartbeat | None) -> None:
+async def _receive(
+    socket: WebSocket, heartbeat: Heartbeat | None, typing: TypingConnection | None
+) -> None:
     while True:
         frame = await socket.receive()
         if frame["type"] == "websocket.disconnect":
@@ -85,10 +107,15 @@ async def _receive(socket: WebSocket, heartbeat: Heartbeat | None) -> None:
                 heartbeat.lost()
             return
         text = frame.get("text")
-        if not heartbeat or not isinstance(text, str) or len(text.encode()) > 4096:
+        if not isinstance(text, str) or len(text.encode()) > 4096:
             raise AppError("unexpected_frame")
-        PongFrame.model_validate_json(text)
-        heartbeat.pong()
+        item = _inbound.validate_json(text)
+        if isinstance(item, TypingFrame) and typing:
+            typing.submit(item.chat_id, item.membership_id, item.active)
+        elif isinstance(item, PongFrame) and heartbeat:
+            heartbeat.pong()
+        else:
+            raise AppError("unexpected_frame")
 
 
 async def _serve(
@@ -98,6 +125,7 @@ async def _serve(
     heartbeat: Heartbeat | None,
     calls: Callable[[UUID], bool] | None,
     video: Callable[[UUID], bool] | None,
+    typing: TypingConnection | None,
 ) -> None:
     async with asyncio.timeout(5):
         frame = await socket.receive()
@@ -108,19 +136,42 @@ async def _serve(
         await socket.close(code=1009 if isinstance(body, str) else 1003)
         return
     ticket = TicketFrame.model_validate_json(body).ticket
-    sender = asyncio.create_task(_send(socket, watch, ticket, web, heartbeat, calls, video))
-    receiver = asyncio.create_task(_receive(socket, heartbeat))
+    lock = asyncio.Lock()
+
+    async def deliver(event: Typing) -> None:
+        # Never queue typing behind a busy socket or hold the lock during RPCs.
+        if lock.locked() or event.expires <= time():
+            return
+        async with lock, asyncio.timeout(5):
+            await socket.send_json(
+                {
+                    "v": 1,
+                    "type": "typing",
+                    "chat_id": str(event.chat_id),
+                    "source": str(event.source),
+                    "active": event.active,
+                }
+            )
+            telemetry.metrics.typing.add(1, {"result": "delivered"})
+
+    tasks = [
+        asyncio.create_task(
+            _send(socket, watch, ticket, web, heartbeat, calls, video, typing, lock)
+        ),
+        asyncio.create_task(_receive(socket, heartbeat, typing)),
+    ]
+    if typing:
+        tasks.extend(
+            [asyncio.create_task(typing.publish()), asyncio.create_task(typing.deliver(deliver))]
+        )
     try:
-        # The client may disconnect while the server is waiting for its first notification.
-        done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
-        if sender in done:
-            await sender
-        else:
-            await receiver
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            await task
     finally:
-        sender.cancel()
-        receiver.cancel()
-        await asyncio.gather(sender, receiver, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def make_router(
@@ -131,6 +182,7 @@ def make_router(
     *,
     calls: Callable[[UUID], bool] | None = None,
     video: Callable[[UUID], bool] | None = None,
+    typing: TypingRelay | None = None,
 ) -> APIRouter:
     router = APIRouter()
     watch = WatchChanges(runtime, access)
@@ -165,6 +217,9 @@ def make_router(
                     heartbeat,
                     calls if socket.query_params.get("calls") == "1" else None,
                     video if socket.query_params.get("video") == "1" else None,
+                    TypingConnection(typing)
+                    if typing and socket.query_params.get("typing") == "1"
+                    else None,
                 )
             except (AppError, ValidationError):
                 await socket.close(code=1008)

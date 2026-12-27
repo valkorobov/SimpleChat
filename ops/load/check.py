@@ -19,6 +19,8 @@ def violations(report):
         group_sends = 100 + (expected - 100) // 20
         if queues.get("inbox") != expected + 198 * group_sends:
             yield "Число обработанных команд push не совпадает с числом получателей"
+    if report.get("typing") and (report.get("typing_pairs") != 50 or not report.get("presence")):
+        yield "Индикатор набора не прошёл проверку всех 50 пар"
     if report["errors"]:
         yield f"Ошибки сценария: {report['errors']}"
     if not (report["accepted"] == report["delivered"] == report["rows"] - 100199 == expected):

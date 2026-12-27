@@ -7,6 +7,7 @@ from sqlalchemy import Select, and_, case, exists, func, insert, or_, select, te
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from simplechat.conversations.application.ports.inbound import Access
 from simplechat.conversations.domain import DirectEntry, DirectPair, ReadSpan
@@ -229,7 +230,7 @@ class SqlConversationRepository:
         )
         return set(await self.session.scalars(query))
 
-    async def presence_peers(self, account_id: UUID) -> dict[UUID, UUID]:
+    def _visible_peers(self, account_id: UUID) -> Select[tuple[UUID, UUID]]:
         # A direct chat gets its first event only on send. Merely opening a
         # profile or sharing a group must never grant access to presence.
         pair = DirectChatRow
@@ -249,7 +250,34 @@ class SqlConversationRepository:
                 ~exists().where(BlockRow.blocker_id == peer, BlockRow.blocked_id == account_id),
             )
         )
-        return {chat: account for chat, account in await self.session.execute(query)}
+        return query
+
+    async def presence_peers(self, account_id: UUID) -> dict[UUID, UUID]:
+        return dict(
+            (chat, peer)
+            for chat, peer in await self.session.execute(self._visible_peers(account_id))
+        )
+
+    async def typing_peer(
+        self, account_id: UUID, chat_id: UUID, membership_id: UUID
+    ) -> UUID | None:
+        peer = aliased(MembershipRow)
+        pair = DirectChatRow
+        query = self._visible_peers(account_id).where(
+            ChatRow.id == chat_id,
+            MembershipRow.id == membership_id,
+            or_(pair.first_account_id == account_id, pair.second_account_id == account_id),
+            exists().where(
+                peer.chat_id == chat_id,
+                peer.account_id != account_id,
+                or_(
+                    peer.account_id == pair.first_account_id,
+                    peer.account_id == pair.second_account_id,
+                ),
+            ),
+        )
+        row = (await self.session.execute(query)).one_or_none()
+        return row[1] if row else None
 
     async def avatar_viewers(self, account_id: UUID) -> set[UUID]:
         # A profile change must not disclose an unopened, empty direct chat.

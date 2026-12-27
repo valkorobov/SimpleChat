@@ -3,9 +3,15 @@ import type { Transport } from './http';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export type Change = 'user.changed' | 'presence.changed' | 'call.changed' | { chatId: string; lastEventSeq: string };
-type Ready = { presence: boolean; calls: boolean; video: boolean };
+export type TypingWriter = (chat: string, membership: string, active: boolean) => void;
+export type TypingSignal = { chatId: string; source: string; active: boolean };
+export type TypingChannel = {
+  connected(writer?: TypingWriter): void;
+  receive(signal: TypingSignal): void;
+};
+type Ready = { typing?: true; presence: boolean; calls: boolean; video: boolean };
 
-export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
+export function decodeEvent(data: unknown): Ready | TypingSignal | 'ignore' | 'resync' | 'ping' | Change {
   if (typeof data !== 'string' || data.length > 4096
     || new TextEncoder().encode(data).length > 4096) return 'resync';
   try {
@@ -13,7 +19,13 @@ export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
     if (event?.v !== 1) return 'resync';
     if (event.type === 'ready') {
       const calls = event.calls === true;
-      return { presence: event.presence === true, calls, video: calls && event.video === true };
+      return { ...(event.typing === true && { typing: true }), presence: event.presence === true, calls, video: calls && event.video === true };
+    }
+    if (event.type === 'typing') {
+      if (typeof event.chat_id !== 'string' || !uuid.test(event.chat_id) ||
+          typeof event.source !== 'string' || !uuid.test(event.source) ||
+          typeof event.active !== 'boolean' || Object.keys(event).length !== 5) return 'ignore';
+      return { chatId: event.chat_id, source: event.source, active: event.active };
     }
     if (event.type === 'ping') return 'ping';
     if (event.type === 'presence.changed') return 'presence.changed';
@@ -36,6 +48,7 @@ export function connect(
   onChange: (change?: Change) => void,
   onStatus?: (connected: boolean, presence: boolean, calls: boolean, video: boolean) => void,
   presence = true,
+  typing?: TypingChannel,
 ): () => void {
   const sessionId = api.current()?.session_id;
   if (!sessionId) return () => {};
@@ -49,6 +62,7 @@ export function connect(
     if (signal.aborted) return;
     clearTimeout(timer);
     socket = undefined;
+    typing?.connected();
     onStatus?.(false, false, false, false);
     timer = setTimeout(start, Math.min(30000, delay * (1 + Math.random() / 4)));
     delay = Math.min(30000, delay * 2);
@@ -82,12 +96,22 @@ export function connect(
         if (socket !== ws) return;
         const event = decodeEvent(data);
         if (typeof event === 'object' && 'presence' in event) {
+          if (ready) return;
           clearTimeout(timer);
           ready = event;
+          if (ready.typing && presence) typing?.connected((chat_id, membership_id, active) => {
+            if (socket !== ws || ws.readyState !== 1 || ws.bufferedAmount > 4096) return;
+            try { ws.send(JSON.stringify({ v: 1, type: 'typing', chat_id, membership_id, active })); }
+            catch { /* Transient signals are never queued or replayed. */ }
+          });
           if (ready.presence) expectPing();
           delay = 1000;
           onStatus?.(true, ready.presence, ready.calls, ready.video);
           onChange();
+        } else if (event === 'ignore') {
+          return;
+        } else if (typeof event === 'object' && 'source' in event) {
+          if (ready?.typing && presence) typing?.receive(event);
         } else if (event === 'ping') {
           if (!ready?.presence) return;
           expectPing();
@@ -114,6 +138,7 @@ export function connect(
     unsubscribe();
     controller.abort();
     clearTimeout(timer);
+    typing?.connected();
     const previous = socket;
     socket = undefined;
     previous?.close();
