@@ -104,6 +104,8 @@
 
 Identity, Chat, Realtime, Media и Notifications запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
 
+Следующее предложение по архитектуре — [выделить Presence, File Delivery, Profile и Inbox](docs/backend-services-plan.md). План предусматривает отдельное переключение каждого сервиса с сохранением публичного API Web и iOS.
+
 | Компонент | Назначение |
 |---|---|
 | FastAPI и Pydantic | HTTP API, WebSocket, валидация входных данных, OpenAPI |
