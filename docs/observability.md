@@ -36,6 +36,14 @@
 - `sum by (channel, result) (increase(simplechat_push_attempt_duration_seconds_count[5m]))` показывает исходы попыток за пять минут. `accepted` означает, что запрос приняла служба доставки. Отображение уведомления проверяйте на устройстве. После двух ошибок `auth_error` за пять минут срабатывает `WebPushAuthorizationFailed`. Проверьте идентификаторы действующего и предыдущего ключей VAPID в Notifications. Сохраняйте подписки при смене конфигурации.
 - Для сравнения p95 до и во время пилота выполните `histogram_quantile(0.95, sum by (le, channel) (rate(simplechat_push_attempt_duration_seconds_bucket{result="accepted"}[5m])))`. Длительность охватывает проверки прав, отправку и фиксацию результата. Время до постановки задания ищите в исходящем журнале сервиса и отставании группы `notifications.v1`.
 
+### Фоновые звонки Web
+
+Приглашения идут отдельно от обычной очереди. Для [пилота](calls.md#фоновые-звонки-в-браузере) в Prometheus сравните три показателя.
+
+- `sum by (event) (increase(simplechat_calls_total{event=~"web_.*"}[5m]))` показывает подтверждения видимых вкладок и причины пропусков в Realtime.
+- `sum by (result) (increase(simplechat_call_web_invites_total[5m]))` показывает результаты в Notifications. Проверьте `busy` при насыщении пула, `timeout` при задержке, `auth_error` при ошибке VAPID и `expired_subscription` при недействительной подписке.
+- `histogram_quantile(0.95, sum by (le) (rate(simplechat_call_web_acceptance_seconds_bucket[5m])))` измеряет p95 от создания звонка до принятия запроса провайдером с учётом секунды на показ вкладки. Начальная цель стенда — до трёх секунд. Проверьте синхронизацию часов сервисов. Задержку показа и ответ пользователя проверяйте на устройстве отдельно.
+
 ### Диагностика операций чтения
 
 В Grafana Explore выберите Prometheus и выполните `sum by (job, component) (increase(simplechat_failures_total[5m]))`. Ошибки локального чтения могут расти даже при успешных ответах HTTP.

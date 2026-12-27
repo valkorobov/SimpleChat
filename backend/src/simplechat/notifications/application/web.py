@@ -11,6 +11,17 @@ from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
+class WebEvents:
+    message: bool
+    membership: bool
+    security: bool
+    incoming_call: bool
+
+
+DEFAULT_EVENTS = WebEvents(message=True, membership=True, security=True, incoming_call=False)
+
+
+@dataclass(frozen=True, slots=True)
 class WebPolicy:
     key_id: str = ""
     public_key: str = ""

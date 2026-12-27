@@ -16,6 +16,7 @@ import { DarkSurface, useTheme } from '../../ui/theme'
 import { ChatContext, useChats, type ChatDialog } from '../chatContext'
 import { Label, Note, Option, Section } from '../groups/controls'
 import { browserCalls, browserVideoSupported } from './browser'
+import { callInvitations, type CallNotice } from './invitation'
 import { callable, duration, type Calls, type CallState, type CallStatus } from './model'
 import { nativeCalls } from './native'
 import { isSettingsPanel } from '../settings/pages'
@@ -26,6 +27,11 @@ type Controller = CallState & { actions: Calls; dismiss: () => void; videoCalls:
   mini: boolean; minimize: (value: boolean) => void; protectedView: boolean
 }
 const Context = createContext<Controller | null>(null)
+const Invitations = createContext<{ clicks: ReturnType<typeof callInvitations>; notice?: CallNotice } | null>(null)
+
+export function useCallInvitations() {
+  return useContext(Invitations)!.clicks
+}
 
 export function CallProvider({ children }: { children: ReactNode }) {
   const chatState = useChats()
@@ -35,6 +41,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const sessionId = session.session_id
   const supported = callRevision > 0
   const [state, set] = useState<CallState>({})
+  const [notice, notify] = useState<CallNotice>()
+  const clicks = useMemo(() => callInvitations(notify), [sessionId])
   const report = useCallback((next: CallState) => {
     set(previous => next.notice || next.call ? next : { ...next, notice: previous.notice })
   }, [])
@@ -59,8 +67,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const dismiss = useCallback(() => set(previous => ({ ...previous, notice: undefined })), [])
   useEffect(() => {
     if (!actions) { set({}); return }
-    return actions.start()
-  }, [actions])
+    const stop = actions.start()
+    const detach = clicks.ready(actions)
+    return () => { detach(); stop() }
+  }, [actions, clicks])
+  useEffect(() => () => clicks.dismiss(), [clicks])
   useEffect(() => { actions?.refresh() }, [actions, callRevision])
   const blocked = state.call?.chatId && chats.some(chat => chat.chat_id === state.call?.chatId && chat.blocked)
   useEffect(() => { if (blocked) actions?.end() }, [blocked, actions])
@@ -73,10 +84,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
     [state, actions, dismiss, videoCalls, mini, protectedView])
   const guarded = useMemo(() => ({ ...chatState, show: guardedShow }), [chatState, guardedShow])
   return <Context.Provider value={value}>
-    <ChatContext.Provider value={guarded}>
-      <CallBar />
-      {children}
-    </ChatContext.Provider>
+    <Invitations.Provider value={{ clicks, notice }}>
+      <ChatContext.Provider value={guarded}>
+        <CallBar />
+        {children}
+      </ChatContext.Provider>
+    </Invitations.Provider>
   </Context.Provider>
 }
 
@@ -219,6 +232,7 @@ function Notices({ call, actions }: { call: CallStatus; actions: Calls }) {
 // dialog makes the rest of the DOM inert, so expose the same actions inside.
 export function CallBar({ inside = false }: { inside?: boolean }) {
   const controller = useContext(Context)
+  const invitations = useContext(Invitations)
   const { colors } = useTheme()
   const { top, left, right } = useSafeAreaInsets()
   const { width, fontScale } = useWindowDimensions()
@@ -228,51 +242,81 @@ export function CallBar({ inside = false }: { inside?: boolean }) {
   const [webPip, setWebPip] = useState(false)
   const bounds = useMiniBounds()
   const callId = controller?.call?.callId
+  const presented = controller?.call?.phase === 'incoming' && controller.actions.presented
+  useEffect(() => {
+    if (!callId || !presented) return
+    // A socket event (or even a completed /current) isn't proof that the
+    // user could see the invitation. Wait for the mounted bar to be visible.
+    const visible = () => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) presented(callId)
+    }
+    visible()
+    window.addEventListener('focus', visible)
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      window.removeEventListener('focus', visible)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [callId, presented])
   useLayoutEffect(() => { setMenu(false); setCorner(1); setWebPip(false) }, [callId])
   useLayoutEffect(() => {
     if (controller?.call?.remoteCamera === 'requested') setMenu(false)
   }, [controller?.call?.remoteCamera])
-  if (!controller || (!controller.call && !controller.notice)) return null
-  const { call, actions, notice, dismiss } = controller
-  const chat = call && chats.find(row => row.chat_id === call.chatId)
-  const invite = call?.phase === 'incoming' && call.requestedVideo
+  if (!controller?.call) {
+    const message = invitations?.notice?.message ?? controller?.notice
+    if (!message) return null
+    const retry = invitations?.notice?.retry
+    const dismiss = invitations?.notice ? invitations.clicks.dismiss : controller!.dismiss
+    return <View style={[styles.bar, { paddingTop: inside ? 0 : top, borderColor: colors.divider,
+      backgroundColor: colors.surface, paddingLeft: left, paddingRight: right }]}>
+      <View testID="call-bar" style={styles.row}>
+        <StatusText variant="callout" style={{ flex: 1 }}>{message}</StatusText>
+        {retry && <Pressable accessibilityRole="button" onPress={retry} style={styles.choice}>
+          <AppText variant="callout" tone="accent">Повторить</AppText>
+        </Pressable>}
+        <IconButton label="Скрыть уведомление о звонке" icon={X} symbol="xmark" onPress={dismiss} />
+      </View>
+    </View>
+  }
+  const { call, actions } = controller
+  const chat = chats.find(row => row.chat_id === call.chatId)
+  const invite = call.phase === 'incoming' && call.requestedVideo
   const compact = inside || width / fontScale < (invite ? 840 : 750)
-  const title = chat?.title || call?.title || 'SimpleChat'
-  const caption = call && status(call)
-  const timer = call?.connectedAt != null && <Elapsed started={call.connectedAt} />
-  const notices = call && <Notices call={call} actions={actions} />
-  const pip = webPip || !!call?.pipActive
-  const video = !!(call?.localStream || (call?.camera && call.camera !== 'off') ||
-    call?.remoteCamera === 'on' || call?.remoteCamera === 'paused')
+  const title = chat?.title || call.title || 'SimpleChat'
+  const caption = status(call)
+  const timer = call.connectedAt != null && <Elapsed started={call.connectedAt} />
+  const notices = <Notices call={call} actions={actions} />
+  const pip = webPip || !!call.pipActive
+  const video = !!(call.localStream || (call.camera && call.camera !== 'off') ||
+    call.remoteCamera === 'on' || call.remoteCamera === 'paused')
   const { protectedView, mini, minimize } = controller
   const expand = () => {
     if (webPip && document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {})
-    if (call?.pipActive) actions.pip?.(false)
+    if (call.pipActive) actions.pip?.(false)
     if (inside) show(null)
     minimize(false)
   }
-  const options = call && menu && <CallMenu call={protectedView ? { ...call, canShare: false } : call}
+  const options = menu && <CallMenu call={protectedView ? { ...call, canShare: false } : call}
     actions={actions} close={() => setMenu(false)} />
   const more = () => setMenu(true)
-  const stage = call && video && !inside && !mini && <DarkSurface>
+  const stage = video && !inside && !mini && <DarkSurface>
     <VideoStage call={call} chat={chat} title={title} notices={notices} actions={actions}
       minimize={() => minimize(true)} webPip={webPip} setWebPip={setWebPip}
       status={<><AppText variant="caption" tone="secondary" numberOfLines={2} style={{ flexShrink: 1 }}
         accessibilityLiveRegion="polite">{caption}</AppText>{timer}</>}
       controls={<Controls call={call} compact actions={actions} more={more} />} />
   </DarkSurface>
-  const floating = call && video && !inside && mini && !pip && !call.screenReady &&
+  const floating = video && !inside && mini && !pip && !call.screenReady &&
     call.remoteCamera !== 'requested' && bounds.width >= 210 && bounds.height >= 170 && !call.playbackBlocked
   // Keep the dialog's video element alive while the browser owns PiP.
   return <>
     {stage}
-    {floating && call && <DarkSurface><Mini call={call} actions={actions} title={title} chat={chat}
+    {floating && <DarkSurface><Mini call={call} actions={actions} title={title} chat={chat}
       bounds={bounds} expand={expand} corner={corner} setCorner={setCorner} /></DarkSurface>}
     {(!video || inside || pip || (!floating && mini)) &&
     <View style={[styles.bar, { paddingTop: inside ? 0 : top, borderColor: colors.divider,
-    backgroundColor: colors.surface, paddingLeft: left, paddingRight: right }]}>
-    <View testID="call-bar" style={[styles.row, invite && !compact && { maxWidth: 840 }]}>
-      {call ? <>
+      backgroundColor: colors.surface, paddingLeft: left, paddingRight: right }]}>
+      <View testID="call-bar" style={[styles.row, invite && !compact && { maxWidth: 840 }]}>
         {!inside && width >= 470 && <Avatar name={title} size={38} chat={chat} />}
         <View style={{ flex: 1, minWidth: 0 }}>
           <AppText variant="headline" numberOfLines={1}>{title}</AppText>
@@ -286,14 +330,10 @@ export function CallBar({ inside = false }: { inside?: boolean }) {
           </View>
         </View>
         <Controls call={call} compact={compact} actions={actions} more={more} expand={video ? expand : undefined} />
-      </> : <>
-        <StatusText variant="callout" style={{ flex: 1 }}>{notice!}</StatusText>
-        <IconButton label="Скрыть уведомление о звонке" icon={X} symbol="xmark" onPress={dismiss} />
-      </>}
-    </View>
-    {notices}
-  </View>}
-  {options}
+      </View>
+      {notices}
+    </View>}
+    {options}
   </>
 }
 

@@ -212,8 +212,16 @@ async def test_restore_with_live_revocations(
         """)
     async with cluster.engines["notifications"].begin() as db:
         await db.exec_driver_sql("""
-            INSERT INTO web_push_state(session_id,revision)
-            VALUES (gen_random_uuid(), gen_random_uuid()::text)
+            WITH device AS (
+                INSERT INTO push_devices
+                    (id, account_id, session_id, digest, ciphertext, channel, web_mode,
+                     web_key_id, web_call_since)
+                VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'digest',
+                        'token', 'web', 'hidden', 'current', clock_timestamp())
+                RETURNING session_id
+            )
+            INSERT INTO web_push_state(session_id, revision)
+            SELECT session_id, gen_random_uuid()::text FROM device
         """)
     inbox_id = uuid4()
     job_id = uuid4()

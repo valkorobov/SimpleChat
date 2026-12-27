@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { chromium, expect, test } from '@playwright/test'
 import { button, createGroup, field, invite, join, register } from './chat'
 import { invitePair } from './invites'
+import { observeNotifications } from './pushObservation'
 
 // Opt in only on an isolated HTTPS stack with its own VAPID key. Unlike the
 // default tests this registers a real browser and sends through its provider.
@@ -43,18 +44,26 @@ test('Доставка трёх видов Web Push в Chrome без вклад�
     await reader.getByRole('switch', { name: 'Показывать превью' }).click()
     await expect(reader.getByRole('switch', { name: 'Показывать превью' })).toBeChecked()
     const worker = context.serviceWorkers().find(entry => entry.url().endsWith('/sw.js'))!
+    // Keep the OS listing check as the default. A separate run may check
+    // only successful delivery to the browser on a headless build machine.
+    const submission = process.env.SIMPLECHAT_WEB_PUSH_CHECK_SUBMISSION === '1'
+    if (submission) {
+      console.log('Checking successful showNotification calls only')
+      await observeNotifications(worker)
+    }
     await reader.close()
     expect(context.pages().some(p => p.url().startsWith(origin))).toBe(false)
 
     const received = async (kind: string, text?: string) => {
-      await expect.poll(() => worker.evaluate(async text => {
+      await expect.poll(() => worker.evaluate(async ({ text, submission }) => {
         const scope = self as unknown as { registration: ServiceWorkerRegistration }
-        const entries = await scope.registration.getNotifications()
+        const entries: Notification[] = submission
+          ? Reflect.get(self, 'submitted') : await scope.registration.getNotifications()
         return entries.map(n => ({
           kind: n.data?.kind ?? 'unknown',
           preview: !text || n.body.includes(text),
         }))
-      }, text), { timeout: 45_000 }).toContainEqual({ kind, preview: true })
+      }, { text, submission }), { timeout: 45_000 }).toContainEqual({ kind, preview: true })
     }
     await join(guest, group, 'Проверка уведомлений')
     await received('membership', 'Участник')

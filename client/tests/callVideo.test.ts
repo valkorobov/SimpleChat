@@ -319,6 +319,7 @@ test('a pending voice fallback never hides a new incoming invitation', async t =
       assert.equal(path, '/calls/current')
       return { enabled: true, call: {
         direction: 'incoming', state: 'ringing', peer_name: 'Мария', muted: true, call_id: 'incoming',
+        expires_at: new Date(Date.now() + 30_000).toISOString(),
       } }
     },
   } as Transport

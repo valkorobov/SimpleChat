@@ -106,6 +106,53 @@ end
 return 1
 """
 
+# A web acknowledgement belongs to one session, even if several tabs render
+# the call. Keep these records separate from PushKit's per-device ACKs. Never
+# extend a reservation past the original ringing deadline, even on a retry.
+_WEB_RINGING = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] or redis.call('EXISTS', KEYS[4]) > 0 then
+    return 'gone'
+end
+for i=2,3 do
+    if redis.call('GET', KEYS[i]) ~= ARGV[4] then return 'gone' end
+end
+local now = redis.call('TIME')
+local ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+local ttl = math.min(redis.call('PTTL', KEYS[1]), tonumber(ARGV[2]) - ms)
+if ttl <= 0 then return 'gone' end
+"""
+
+_WEB_PRESENTED = (
+    _WEB_RINGING
+    + """
+local added = redis.call('SADD', KEYS[5], ARGV[3])
+redis.call('PEXPIRE', KEYS[5], ttl)
+if added == 1 then return 'presented' end
+return 'duplicate'
+"""
+)
+
+# Only the successful claimant receives the retry token. Consume it once,
+# retaining the original job id as a fence against later first attempts.
+_WEB_CLAIM = (
+    _WEB_RINGING
+    + """
+if ttl < 1000 then return 'expired' end
+if redis.call('SISMEMBER', KEYS[5], ARGV[3]) == 1 then return 'presented' end
+local reservation = KEYS[6]
+if ARGV[5] == '' then
+    if redis.call('EXISTS', reservation) > 0 then return 'duplicate' end
+    redis.call('HSET', reservation, 'owner', ARGV[3], 'retry', ARGV[6], 'job', ARGV[7])
+    redis.call('PEXPIRE', reservation, ttl)
+    return ARGV[7]
+end
+if redis.call('HGET', reservation, 'owner') ~= ARGV[3]
+    or redis.call('HGET', reservation, 'retry') ~= ARGV[5] then return 'duplicate' end
+redis.call('HDEL', reservation, 'retry')
+return redis.call('HGET', reservation, 'job')
+"""
+)
+
 # The socket id fences late frames from a previous connection. Relay payloads
 # are only PUBLISHed. Bind v2 to the exact socket so replacing it on a
 # previous release of Realtime cannot inherit its capability.
@@ -305,6 +352,49 @@ class CallStore:
 
     async def acknowledged(self, room: Room) -> list[UUID]:
         return [UUID(str(s)) for s in await self.redis.smembers(f"{self.prefix}ack:{room.id}")]
+
+    def _web_keys(self, room: Room) -> tuple[str, ...]:
+        return *self.keys(room)[:3], self.drain_key, f"{self.prefix}web-ack:{room.id}"
+
+    async def web_presented(self, room: Room, sid: UUID) -> bool:
+        if room.callee:
+            return False
+        result = await self.redis.eval(
+            _WEB_PRESENTED,
+            5,
+            *self._web_keys(room),
+            room.serialized(),
+            int(room.expires_at.timestamp() * 1000),
+            str(sid),
+            str(room.id),
+        )
+        if result == "presented":
+            telemetry.metrics.calls.add(1, {"event": "web_presented"})
+        return result in ("presented", "duplicate")
+
+    async def claim_web_ring(
+        self, room: Room, sid: UUID, binding: UUID, retry_token: UUID | None = None
+    ) -> tuple[UUID, UUID] | None:
+        if room.callee:
+            return None
+        token = retry_token or uuid4()
+        result = await self.redis.eval(
+            _WEB_CLAIM,
+            6,
+            *self._web_keys(room),
+            f"{self.prefix}web-ring:{room.id}:{binding}",
+            room.serialized(),
+            int(room.expires_at.timestamp() * 1000),
+            str(sid),
+            str(room.id),
+            str(retry_token) if retry_token else "",
+            str(token),
+            str(uuid4()),
+        )
+        if result in ("gone", "expired", "presented", "duplicate"):
+            telemetry.metrics.calls.add(1, {"event": "web_skip_" + str(result)})
+            return None
+        return UUID(str(result)), token
 
     async def issue(self, room: Room, side: Side) -> str:
         raw = secrets.token_urlsafe(32)

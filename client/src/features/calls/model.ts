@@ -70,6 +70,8 @@ export type CallState = {
 export type Calls = {
   start(): () => void
   refresh(): void
+  openIncoming?(id: string, signal: AbortSignal, valid: () => Promise<boolean>): Promise<boolean | undefined>
+  presented?(id: string): void
   dial(chat: Chat, video?: boolean): void
   answer(video?: boolean): void
   camera(enable: boolean): void
@@ -132,12 +134,26 @@ export class CallAPI {
     this.supportsVideo = supportsVideo
   }
 
-  async current(signal: AbortSignal) {
+  private async snapshot(path: string, signal: AbortSignal) {
     const headers = { 'X-Call-Endpoint': this.endpoint() }
-    const result = await this.api.request<Schema['CallSnapshot']>('/calls/current', {
+    const result = await this.api.request<Schema['CallSnapshot']>(path, {
       headers, signal, sessionId: this.sessionId,
     })
     return result.enabled ? result.call : null
+  }
+
+  current(signal: AbortSignal) {
+    return this.snapshot('/calls/current', signal)
+  }
+
+  byId(id: string, signal: AbortSignal) {
+    return this.snapshot('/calls/' + encodeURIComponent(id), signal)
+  }
+
+  presented(id: string) {
+    return this.api.request<void>('/calls/' + encodeURIComponent(id) + '/presented', {
+      method: 'POST', sessionId: this.sessionId, headers: { 'X-Call-Endpoint': this.endpoint() },
+    })
   }
 
   private async command(path: string, options: { chat?: Chat; answer?: boolean; video?: boolean }) {

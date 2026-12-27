@@ -42,6 +42,17 @@ function target(data, owner) {
   if (!owner || owner.suspended || owner.manual || owner.pending === 'off' || !uuid(data?.binding_id) ||
       owner.binding !== data.binding_id) return
   const { kind, binding_id, event_id, chat_id, membership_id } = data
+  if (owner.events?.[kind] === false) return
+  if (kind === 'incoming_call') {
+    const { call_id, expires_at, revision } = data
+    // On a late click the page can explain that the call has ended. A
+    // previous consent, another binding or a revoked category grants nothing.
+    if (owner.pending || !owner.callsAvailable || !owner.events?.incoming_call ||
+        owner.revision !== revision || !uuid(call_id) || typeof expires_at !== 'string' ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(expires_at) ||
+        !Number.isFinite(Date.parse(expires_at)) || Date.parse(expires_at) > Date.now() + 60_000) return
+    return { kind, call_id, binding_id, revision, expires_at }
+  }
   if (kind === 'security' && Number.isSafeInteger(event_id) && event_id > 0) return { kind, binding_id, event_id }
   if ((kind === 'message' || kind === 'membership') && uuid(chat_id) && uuid(membership_id)) {
     return { kind, binding_id, chat_id, membership_id }
@@ -61,10 +72,15 @@ async function notify(event) {
   finally { clearTimeout(timeout) }
   const valid = payload?.v === 1 && uuid(payload.job_id) && typeof payload.revision === 'string' &&
     payload.revision.length > 0 && (payload.kind !== 'security' || typeof payload.login === 'boolean')
-  const data = valid ? target(payload, state) : undefined
+  const active = payload?.kind !== 'incoming_call' || (
+    (payload.requested_media === 'audio' || payload.requested_media === 'video') &&
+    Date.parse(payload.expires_at) > Date.now())
+  const data = valid && active ? target(payload, state) : undefined
   const detailed = data && state.mode === 'full' && !state.pending && state.revision === payload.revision &&
     typeof payload.title === 'string' && payload.title && typeof payload.body === 'string' && payload.body
-  const neutral = data?.kind === 'security' ? payload.login ? 'Новый вход в SimpleChat' : 'Событие безопасности'
+  const neutral = data?.kind === 'incoming_call' ? payload.requested_media === 'video'
+    ? 'Входящий видеозвонок' : 'Входящий аудиозвонок'
+    : data?.kind === 'security' ? payload.login ? 'Новый вход в SimpleChat' : 'Событие безопасности'
     : data?.kind === 'membership' ? 'Состав группы изменился' : 'Новое сообщение'
   const title = detailed ? payload.title : data ? 'SimpleChat' : 'Уведомление SimpleChat'
   await self.registration.showNotification(title, {
@@ -108,7 +124,12 @@ self.addEventListener('push', event => event.waitUntil(notify(event)))
 self.addEventListener('notificationclick', event => event.waitUntil(openNotification(event.notification)))
 self.addEventListener('message', event => {
   const client = event.source
-  if (event.data?.type !== 'push.claim' || !client || client.type !== 'window' || !appWindow(client)) return
+  if (!client || client.type !== 'window' || !appWindow(client)) return
+  if (event.data?.type === 'push.capabilities') {
+    event.ports[0]?.postMessage({ incoming_call: 1 })
+    return
+  }
+  if (event.data?.type !== 'push.claim') return
   event.waitUntil(update((store, owner, click) => {
     if (!click || click.client !== client.id) return
     store.delete('click')

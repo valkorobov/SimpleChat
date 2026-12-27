@@ -157,6 +157,13 @@ def security_content(device_name: str, os: str | None) -> SecurityContent:
     return SecurityContent(device)
 
 
+def call_display(caller: str, *, video: bool) -> dict[str, str]:
+    return {
+        "title": "Входящий видеозвонок" if video else "Входящий аудиозвонок",
+        "body": _line(caller, 80) or "SimpleChat",
+    }
+
+
 def display_fields(content: Content) -> dict[str, str]:
     if isinstance(content, SecurityContent):
         prefix = f"{content.device}. " if content.device else ""

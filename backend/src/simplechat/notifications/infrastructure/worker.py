@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -161,6 +161,24 @@ async def _destination(
         PushDevice.channel == lease.channel,
         PushJob.available_at > func.now(),
         PushJob.created_at > func.now() - LIFETIME,
+        # Check again both before and after the access RPCs. An old producer
+        # can still enqueue a disabled category during a rolling upgrade.
+        or_(
+            PushDevice.channel == "apns",
+            func.num_nonnulls(
+                PushDevice.web_message_since,
+                PushDevice.web_membership_since,
+                PushDevice.web_security_since,
+                PushDevice.web_call_since,
+            )
+            == 0,
+            case(
+                (PushJob.message_id.is_not(None), PushDevice.web_message_since),
+                (PushJob.membership_seq.is_not(None), PushDevice.web_membership_since),
+                else_=PushDevice.web_security_since,
+            )
+            <= PushJob.created_at,
+        ),
     )
     async with database.begin() as session:
         candidate = (

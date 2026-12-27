@@ -175,6 +175,7 @@ class WebPush:
                     "content-type": "application/octet-stream",
                     "content-encoding": "aes128gcm",
                     "ttl": str(min(300, ttl)),
+                    **({"urgency": "high"} if payload.get("kind") == "incoming_call" else {}),
                 },
                 extensions={"sni_hostname": url.host, "timeout": httpx.Timeout(8).as_dict()},
             )

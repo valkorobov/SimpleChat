@@ -4,6 +4,7 @@ import { api } from './transport'
 type Schema = components['schemas']
 export type WebStatus = Schema['WebPushStatus']
 export type WebRegistration = Schema['WebPushRegistration']
+export type WebEvents = NonNullable<WebRegistration['events']>
 const path = '/notifications/web'
 
 export function webStatus(sessionId: string, signal?: AbortSignal) {

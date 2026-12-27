@@ -3664,6 +3664,9 @@
             "title": "Binding Id",
             "type": "string"
           },
+          "events": {
+            "$ref": "#/components/schemas/WebEvents-Output"
+          },
           "key_id": {
             "title": "Key Id",
             "type": "string"
@@ -3675,9 +3678,67 @@
         "required": [
           "binding_id",
           "key_id",
-          "mode"
+          "mode",
+          "events"
         ],
         "title": "WebBinding",
+        "type": "object"
+      },
+      "WebEvents-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "incoming_call": {
+            "title": "Incoming Call",
+            "type": "boolean"
+          },
+          "membership": {
+            "title": "Membership",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "boolean"
+          },
+          "security": {
+            "title": "Security",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message",
+          "membership",
+          "security",
+          "incoming_call"
+        ],
+        "title": "WebEvents",
+        "type": "object"
+      },
+      "WebEvents-Output": {
+        "properties": {
+          "incoming_call": {
+            "title": "Incoming Call",
+            "type": "boolean"
+          },
+          "membership": {
+            "title": "Membership",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "boolean"
+          },
+          "security": {
+            "title": "Security",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message",
+          "membership",
+          "security",
+          "incoming_call"
+        ],
+        "title": "WebEvents",
         "type": "object"
       },
       "WebMode": {
@@ -3690,6 +3751,10 @@
       "WebPushRegistration": {
         "additionalProperties": false,
         "properties": {
+          "events": {
+            "$ref": "#/components/schemas/WebEvents-Input",
+            "title": "Events"
+          },
           "key_id": {
             "pattern": "^[a-zA-Z0-9_-]{1,64}$",
             "title": "Key Id",
@@ -3726,9 +3791,18 @@
               }
             ]
           },
+          "incoming_call_available": {
+            "title": "Incoming Call Available",
+            "type": "boolean"
+          },
           "revision": {
             "title": "Revision",
             "type": "string"
+          },
+          "supports_events": {
+            "const": true,
+            "title": "Supports Events",
+            "type": "boolean"
           },
           "vapid": {
             "anyOf": [
@@ -3745,7 +3819,9 @@
           "available",
           "revision",
           "vapid",
-          "binding"
+          "binding",
+          "supports_events",
+          "incoming_call_available"
         ],
         "title": "WebPushStatus",
         "type": "object"
@@ -5215,6 +5291,82 @@
           }
         },
         "summary": "End Call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/presented": {
+      "post": {
+        "operationId": "presented_v1_calls__call_id__presented_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-call-endpoint",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Call-Endpoint",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Presented",
         "tags": [
           "calls"
         ]

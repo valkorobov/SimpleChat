@@ -1,10 +1,11 @@
 """A device token is an address. Only the authenticated session identifies the owner."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 from uuid import UUID
 
-from simplechat.notifications.application.web import WebPolicy, WebSubscription
+from simplechat.notifications.application.web import WebEvents, WebPolicy, WebSubscription
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import UnitOfWork
 
@@ -36,6 +37,7 @@ class WebSettings:
     subscription: WebSubscription = field(repr=False)
     key_id: str
     mode: WebMode
+    events: WebEvents | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +45,7 @@ class WebBinding:
     binding_id: str
     key_id: str
     mode: WebMode
+    events: WebEvents
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,13 +60,21 @@ class WebPushStatus:
     revision: str
     vapid: VapidKey | None
     binding: WebBinding | None
+    supports_events: Literal[True]
+    incoming_call_available: bool
 
 
 class PushStore(Protocol):
     async def web_binding(self, principal: Principal) -> tuple[str, WebBinding | None]: ...
 
     async def bind_web(
-        self, principal: Principal, revision: str, settings: WebSettings | None, active_key: str
+        self,
+        principal: Principal,
+        revision: str,
+        settings: WebSettings | None,
+        active_key: str,
+        *,
+        allow_calls: bool = False,
     ) -> tuple[str, WebBinding | None]: ...
 
     async def bind(
@@ -82,12 +93,19 @@ class PushStore(Protocol):
 
 class NotificationService:
     def __init__(
-        self, uow: UnitOfWork, store: PushStore, *, enabled: bool, web: WebPolicy = WebPolicy()
+        self,
+        uow: UnitOfWork,
+        store: PushStore,
+        *,
+        enabled: bool,
+        web: WebPolicy = WebPolicy(),
+        web_call_push: Callable[[UUID], bool] | None = None,
     ) -> None:
         self.uow = uow
         self.store = store
         self.enabled = enabled
         self.web = web
+        self.web_call_push = web_call_push
 
     def _web_key(self, principal: Principal) -> VapidKey | None:
         if principal.client != "web":
@@ -96,11 +114,24 @@ class NotificationService:
             return None
         return VapidKey(self.web.key_id, self.web.public_key)
 
+    def _status(
+        self, key: VapidKey | None, revision: str, binding: WebBinding | None, calls: bool
+    ) -> WebPushStatus:
+        return WebPushStatus(
+            available=key is not None,
+            revision=revision,
+            vapid=key,
+            binding=binding,
+            supports_events=True,
+            incoming_call_available=key is not None and calls,
+        )
+
     async def web_status(self, principal: Principal) -> WebPushStatus:
         key = self._web_key(principal)
         async with self.uow.transaction():
             revision, binding = await self.store.web_binding(principal)
-        return WebPushStatus(key is not None, revision, key, binding)
+        calls = self.web_call_push is not None and self.web_call_push(principal.account_id)
+        return self._status(key, revision, binding, calls)
 
     async def bind_web(
         self, principal: Principal, revision: str, settings: WebSettings | None
@@ -108,11 +139,12 @@ class NotificationService:
         key = self._web_key(principal)
         if settings is not None and key is None:
             raise AppError("push_unavailable", 503)
+        calls = self.web_call_push is not None and self.web_call_push(principal.account_id)
         async with self.uow.transaction():
             revision, binding = await self.store.bind_web(
-                principal, revision, settings, self.web.key_id
+                principal, revision, settings, self.web.key_id, allow_calls=calls
             )
-        return WebPushStatus(key is not None, revision, key, binding)
+        return self._status(key, revision, binding, calls)
 
     def _check_device(self, principal: Principal, token: str | None) -> None:
         if principal.client != "ios":

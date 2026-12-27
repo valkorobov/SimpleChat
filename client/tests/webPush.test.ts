@@ -9,8 +9,10 @@ import { applicationKey, canRenew, confirmed, matching, registrationBody, sameKe
 const key = Buffer.alloc(65, 255)
 key[0] = 4
 const public_key = key.toString('base64url')
-const binding = { binding_id: crypto.randomUUID(), mode: 'full', key_id: 'beta' } as const
-const status: WebStatus = { available: true, binding, revision: 'r1', vapid: { key_id: 'new', public_key } }
+const events = { message: true, membership: true, security: true, incoming_call: false }
+const binding = { binding_id: crypto.randomUUID(), mode: 'full', key_id: 'beta', events } as const
+const status: WebStatus = { available: true, binding, revision: 'r1', vapid: { key_id: 'new', public_key },
+  supports_events: true, incoming_call_available: true }
 const first = confirmed('alice', status, undefined, 'full')
 
 test('a browser registration carries only base64url keys and the active VAPID version', () => {
@@ -42,6 +44,14 @@ test('GET alone cannot enable previews after an account switch, local refusal or
   assert.equal(confirmed('alice', status, { ...first, binding: crypto.randomUUID() }).mode, 'hidden')
   assert.equal(confirmed('alice', { ...status, binding: null }, first).binding, undefined)
   assert.equal(JSON.stringify(first).includes(public_key), false)
+})
+
+test('confirmation of a lost PUT requires the same categories, key and preview mode', () => {
+  const sub = { endpoint: 'https://push.invalid/test', keys: { p256dh: public_key, auth: 'test' } }
+  const request = { key_id: binding.key_id, mode: binding.mode, subscription: sub, events }
+  assert.ok(matching(status, request))
+  assert.equal(matching(status, { ...request, events: { ...events, incoming_call: true } }), false)
+  assert.equal(matching(status, { ...request, events: { ...events, message: false } }), false)
 })
 
 test('only an existing subscription for this session can renew without a new gesture', () => {
@@ -134,6 +144,50 @@ test('the worker checks local consent on every delivery, including delayed full 
   const security = { ...message, kind: 'security', event_id: 17, login: true }
   assert.equal((await sw.push(security)).options.body, 'Новый вход в SimpleChat')
   assert.equal((await sw.push({ ...security, login: false })).options.body, 'Событие безопасности')
+})
+
+test('only an opted-in browser receives a live call hint and only one window can claim it', async () => {
+  const owner = { ...first, events: { ...events, incoming_call: true } }
+  const sw = worker(owner, true)
+  const call = {
+    ...message, kind: 'incoming_call', call_id: crypto.randomUUID(), requested_media: 'video',
+    expires_at: new Date(Date.now() + 25_000).toISOString(), title: 'Входящий видеозвонок', body: 'Борис',
+  }
+  const shown = await sw.push(call)
+  assert.equal(shown.title, call.title)
+  assert.equal(shown.options.body, call.body)
+  const data = shown.options.data
+  assert.deepEqual(data, { kind: 'incoming_call', call_id: call.call_id, binding_id: first.binding,
+    revision: first.revision, expires_at: call.expires_at })
+  await sw.click(data)
+  await sw.claim()
+  await sw.claim()
+  assert.deepEqual(sw.replies.filter(r => r.type === 'push.open').map(r => r.hint), [data])
+  sw.entries.set('owner', { ...owner, mode: 'hidden' })
+  assert.equal((await sw.push(call)).options.body, 'Входящий видеозвонок')
+  assert.equal((await sw.push({ ...call, requested_media: 'audio' })).options.body, 'Входящий аудиозвонок')
+  for (const invalid of [{ ...call, expires_at: new Date(Date.now() - 1000).toISOString() },
+    { ...call, expires_at: new Date(Date.now() + 10_000).toUTCString() },
+    { ...call, requested_media: 'screen' }, { ...call, call_id: 'bad' }, { ...call, revision: 'earlier' }]) {
+    assert.equal((await sw.push(invalid)).options.data, null)
+  }
+  for (const disabled of [first, { ...owner, callsAvailable: false }, { ...owner, suspended: true },
+    { ...owner, pending: 'events' }, { ...owner, revision: 'later' }]) {
+    sw.entries.set('owner', disabled)
+    const neutral = await sw.push(call)
+    assert.equal(neutral.options.data, null)
+    assert.equal(neutral.options.body, '')
+  }
+})
+
+test('category opt-out blocks outstanding messages and pending clicks before the next sync', async () => {
+  const sw = worker(first)
+  const item = await sw.push(message)
+  await sw.click(item.options.data)
+  sw.entries.set('owner', { ...first, events: { ...events, message: false }, pending: 'events' })
+  await sw.claim()
+  assert.equal(sw.replies.some(r => r.type === 'push.open'), false)
+  assert.equal((await sw.push(message)).options.data, null)
 })
 
 test('invalid targets, unknown versions and stale bindings produce a generic notification', async () => {

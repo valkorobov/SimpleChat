@@ -1,4 +1,6 @@
-import { browserLock } from './browserLock'
+import { browserLock } from './browserLock.ts'
+import type { WebEvents } from '../api/webPush'
+import { sameEvents } from '../sync/webRegistration.ts'
 
 // Shared with public/sw.js. This store must never contain a token, endpoint,
 // key or preview. A browser has one PushManager subscription for our scope.
@@ -11,7 +13,9 @@ export type Owner = {
   binding?: string
   keyId?: string
   mode?: Mode
-  pending?: 'enable' | Mode | 'off'
+  events?: WebEvents
+  callsAvailable?: boolean
+  pending?: 'enable' | Mode | 'off' | 'events'
   since?: number
   suspended?: boolean
   changed?: boolean
@@ -60,14 +64,16 @@ export function pushState<T>(action: (owner: Owner | undefined, store: IDBObject
 export function sameAction(a: Owner | undefined, b: Owner | undefined) {
   return a?.session === b?.session && a?.action === b?.action && a?.revision === b?.revision &&
     a?.pending === b?.pending && a?.suspended === b?.suspended && a?.changed === b?.changed &&
-    a?.manual === b?.manual && a?.binding === b?.binding && a?.since === b?.since
+    a?.manual === b?.manual && a?.binding === b?.binding && a?.since === b?.since &&
+    sameEvents(a?.events, b?.events) && a?.callsAvailable === b?.callsAvailable
 }
 
 export function saveOwner(expected: Owner | undefined, next: Owner) {
   return pushState((owner, store) => {
     if (!sameAction(owner, expected)) return false
     store.put(next, 'owner')
-    if (!next.binding || next.binding !== owner?.binding || next.pending === 'off') store.delete('click')
+    if (!next.binding || next.binding !== owner?.binding || next.pending === 'off' ||
+        !sameEvents(owner?.events, next.events)) store.delete('click')
     return true
   })
 }
@@ -80,9 +86,11 @@ export function suspendPush(session: string) {
   })
 }
 
-export async function dismissPush(registration: ServiceWorkerRegistration, binding: string) {
+export async function dismissPush(registration: ServiceWorkerRegistration, binding: string, keep?: WebEvents) {
   const active = await registration.getNotifications()
-  for (const entry of active) if (entry.data?.binding_id === binding) entry.close()
+  for (const entry of active) {
+    if (entry.data?.binding_id === binding && !keep?.[entry.data.kind as keyof WebEvents]) entry.close()
+  }
 }
 
 // Called on a confirmed change of session, never on a normal page unload.

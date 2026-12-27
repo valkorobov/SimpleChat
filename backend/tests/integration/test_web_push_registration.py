@@ -30,7 +30,7 @@ from simplechat.notifications.infrastructure.worker import Database
 from tests.integration import test_notifications
 from tests.integration.test_api import Session, auth
 from tests.integration.test_notifications import DEVICE, TOKEN, put
-from tests.integration.web_push import PATH, bind, browser, registration
+from tests.integration.web_push import CALLS_ONLY, ORDINARY, PATH, bind, browser, registration
 
 pytestmark = pytest.mark.integration
 api = test_notifications.api
@@ -130,6 +130,15 @@ async def test_invalid_registration_does_not_replace_or_echo_secrets(app: FastAP
             data = registration()
             data["subscription"]["keys"][key] = value
             invalid.append(data)
+        for events in (
+            None,
+            {"incoming_call": True},
+            ORDINARY | {"incoming_call": 1},
+            ORDINARY | {"message": "false"},
+            ORDINARY | {"another": False},
+            CALLS_ONLY | {"incoming_call": False},
+        ):
+            invalid.append(body | {"events": events})
         for data in invalid:
             result = await web.put(PATH, json=data, headers=revision)
             assert result.status_code == 422 and result.json() == {"code": "invalid_request"}
@@ -137,17 +146,29 @@ async def test_invalid_registration_does_not_replace_or_echo_secrets(app: FastAP
 
 
 async def test_binding_retry_preview_and_key_changes(
-    app: FastAPI, database: Database, settings: Settings, channel: WebPush
+    app: FastAPI,
+    database: Database,
+    settings: Settings,
+    channel: WebPush,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("SIMPLECHAT_WEB_CALL_PUSH", raising=False)
     body = registration()
     async with browser(app) as web:
         first = await bind(web, body)
         identifier = UUID(first["binding"]["binding_id"])
         assert first == {
             "available": True,
+            "supports_events": True,
+            "incoming_call_available": False,
             "revision": str(UUID(first["revision"])),
             "vapid": {"key_id": "current", "public_key": channel.policy.public_key},
-            "binding": {"binding_id": str(identifier), "key_id": "current", "mode": "hidden"},
+            "binding": {
+                "binding_id": str(identifier),
+                "key_id": "current",
+                "mode": "hidden",
+                "events": ORDINARY,
+            },
         }
         async with database.begin() as db:
             device = await db.get(PushDevice, identifier)
@@ -224,11 +245,31 @@ async def test_vapid_rotation_and_disabled_cleanup(app: FastAPI, channel: WebPus
         assert (await web.put(PATH, headers=revision, json=body)).status_code == 503
         channel.policy = WebPolicy()
         result = (await web.get(PATH)).json()
-        assert result == updated | {"available": False, "vapid": None}
+        assert result == updated | {
+            "available": False,
+            "vapid": None,
+            "incoming_call_available": False,
+        }
         unavailable = await web.put(PATH, headers=revision, json=body)
         assert unavailable.status_code == 503 and unavailable.json() == {"code": "push_unavailable"}
         assert (await web.delete(PATH, headers=revision)).status_code == 204
         assert (await web.get(PATH)).json()["binding"] is None
+
+
+async def test_concurrent_preview_and_category_changes_share_one_revision(app: FastAPI) -> None:
+    async with browser(app) as web:
+        body = registration()
+        original = await bind(web, body)
+        revision = {"X-Binding-Revision": original["revision"]}
+        responses = await asyncio.gather(
+            web.put(PATH, headers=revision, json=body | {"mode": "full"}),
+            web.put(PATH, headers=revision, json=body | {"events": ORDINARY | {"message": False}}),
+        )
+        assert sorted(item.status_code for item in responses) == [200, 409]
+        saved = (await web.get(PATH)).json()
+        assert saved == next(item.json() for item in responses if item.status_code == 200)
+        assert saved["binding"]["binding_id"] == original["binding"]["binding_id"]
+        assert (saved["binding"]["mode"] == "full") == saved["binding"]["events"]["message"]
 
 
 async def test_another_live_session_cannot_claim_subscription(
@@ -252,3 +293,136 @@ async def test_another_live_session_cannot_claim_subscription(
             assert await db.scalar(select(func.count()).select_from(PushDevice)) == 1
         moved = await bind(right, body)
         assert moved["binding"]["binding_id"] != saved["binding"]["binding_id"]
+
+
+async def test_calls_only_old_client_and_roll_back(
+    app: FastAPI, database: Database, channel: WebPush, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = registration()
+    calls = body | {"events": CALLS_ONLY}
+    monkeypatch.delenv("SIMPLECHAT_WEB_CALL_PUSH", raising=False)
+    async with browser(app) as web:
+        status = (await web.get(PATH)).json()
+        assert status["supports_events"] and not status["incoming_call_available"]
+        response = await web.put(PATH, headers=INITIAL, json=calls)
+        assert response.status_code == 409 and response.json() == {
+            "code": "incoming_call_unavailable"
+        }
+        monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "1")
+        monkeypatch.setenv("SIMPLECHAT_CALLS", "0")
+        assert not (await web.get(PATH)).json()["incoming_call_available"]
+        monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+        monkeypatch.setenv("SIMPLECHAT_CALLS_ACCOUNTS", str(uuid4()))
+        assert not (await web.get(PATH)).json()["incoming_call_available"]
+        assert (await web.put(PATH, headers=INITIAL, json=calls)).status_code == 409
+        monkeypatch.delenv("SIMPLECHAT_CALLS_ACCOUNTS")
+        allowed = channel.policy
+        channel.policy = replace(allowed, accounts=frozenset({uuid4()}))
+        assert not (await web.get(PATH)).json()["incoming_call_available"]
+        channel.policy = allowed
+        first = await bind(web, calls)
+        assert first["incoming_call_available"] and first["binding"]["events"] == CALLS_ONLY
+        device_id = UUID(first["binding"]["binding_id"])
+        async with database() as db:
+            original = await db.get(PushDevice, device_id)
+            assert original.web_call_since is not None
+        old_client = await bind(web, body | {"mode": "full"}, first["revision"])
+        assert old_client["binding"]["events"] == CALLS_ONLY
+        monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "0")
+        assert (await web.get(PATH)).json() == old_client | {"incoming_call_available": False}
+        both = CALLS_ONLY | {"message": True}
+        changed = await bind(web, body | {"events": both}, old_client["revision"])
+        assert not changed["incoming_call_available"] and changed["binding"]["events"] == both
+        async with database() as db:
+            device = await db.get(PushDevice, device_id)
+            assert device.web_call_since == original.web_call_since
+            assert device.bound_at == original.bound_at and device.ciphertext == original.ciphertext
+        disabled = await bind(web, body | {"events": ORDINARY}, changed["revision"])
+        assert disabled["binding"]["events"] == ORDINARY
+        assert disabled["revision"] != changed["revision"]
+        async with database() as db:
+            assert (await db.get(PushDevice, device_id)).web_call_since is None
+        monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "1")
+        enabled = await bind(web, calls, disabled["revision"])
+        async with database() as db:
+            assert (await db.get(PushDevice, device_id)).web_call_since > original.web_call_since
+        # A fresh address submitted by an old browser never inherits call consent.
+        new = await bind(web, registration(), enabled["revision"])
+        assert new["binding"]["events"] == ORDINARY
+        assert new["binding"]["binding_id"] != str(device_id)
+
+
+async def test_event_selection_cancels_only_matching_jobs_and_fences_old_commands(
+    app: FastAPI, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "1")
+    monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.delenv("SIMPLECHAT_CALLS_ACCOUNTS", raising=False)
+    body = registration()
+    async with browser(app) as web:
+        first = await bind(web, body)
+        device_id = UUID(first["binding"]["binding_id"])
+        async with database.begin() as db:
+            original = await db.get(PushDevice, device_id)
+            owner, created = original.account_id, original.bound_at
+            await schedule(
+                db, owner, created, message_id=uuid4(), membership_id=uuid4(), allow_web=True
+            )
+            await schedule(
+                db, owner, created, membership_id=uuid4(), membership_seq=3, allow_web=True
+            )
+            await schedule(db, owner, created, event_id=42, allow_web=True)
+            assert await db.scalar(select(func.count()).select_from(PushJob)) == 3
+        selected = CALLS_ONLY | {"security": True}
+        change = await bind(web, body | {"events": selected}, first["revision"])
+        assert change["binding"] == first["binding"] | {"events": selected}
+        assert change["revision"] != first["revision"]
+        stale = await web.put(
+            PATH, headers={"X-Binding-Revision": first["revision"]}, json=body | {"mode": "full"}
+        )
+        assert stale.status_code == 409 and stale.json() == {"code": "binding_conflict"}
+        security_only = selected | {"incoming_call": False}
+        off = await bind(web, body | {"events": security_only}, change["revision"])
+        assert off["binding"]["events"] == security_only
+        async with database.begin() as db:
+            assert list(await db.scalars(select(PushJob.event_id))) == [42]
+            await schedule(
+                db, owner, created, message_id=uuid4(), membership_id=uuid4(), allow_web=True
+            )
+            await schedule(
+                db, owner, created, membership_id=uuid4(), membership_seq=4, allow_web=True
+            )
+            assert list(await db.scalars(select(PushJob.event_id))) == [42]
+        enabled = await bind(web, body | {"events": ORDINARY}, off["revision"])
+        async with database.begin() as db:
+            device = await db.get(PushDevice, device_id)
+            assert device.web_security_since == original.bound_at
+            assert device.web_message_since > created
+            await schedule(
+                db, owner, created, message_id=uuid4(), membership_id=uuid4(), allow_web=True
+            )
+            await schedule(
+                db, owner, created, membership_id=uuid4(), membership_seq=5, allow_web=True
+            )
+            assert list(await db.scalars(select(PushJob.event_id))) == [42]
+            await schedule(
+                db,
+                owner,
+                device.web_message_since,
+                message_id=uuid4(),
+                membership_id=uuid4(),
+                allow_web=True,
+            )
+            await schedule(
+                db,
+                owner,
+                device.web_membership_since,
+                membership_id=uuid4(),
+                membership_seq=6,
+                allow_web=True,
+            )
+            assert await db.scalar(select(func.count()).select_from(PushJob)) == 3
+        await bind(web, body | {"events": CALLS_ONLY}, enabled["revision"])
+        async with database.begin() as db:
+            await schedule(db, owner, created, event_id=43, allow_web=True)
+            assert await db.scalar(select(func.count()).select_from(PushJob)) == 0

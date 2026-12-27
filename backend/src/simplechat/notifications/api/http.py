@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from simplechat.notifications.application.use_cases import (
     NotificationService,
@@ -14,7 +15,7 @@ from simplechat.notifications.application.use_cases import (
     WebPushStatus,
     WebSettings,
 )
-from simplechat.notifications.application.web import WebSubscription
+from simplechat.notifications.application.web import WebEvents, WebSubscription
 from simplechat.shared.errors import AppError
 
 
@@ -90,6 +91,21 @@ class WebPushRegistration(BaseModel):
     subscription: BrowserSubscription = Field(repr=False)
     key_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     mode: WebMode
+    events: WebEvents | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+
+    @field_validator("events", mode="before")
+    @classmethod
+    def check_events(cls, value: object) -> WebEvents:
+        # A legacy client omits the whole selection. Never infer consent from
+        # missing categories, unexpected keys, integers or strings in a new PUT.
+        if (
+            not isinstance(value, dict)
+            or value.keys() != {"message", "membership", "security", "incoming_call"}
+            or not all(isinstance(item, bool) for item in value.values())
+            or not any(value.values())
+        ):
+            raise ValueError("Invalid event selection")
+        return WebEvents(**value)
 
     def settings(self) -> WebSettings:
         data = self.subscription
@@ -98,7 +114,7 @@ class WebPushRegistration(BaseModel):
             subscription.validate()
         except ValueError:
             raise AppError("invalid_request", 422) from None
-        return WebSettings(subscription, self.key_id, self.mode)
+        return WebSettings(subscription, self.key_id, self.mode, self.events)
 
 
 def binding_revision(

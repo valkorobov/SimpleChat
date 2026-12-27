@@ -31,6 +31,7 @@ from simplechat.bootstrap.limits import RateLimited, RequestLimits
 from simplechat.bootstrap.maintenance import _purge, _purge_journal
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
+from simplechat.bootstrap.web_calls import WebInvitations
 from simplechat.conversations.api import http as conversations
 from simplechat.conversations.api.http import groups
 from simplechat.conversations.application.use_cases import ConversationService
@@ -122,6 +123,7 @@ def create_app(config: Settings) -> FastAPI:
                 await stack.enter_async_context(
                     push.running(database, apns, config.push_key, web_push)
                 )
+                stack.push_async_callback(web_invitations.close)
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
@@ -323,6 +325,8 @@ def create_app(config: Settings) -> FastAPI:
         public.append(inbox.router(database, actor))
     elif service == "notifications":
         assert database is not None
+        web_invitations = WebInvitations(database, web_push, config.push_key)
+        internal.append(web_invitations.router)
         internal.append(push.voip_router(database, apns, config.push_key))
         public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
@@ -335,7 +339,8 @@ def create_app(config: Settings) -> FastAPI:
             video=call_config.supports_video,
         )
         call_service = calls.Calls(CallStore(app.state.redis, app.state.runtime), call_config)
-        public.append(calls.router(call_service, current, config.web_origin))
+        public.append(calls.router(call_service, current, config.web_origin, passive))
+        internal.append(calls.web_push_router(call_service))
 
         @app.exception_handler(RedisError)
         async def redis_unavailable(request: Request, error: RedisError) -> JSONResponse:

@@ -67,6 +67,12 @@ class Instruments:
         self.connections = meter.create_up_down_counter("simplechat.websockets")
         self.sent = meter.create_counter("simplechat.websocket.sent")
         self.calls = meter.create_counter("simplechat.calls")
+        self.web_invites = meter.create_counter("simplechat.call.web.invites")
+        self.web_invite_delay = meter.create_histogram(
+            "simplechat.call.web.acceptance",
+            unit="s",
+            explicit_bucket_boundaries_advisory=(0.5, 1, 1.5, 2, 2.5, 3, 5, 10, 15, 30),
+        )
         self.call_connect = meter.create_histogram("simplechat.call.connect.duration", unit="s")
         self.video_frame = meter.create_histogram("simplechat.call.video.first_frame", unit="s")
         self.camera_changes = meter.create_counter("simplechat.call.video.transitions")

@@ -295,6 +295,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/calls/{call_id}/presented": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Presented */
+        post: operations["presented_v1_calls__call_id__presented_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/calls/{call_id}/ticket": {
         parameters: {
             query?: never;
@@ -2853,14 +2870,39 @@ export interface components {
         WebBinding: {
             /** Binding Id */
             binding_id: string;
+            events: components["schemas"]["WebEvents-Output"];
             /** Key Id */
             key_id: string;
             mode: components["schemas"]["WebMode"];
+        };
+        /** WebEvents */
+        "WebEvents-Input": {
+            /** Incoming Call */
+            incoming_call: boolean;
+            /** Membership */
+            membership: boolean;
+            /** Message */
+            message: boolean;
+            /** Security */
+            security: boolean;
+        };
+        /** WebEvents */
+        "WebEvents-Output": {
+            /** Incoming Call */
+            incoming_call: boolean;
+            /** Membership */
+            membership: boolean;
+            /** Message */
+            message: boolean;
+            /** Security */
+            security: boolean;
         };
         /** @enum {string} */
         WebMode: "hidden" | "full";
         /** WebPushRegistration */
         WebPushRegistration: {
+            /** Events */
+            events?: components["schemas"]["WebEvents-Input"];
             /** Key Id */
             key_id: string;
             mode: components["schemas"]["WebMode"];
@@ -2871,8 +2913,15 @@ export interface components {
             /** Available */
             available: boolean;
             binding: components["schemas"]["WebBinding"] | null;
+            /** Incoming Call Available */
+            incoming_call_available: boolean;
             /** Revision */
             revision: string;
+            /**
+             * Supports Events
+             * @constant
+             */
+            supports_events: true;
             vapid: components["schemas"]["VapidKey"] | null;
         };
         /** WebSubscriptionKeys */
@@ -3551,6 +3600,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CallSnapshot"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    presented_v1_calls__call_id__presented_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-call-endpoint": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

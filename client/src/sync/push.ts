@@ -20,6 +20,19 @@ type Hint = ChatHint | { kind: 'security'; eventId: number }
 const uuid = (id: unknown): id is string => typeof id === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
 
+// Web only. A late click can still explain why the invitation is gone.
+// Only the server snapshot may supply a name or the available answers.
+export function decodeCallPush(value: unknown) {
+  if (!value || typeof value !== 'object') return null
+  const { kind, binding_id, call_id, expires_at, revision } = value as Record<string, unknown>
+  if (kind !== 'incoming_call' || !uuid(binding_id) || !uuid(call_id) ||
+      typeof revision !== 'string' || !revision || typeof expires_at !== 'string' ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(expires_at)) return null
+  const expires = Date.parse(expires_at)
+  if (!Number.isFinite(expires)) return null
+  return { kind, binding: binding_id, callId: call_id, revision, expires } as const
+}
+
 // A push can only suggest a read. Never forward a URL or a command from it.
 export function decodePush(value: unknown): Hint | null {
   if (!value || typeof value !== 'object') return null

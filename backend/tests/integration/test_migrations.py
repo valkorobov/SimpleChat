@@ -220,6 +220,41 @@ async def test_notification_upgrade_preserves_bound_device_and_queued_alerts(
         await engine.dispose()
 
 
+async def test_web_push_upgrade_preserves_legacy_fingerprint_without_call_consent(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "notifications").mkdir()
+    for path in sorted((databases.SCHEMAS / "notifications").glob("*.sql"))[:4]:
+        (tmp_path / "notifications" / path.name).symlink_to(path.resolve())
+    engine = create_async_engine(settings.database_url)
+    try:
+        async with engine.begin() as conn:
+            raw = (await conn.get_raw_connection()).driver_connection
+            with monkeypatch.context() as patch:
+                patch.setattr(databases, "SCHEMAS", tmp_path)
+                await databases._schema(raw, "notifications", False)
+            await raw.execute("""
+                INSERT INTO push_devices
+                    (id,account_id,session_id,digest,ciphertext,channel,web_mode,web_key_id)
+                VALUES (gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),
+                        'digest','token','web','full','current');
+                INSERT INTO web_push_state SELECT session_id,gen_random_uuid()::text FROM push_devices;
+                INSERT INTO push_jobs(device_id,event_id) SELECT id,42 FROM push_devices;
+            """)
+            queries = [
+                f"SELECT {databases.fingerprint_row_sql(table)}::text FROM {table} t"
+                for table in ("push_devices", "push_jobs", "web_push_state")
+            ]
+            before = [await raw.fetch(query) for query in queries]
+            await databases._schema(raw, "notifications", True)
+            assert [await raw.fetch(query) for query in queries] == before
+            assert await raw.fetchval("SELECT web_call_since FROM push_devices") is None
+            await raw.execute("UPDATE push_devices SET web_call_since=clock_timestamp()")
+            assert await raw.fetch(queries[0]) != before[0]
+    finally:
+        await engine.dispose()
+
+
 async def test_notification_reconciliation_before_and_after_web_push(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,6 +282,8 @@ async def test_notification_reconciliation_before_and_after_web_push(
                         INSERT INTO web_push_state SELECT session_id, gen_random_uuid()::text
                         FROM push_devices;
                     """)
+                if path.name.startswith("0005_"):
+                    await raw.execute("UPDATE push_devices SET web_call_since=clock_timestamp()")
                 await raw.execute(cleanup)
                 assert await raw.fetchval("SELECT count(*) FROM push_devices") == 0
                 assert await raw.fetchval("SELECT count(*) FROM push_jobs") == 0

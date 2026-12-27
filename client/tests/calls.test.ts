@@ -14,7 +14,7 @@ const chat = {
 const invitation: Call = {
   requested_media: 'audio', answered_media: 'audio',
   call_id: 'call', chat_id: 'pair', direction: 'incoming', muted: true,
-  peer_name: chat.title, selected: false, state: 'ringing', expires_at: new Date().toISOString(),
+  peer_name: chat.title, selected: false, state: 'ringing', expires_at: new Date(Date.now() + 30_000).toISOString(),
 }
 
 test('dial is offered only after sending the first message in an accessible personal chat', () => {

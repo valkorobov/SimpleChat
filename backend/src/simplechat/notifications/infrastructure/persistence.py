@@ -15,12 +15,14 @@ from sqlalchemy import (
     Index,
     String,
     UniqueConstraint,
+    delete,
     func,
+    or_,
     select,
     text,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, load_only, mapped_column
 
 from simplechat.notifications.application.delivery import Channel, Client, PushAccess
 from simplechat.notifications.application.use_cases import (
@@ -30,7 +32,7 @@ from simplechat.notifications.application.use_cases import (
     WebMode,
     WebSettings,
 )
-from simplechat.notifications.application.web import WebSubscription
+from simplechat.notifications.application.web import DEFAULT_EVENTS, WebEvents, WebSubscription
 from simplechat.shared.database import Base, DeferredOperation
 from simplechat.shared.errors import AppError
 
@@ -51,6 +53,11 @@ class PushDevice(Base):
             "AND web_key_id IS NOT NULL AND web_key_id ~ '^[A-Za-z0-9_-]{1,64}$')",
             name="channel",
         ),
+        CheckConstraint(
+            "channel='web' OR num_nonnulls(web_message_since, web_membership_since, "
+            "web_security_since, web_call_since) = 0",
+            name="web_events",
+        ),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     account_id: Mapped[UUID] = mapped_column(index=True)
@@ -62,6 +69,10 @@ class PushDevice(Base):
     channel: Mapped[Channel] = mapped_column(String, server_default="apns")
     web_mode: Mapped[WebMode | None] = mapped_column(String)
     web_key_id: Mapped[str | None]
+    web_message_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    web_membership_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    web_security_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    web_call_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("clock_timestamp()")
     )
@@ -81,9 +92,27 @@ def decrypt_subscription(key: AESGCM, device_id: UUID, ciphertext: bytes) -> Web
     return WebSubscription.decode(data)
 
 
+def _web_events(device: PushDevice) -> WebEvents:
+    if not any(
+        (
+            device.web_message_since,
+            device.web_membership_since,
+            device.web_security_since,
+            device.web_call_since,
+        )
+    ):
+        return DEFAULT_EVENTS
+    return WebEvents(
+        message=device.web_message_since is not None,
+        membership=device.web_membership_since is not None,
+        security=device.web_security_since is not None,
+        incoming_call=device.web_call_since is not None,
+    )
+
+
 def _web_binding(device: PushDevice) -> WebBinding:
     assert device.web_key_id is not None and device.web_mode is not None
-    return WebBinding(str(device.id), device.web_key_id, device.web_mode)
+    return WebBinding(str(device.id), device.web_key_id, device.web_mode, _web_events(device))
 
 
 class VoIPDevice(Base):
@@ -168,7 +197,13 @@ async def schedule(
             FROM push_devices d
             WHERE d.account_id=:account AND d.bound_at<=:created
               AND ((d.channel='apns' AND (CAST(:seq AS bigint) IS NULL OR d.preview_version=1))
-                   OR (d.channel='web' AND :allow_web))
+                   OR (d.channel='web' AND :allow_web AND (
+                       num_nonnulls(d.web_message_since, d.web_membership_since,
+                                    d.web_security_since, d.web_call_since)=0
+                       OR CASE WHEN CAST(:message AS uuid) IS NOT NULL THEN d.web_message_since
+                               WHEN CAST(:seq AS bigint) IS NOT NULL THEN d.web_membership_since
+                               ELSE d.web_security_since END <= :created
+                   )))
               AND :created > now()-interval '24 hours'
             ORDER BY d.id FOR KEY SHARE OF d
             ON CONFLICT DO NOTHING
@@ -204,7 +239,18 @@ class SqlPushStore:
     async def web_binding(self, principal: Principal) -> tuple[str, WebBinding | None]:
         # Return one consistent view without loading the encrypted credentials.
         statement = (
-            select(WebPushState.revision, PushDevice.id, PushDevice.web_key_id, PushDevice.web_mode)
+            select(WebPushState.revision, PushDevice)
+            .options(
+                load_only(
+                    PushDevice.id,
+                    PushDevice.web_key_id,
+                    PushDevice.web_mode,
+                    PushDevice.web_message_since,
+                    PushDevice.web_membership_since,
+                    PushDevice.web_security_since,
+                    PushDevice.web_call_since,
+                )
+            )
             .outerjoin(
                 PushDevice,
                 (PushDevice.session_id == WebPushState.session_id)
@@ -216,11 +262,8 @@ class SqlPushStore:
         row = (await self.session.execute(statement)).one_or_none()
         if row is None:
             return "initial", None
-        revision, identifier, key_id, mode = row._tuple()
-        if identifier is None:
-            return revision, None
-        assert key_id is not None and mode is not None
-        return revision, WebBinding(str(identifier), key_id, mode)
+        revision, device = row._tuple()
+        return revision, _web_binding(device) if device else None
 
     def _same_subscription(self, device: PushDevice, settings: WebSettings) -> bool:
         if device.web_key_id != settings.key_id:
@@ -234,8 +277,52 @@ class SqlPushStore:
             # A fresh registration can replace an unreadable address, never inherit its jobs.
             return False
 
+    async def _set_events(self, device: PushDevice, events: WebEvents) -> None:
+        if not (events.message or events.membership or events.security or events.incoming_call):
+            raise AppError("invalid_request", 422)
+
+        # Use the same database clock as bound_at. A legacy registration has
+        # three implicit opt-ins from its original binding time.
+        now = await self.session.scalar(select(func.clock_timestamp()))
+        before = _web_events(device)
+
+        def since(enabled: bool, old: bool, started: datetime | None) -> datetime | None:
+            if not enabled:
+                return None
+            return (started or device.bound_at) if old and device.bound_at else now
+
+        device.web_message_since = since(events.message, before.message, device.web_message_since)
+        device.web_membership_since = since(
+            events.membership, before.membership, device.web_membership_since
+        )
+        device.web_security_since = since(
+            events.security, before.security, device.web_security_since
+        )
+        device.web_call_since = since(
+            events.incoming_call, before.incoming_call, device.web_call_since
+        )
+        disabled = [
+            column.is_not(None)
+            for enabled, column in (
+                (events.message, PushJob.message_id),
+                (events.membership, PushJob.membership_seq),
+                (events.security, PushJob.event_id),
+            )
+            if not enabled
+        ]
+        if disabled and device.bound_at:
+            await self.session.execute(
+                delete(PushJob).where(PushJob.device_id == device.id, or_(*disabled))
+            )
+
     async def bind_web(
-        self, principal: Principal, revision: str, settings: WebSettings | None, active_key: str
+        self,
+        principal: Principal,
+        revision: str,
+        settings: WebSettings | None,
+        active_key: str,
+        *,
+        allow_calls: bool = False,
     ) -> tuple[str, WebBinding | None]:
         db = self.session
         owner = principal.session_id
@@ -265,9 +352,21 @@ class SqlPushStore:
             raise AppError("binding_conflict", 409)
 
         if settings is not None:
+            # A paused pilot forbids new call opt-ins. It must not block
+            # ordinary alerts if the current session renews its subscription.
+            if (
+                settings.events is not None
+                and settings.events.incoming_call
+                and not allow_calls
+                and (current is None or current.web_call_since is None)
+            ):
+                raise AppError("incoming_call_unavailable", 409)
             if current is not None and self._same_subscription(current, settings):
-                if current.web_mode == settings.mode:
+                change = settings.events is not None and _web_events(current) != settings.events
+                if current.web_mode == settings.mode and not change:
                     return previous, _web_binding(current)
+                if change and settings.events is not None:
+                    await self._set_events(current, settings.events)
                 current.web_mode = settings.mode
                 current.registered_at = func.clock_timestamp()
             else:
@@ -294,6 +393,8 @@ class SqlPushStore:
                     web_mode=settings.mode,
                     web_key_id=settings.key_id,
                 )
+                if settings.events is not None:
+                    await self._set_events(current, settings.events)
                 db.add(current)
         elif current is not None:
             await db.delete(current)

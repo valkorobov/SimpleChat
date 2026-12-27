@@ -25,7 +25,7 @@ for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHA
                       "PROFILE_PASSWORD", "INBOX_PASSWORD", "PROFILE_DLQ_KEY",
                       "INBOX_RPC_KEY", "FILES_RPC_KEY", "PROFILE_RPC_KEY",
                       "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY", "CALLS_CHAT_RPC_KEY",
-                      "CALLS_IDENTITY_RPC_KEY", "VOIP_RPC_KEY", "S3_READER_KEY",
+                      "CALLS_IDENTITY_RPC_KEY", "VOIP_RPC_KEY", "WEB_CALL_RPC_KEY", "S3_READER_KEY",
                       "S3_UPLOAD_KEY", "INBOX_IDENTITY_RPC_KEY", "FILES_IDENTITY_RPC_KEY",
                       "PRESENCE_IDENTITY_RPC_KEY",
                       "CHAT_DLQ_KEY", "NOTIFICATIONS_DLQ_KEY", "REALTIME_DLQ_KEY", "MEDIA_DLQ_KEY"]) {

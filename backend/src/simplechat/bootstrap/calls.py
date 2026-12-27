@@ -10,7 +10,7 @@ import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import time
 from typing import Literal
 from uuid import UUID
@@ -128,6 +128,24 @@ class CallSnapshot(BaseModel):
     call: CallView | None
 
 
+class WebPushClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: UUID
+    call_id: UUID
+    session_id: UUID
+    binding_id: UUID
+    detailed: bool = Field(strict=True)
+    retry_token: UUID | None = Field(default=None, repr=False)
+
+
+class WebPushGrant(BaseModel):
+    job_id: UUID
+    retry_token: UUID = Field(repr=False)
+    caller_name: str | None = Field(repr=False)
+    expires_at: datetime
+    requested_media: Media
+
+
 class IceServer(BaseModel):
     urls: list[str]
     username: str | None = None
@@ -155,6 +173,7 @@ class CallConfig:
     video: bool = False
     video_accounts: frozenset[UUID] = frozenset()
     media_v2: bool = False
+    web_call_push: bool = False
 
     @classmethod
     def load(cls) -> "CallConfig":
@@ -205,6 +224,7 @@ class CallConfig:
             video=video,
             video_accounts=video_accounts,
             media_v2=video and os.getenv("SIMPLECHAT_CALL_MEDIA_V2") == "1",
+            web_call_push=os.getenv("SIMPLECHAT_WEB_CALL_PUSH") == "1",
         )
 
     def supports(self, uid: UUID) -> bool:
@@ -323,10 +343,88 @@ class Calls:
         except (AppError, RedisError, TimeoutError, OSError) as exc:
             telemetry.failure("calls.invite", exc)
 
+    async def _web_ring(self, cid: UUID, recipient: UUID) -> tuple[Room, Participants] | None:
+        if not self.config.web_call_push or not self.config.supports(recipient):
+            return None
+        room = await self.store.get(cid)
+        if not room or room.callee or room.recipient != recipient:
+            return None
+        if room.expires_at <= datetime.now(UTC) + timedelta(seconds=1):
+            telemetry.metrics.calls.add(1, {"event": "web_skip_expired"})
+            return None
+        pair = await self.check(room)
+        if pair.muted:
+            telemetry.metrics.calls.add(1, {"event": "web_skip_muted"})
+            return None
+        return room, pair
+
+    async def invite_web(self, room: Room) -> None:
+        # A separate task lets PushKit proceed even when the Web RPC stalls.
+        try:
+            due = room.started + timedelta(seconds=1)
+            await asyncio.sleep(max(0.0, (due - datetime.now(UTC)).total_seconds()))
+            async with asyncio.timeout(3):
+                if not await self._web_ring(room.id, room.recipient):
+                    return
+                if await self.store.get(room.id) != room:
+                    return
+                await transport.post(
+                    "notifications",
+                    "/internal/web-push/ring",
+                    {
+                        "account_id": room.recipient,
+                        "call_id": room.id,
+                        "started_at": room.started,
+                        "expires_at": room.expires_at,
+                        "requested_media": room.requested_media,
+                    },
+                )
+        except (AppError, RedisError, TimeoutError, OSError, ValueError) as exc:
+            telemetry.failure("calls.web_invite", exc)
+
     def dispatch(self, room: Room) -> None:
-        task = asyncio.create_task(self.invite(room))
-        self.pending.add(task)
-        task.add_done_callback(self.pending.discard)
+        for invite in (
+            (self.invite, self.invite_web) if self.config.web_call_push else (self.invite,)
+        ):
+            task = asyncio.create_task(invite(room))
+            self.pending.add(task)
+            task.add_done_callback(self.pending.discard)
+
+    async def claim_web_push(self, data: WebPushClaim) -> WebPushGrant | None:
+        try:
+            active = await self._web_ring(data.call_id, data.account_id)
+        except AppError as error:
+            if error.status in (403, 404):
+                return None
+            raise
+        if not active:
+            return None
+        room, pair = active
+        # A bad or just-revoked receiving session must not cancel the invitation
+        # for the account's other devices.
+        if (
+            await transport.post(
+                "identity",
+                "/internal/push/session",
+                {"account_id": room.recipient, "session_id": data.session_id, "client": "web"},
+            )
+            is not True
+        ):
+            telemetry.metrics.calls.add(1, {"event": "web_skip_session"})
+            return None
+        claim = await self.store.claim_web_ring(
+            room, data.session_id, data.binding_id, data.retry_token
+        )
+        if claim is None:
+            return None
+        job_id, token = claim
+        return WebPushGrant(
+            job_id=job_id,
+            retry_token=token,
+            caller_name=pair.caller_name if data.detailed else None,
+            expires_at=room.expires_at,
+            requested_media=room.requested_media,
+        )
 
     async def snapshot(
         self, actor: Actor, endpoint_id: UUID | None, cid: UUID | None = None
@@ -439,7 +537,22 @@ class Calls:
         return await self.snapshot(actor, command.endpoint_id, cid)
 
 
-def router(calls: Calls, current: Callable[..., object], web_origin: str) -> APIRouter:
+def web_push_router(calls: Calls) -> APIRouter:
+    api = APIRouter()
+
+    @api.post("/internal/calls/web-push-claim")
+    async def claim(data: WebPushClaim) -> WebPushGrant | None:
+        return await calls.claim_web_push(data)
+
+    return api
+
+
+def router(
+    calls: Calls,
+    current: Callable[..., object],
+    web_origin: str,
+    passive: Callable[..., object] | None = None,
+) -> APIRouter:
     api = APIRouter(prefix="/calls", tags=["calls"])
 
     async def normal(session: Session = Depends(current)) -> Actor:
@@ -492,6 +605,31 @@ def router(calls: Calls, current: Callable[..., object], web_origin: str) -> API
         x_call_endpoint: UUID | None = Header(None),
     ) -> CallSnapshot:
         return await calls.snapshot(actor, x_call_endpoint, call_id)
+
+    @api.post("/{call_id}/presented", status_code=204)
+    async def presented(
+        call_id: UUID,
+        request: Request,
+        x_call_endpoint: UUID = Header(),
+        session: Session = Depends(passive or current),
+    ) -> None:
+        if session.client != "web" or not calls.config.web_call_push:
+            raise AppError("forbidden", 403)
+        if len(request.headers.getlist("x-call-endpoint")) != 1:
+            raise AppError("invalid_request", 400)
+        # The endpoint identifies the rendering tab. Only the authenticated
+        # web session determines which browser's notification can be suppressed.
+        room = await calls.store.get(call_id)
+        if (
+            not room
+            or room.recipient != session.account_id
+            or room.callee
+            or not calls.config.supports(session.account_id)
+        ):
+            raise AppError("call_gone", 409)
+        await calls.check(room)
+        if not await calls.store.web_presented(room, session.session_id):
+            raise AppError("call_gone", 409)
 
     @api.post("")
     async def place_call(

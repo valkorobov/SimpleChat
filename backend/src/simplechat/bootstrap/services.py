@@ -3,6 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.bootstrap import notifications
+from simplechat.bootstrap.calls import CallConfig
 from simplechat.bootstrap.directory import Directory, RemoteSecurity
 from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.bootstrap.settings import Settings
@@ -64,11 +65,13 @@ class Services:
         ids, clock = RandomIds(), SystemClock()
         if service == "notifications":
             push = notifications.store(session, settings.push_key)
+            calls = CallConfig.load()
             self.notifications = NotificationService(
                 uow,
                 push,
                 enabled=apns is not None,
                 web=web_push.policy if web_push else WebPolicy(),
+                web_call_push=calls.supports if calls.web_call_push else None,
             )
         if service not in {"identity", "chat"}:
             return

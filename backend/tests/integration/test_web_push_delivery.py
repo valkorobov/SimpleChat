@@ -14,10 +14,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from simplechat.bootstrap import notifications, observability, replay
 from simplechat.bootstrap.transport import Event
+from simplechat.notifications.infrastructure.persistence import PushJob
 from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.notifications.infrastructure.worker import claim, deliver, worker
 from simplechat.shared import telemetry
@@ -25,7 +26,7 @@ from tests.integration import test_notifications, test_voip
 from tests.integration.test_api import PASSWORD, open_direct, send_for_read
 from tests.integration.test_groups import account, group, join, membership
 from tests.integration.test_notifications import put
-from tests.integration.web_push import PATH, bind, browser, registration
+from tests.integration.web_push import CALLS_ONLY, ORDINARY, PATH, bind, browser, registration
 
 pytestmark = pytest.mark.integration
 api = test_notifications.api
@@ -235,6 +236,108 @@ async def test_changed_mode_during_check_and_late_expired_response(
         await service.process(database, settings)
         after = (await tab.get(PATH)).json()
         assert not after["binding"] and after["revision"] not in ("initial", newer["revision"])
+
+
+async def test_disabled_category_during_delivery_and_stale_producer(
+    app, api, users, database, settings, service, monkeypatch
+):
+    alice, boris = users
+    chat = await open_direct(api, alice, boris)
+    async with browser(app, "private_boris") as tab:
+        state = await bind(tab, service.body)
+        await send_for_read(api, alice, chat)
+        async with database() as db:
+            job = (await db.scalars(select(PushJob))).one()
+        original = notifications.RemoteAccess.message
+
+        async def disable(*args, **kwargs):
+            nonlocal state
+            result = await original(*args, **kwargs)
+            body = service.body | {"events": ORDINARY | {"message": False}}
+            state = await bind(tab, body, state["revision"])
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(notifications.RemoteAccess, "message", disable)
+            await service.process(database, settings)
+        assert not service.messages and not state["binding"]["events"]["message"]
+        await send_for_read(api, alice, chat)
+        assert await claim(database, "web") is None
+
+        await bind(tab, service.body | {"events": ORDINARY}, state["revision"])
+        # An older producer can still enqueue the previous message after re-enabling.
+        async with database.begin() as db:
+            db.add(
+                PushJob(
+                    device_id=job.device_id,
+                    message_id=job.message_id,
+                    membership_id=job.membership_id,
+                    created_at=job.created_at,
+                )
+            )
+        await service.process(database, settings)
+        assert not service.messages
+        await send_for_read(api, alice, chat)
+        await service.process(database, settings)
+        assert [msg["kind"] for msg in service.messages] == ["message"]
+
+
+async def test_calls_only_keeps_security_journal_and_skips_replayed_commands(
+    app, api, users, cluster, database, service, monkeypatch
+):
+    _, boris = users
+    monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "1")
+    monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.delenv("SIMPLECHAT_CALLS_ACCOUNTS", raising=False)
+    monkeypatch.setattr(
+        replay, "database_url", lambda: cluster.config("notifications").database_url
+    )
+    async with browser(app, "private_boris") as tab:
+        state = await bind(tab, service.body | {"events": CALLS_ONLY})
+        created = datetime.now(UTC)
+        response = await api.post("sessions", json={"login": "private_boris", "password": PASSWORD})
+        session_id = response.raise_for_status().json()["session_id"]
+        login = (await tab.get("security/events")).raise_for_status().json()["items"][0]
+        assert login["kind"] == "login" and login["session_id"] == session_id
+        assert await claim(database, "web") is None
+        event = Event(
+            uuid4(),
+            notifications.COMMANDS,
+            UUID(account(boris)),
+            "push.security",
+            {"security_event_id": login["id"]},
+            created,
+        )
+        await replay.apply("notifications.v1", event)
+        assert await claim(database, "web") is None
+        await bind(tab, service.body | {"events": ORDINARY}, state["revision"])
+        await replay.apply("notifications.v1", event)
+        await replay.apply("notifications.v1", replace(event, event_id=uuid4()))
+        assert await claim(database, "web") is None
+
+
+async def test_renew_after_call_push_rollback_retains_selected_ordinary_alerts(
+    app, api, users, database, settings, service, monkeypatch
+):
+    alice, boris = users
+    chat = await open_direct(api, alice, boris)
+    monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "1")
+    monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.delenv("SIMPLECHAT_CALLS_ACCOUNTS", raising=False)
+    events = CALLS_ONLY | {"message": True}
+    async with browser(app, "private_boris") as tab:
+        before = await bind(tab, registration() | {"events": events})
+        monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "0")
+        after = await bind(tab, service.body | {"events": events}, before["revision"])
+        assert not after["incoming_call_available"] and after["binding"]["events"] == events
+        assert before["binding"]["binding_id"] != after["binding"]["binding_id"]
+        await send_for_read(api, alice, chat)
+        await service.process(database, settings)
+        assert [msg["kind"] for msg in service.messages] == ["message"]
+        (
+            await api.post("sessions", json={"login": "private_boris", "password": PASSWORD})
+        ).raise_for_status()
+        assert await claim(database, "web") is None
 
 
 async def test_retry_rechecks_membership_and_stale_session(

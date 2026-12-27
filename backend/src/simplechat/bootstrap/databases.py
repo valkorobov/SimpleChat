@@ -56,7 +56,16 @@ def fingerprint_row_sql(table: str) -> str:
     additions = {
         "messages": ("reply_to_message_id",),
         "chat_events": ("membership_action", "subject_membership_id"),
-        "push_devices": ("preview_version", "preview_public_key", "web_mode", "web_key_id"),
+        "push_devices": (
+            "preview_version",
+            "preview_public_key",
+            "web_mode",
+            "web_key_id",
+            "web_message_since",
+            "web_membership_since",
+            "web_security_since",
+            "web_call_since",
+        ),
         "push_jobs": ("membership_seq",),
     }
     if table == "profiles":

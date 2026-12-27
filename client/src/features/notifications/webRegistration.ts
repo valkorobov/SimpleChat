@@ -1,19 +1,36 @@
 import { api, ApiError } from '../../api/transport'
-import { registerWeb, removeWeb, webStatus, type WebRegistration, type WebStatus } from '../../api/webPush'
+import { registerWeb, removeWeb, webStatus, type WebEvents, type WebRegistration, type WebStatus } from '../../api/webPush'
 import {
   discardPush, dismissPush, pushDatabase, pushState, sameAction, saveOwner, withSubscription, type Owner,
 } from '../../platform/browserPush'
-import { applicationKey, canRenew, confirmed, matching, registrationBody, sameKey } from '../../sync/webRegistration'
+import { applicationKey, canRenew, confirmed, initialEvents, matching, registrationBody, sameKey } from '../../sync/webRegistration'
 
 export type State = 'checking' | 'install' | 'unsupported' | 'blocked' | 'unconfigured' | 'off' |
-  'updating' | 'enabled' | 'renew' | 'failed' | 'disabling' | 'hiding'
+  'updating' | 'enabled' | 'renew' | 'failed' | 'disabling' | 'hiding' | 'waiting'
 
 export type Settings = {
   status: State
   preview?: boolean
+  events?: WebEvents
+  calls?: 'available' | 'update' | 'disabled'
+  setEvents?(events: WebEvents): void
   enable?(): void
   disable?(): void
   setPreview?(enabled: boolean): void
+}
+
+// A waiting worker cannot handle a push. Ask only the active one, and keep
+// the original three categories working while older windows are still open.
+async function handlesCalls(worker: ServiceWorker | null) {
+  if (!worker || typeof MessageChannel === 'undefined') return false
+  const { port1, port2 } = new MessageChannel()
+  try {
+    return await browserTask(new Promise<boolean>(resolve => {
+      port1.onmessage = event => resolve(event.data?.incoming_call === 1)
+      worker.postMessage({ type: 'push.capabilities' }, [port2])
+    }), 1500)
+  } catch { return false }
+  finally { port1.close() }
 }
 
 // Chrome may need a minute to provision its first browser subscription.
@@ -53,6 +70,8 @@ export function webNotifications(session: string, render: (settings: Settings) =
   try { channel = new BroadcastChannel(pushDatabase) } catch { /* Use storage events. */ }
   let registration: ServiceWorkerRegistration
   let server: WebStatus
+  let draft = initialEvents
+  let capable: ServiceWorker | undefined
   let checking = false
   let saving = false
   let scheduled = false
@@ -70,13 +89,25 @@ export function webNotifications(session: string, render: (settings: Settings) =
   function display(status: State, owner?: Owner) {
     if (!current()) return
     const enabled = status === 'enabled' || (status === 'failed' && owner?.mode === 'full')
+    const calls = !server?.incoming_call_available ? 'disabled'
+      : capable && capable === registration?.active ? 'available' : 'update'
+    const events = server?.supports_events && owner &&
+      ['off', 'renew', 'enabled', 'updating', 'waiting'].includes(status)
+      ? owner.events ?? draft : undefined
     render({
-      status,
-      enable: owner && (status === 'off' || status === 'renew') ? () => enable(owner) : undefined,
+      status, events, calls,
+      setEvents: events && owner && (status === 'enabled' || status === 'off')
+        ? next => {
+          if (next.incoming_call && !events.incoming_call && calls !== 'available') return
+          if (status === 'enabled') run(owner, 'events', undefined, next)
+          else { draft = next; display(status, owner) }
+        } : undefined,
+      enable: owner && (status === 'off' || status === 'renew') && (!events || Object.values(events).some(Boolean))
+        ? () => enable(owner) : undefined,
       disable: owner && (owner.binding || owner.pending === 'enable') && owner.pending !== 'off' &&
         !(saving && status === 'updating')
         ? () => run(owner, 'off') : undefined,
-      preview: enabled || (status === 'updating' && (owner?.pending === 'hidden' || owner?.pending === 'full'))
+      preview: enabled || (status === 'updating' && !!owner?.binding)
         ? owner?.mode === 'full' && owner?.pending !== 'hidden' : undefined,
       setPreview: enabled && owner ? value => run(owner, value ? 'full' : 'hidden') : undefined,
     })
@@ -109,15 +140,19 @@ export function webNotifications(session: string, render: (settings: Settings) =
   async function commit(owner: Owner, status: WebStatus, requested?: WebRegistration['mode']) {
     if (!current()) return
     const next = confirmed(session, status, owner, requested)
+    next.callsAvailable &&= !!capable && capable === registration.active
     if (!await saveOwner(owner, next)) { scheduled = true; return }
     server = status
+    draft = initialEvents
     display(!status.available ? 'unconfigured' : Notification.permission === 'denied' ? 'blocked' :
       next.binding ? 'enabled' : 'off', next)
     announce()
   }
 
-  async function change(previous: Owner, pending: NonNullable<Owner['pending']>, subscription?: Promise<PushSubscription>) {
-    const owner: Owner = { ...previous, action: crypto.randomUUID(), pending, since: Date.now() }
+  async function change(previous: Owner, pending: NonNullable<Owner['pending']>,
+    subscription?: Promise<PushSubscription>, events?: WebEvents) {
+    const owner: Owner = { ...previous, action: crypto.randomUUID(), pending, since: Date.now(),
+      events: events ?? previous.events }
     if (!await saveOwner(previous, owner)) { scheduled = true; return }
     announce()
     display(pending === 'off' ? 'disabling' : 'updating', owner)
@@ -131,6 +166,9 @@ export function webNotifications(session: string, render: (settings: Settings) =
         await commit(owner, await webStatus(session, signal))
         return
       }
+      if (pending === 'events' && owner.binding) {
+        void dismissPush(registration, owner.binding, owner.events).catch(() => {})
+      }
       if (subscription) created = await browserTask(subscription, subscribeTimeout)
       const sub = created ?? await browserTask(registration.pushManager.getSubscription())
       const key = server.vapid
@@ -139,19 +177,28 @@ export function webNotifications(session: string, render: (settings: Settings) =
         scheduled = true
         return
       }
-      const mode = pending === 'enable' ? owner.mode ?? 'hidden' : pending
+      const mode = pending === 'enable' || pending === 'events' ? owner.mode ?? 'hidden' : pending
       const body = registrationBody(sub, key.key_id, mode)
+      if (server.supports_events && owner.events) {
+        if (owner.events.incoming_call && !server.binding?.events?.incoming_call &&
+            (!capable || capable !== registration.active || !server.incoming_call_available)) {
+          throw new Error('Call notifications unavailable')
+        }
+        body.events = owner.events
+      }
       const result = await put(owner, body)
       if (!matching(result, body)) throw new Error('Subscription not confirmed')
       await commit(owner, result, mode)
     } catch (error) {
       if (!await owns(owner)) { scheduled = true; return }
       if (pending === 'off' || (created && !previous.binding)) await unsubscribe(owner, created).catch(() => {})
-      if ((pending === 'off' || pending === 'hidden') && temporary(error)) {
+      if ((pending === 'off' || pending === 'hidden' || pending === 'events') && temporary(error)) {
         // Keep local denial effective offline. A different tab going online
         // can finish this exact revision without needing the original tab.
         const waiting = { ...owner, since: 0 }
-        if (await saveOwner(owner, waiting)) display(pending === 'off' ? 'disabling' : 'hiding', waiting)
+        if (await saveOwner(owner, waiting)) {
+          display(pending === 'off' ? 'disabling' : pending === 'hidden' ? 'hiding' : 'waiting', waiting)
+        }
         else scheduled = true
         return
       }
@@ -167,10 +214,11 @@ export function webNotifications(session: string, render: (settings: Settings) =
     }
   }
 
-  function run(owner: Owner, pending: NonNullable<Owner['pending']>, result?: Promise<PushSubscription>) {
+  function run(owner: Owner, pending: NonNullable<Owner['pending']>, result?: Promise<PushSubscription>,
+    events?: WebEvents) {
     if (!current() || saving) return
     saving = true
-    void change(owner, pending, result).catch(() => display('failed')).finally(() => {
+    void change(owner, pending, result, events).catch(() => display('failed')).finally(() => {
       saving = false
       if (scheduled) refresh()
     })
@@ -185,7 +233,7 @@ export function webNotifications(session: string, render: (settings: Settings) =
       })
       // A synchronous permission denial can settle before the IDB transaction.
       void subscription.catch(() => {})
-      run(owner, 'enable', subscription)
+      run(owner, 'enable', subscription, server.supports_events ? owner.events ?? draft : undefined)
     } catch {
       const next = { ...owner, manual: true }
       void saveOwner(owner, next).then(saved => {
@@ -213,7 +261,8 @@ export function webNotifications(session: string, render: (settings: Settings) =
     if (!current()) return
     const status = await webStatus(session, signal).catch(error => {
       if (!registration || !previous?.binding || previous.suspended || !temporary(error)) throw error
-      display(previous.pending === 'off' ? 'disabling' : previous.pending === 'hidden' ? 'hiding' : 'failed', previous)
+      display(previous.pending === 'off' ? 'disabling' : previous.pending === 'hidden' ? 'hiding'
+        : previous.pending === 'events' ? 'waiting' : 'failed', previous)
       return undefined
     })
     if (!status || !current()) return
@@ -221,6 +270,11 @@ export function webNotifications(session: string, render: (settings: Settings) =
     if (!registration) {
       await browserTask(navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }))
       registration = await browserTask(navigator.serviceWorker.ready)
+    }
+    const active = registration.active
+    if (status.incoming_call_available && active && capable !== active && await handlesCalls(active)) capable = active
+    if (!status.incoming_call_available || capable !== registration.active) {
+      if (draft.incoming_call) draft = { ...draft, incoming_call: false }
     }
     const sub = await withSubscription(() => browserTask(registration.pushManager.getSubscription()))
     if (!current() || saving) return
@@ -236,12 +290,14 @@ export function webNotifications(session: string, render: (settings: Settings) =
         return
       }
       if (previous.revision === status.revision &&
-          (previous.pending === 'off' || (previous.pending === 'hidden' && sub && status.available))) {
+          (previous.pending === 'off' || (sub && status.available && (previous.pending === 'hidden' ||
+            (previous.pending === 'events' && status.supports_events))))) {
         run(previous, previous.pending)
         return
       }
     }
     const owner = confirmed(session, status, previous)
+    owner.callsAvailable &&= !!capable && capable === registration.active
     if (!await saveOwner(previous, owner)) { scheduled = true; return }
     if (Notification.permission === 'denied' || (owner.binding && Notification.permission !== 'granted')) {
       if (owner.binding) return run(owner, 'off')

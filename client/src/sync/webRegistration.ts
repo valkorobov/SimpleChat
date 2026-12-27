@@ -1,5 +1,12 @@
-import type { WebRegistration, WebStatus } from '../api/webPush'
+import type { WebEvents, WebRegistration, WebStatus } from '../api/webPush'
 import type { Mode, Owner } from '../platform/browserPush'
+
+export const initialEvents: WebEvents = { message: true, membership: true, security: true, incoming_call: false }
+
+export function sameEvents(a?: WebEvents, b?: WebEvents) {
+  return a?.message === b?.message && a?.membership === b?.membership &&
+    a?.security === b?.security && a?.incoming_call === b?.incoming_call
+}
 
 export function applicationKey(key: string) {
   const bytes = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
@@ -29,6 +36,8 @@ export function confirmed(session: string, status: WebStatus, previous?: Owner, 
     previous?.pending !== 'hidden' && previous?.pending !== 'off'
   return {
     session, action: previous?.action ?? '', revision: status.revision,
+    events: binding?.events,
+    callsAvailable: !!status.incoming_call_available,
     binding: binding?.binding_id, keyId: binding?.key_id,
     manual: !!binding && !requested && (!same || !!previous?.manual || previous?.pending === 'off'),
     mode: binding?.mode === 'full' && allowed ? 'full' : 'hidden',
@@ -43,5 +52,6 @@ export function canRenew(previous: Owner | undefined, owner: Owner, permission: 
 }
 
 export function matching(status: WebStatus, request: WebRegistration) {
-  return status.binding?.key_id === request.key_id && status.binding.mode === request.mode
+  return status.binding?.key_id === request.key_id && status.binding.mode === request.mode &&
+    (!request.events || sameEvents(request.events, status.binding.events))
 }

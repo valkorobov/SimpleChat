@@ -13,6 +13,8 @@ from tests.integration.test_api import PASSWORD
 from tests.integration.test_push_registration import public_key
 
 PATH = "notifications/web"
+ORDINARY = {"message": True, "membership": True, "security": True, "incoming_call": False}
+CALLS_ONLY = {"message": False, "membership": False, "security": False, "incoming_call": True}
 
 
 @asynccontextmanager

@@ -41,6 +41,9 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
                 assert route_owner(method.upper(), path) == role, (method, path)
     assert combined == _operations(contract)
     assert set(combined["/v1/notifications/web"]) == {"get", "put", "delete"}
+    assert set(combined["/v1/calls/{call_id}/presented"]) == {"post"}
+    assert route_owner("POST", "/internal/web-push/ring") is None
+    assert route_owner("POST", "/internal/calls/web-push-claim") is None
     assert route_owner("GET", "/v1/events") == "realtime"
     assert route_owner("GET", "/.well-known/apple-app-site-association") == "identity"
     assert route_owner("GET", "/v1/profiles/by-username/avatar") == "profile"
@@ -103,6 +106,8 @@ def test_keys_are_required_only_by_their_owner(
     ("role", "path", "key"),
     [
         ("presence", "/internal/presence/renew", "HEARTBEAT_RPC_KEY"),
+        ("notifications", "/internal/web-push/ring", "WEB_CALL_RPC_KEY"),
+        ("realtime", "/internal/calls/web-push-claim", "WEB_CALL_RPC_KEY"),
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
         ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),
@@ -114,7 +119,7 @@ async def test_service_credentials_are_limited_to_specific_operations(
     monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
     monkeypatch.setenv("SIMPLECHAT_PRESENCE_RPC_KEY", "b" * 64)
     monkeypatch.setenv("SIMPLECHAT_" + key, "c" * 64)
-    api = create_app(replace(CONFIG, service=role))
+    api = create_app(replace(CONFIG, service=role, push_key=bytes(32)))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api), base_url="http://test"
     ) as client:

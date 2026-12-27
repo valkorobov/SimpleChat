@@ -1,7 +1,8 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
-import { expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test'
+import { expect, test, type BrowserContext, type Page, type Route, type Worker } from '@playwright/test'
 import { button, createGroup, register } from './chat'
 import { invitePair } from './invites'
+import type { WebEvents } from '../src/api/webPush'
 
 test.use({
   serviceWorkers: 'allow',
@@ -30,7 +31,7 @@ test('Манифест и обработчик Web Push доступны без 
 
 // Exercise the exported service worker, real chat API and session handling
 // without registering test identities with a public push service.
-async function install(context: BrowserContext, deny = false) {
+async function install(context: BrowserContext, deny = false, categories = false) {
   const key = createECDH('prime256v1').generateKeys().toString('base64url')
   const auth = randomBytes(16).toString('base64url')
   await context.addInitScript(({ deny, key, auth }) => {
@@ -58,7 +59,8 @@ async function install(context: BrowserContext, deny = false) {
   const id = randomUUID()
   const status = {
     available: true, revision: 'initial', vapid: { key_id: 'qa', public_key: key },
-    binding: null as null | { binding_id: string; key_id: string; mode: 'hidden' | 'full' },
+    ...(categories ? { supports_events: true, incoming_call_available: true } : {}),
+    binding: null as null | { binding_id: string; key_id: string; mode: 'hidden' | 'full'; events?: WebEvents },
   }
   const changes: string[] = []
   await context.route('**/v1/notifications/web', async route => {
@@ -77,7 +79,8 @@ async function install(context: BrowserContext, deny = false) {
     const body = req.postDataJSON()
     expect(body.subscription.keys.auth).toBe(auth)
     expect(body.key_id).toBe('qa')
-    status.binding = { binding_id: id, key_id: 'qa', mode: body.mode }
+    if (!categories) expect(body.events).toBeUndefined()
+    status.binding = { binding_id: id, key_id: 'qa', mode: body.mode, events: body.events }
     changes.push(body.mode)
     return route.fulfill({ json: status })
   })
@@ -141,9 +144,19 @@ test('Новая сессия проверяет доступность Web Push
   expect(response.status()).toBe(200)
   const state = await response.json()
   expect(state).toMatchObject({ binding: null, revision: 'initial' })
+  expect(state.supports_events).toBe(true)
+  expect(typeof state.incoming_call_available).toBe('boolean')
+  if (process.env.SIMPLECHAT_E2E_WEB_CALL_PUSH === '0') {
+    expect(state).toMatchObject({ available: true, incoming_call_available: false })
+  }
   await settings(page)
   if (state.available) {
     await expect(button(page, 'Включить уведомления')).toBeVisible()
+    const calls = page.getByRole('switch', { name: 'Входящие звонки' })
+    if (state.incoming_call_available) {
+      await expect(calls).toBeEnabled()
+      await expect(calls).not.toBeChecked()
+    } else await expect(calls).toHaveCount(0)
   } else {
     expect(state.vapid).toBeNull()
     await expect(page.getByRole('status')).toContainText('недоступны на этом сервере')
@@ -151,6 +164,62 @@ test('Новая сессия проверяет доступность Web Push
   }
   await expect(button(page, 'Журнал безопасности')).toBeVisible()
   expect(await page.evaluate(() => sessionStorage.getItem('permission-requested'))).toBeNull()
+})
+
+test('Только звонки, опоздавший вызов и отключение при потере сети', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Нужен доступ к Service Worker')
+  const { status, changes, id } = await install(context, false, true)
+  const [code] = invitePair('CA', 'CB')
+  await register(page, code, 'ring_' + randomBytes(5).toString('hex'), 'Мира')
+  await settings(page)
+  const toggle = (name: string) => page.getByRole('switch', { name, exact: true })
+  const calls = toggle('Входящие звонки')
+  await expect(calls).not.toBeChecked()
+  await calls.press('Space')
+  for (const kind of ['Сообщения', 'Изменения состава групп', 'События безопасности']) await toggle(kind).click()
+  expect(changes).toEqual([])
+  await button(page, 'Включить уведомления').click()
+  await expect(button(page, 'Отключить уведомления')).toBeVisible()
+  expect(status.binding?.events).toEqual({ incoming_call: true, message: false, membership: false, security: false })
+  const worker = context.serviceWorkers().find(entry => entry.url().endsWith('/sw.js'))!
+  const payload = {
+    v: 1, job_id: randomUUID(), binding_id: id, revision: status.revision, kind: 'incoming_call',
+    call_id: randomUUID(), requested_media: 'video', expires_at: new Date(Date.now() + 29_000).toISOString(),
+    title: 'Входящий видеозвонок', body: 'Борис',
+  }
+  const item = await push(worker, payload)
+  expect(item.body).toBe('Входящий видеозвонок')
+  expect(item.data).not.toHaveProperty('body')
+  const forbidden: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/calls')) forbidden.push(request.method())
+  })
+  if (process.env.SIMPLECHAT_E2E_CALLS === '1') {
+    const missing = page.waitForResponse(r => r.url().endsWith('/calls/' + payload.call_id))
+    await click(worker, item)
+    expect((await missing).status()).toBe(200)
+  } else {
+    await click(worker, { ...item, data: { ...item.data, expires_at: new Date(Date.now() - 1).toISOString() } })
+  }
+  await expect(page.getByRole('dialog').getByText('Вызов уже недоступен', { exact: true })).toBeVisible()
+  expect(forbidden).toEqual([])
+  await calls.click()
+  await button(page, 'Отмена').click()
+  await expect(calls).toBeChecked()
+  await toggle('Сообщения').click()
+  await expect(button(page, 'Отключить уведомления')).toBeVisible()
+  await expect.poll(() => status.binding?.events?.message).toBe(true)
+  const offline = '**/v1/notifications/web'
+  const unavailable = (route: Route) => route.abort('failed')
+  await context.route(offline, unavailable)
+  await calls.click()
+  await expect(page.getByRole('status').filter({ hasText: 'при подключении' })).toBeVisible()
+  expect((await push(worker, { ...payload, revision: status.revision })).data).toBeNull()
+  await context.unroute(offline, unavailable)
+  await button(page, 'Повторить проверку').click()
+  await expect(page.getByRole('status').filter({ hasText: 'включены для этого аккаунта' })).toBeVisible()
+  await expect(calls).not.toBeChecked()
+  expect(status.binding?.events?.incoming_call).toBe(false)
 })
 
 test('Включение по кнопке, превью и переход в одной вкладке, выход', async ({ page, context, browserName }) => {
