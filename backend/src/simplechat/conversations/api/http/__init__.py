@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable
 from datetime import datetime
 from typing import Literal, Self
@@ -147,6 +148,7 @@ class SecurityChatPreviewResponse(BaseModel):
 
 class ChatCapabilities(BaseModel):
     replies: bool
+    voice_messages: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
 
 
 class ChatListResponse(BaseModel):
@@ -218,5 +220,7 @@ def add_list_route(
             items=[ChatResponse.from_item(item) for item in page.items],
             system=system,
             own_avatar_id=page.own_avatar_id,
-            capabilities=ChatCapabilities(replies=True),
+            capabilities=ChatCapabilities(
+                replies=True, voice_messages=os.getenv("SIMPLECHAT_VOICE_MESSAGES") == "1"
+            ),
         )

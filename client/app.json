@@ -27,7 +27,7 @@
       ["expo-image-picker", {
         "photosPermission": "Выберите фото или видео для сообщения или аватара.",
         "cameraPermission": "Камера нужна, чтобы собеседник видел вас во время видеозвонка в SimpleChat.",
-        "microphonePermission": "Микрофон нужен, чтобы собеседник слышал вас во время звонка в SimpleChat."
+        "microphonePermission": "Микрофон нужен для записи голосовых сообщений и звонков в SimpleChat."
       }]
     ]
   }

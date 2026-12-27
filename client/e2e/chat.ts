@@ -4,6 +4,15 @@ import { expect, type Page } from '@playwright/test'
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
 
+export async function chooseAttachment(page: Page) {
+  const chooser = page.waitForEvent('filechooser', { timeout: 10_000 })
+  await button(page, 'Прикрепить файл').click()
+  const files = button(page, 'Файлы')
+  const menu = await Promise.race([chooser.then(() => false), files.waitFor().then(() => true)])
+  if (menu) await files.click()
+  return chooser
+}
+
 export async function register(page: Page, code: string, username: string, displayName: string,
   password = randomBytes(24).toString('base64url')) {
   await page.goto('/')

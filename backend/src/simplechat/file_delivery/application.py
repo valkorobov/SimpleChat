@@ -11,7 +11,7 @@ class File:
     name: str
     mime: str
     size: int
-    kind: Literal["avatar", "photo", "video", "file"]
+    kind: Literal["avatar", "photo", "video", "file", "voice"]
     preview: bool
 
 

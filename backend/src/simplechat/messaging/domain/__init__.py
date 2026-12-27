@@ -5,7 +5,8 @@ from hashlib import sha256
 from typing import Literal
 from uuid import UUID
 
-type MessageKind = Literal["text", "photo", "video", "file", "sticker"]
+type ReadKind = Literal["text", "photo", "video", "file", "sticker"]
+type MessageKind = ReadKind | Literal["voice"]
 
 MAX_TEXT_LENGTH = 4096
 

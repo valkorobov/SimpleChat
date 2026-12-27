@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { paletteFor } from '../src/ui/colors'
-import { button } from './chat'
+import { button, chooseAttachment } from './chat'
 import { rgb } from './colors'
 import { openFixture } from './fixture'
 
@@ -76,7 +76,7 @@ test('Число переданных байтов и доступный про�
       await route.fulfill({ status: 200 })
     }, { times: 1 })
     await page.route('**/v1/uploads/1/complete', route => route.fulfill({ json: { status: outcome } }), { times: 1 })
-    const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, 'Прикрепить файл').click()])
+    const picker = await chooseAttachment(page)
     await picker.setFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('1234567') })
     try {
       await expect(page.getByText('3 Б / 7 Б', { exact: true })).toBeVisible()

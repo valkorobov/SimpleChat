@@ -2,10 +2,17 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-type Purpose = Literal["photo", "video", "file", "avatar"]
+type Purpose = Literal["photo", "video", "file", "voice", "avatar"]
 FILE_MIME = "application/octet-stream"
 MIB = 1024**2
-LIMITS = {"photo": 20 * MIB, "video": 100 * MIB, "file": 100 * MIB, "avatar": 5 * MIB}
+VOICE_TYPES = {"audio/webm": ".webm", "audio/mp4": ".m4a"}
+LIMITS = {
+    "voice": 10 * MIB,
+    "photo": 20 * MIB,
+    "video": 100 * MIB,
+    "file": 100 * MIB,
+    "avatar": 5 * MIB,
+}
 type Status = Literal[
     "pending", "processing", "ready", "attached", "rejected", "cancelled", "expired"
 ]
@@ -41,3 +48,5 @@ class FileInfo:
     width: int | None
     height: int | None
     duration: float | None
+    voice: bool | None = None
+    waveform: list[int] | None = None

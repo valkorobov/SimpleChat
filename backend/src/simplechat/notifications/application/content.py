@@ -33,7 +33,13 @@ class SecurityContent:
 
 type Content = MessageContent | MembershipContent | SecurityContent
 
-_MEDIA = {"photo": "Фото", "video": "Видео", "file": "Файл", "sticker": "Стикер"}
+_MEDIA = {
+    "voice": "Голосовое сообщение",
+    "photo": "Фото",
+    "video": "Видео",
+    "file": "Файл",
+    "sticker": "Стикер",
+}
 _BROWSERS = {"Safari", "Chrome", "Edge", "Firefox", "Opera", "Браузер"}
 _SYSTEMS = {"macOS", "iOS", "iPadOS", "Android", "Windows", "ChromeOS", "Linux"}
 _HTTP = re.compile(r"https?://", re.IGNORECASE)

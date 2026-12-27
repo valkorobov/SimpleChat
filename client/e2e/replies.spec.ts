@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { button, createGroup, field, invite, join, register } from './chat'
+import { button, chooseAttachment, createGroup, field, invite, join, register } from './chat'
 import { invitePair } from './invites'
 
 const input = (page: Page) => field(page, 'Сообщение')
@@ -195,7 +195,7 @@ test('Ответ документом сохраняет выбранный фа
   const first = await post(page, 'Скинь смету')
   const second = await post(page, 'Нужна новая версия')
   await reply(page, first.message_id)
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, 'Прикрепить файл').click()])
+  const picker = await chooseAttachment(page)
   await picker.setFiles({ name: 'Расчёт.txt', mimeType: 'text/plain', buffer: Buffer.from('100') })
   const caption = field(page, 'Подпись')
   await caption.fill('Проверь')

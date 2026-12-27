@@ -388,3 +388,87 @@ async def check_media_reply(
     replay = await api.post(url, headers=peer, json=followup)
     assert replay.status_code == 200 and replay.json()["message_id"] == response["message_id"]
     assert replay.json()["reply_to"] == {key: removed[key] for key in tombstone}
+
+
+async def test_voice_roundtrip_and_legacy_history(
+    objects: Storage, api: AsyncClient, users, monkeypatch
+):
+    alice, bob = users
+    chat = await group(api, alice)
+    base = f"chats/{chat['chat_id']}/messages"
+    owner = membership(alice, chat)
+    data = await asyncio.to_thread(
+        subprocess.check_output,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono",
+            "-t",
+            "1.5",
+            "-c:a",
+            "libopus",
+            "-f",
+            "webm",
+            "pipe:1",
+        ],
+    )
+    monkeypatch.delenv("SIMPLECHAT_VOICE_MESSAGES", raising=False)
+    request = {
+        "chat_id": chat["chat_id"],
+        "name": "voice.webm",
+        "size": len(data),
+        "kind": "voice",
+        "mime": "audio/webm",
+    }
+    assert (await api.post("uploads", headers=owner, json=request)).status_code == 403
+    monkeypatch.setenv("SIMPLECHAT_VOICE_MESSAGES", "1")
+    assert (await api.get("chats", headers=auth(alice))).json()["capabilities"]["voice_messages"]
+    grant = await upload(api, owner, chat, data, "voice", "voice.webm", "audio/webm")
+    command = {"kind": "voice", "asset_id": grant["asset_id"], "client_message_id": str(uuid4())}
+
+    async def send(**changes):
+        return await api.post(base, headers=owner, json=command | changes)
+
+    assert (await send(caption="no")).status_code == 422
+    assert (await send(kind="file")).status_code == 404
+    sent = (await send()).raise_for_status().json()
+    assert sent["kind"] == "file" and not sent["can_edit"] and sent["text"] == ""
+    file = sent["attachment"]
+    assert file["voice"] and file["duration"] == pytest.approx(1.5, abs=0.05)
+    assert file["waveform"] == [0] * 48 and file["name"] == "voice.m4a"
+    path = "messages/" + sent["message_id"]
+    assert (await api.get(path + "/attachment", headers=auth(bob))).status_code == 404
+    await join(api, alice, chat, bob)
+    monkeypatch.delenv("SIMPLECHAT_VOICE_MESSAGES")
+    assert (await send()).json() == sent
+    assert (await api.get(base, headers=auth(bob))).json()["items"][0]["attachment"] == file
+    stream = (await api.get(path + "/attachment", headers=auth(bob))).raise_for_status()
+    assert stream.content[4:8] == b"ftyp" and stream.headers["content-type"] == "audio/mp4"
+    assert (
+        await api.patch(path, headers=owner, json={"caption": "test", "expected_version": 1})
+    ).status_code == 422
+    answer = (
+        (
+            await api.post(
+                base,
+                headers=owner,
+                json={
+                    "kind": "text",
+                    "text": "ok",
+                    "reply_to_message_id": sent["message_id"],
+                    "client_message_id": str(uuid4()),
+                },
+            )
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert (
+        answer["reply_to"]["kind"] == "file" and answer["reply_to"]["text"] == "Голосовое сообщение"
+    )
+    assert "attachment" not in (await api.delete(path, headers=owner)).raise_for_status().json()
+    assert (await api.get(path + "/attachment", headers=auth(bob))).status_code == 404

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Camera, CheckCircle, FileText, RotateCw, X } from 'lucide-react-native'
+import { Camera, CheckCircle, FileText, Mic, RotateCw, X } from 'lucide-react-native'
 import { useContext, useState } from 'react'
 import { Image, Platform, Pressable, View } from 'react-native'
 import type { Chat } from '../../api/chat'
@@ -103,7 +103,9 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
   const { file, kind, phase, issue } = attempt
   const ready = phase === 'ready'
   const { sent, percent } = transferred(attempt.sent, file.size)
-  const status = issue ?? (phase === 'checking' ? media.checking : ready ? media.ready :
+  const status = kind === 'voice' && phase === 'rejected' ? 'Запись не прошла проверку. Запишите ещё раз.' :
+    kind === 'voice' && phase === 'checking' ? 'Обрабатываем запись…' :
+    kind === 'voice' && ready ? 'Запись готова к отправке' : issue ?? (phase === 'checking' ? media.checking : ready ? media.ready :
     phase === 'transfer' ? bytes(sent) + ' / ' + bytes(file.size) : media.preparing)
   const canSendOriginal = (kind === 'photo' || kind === 'video') && phase !== 'rejected'
   return <View style={{ gap: space.sm }}>
@@ -113,9 +115,10 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
         ? <Image aria-hidden source={{ uri: file.uri }}
             style={{ height: 52, width: 52, borderRadius: kind === 'avatar' ? 26 : radius.field }} />
         : kind === 'video' ? <View style={{ height: 64, width: 76 }}><Player source={{ uri: file.uri }} preview /></View>
+        : kind === 'voice' ? <SymbolIcon icon={Mic} symbol="mic.fill" size={26} color={colors.accent} />
         : <SymbolIcon icon={FileText} symbol="doc" size={30} color={colors.text} />}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline">{file.name}</AppText>
+        <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline">{kind === 'voice' ? 'Голосовое сообщение' : file.name}</AppText>
         <AppText variant="caption" tone="secondary" style={{ fontVariant: ['tabular-nums'] }}>
           {phase === 'transfer' ? status : bytes(file.size)}
         </AppText>

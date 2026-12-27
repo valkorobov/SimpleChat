@@ -1,3 +1,4 @@
+import { clock } from '../voice/model'
 import { Image, Video } from 'lucide-react-native'
 import { useContext, useEffect, useState } from 'react'
 import { Pressable, View } from 'react-native'
@@ -36,6 +37,10 @@ export function SavedAttachment({ row, chat, width, revision, open }: {
   const details = savedAttachment(row, available)
   if (!details) return null
   const file = row.attachment
+  if (file?.voice && file.duration) return <View style={attachmentStyles.card}>
+    <AppText variant="headline">Голосовое сообщение · {clock(file.duration)}</AppText>
+    <AppText variant="caption" tone="secondary">Для прослушивания нужна сеть</AppText>
+  </View>
   if (!file) {
     const metadata = <View style={{ width: 128, maxWidth: '100%', minHeight: 128, justifyContent: 'center' }}>
       <AppText variant="callout" style={{ textAlign: 'center' }}>{details.title}</AppText>

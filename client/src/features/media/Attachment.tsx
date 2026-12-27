@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Pressable, type ViewInstance, type ViewProps } from 'react-native'
 import type { Message } from '../../api/chat'
 import { isIPad } from '../../platform/apple'
+import { VoicePlayer } from '../voice/VoicePlayer'
 import { download } from '../../platform/files'
 import { nativeActions } from '../../ui/interactions'
 import { useChats } from '../chatContext'
@@ -23,6 +24,11 @@ export function Attachment({ row, sessionId, open, onLongPress, details, menu }:
   useEffect(() => () => request.current?.abort(), [])
   const file = row.attachment
   if (!file) return null
+  if (row.kind === 'file' && file.voice === true && file.mime === 'audio/mp4' && file.duration &&
+      file.duration >= 1 && file.duration <= 300 && file.size <= 4 * 1024 * 1024) {
+    return <VoicePlayer source={{ sessionId, messageId: row.message_id }} duration={file.duration}
+      waveform={file.waveform} details={details} menu={menu} onLongPress={nativeActions ? undefined : onLongPress} />
+  }
   const document = row.kind === 'file'
   const subtitle = busy ? media.downloading : error ? media.downloadFailed : fileDetails(file)
   return <Pressable ref={button} accessibilityRole="button" onLongPress={nativeActions ? undefined : onLongPress} disabled={busy}

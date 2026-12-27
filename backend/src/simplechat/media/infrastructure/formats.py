@@ -22,6 +22,7 @@ class Processed:
     width: int | None = None
     height: int | None = None
     duration: float | None = None
+    waveform: list[int] | None = None
 
 
 IMAGES = {

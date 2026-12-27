@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { button, createGroup, field, invite, join, register } from './chat'
+import { button, chooseAttachment, createGroup, field, invite, join, register } from './chat'
 import { invitePair } from './invites'
 
 async function attach(page: Page, name: string, mimeType: string, buffer: Buffer) {
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, 'Прикрепить файл').click()])
+  const picker = await chooseAttachment(page)
   await picker.setFiles({ name, mimeType, buffer })
 }
 

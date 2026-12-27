@@ -100,6 +100,22 @@ test('a process restart recovers only explicit list and message fields, with exa
   await second.closeAsync()
 })
 
+test('voice history survives a restart with waveform but without the local recording or source URL', async () => {
+  const db = sqlite()
+  const store = repository(db)
+  await store.initialize('owner')
+  await store.saveList({ items: [chat] }, now, hints)
+  const attachment = { asset_id: 'asset', name: 'voice.m4a', mime: 'audio/mp4', duration: 2.5,
+    size: 125, has_preview: false, height: null, width: null, voice: true, waveform: Array(48).fill(7) }
+  const row: Message = { ...message('1'), text: '', kind: 'file', attachment: { ...attachment } }
+  Object.assign(row.attachment!, { uri: 'local', url: 'private' })
+  await store.saveHistory(chat, { ...page(), items: [row] }, now)
+  const reopened = repository(db)
+  await reopened.initialize('owner')
+  assert.deepEqual((await reopened.read(chat))?.history.items[0].attachment, attachment)
+  await db.closeAsync()
+})
+
 test('offline grants expire at 24h and survive neither backwards time nor an explicit lock', async () => {
   const { db, store } = await setup()
   assert.deepEqual(await store.restore(now + CACHE_TTL - 1), { list, checkedAt: now })

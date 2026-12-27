@@ -1,3 +1,4 @@
+import { stopPlayback } from '../voice/model'
 import { StatusBar } from 'expo-status-bar'
 import { ChevronDown, ChevronUp, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react-native'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -38,6 +39,7 @@ function scrollRegion(label: string, scrollable: boolean) {
 }
 
 export function Viewer({ id, hidden }: { id: string; hidden: boolean }) {
+  useLayoutEffect(() => stopPlayback(), [])
   const { thread, show, chat, session, reloadChats } = useChats()
   const item = thread.getContextMessage(id) ?? thread.messages.find(message => message.message_id === id)
   const row = !thread.locked && item && item.chat_id === chat?.chat_id && !item.deleted_at && item.attachment &&

@@ -104,6 +104,31 @@
             "title": "Size",
             "type": "integer"
           },
+          "voice": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice"
+          },
+          "waveform": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waveform"
+          },
           "width": {
             "anyOf": [
               {
@@ -482,6 +507,17 @@
           "replies": {
             "title": "Replies",
             "type": "boolean"
+          },
+          "voice_messages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Messages"
           }
         },
         "required": [
@@ -2304,16 +2340,6 @@
         "title": "MessageContextResponse",
         "type": "object"
       },
-      "MessageKind": {
-        "enum": [
-          "text",
-          "photo",
-          "video",
-          "file",
-          "sticker"
-        ],
-        "type": "string"
-      },
       "MessageResponse": {
         "properties": {
           "attachment": {
@@ -2412,7 +2438,7 @@
             "title": "Edited At"
           },
           "kind": {
-            "$ref": "#/components/schemas/MessageKind"
+            "$ref": "#/components/schemas/ReadKind"
           },
           "mentions": {
             "items": {
@@ -3110,6 +3136,16 @@
         "title": "Reaction",
         "type": "object"
       },
+      "ReadKind": {
+        "enum": [
+          "text",
+          "photo",
+          "video",
+          "file",
+          "sticker"
+        ],
+        "type": "string"
+      },
       "ReadReceiptResponse": {
         "description": "Only for the caller's outgoing messages with after_seq < created_seq <= through_seq.",
         "properties": {
@@ -3253,7 +3289,7 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/MessageKind"
+            "$ref": "#/components/schemas/ReadKind"
           },
           "message_id": {
             "format": "uuid",
@@ -3859,6 +3895,45 @@
           "text"
         ],
         "title": "SendTextBody",
+        "type": "object"
+      },
+      "SendVoiceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "client_message_id": {
+            "format": "uuid",
+            "title": "Client Message Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "voice",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reply_to_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply To Message Id"
+          }
+        },
+        "required": [
+          "client_message_id",
+          "kind",
+          "asset_id"
+        ],
+        "title": "SendVoiceBody",
         "type": "object"
       },
       "SessionDevice": {
@@ -4600,6 +4675,7 @@
           "photo",
           "video",
           "file",
+          "voice",
           "avatar"
         ],
         "type": "string"
@@ -7456,7 +7532,8 @@
                     "photo": "#/components/schemas/SendMediaBody",
                     "sticker": "#/components/schemas/SendStickerBody",
                     "text": "#/components/schemas/SendTextBody",
-                    "video": "#/components/schemas/SendMediaBody"
+                    "video": "#/components/schemas/SendMediaBody",
+                    "voice": "#/components/schemas/SendVoiceBody"
                   },
                   "propertyName": "kind"
                 },
@@ -7466,6 +7543,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/SendMediaBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SendVoiceBody"
                   },
                   {
                     "$ref": "#/components/schemas/SendStickerBody"

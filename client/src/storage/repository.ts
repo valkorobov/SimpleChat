@@ -31,7 +31,7 @@ const listFields = [...common, 'title', 'description', 'peer', 'members_count', 
 const historyFields = [...common, 'snapshot_seq', 'has_more', 'updated_seq', 'edited_at', 'content_version',
   'client_message_id', 'caption', 'mentions', 'start', 'end', 'reactions', 'count', 'emoji_id', 'mine',
   'reply_to', 'sticker_id', 'attachment', 'asset_id', 'duration', 'has_preview', 'height', 'mime', 'name',
-  'size', 'width']
+  'size', 'width', 'voice', 'waveform']
 
 const validTime = (time: number) => Number.isSafeInteger(time) && time > 0
 

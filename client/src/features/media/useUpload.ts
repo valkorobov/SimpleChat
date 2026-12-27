@@ -124,7 +124,7 @@ export function useUpload(chat?: Chat, avatar = false, active = true) {
   }
 
   function select(file: LocalFile) {
-    if (!mounted.current) return releaseFile(file)
+    if (!mounted.current || current.current?.kind === 'voice') return releaseFile(file)
     if (current.current) replace(file)
     else void begin(file, avatar ? 'avatar' : undefined)
   }
@@ -188,6 +188,10 @@ export function useUpload(chat?: Chat, avatar = false, active = true) {
 
   return {
     attempt, error, replacement, dragging,
+    voice(file: LocalFile) {
+      if (!mounted.current || current.current) return releaseFile(file)
+      void begin(file, 'voice')
+    },
     async pick(source?: FileSource) {
       setError('')
       try {

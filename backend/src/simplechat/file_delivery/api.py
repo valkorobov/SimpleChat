@@ -71,6 +71,10 @@ async def serve(store: Objects | None, item: File, header: str | None = None) ->
         headers["X-Content-Type-Options"] = "nosniff"
         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
         headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(item.name, safe="")
+    if item.kind == "voice":
+        headers["Cache-Control"] = "private, no-store"
+        headers["X-Content-Type-Options"] = "nosniff"
+        headers["Content-Disposition"] = 'attachment; filename="voice.m4a"'
     if item.kind == "video" and not item.preview:
         headers["Accept-Ranges"] = "bytes"
         if header is not None:

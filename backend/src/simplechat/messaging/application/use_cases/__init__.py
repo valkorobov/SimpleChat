@@ -59,7 +59,7 @@ def _reply_preview(
         updated_seq=target.updated_seq,
         sender_id=target.sender_id,
         kind=target.kind,
-        text=target.text[:PREVIEW_LENGTH],
+        text="Голосовое сообщение" if target.kind == "voice" else target.text[:PREVIEW_LENGTH],
         author=authors.get(target.sender_id),
     )
 
@@ -157,7 +157,7 @@ class MessagingService:
                 can_edit=actor == row.sender_id
                 and not access.blocked
                 and row.deleted_at is None
-                and row.kind != "sticker",
+                and row.kind not in ("sticker", "voice"),
                 can_delete=row.deleted_at is None
                 and _may_delete(actor, access, row.sender_id, roles),
             )
@@ -244,7 +244,7 @@ class MessagingService:
             if row.deleted_at:
                 raise AppError("message_deleted", 409)
             if (
-                row.kind == "sticker"
+                row.kind in ("sticker", "voice")
                 or is_caption != (row.kind != "text")
                 or (is_caption and mentions)
             ):
@@ -306,6 +306,8 @@ class MessagingService:
             return await self._save(actor, access, row, "reaction.changed")
 
     async def send(self, command: SendMessage) -> SendResult:
+        if command.kind == "voice" and (command.text or command.mentions or command.sticker_id):
+            raise AppError("invalid_message_text", 422)
         try:
             text = normalize_text(command.text) if command.kind == "text" else caption(command.text)
         except InvalidText as exc:

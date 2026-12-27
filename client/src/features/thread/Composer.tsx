@@ -16,6 +16,9 @@ import { groups } from '../groups/strings'
 import { AttachButton } from '../media/AttachButton'
 import { StickerPicker, UploadCard } from '../media/Picker'
 import { media } from '../media/strings'
+import { useCallInProgress } from '../calls'
+import { useVoiceRecorder } from '../voice/useVoiceRecorder'
+import { VoiceButton, VoicePanel } from '../voice/VoiceControls'
 import { useUpload } from '../media/useUpload'
 import { useMentions } from './Mentions'
 import { ReplyPreview, replyAuthor } from './Quote'
@@ -95,17 +98,35 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   const [trayHeight, setTrayHeight] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const restoreFocus = useRef(false)
-  const { chat, detailWidth, session, thread, typing } = useChats()
+  const { chat, detailWidth, session, thread, typing, voiceEnabled, online, leaveVoice } = useChats()
+  const call = useCallInProgress()
   const { reply, replyId, replyFocus, canReply, onCancelReply } = thread
   const lastFocus = useRef(replyFocus)
   const unavailable = !!replyId && (!canReply || !reply || 'deleted_at' in reply)
-  const upload = useUpload(chat, false, active)
+  const [recording, setRecording] = useState(false)
+  const upload = useUpload(chat, false, active && !recording)
   const { attempt } = upload
-  const limit = attempt ? 1024 : 4096
-  const label = attempt ? media.caption : strings.composer
+  const voiceUpload = attempt?.kind === 'voice'
+  const voiceTarget = useRef<typeof replyId>(undefined)
+  const voice = useVoiceRecorder({
+    leaveVoice, uploading: voiceUpload,
+    identity: JSON.stringify([session.session_id, chat?.membership_id, replyId]),
+    available: active && voiceEnabled && !!chat && !chat.blocked && !unavailable && !attempt &&
+      !upload.replacement && !expanded && !stickers,
+    interrupt: !active || call,
+    online,
+    begin: () => { if (chat) typing.stop(chat) },
+    commit: clip => {
+      voiceTarget.current = replyId
+      upload.voice(clip.file)
+    },
+  })
+  useLayoutEffect(() => { setRecording(voice.busy) }, [voice.busy])
+  const limit = attempt && !voiceUpload ? 1024 : 4096
+  const label = attempt && !voiceUpload ? media.caption : strings.composer
   const length = Array.from(draft.text).length
   const over = length > limit
-  const disabled = unavailable || over || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
+  const disabled = voice.busy || unavailable || (over && !voiceUpload) || !!upload.replacement || (attempt ? attempt.phase !== 'ready' : !draft.text.trim())
   const counter = length >= limit * .9
   // The web label occupies 18 of the 22 px previously used for input padding.
   // Its click target and the textarea together keep the same six-line budget.
@@ -127,9 +148,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
     return () => typing.stop({ chat_id: chatId, membership_id: membership })
   }, [typing, active, membership, chatId])
 
-  const suggestions = !attempt && !stickers && !upload.error && mentions.suggestions
-  const hasTray = !!(replyId || stickers || attempt || upload.error || upload.replacement || suggestions)
-  const choosing = !!(picking || expanded || stickers || (suggestions && mentions.hasMatches) || upload.replacement)
+  const suggestions = !voice.busy && !attempt && !stickers && !upload.error && mentions.suggestions
+  const hasTray = !!(replyId || stickers || (attempt && !voiceUpload) || upload.error || upload.replacement || suggestions)
+  const choosing = !!(voice.busy || picking || expanded || stickers || (suggestions && mentions.hasMatches) || upload.replacement)
   const canSendWithKeyboard = active && !choosing && !disabled
   useLayoutEffect(() => { onChoosing(choosing) }, [choosing, onChoosing])
   const composing = useRef(false)
@@ -148,6 +169,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   }, [active, replyId, replyFocus])
 
   function cancelReply() {
+    if (voice.pending()) return
     onCancelReply()
     input.current?.focus()
   }
@@ -217,13 +239,23 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
     } else void sent.then(ok => { if (ok) clear() })
   }
 
+  const submitted = useRef<string | undefined>(undefined)
+  const autoSend = useEffectEvent(() => {
+    if (!active || unavailable || !attempt?.ticket || attempt.kind !== 'voice' || attempt.phase !== 'ready') return
+    const id = attempt.ticket.asset_id
+    if (submitted.current === id || voiceTarget.current !== replyId) return
+    submitted.current = id
+    submit()
+  })
+  useEffect(() => { autoSend() }, [active, unavailable, attempt?.phase, attempt?.ticket?.asset_id])
+
   function submit() {
-    if (disabled) return
+    if (disabled || voice.pending()) return
     if (attempt) {
       if (attempt.phase !== 'ready' || !attempt.ticket || attempt.kind === 'avatar') return
-      sendMedia({ kind: attempt.kind, asset_id: attempt.ticket.asset_id, name: attempt.file.name }, () => upload.clear(true))
+      sendMedia({ kind: attempt.kind, asset_id: attempt.ticket.asset_id, name: voiceUpload ? 'Голосовое сообщение' : attempt.file.name }, () => upload.clear(true))
     } else void onSend()
-    input.current?.focus()
+    if (!voiceUpload) input.current?.focus()
   }
 
   const stickerPicker = stickers && <StickerPicker disabled={unavailable} send={value => {
@@ -238,6 +270,10 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
   return (
     <View ref={footer} collapsable={false} onLayout={measure} style={web ? styles.webFooter : [styles.phoneFooter, inset]}>
       <View style={[styles.content, inline && styles.horizontal]}>
+        {voiceUpload && <View style={{ alignSelf: 'flex-end', width: inline ? '42%' : 310, maxWidth: '100%',
+          backgroundColor: colors.sent, borderRadius: radius.panel, padding: space.sm }}>
+          <UploadCard upload={upload} />
+        </View>}
         {hasTray && <View ref={tray} collapsable={false} onLayout={measure} accessibilityElementsHidden={expanded}
           style={[styles.tray, inline && styles.sideTray,
             wideHandle && { width: '50%', maxWidth: detailWidth - 320 - 20 - space.sm }, canExpand && styles.expandable,
@@ -248,12 +284,12 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             contentContainerStyle={[!suggestions && styles.trayContent, !!replyId && styles.withReply, inset]}>
             {replyId && chat && <ReplyPreview quote={reply}
               author={replyAuthor(reply, session.profile.account_id, chat)} cancel={cancelReply}
-              sendWithoutReply={isIOS && !!draft.text.trim() && !over && !attempt ? () => {
+              sendWithoutReply={isIOS && !voice.busy && !!draft.text.trim() && !over && !attempt ? () => {
                 cancelReply()
                 void onSend()
               } : undefined} />}
             {suggestions || <AnnouncementsActive.Provider value={active && !expanded}>
-              <UploadCard upload={upload} />{stickerPicker}
+              {!voiceUpload && <UploadCard upload={upload} />}{stickerPicker}
             </AnnouncementsActive.Provider>}
           </ScrollView>
           {canExpand && trayHeight > trayLimit && <IconButton icon={Maximize2} symbol="arrow.up.left.and.arrow.down.right"
@@ -268,7 +304,10 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
             setExpanded(false)
             if (restoreFocus.current && active && AppState.currentState === 'active') input.current?.focus()
           }}>{active && (suggestions || stickerPicker)}</ExpandedTray>}
-        {counter && (
+        {!!voice.notice && <AppText accessibilityLiveRegion="polite" variant="caption" tone="secondary">
+          {voice.notice}
+        </AppText>}
+        {counter && !voice.busy && (
           <AppText nativeID={web ? 'message-limit' : undefined} accessibilityLiveRegion="polite" variant="caption" tone={over ? 'danger' : 'secondary'}
             {...(inline && { adjustsFontSizeToFit: true, numberOfLines: 1 })}
             style={[styles.counter, inline && styles.sideCounter]}>
@@ -278,7 +317,9 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
         <Panel nativeID={web ? 'message-bar' : undefined} floating style={[styles.row, inset, inline && { flex: 1 },
           web && { borderColor: over ? colors.danger : colors.outline },
           web && focused && [layout.focus, { outlineColor: colors.focus }]]}>
-          <AttachButton pick={upload.pick} onChoosing={setPicking} onOpen={() => setStickers(false)} />
+          <View pointerEvents={voice.busy ? 'none' : 'auto'} aria-hidden={voice.busy}
+            style={{ flex: 1, flexDirection: 'row', gap: 2, alignItems: 'flex-end', opacity: voice.busy ? 0 : 1 }}>
+          {voiceUpload ? <View style={layout.icon} /> : <AttachButton record={voice.enabled ? voice.start : undefined} pick={upload.pick} onChoosing={setPicking} onOpen={() => setStickers(false)} />}
           <View
             style={[
               styles.field,
@@ -304,6 +345,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
                 nativeID={web ? 'message-input' : undefined}
                 value={draft.text}
                 onChangeText={text => {
+                  if (voice.pending()) return
                   mentions.onChangeText(text)
                   if (active && chat && input.current?.isFocused()) typing.input(chat, !!text.trim())
                 }}
@@ -333,9 +375,12 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
               />
             </ComposerField>
           </View>
-          <IconButton ref={stickerButton} icon={Smile} symbol="face.smiling" selected={stickers} label={media.stickers}
-            onPress={() => setStickers(value => !value)} />
-          <Pressable
+          {!voiceUpload && <IconButton ref={stickerButton} icon={Smile} symbol="face.smiling" selected={stickers} label={media.stickers}
+            onPress={() => setStickers(value => !value)} />}
+          </View>
+          {voice.busy && <VoicePanel voice={voice} compact={detailWidth < 430} />}
+          {voice.enabled || voice.busy ? <VoiceButton voice={voice} empty={!draft.text.trim()}
+            disabled={disabled} submit={submit} /> : <Pressable
             accessibilityRole="button"
             accessibilityLabel={strings.send}
             {...(web && { dataSet: { sc: 'primary' } })}
@@ -350,7 +395,7 @@ export function Composer({ getDraft, subscribeDraft, onDraft, onSend, active, av
           >
             <SymbolIcon icon={ArrowUp} symbol="arrow.up" size={22} bold
               color={disabled ? colors.onDisabled : colors.onAccent} />
-          </Pressable>
+          </Pressable>}
         </Panel>
         {upload.dragging && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.drop,
           { backgroundColor: colors.sent, borderColor: colors.accent }]}>

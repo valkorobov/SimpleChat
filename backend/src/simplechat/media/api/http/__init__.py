@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
@@ -52,6 +53,8 @@ def make_router(
         actor: UUID = Depends(get_actor),
         service: MediaService = Depends(get_service),
     ) -> Grant:
+        if body.kind == "voice" and os.getenv("SIMPLECHAT_VOICE_MESSAGES") != "1":
+            raise AppError("voice_disabled", 403)
         return await service.start(
             actor, body.chat_id, mid, body.kind, body.name, body.mime, body.size
         )

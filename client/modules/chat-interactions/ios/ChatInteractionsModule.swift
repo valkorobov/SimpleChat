@@ -1,12 +1,30 @@
 import ExpoModulesCore
 import UIKit
+import AVFoundation
 
 public final class ChatInteractionsModule: Module {
+  private let voice = VoiceAudio()
   private let start = ContinuousClock.now
   private var privacyObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("ChatInteractions")
+    AsyncFunction("voicePermission") { (promise: Promise) in
+      AVAudioSession.sharedInstance().requestRecordPermission { allowed in promise.resolve(allowed) }
+    }.runOnQueue(.main)
+    AsyncFunction("voiceStart") { (id: String, source: String?) in
+      try self.voice.begin(id, source: source)
+    }.runOnQueue(.main)
+    AsyncFunction("voicePath") { try self.voice.path().absoluteString }.runOnQueue(.main)
+    AsyncFunction("voiceStatus") { (id: String) in self.voice.status(id) }.runOnQueue(.main)
+    AsyncFunction("voiceFinish") { (id: String) in try self.voice.finish(id) }.runOnQueue(.main)
+    AsyncFunction("voiceClear") { (id: String) in self.voice.clear(id) }.runOnQueue(.main)
+    AsyncFunction("voiceControl") { (id: String, play: Bool, time: Double) in
+      try self.voice.control(id, play: play, position: time)
+    }.runOnQueue(.main)
+    AsyncFunction("voiceFeedback") {
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }.runOnQueue(.main)
     Constant("tabletLayout") { true }
 
     AsyncFunction("cacheDirectory") { () throws -> String in

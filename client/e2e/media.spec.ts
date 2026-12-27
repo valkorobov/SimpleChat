@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { button, expectOneBubble, field, find, register } from './chat'
+import { button, chooseAttachment, expectOneBubble, field, find, register } from './chat'
 import { invitePair } from './invites'
 
 async function remove(page: Page) {
@@ -32,10 +32,7 @@ test('Загрузка документа, правка подписи, скач
     const messages = '/v1' + new URL(sender.url()).pathname + '/messages'
     const name = 'заметки.md'
     const body = Buffer.from('Купить кофе и молоко\n' + suffix + '\n')
-    const [chooser] = await Promise.all([
-      sender.waitForEvent('filechooser', { timeout: 10_000 }),
-      button(sender, 'Прикрепить файл').click(),
-    ])
+    const chooser = await chooseAttachment(sender)
     const [put] = await Promise.all([
       sender.waitForResponse(res => res.request().method() === 'PUT'
         && res.request().headers()['if-none-match'] === '*', { timeout: 15_000 }),

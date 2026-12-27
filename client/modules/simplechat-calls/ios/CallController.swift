@@ -501,6 +501,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   private func prepare(id: UUID, binding: CallBinding, title: String, caller: Bool, quiet: Bool,
     video: Bool) -> VoiceCall {
     preparedVideo = false
+    NotificationCenter.default.post(name: Notification.Name("SimpleChatCallWillStart"), object: nil)
     let call = VoiceCall(id: id, binding: binding, title: title, caller: caller, quiet: quiet)
     call.requestedVideo = video
     active = call

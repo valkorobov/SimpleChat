@@ -59,6 +59,8 @@ class Attachment:
     width: int | None
     height: int | None
     duration: float | None
+    voice: bool | None = None
+    waveform: list[int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

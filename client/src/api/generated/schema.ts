@@ -1670,6 +1670,10 @@ export interface components {
             name: string;
             /** Size */
             size: number;
+            /** Voice */
+            voice?: boolean | null;
+            /** Waveform */
+            waveform?: number[] | null;
             /** Width */
             width: number | null;
         };
@@ -1805,6 +1809,8 @@ export interface components {
         ChatCapabilities: {
             /** Replies */
             replies: boolean;
+            /** Voice Messages */
+            voice_messages?: boolean | null;
         };
         /** ChatListResponse */
         ChatListResponse: {
@@ -2505,8 +2511,6 @@ export interface components {
             /** Snapshot Seq */
             snapshot_seq: string;
         };
-        /** @enum {string} */
-        MessageKind: "text" | "photo" | "video" | "file" | "sticker";
         /** MessageResponse */
         MessageResponse: {
             attachment?: components["schemas"]["Attachment"] | null;
@@ -2543,7 +2547,7 @@ export interface components {
             deleted_at?: string | null;
             /** Edited At */
             edited_at?: string | null;
-            kind: components["schemas"]["MessageKind"];
+            kind: components["schemas"]["ReadKind"];
             /** Mentions */
             mentions?: components["schemas"]["Mention-Output"][];
             /**
@@ -2798,6 +2802,8 @@ export interface components {
             /** Mine */
             mine: boolean;
         };
+        /** @enum {string} */
+        ReadKind: "text" | "photo" | "video" | "file" | "sticker";
         /**
          * ReadReceiptResponse
          * @description Only for the caller's outgoing messages with after_seq < created_seq <= through_seq.
@@ -2852,7 +2858,7 @@ export interface components {
             author?: components["schemas"]["Author"] | null;
             /** Created Seq */
             created_seq: string;
-            kind: components["schemas"]["MessageKind"];
+            kind: components["schemas"]["ReadKind"];
             /**
              * Message Id
              * Format: uuid
@@ -3081,6 +3087,26 @@ export interface components {
             reply_to_message_id?: string | null;
             /** Text */
             text: string;
+        };
+        /** SendVoiceBody */
+        SendVoiceBody: {
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /**
+             * Client Message Id
+             * Format: uuid
+             */
+            client_message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "voice";
+            /** Reply To Message Id */
+            reply_to_message_id?: string | null;
         };
         /** SessionDevice */
         SessionDevice: {
@@ -3351,7 +3377,7 @@ export interface components {
         /** @enum {string} */
         simplechat__identity__domain__recovery__Purpose: "full" | "totp";
         /** @enum {string} */
-        simplechat__media__domain__Purpose: "photo" | "video" | "file" | "avatar";
+        simplechat__media__domain__Purpose: "photo" | "video" | "file" | "voice" | "avatar";
         /** @enum {string} */
         simplechat__media__domain__Status: "pending" | "processing" | "ready" | "attached" | "rejected" | "cancelled" | "expired";
     };
@@ -4640,7 +4666,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendTextBody"] | components["schemas"]["SendMediaBody"] | components["schemas"]["SendStickerBody"];
+                "application/json": components["schemas"]["SendTextBody"] | components["schemas"]["SendMediaBody"] | components["schemas"]["SendVoiceBody"] | components["schemas"]["SendStickerBody"];
             };
         };
         responses: {

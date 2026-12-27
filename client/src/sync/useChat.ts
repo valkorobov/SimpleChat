@@ -368,6 +368,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
           request = signal;
           const restarting = resetting.has(chat.membership_id);
           let previous = restarting ? undefined : historyOf(chat) ?? saved?.history;
+          // Previous builds dropped the voice marker from their disk cache. Fetch
+          // authoritative metadata instead of inferring playability from the MIME.
+          if (previous === saved?.history && previous?.items.some(row => row.kind === 'file' &&
+              row.attachment?.mime === 'audio/mp4' && !row.attachment.voice)) previous = undefined;
           const replies = cacheFor(chat);
           if (boot && previous && caughtUp(previous, chat, hints.get(chat.chat_id)) &&
               !queue.list(chat.chat_id).length && boot.now() < boot.checkedAt + CACHE_TTL) {
@@ -847,7 +851,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const cache = cacheFor(chat);
     const replyToId = cache.draft;
     const original = drafts.get(id);
-    const draft = media?.kind === 'sticker' ? { text: '' } : original ?? emptyDraft;
+    const preserveText = media?.kind === 'sticker' || media?.kind === 'voice';
+    const draft = preserveText ? { text: '' } : original ?? emptyDraft;
     const validReply = () => {
       if (!replyToId) return true;
       const target = cache.get(replyToId);
@@ -865,7 +870,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       } else {
         typing.stop(chat);
         cache.draft = undefined;
-        if (media?.kind !== 'sticker') updateDraft(id);
+        if (!preserveText) updateDraft(id);
         errors.delete(id);
         if (item.status === 'sending') void transmit(chat, item);
       }
@@ -901,7 +906,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         }
       }
       if (!writes) return enqueue();
-      const removed = await writes.consume(chat, media?.kind === 'sticker' ? original : undefined);
+      const removed = await writes.consume(chat, preserveText ? original : undefined);
       if (!unchanged()) {
         // The user may have edited the field or navigated away during I/O.
         if (current(signal) && member(chat)) saveDraft(chat, true);
@@ -1082,6 +1087,7 @@ export function useChat(session: Session, selectedId?: string) {
   const actions = sync.actions(locked ? undefined : chat, locked ? [] : feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
   return {
+    voiceEnabled: list.data?.capabilities?.voice_messages === true,
     chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,
     reconnecting: !!boot && (!sync.online() || (list.error instanceof ApiError && list.error.status === 0)),

@@ -6,7 +6,7 @@ export function preview(row: Message): Reply {
   const { message_id, created_seq, updated_seq, deleted_at, sender_id, kind, author } = row;
   const identity = { message_id, created_seq, updated_seq };
   if (deleted_at) return { ...identity, deleted_at };
-  return { ...identity, sender_id, kind, author, text: Array.from(row.text).slice(0, 160).join('') };
+  return { ...identity, sender_id, kind, author, text: row.attachment?.voice ? 'Голосовое сообщение' : Array.from(row.text).slice(0, 160).join('') };
 }
 
 /** One cache per membership. Context rows are never part of the continuous feed. */

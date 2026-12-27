@@ -19,9 +19,10 @@ export type Pending = Command & Readonly<{
 /** Retries serialize the original command, never the current draft or quote. */
 export function sendBody(item: Pending) {
   const { media, id: client_message_id, text, mentions, replyToId } = item;
-  const body: components['schemas']['SendTextBody' | 'SendMediaBody' | 'SendStickerBody'] =
+  const body: components['schemas']['SendTextBody' | 'SendMediaBody' | 'SendStickerBody' | 'SendVoiceBody'] =
     !media ? { client_message_id, kind: 'text', text, mentions }
     : media.kind === 'sticker' ? { client_message_id, kind: 'sticker', sticker_id: media.sticker_id }
+    : media.kind === 'voice' ? { client_message_id, kind: 'voice', asset_id: media.asset_id }
     : { client_message_id, kind: media.kind, asset_id: media.asset_id, caption: text.trim() ? text : null };
   if (replyToId) body.reply_to_message_id = replyToId;
   return body;
@@ -54,7 +55,7 @@ export class Outbox {
     const text = command.text.replace(/\r\n?/g, '\n');
     if ((!command.media && !text.trim()) || text.includes('\0') ||
       Array.from(text).length > (command.media ? 1024 : 4096) ||
-      (command.media?.kind === 'sticker' && text)) return null;
+      ((command.media?.kind === 'sticker' || command.media?.kind === 'voice') && text)) return null;
     const { id, chatId, membershipId } = command;
     const item: Pending = {
       id, chatId, membershipId, text, createdAt: this.now(), status: online ? 'sending' : 'offline',

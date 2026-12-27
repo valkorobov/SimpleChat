@@ -22,6 +22,7 @@ export type ChatDialog = ChatPanel | { rowMembershipId: string; anchor?: MenuAnc
 type ChatState = ReturnType<typeof useChat> & {
   dialog: ChatDialog; show: (dialog: ChatDialog) => void
   session: Session; wide: boolean; positions: Map<string, Anchor>
+  leaveVoice: RefObject<((leave: () => void) => void) | null>
   focusOnOpen: RefObject<string | undefined>
   listWidth: number; detailWidth: number
   sidebarHidden: boolean; toggleSidebar: () => void
@@ -63,7 +64,7 @@ export function useSelectChat() {
   const pane = useChatPane()
   const { chat, wide } = pane
   const cachedSelect = 'local' in pane ? pane.select : undefined
-  const { securitySelected, show, dismissNotice, focusOnOpen } = 'local' in pane ? {} : pane
+  const { securitySelected, show, dismissNotice, focusOnOpen, leaveVoice } = 'local' in pane ? {} : pane
   const active = securitySelected ? 'security' : chat?.chat_id
   return useCallback((item: Conversation) => {
     if (cachedSelect) {
@@ -83,6 +84,7 @@ export function useSelectChat() {
     if (id === active) return
     const path = conversationPath(item)
     if (Platform.OS !== 'web' && wide && active) router.replace(path)
+    else if (leaveVoice?.current) leaveVoice.current(() => router.push(path))
     else router.push(path)
-  }, [cachedSelect, show, dismissNotice, active, focusOnOpen, wide, router])
+  }, [cachedSelect, leaveVoice, show, dismissNotice, active, focusOnOpen, wide, router])
 }

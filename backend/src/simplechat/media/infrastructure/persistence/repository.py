@@ -95,6 +95,8 @@ class SqlMediaStore:
                 r.width,
                 r.height,
                 r.duration,
+                True if r.kind == "voice" else None,
+                r.waveform if r.kind == "voice" else None,
             )
             for r in await self.session.scalars(q)
         }

@@ -19,6 +19,7 @@ from .formats import (
 )
 from .formats import Processed as Processed
 from .formats import Rejected as Rejected
+from .voice import voice
 
 register_heif_opener()
 
@@ -90,6 +91,9 @@ def _image(data: bytes, kind: str, ext: str) -> Processed:
 def process(data: bytes, kind: str, filename: str, mime: str) -> Processed:
     if not data or len(data) > LIMITS.get(kind, 0):
         raise Rejected("invalid_size")
+    if kind == "voice":
+        _scan(data)
+        return voice(data, mime)
     if kind == "file":
         # Preserve the original irrespective of the name or declared MIME type.
         # A file is always a download, never input to an inline media decoder.

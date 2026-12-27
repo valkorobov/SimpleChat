@@ -103,6 +103,7 @@ def _execute(storage: Storage, task: MediaJob) -> tuple[str, Payload]:
         "width": result.width,
         "height": result.height,
         "duration": result.duration,
+        **({"waveform": result.waveform} if result.waveform else {}),
     }
 
 

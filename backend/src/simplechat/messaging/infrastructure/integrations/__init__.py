@@ -25,7 +25,16 @@ class AttachmentAdapter:
     async def files(self, ids: set[UUID]) -> dict[UUID, Attachment]:
         return {
             key: Attachment(
-                key, f.name, f.mime, f.size, f.has_preview, f.width, f.height, f.duration
+                key,
+                f.name,
+                f.mime,
+                f.size,
+                f.has_preview,
+                f.width,
+                f.height,
+                f.duration,
+                f.voice,
+                f.waveform,
             )
             for key, f in (await self.media.files(ids)).items()
         }

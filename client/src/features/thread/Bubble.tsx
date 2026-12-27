@@ -201,7 +201,7 @@ function BubbleContent({
   const pending: Pending | null = 'status' in row ? row : null
   const message = 'message_id' in row ? row : undefined
   const deleted = !!message?.deleted_at
-  const label = deleted ? strings.deleted : row.text || sticker?.label || message?.attachment?.name ||
+  const label = deleted ? strings.deleted : row.text || sticker?.label || (message?.attachment?.voice ? 'Голосовое сообщение' : message?.attachment?.name) ||
     (pending?.media && pending.media.kind !== 'sticker' ? pending.media.name : '')
   const edited = !deleted && !!message?.edited_at
   const [failed, setFailed] = useState(false)
@@ -291,7 +291,7 @@ function BubbleContent({
           </View>
         )}
       </>}>
-      <SwipeToReply reply={isIOS ? reply : undefined}>
+      <SwipeToReply reply={isIOS && !message?.attachment?.voice ? reply : undefined}>
         <Pressable
           ref={bubble}
           collapsable={false}

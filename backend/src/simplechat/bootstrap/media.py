@@ -57,6 +57,8 @@ async def receive_result(session: AsyncSession, event: Event) -> None:
         row.content_type = data["content_type"]
         row.content_size = data["content_size"]
         row.has_preview = data["has_preview"]
+        if row.kind == "voice":
+            row.waveform = data.get("waveform")
         row.width, row.height = data["width"], data["height"]
         row.duration = data["duration"]
     else:

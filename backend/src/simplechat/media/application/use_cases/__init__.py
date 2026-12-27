@@ -5,7 +5,7 @@ from uuid import UUID
 
 from simplechat.media.application.ports.inbound import Download, Grant, Upload
 from simplechat.media.application.ports.outbound import Asset, MediaStore, Objects, Permissions
-from simplechat.media.domain import ACTIVE, FILE_MIME, LIMITS, FileInfo, Purpose
+from simplechat.media.domain import ACTIVE, FILE_MIME, LIMITS, VOICE_TYPES, FileInfo, Purpose
 from simplechat.shared.errors import AppError
 from simplechat.shared.ports import Clock, Ids, UnitOfWork
 
@@ -51,6 +51,12 @@ class MediaService:
             )
         ):
             raise AppError("invalid_filename", 422)
+        if kind == "voice":
+            suffix = VOICE_TYPES.get(mime.lower())
+            if not suffix or not name.lower().endswith(suffix):
+                raise AppError("unsupported_type", 422)
+            # Only the normalized file's neutral name is ever exposed.
+            name = "voice.m4a"
         if chat is None and (mid or kind != "avatar"):
             raise AppError("invalid_target", 422)
         async with self.uow.transaction():

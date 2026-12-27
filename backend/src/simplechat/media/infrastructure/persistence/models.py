@@ -72,5 +72,6 @@ class AssetRow(Base):
     width: Mapped[int | None]
     height: Mapped[int | None]
     duration: Mapped[float | None]
+    waveform: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
     input_removed: Mapped[bool] = mapped_column(default=False)
     removed: Mapped[bool] = mapped_column(default=False)

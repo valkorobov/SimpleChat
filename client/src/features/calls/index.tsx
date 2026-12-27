@@ -93,6 +93,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
   </Context.Provider>
 }
 
+export function useCallInProgress() {
+  return !!useContext(Context)?.call
+}
+
 export function useDial(chat?: Chat) {
   const controller = useContext(Context)
   if (!controller || controller.call || !chat || !callable(chat)) return

@@ -285,6 +285,7 @@ class SqlMessageStore:
                         "photo": "Фото",
                         "file": "Файл",
                         "video": "Видео",
+                        "voice": "Голосовое сообщение",
                         "sticker": "Стикер",
                     }.get(row.kind, ""),
                     created_at=row.created_at,

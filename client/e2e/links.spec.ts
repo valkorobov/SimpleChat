@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { button, createGroup, field, register } from './chat'
+import { button, chooseAttachment, createGroup, field, register } from './chat'
 import { invitePair } from './invites'
 
 // The first navigation of a new tab must be intercepted on the browser context.
@@ -114,7 +114,7 @@ test('Ссылка в подписи к фото доступна в чате и
   const [code] = invitePair('AW', 'AX')
   await register(page, code, 'caption_' + randomBytes(6).toString('hex'), 'Ян')
   await createGroup(page, 'Фотографии')
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, 'Прикрепить файл').click()])
+  const picker = await chooseAttachment(page)
   await picker.setFiles({
     name: 'Мост.jpg', mimeType: 'image/jpeg', buffer: await readFile('../docs/redesign/photo-1.jpg'),
   })

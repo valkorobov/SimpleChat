@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { paletteFor } from '../src/ui/colors'
-import { button } from './chat'
+import { button, chooseAttachment } from './chat'
 import { rgb } from './colors'
 import { openFixture } from './fixture'
 
@@ -150,7 +150,7 @@ test('Нажатие «Отправить файлом» меняет фон, с
   await openFixture(page)
   await page.getByRole('button', { name: /^Максим Лебедев,/ }).click()
   await page.route('**/v1/uploads', route => route.fulfill({ status: 503, json: { code: 'unavailable' } }))
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, 'Прикрепить файл').click()])
+  const picker = await chooseAttachment(page)
   await picker.setFiles('assets/icon-ios.png')
   const original = button(page, 'Отправить файлом')
   for (const colorScheme of ['light', 'dark'] as const) {

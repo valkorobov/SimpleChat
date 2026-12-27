@@ -23,8 +23,8 @@ from simplechat.messaging.application.ports.inbound import (
 from simplechat.messaging.domain import (
     MAX_TEXT_LENGTH,
     Mention,
-    MessageKind,
     Reaction,
+    ReadKind,
     normalize_line_endings,
 )
 
@@ -54,6 +54,14 @@ class SendMediaBody(BaseModel):
     caption: str | None = Field(default=None, max_length=2048)
 
 
+class SendVoiceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_message_id: UUID
+    kind: Literal["voice"]
+    reply_to_message_id: UUID | None = None
+    asset_id: UUID
+
+
 class SendStickerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client_message_id: UUID
@@ -80,7 +88,7 @@ class ReplyPreviewResponse(BaseModel):
     created_seq: str
     updated_seq: str
     sender_id: UUID
-    kind: MessageKind
+    kind: ReadKind
     text: str = Field(max_length=PREVIEW_LENGTH)
     author: Author | None = None
 
@@ -109,7 +117,7 @@ def _reply_response(
         created_seq=str(target.created_seq),
         updated_seq=str(target.updated_seq),
         sender_id=target.sender_id,
-        kind=target.kind,
+        kind="file" if target.kind == "voice" else target.kind,
         text=target.text,
         author=target.author,
     )
@@ -120,7 +128,7 @@ class MessageResponse(BaseModel):
     chat_id: UUID
     sender_id: UUID
     client_message_id: UUID | None = None
-    kind: MessageKind
+    kind: ReadKind
     caption: str | None = None
     attachment: Attachment | None = None
     sticker_id: str | None = None
@@ -145,7 +153,7 @@ class MessageResponse(BaseModel):
             chat_id=view.chat_id,
             sender_id=view.sender_id,
             client_message_id=view.client_message_id,
-            kind=view.kind,
+            kind="file" if view.kind == "voice" else view.kind,
             caption=view.text or None if view.attachment else None,
             attachment=view.attachment,
             sticker_id=view.sticker_id,
@@ -209,7 +217,8 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
     async def send_message(
         chat_id: UUID,
         body: Annotated[
-            SendTextBody | SendMediaBody | SendStickerBody, Field(discriminator="kind")
+            SendTextBody | SendMediaBody | SendVoiceBody | SendStickerBody,
+            Field(discriminator="kind"),
         ],
         response: Response,
         membership_id: Annotated[UUID, Header(alias="X-Membership-Id")],
@@ -229,7 +238,9 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
                 else "",
                 tuple(body.mentions) if isinstance(body, SendTextBody) else (),
                 kind=body.kind,
-                asset_id=body.asset_id if isinstance(body, SendMediaBody) else None,
+                asset_id=body.asset_id
+                if isinstance(body, (SendMediaBody, SendVoiceBody))
+                else None,
                 sticker_id=body.sticker_id if isinstance(body, SendStickerBody) else None,
                 reply_to_message_id=body.reply_to_message_id,
             )

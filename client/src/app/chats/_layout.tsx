@@ -163,6 +163,7 @@ function LiveScreens({ session, id, layout, children, closingSheet }: Screens & 
   // Do not render a previous member's commands even for the first new frame.
   const membership = state.chat?.membership_id
   const [presentation, present] = useState<{ panel: ChatDialog; membership?: string }>({ panel: closingSheet })
+  const leaveVoice = useRef<((leave: () => void) => void) | null>(null)
   const leaveProfile = useRef<LeaveProfile | null>(null)
   const show = useCallback((panel: ChatDialog) => {
     const scoped = panel === 'chatInfo' || panel === 'editGroup' || panel === 'invite' ||
@@ -194,7 +195,7 @@ function LiveScreens({ session, id, layout, children, closingSheet }: Screens & 
     const active = new Set(state.chats.map(item => item.membership_id))
     for (const key of positions.keys()) if (!active.has(key)) positions.delete(key)
   }, [state.chats, positions])
-  return <ChatContext.Provider value={{ ...state, ...layout, session, positions, dialog, show, focusOnOpen,
+  return <ChatContext.Provider value={{ ...state, ...layout, session, positions, dialog, show, focusOnOpen, leaveVoice,
     onMenuVisible, menu,
     leaving, accessLost, dismissNotice }}>
     <CallProvider>
