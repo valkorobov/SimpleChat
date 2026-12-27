@@ -53,6 +53,7 @@ export function chatShortcuts(chat: Chat) {
     symbol: chat.muted ? 'bell' : 'bell.slash', fields: { muted: !chat.muted } } as const
   const archive = { name: 'archive', label: chat.archived ? groups.restore : groups.toArchive,
     symbol: chat.archived ? 'tray.and.arrow.up' : 'archivebox', fields: { archived: !chat.archived } } as const
+  if (chat.kind === 'saved') return canPin(chat) ? [pin, archive] : [archive]
   return canPin(chat) ? [pin, mute, archive] : [mute, archive]
 }
 
@@ -60,7 +61,7 @@ export function previewFor(chat: Chat, accountId: string) {
   const last = chat.last_message
   if (!last) return { text: ru.noMessages }
   if (last.deleted_at) return { text: strings.deleted }
-  const author = last.sender_id === accountId ? ru.you
+  const author = chat.kind === 'saved' ? undefined : last.sender_id === accountId ? ru.you
     : chat.kind === 'group' ? last.author?.display_name || groups.member : undefined
   return { author, text: last.text.replace(/\s+/g, ' ').trim() }
 }

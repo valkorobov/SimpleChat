@@ -10,6 +10,7 @@ import { ru } from '../../ui/strings'
 import { ThemeSwitch } from '../../ui/ThemeSwitch'
 import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
+import { SavedEntry } from './SavedEntry'
 import { Option } from '../groups/controls'
 import { AvatarEditor } from '../media/Picker'
 import { useNotificationRecovery } from '../notifications'
@@ -44,7 +45,7 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
     try { await api.logout() }
     catch { restoreNotifications?.(); setError(true); setBusy(false) }
   }
-  if (open) return <PreferenceList
+  if (open) return <PreferenceList saved={<SavedEntry disabled={busy} />}
     account={{
       name: profile.display_name, username: profile.username, busy, serviceInvites,
       avatar: <Avatar name={profile.display_name} size={64} accountId={profile.account_id} revision={avatar} />,
@@ -67,6 +68,7 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
     <View>
       <ListRow label={ru.profile} icon={UserRound} symbol="person" disclosure disabled={busy} onPress={() => show('profile')} />
       <AvatarEditor />
+      <SavedEntry disabled={busy} />
     </View>
     <AppText variant="callout" tone="secondary" accessibilityRole="header">{ru.theme}</AppText>
     <ThemeSwitch expanded />

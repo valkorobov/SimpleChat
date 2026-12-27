@@ -380,6 +380,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chats/saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Saved */
+        post: operations["open_saved_v1_chats_saved_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chats/{chat_id}": {
         parameters: {
             query?: never;
@@ -1828,6 +1845,8 @@ export interface components {
             forwarding?: boolean | null;
             /** Replies */
             replies: boolean;
+            /** Saved Messages */
+            saved_messages?: boolean | null;
             /** Voice Messages */
             voice_messages?: boolean | null;
         };
@@ -1868,7 +1887,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "direct" | "group";
+            kind: "direct" | "group" | "saved";
             /** Last Event Seq */
             last_event_seq: string;
             last_message: components["schemas"]["LastMessageResponse"] | null;
@@ -2642,6 +2661,8 @@ export interface components {
              */
             account_id: string;
         };
+        /** OpenSavedRequest */
+        OpenSavedRequest: Record<string, never>;
         /** Options */
         Options: {
             /**
@@ -4211,7 +4232,9 @@ export interface operations {
     };
     list_chats_v1_chats_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_saved?: boolean;
+            };
             header: {
                 "X-SimpleChat-Client": "web" | "ios";
                 "X-Session-Id"?: string | null;
@@ -4295,6 +4318,51 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_saved_v1_chats_saved_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["OpenSavedRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatResponse"];
+                };
+            };
+            /** @description Created */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

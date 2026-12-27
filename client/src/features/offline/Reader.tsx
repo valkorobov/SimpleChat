@@ -31,13 +31,14 @@ export function WaitingHistory({ chat, accountId, history, positions, loading, b
 }) {
   const top = useHeaderHeight()
   const access = useContext(MediaOwner)
+  const emptySaved = chat.kind === 'saved' && history && !history.has_more && history.items.every(row => row.deleted_at)
   return <View style={{ flex: 1, paddingTop: top }} testID={access?.readOnly ? 'offline-thread' : 'waiting-history'}>
     <MediaOwner.Provider value={access && { owner: access.owner, readOnly: true }}>
       <PhoneToolbar back={back} />
-      {history?.items.length
+      {history?.items.length && !emptySaved
         ? <SavedFeed chat={chat} accountId={accountId} history={history} positions={positions} />
         : <>
-          {loading ? <Loading text={strings.loading} fill /> : <Center text={history ? ru.noMessages : local.missing} />}
+          {loading ? <Loading text={strings.loading} fill /> : <Center text={emptySaved ? strings.savedEmpty : history ? ru.noMessages : local.missing} />}
           <ReadOnlyComposer blocked={chat.blocked} />
         </>}
     </MediaOwner.Provider>

@@ -13,6 +13,10 @@ from simplechat.conversations.domain import DirectEntry, DirectPair, ReadSpan
 
 
 class ConversationRepository(Protocol):
+    async def open_saved(
+        self, actor: UUID, chat: UUID, membership: UUID, now: datetime, *, create: bool
+    ) -> tuple[DirectEntry, bool]: ...
+
     async def open_direct(
         self,
         pair: DirectPair,

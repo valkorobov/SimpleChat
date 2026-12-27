@@ -49,7 +49,7 @@ export function decodePush(value: unknown): Hint | null {
 
 export function canOpenPush(hint: ChatHint,
   chats: Pick<Chat, 'kind' | 'chat_id' | 'membership_id' | 'hidden' | 'muted' | 'blocked'>[]) {
-  return chats.some(chat => chat.chat_id === hint.chatId && chat.membership_id === hint.membershipId &&
+  return chats.some(chat => chat.kind !== 'saved' && chat.chat_id === hint.chatId && chat.membership_id === hint.membershipId &&
     (hint.kind === 'message' || chat.kind === 'group') &&
     !chat.hidden && !chat.muted && !chat.blocked)
 }

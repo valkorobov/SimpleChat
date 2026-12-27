@@ -9,7 +9,7 @@ export function outgoingStatus(
   message: Pick<Message, 'sender_id' | 'created_seq' | 'deleted_at'> | null,
   accountId: string,
 ): OutgoingStatus | undefined {
-  if (!message || message.deleted_at || message.sender_id !== accountId) return;
+  if (chat.kind === 'saved' || !message || message.deleted_at || message.sender_id !== accountId) return;
   const spans = chat.read_receipts;
   if (!spans?.length) return 'sent';
   const seq = BigInt(message.created_seq);

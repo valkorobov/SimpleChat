@@ -47,3 +47,4 @@ class DirectEntry:
     blocked_by_me: bool = False
     blocked_by_peer: bool = False
     read_receipts: tuple[ReadSpan, ...] = ()
+    saved: bool = False

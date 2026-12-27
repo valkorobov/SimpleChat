@@ -14,6 +14,7 @@ class Access:
     group: bool = False
     blocked: bool = False
     last_read_seq: int = 0
+    saved: bool = False
 
 
 class ChatAccess(Protocol):
@@ -74,6 +75,7 @@ class ChatItem:
     blocked: bool
     avatar_id: UUID | None = None
     read_receipts: tuple[ReadSpan, ...] = ()
+    saved: bool = False
 
     @property
     def sort_key(self) -> tuple[bool, datetime, UUID]:
@@ -148,6 +150,8 @@ class ConversationActions(ChatListReader, Protocol):
     async def mark_read(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID, last_read_seq: int
     ) -> ReadState: ...
+
+    async def open_saved(self, account_id: UUID) -> tuple[ChatItem, bool]: ...
 
     async def open_direct(self, account_id: UUID, peer_id: UUID) -> ChatItem: ...
 

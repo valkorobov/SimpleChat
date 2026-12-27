@@ -1,4 +1,4 @@
-import { Check, Copy, Forward, Pencil, Reply, Trash2 } from 'lucide-react-native'
+import { Bookmark, Check, Copy, Forward, Pencil, Reply, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Platform, Pressable, ScrollView, View, type TextInput } from 'react-native'
 import type { Chat, Message, MessageAction } from '../../api/chat'
@@ -36,7 +36,7 @@ export function MessageMenu({ chat, messageId, mode }: { chat: Chat; messageId: 
 
 function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: () => void; mode?: MessageMode }) {
   const { colors } = useTheme()
-  const { session, thread, show, online, forwardingEnabled, leaveVoice } = useChats()
+  const { session, thread, show, online, savedEnabled, saveMessage, forwardingEnabled, leaveVoice } = useChats()
   const web = Platform.OS === 'web'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -52,6 +52,8 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
   const moderate = canModerate(chat, row.sender_id, roster.role === 'admin' ? roster.data?.items : undefined)
   const { edit: canEdit, remove: canDelete, copy: canCopy } = messageRights(row, mine, chat.blocked, moderate)
   const caption = row.kind !== 'text'
+  const canForward = forwardingEnabled && online && !chat.blocked && !leaveVoice.current
+  const saved = chat.kind === 'saved'
 
   async function submit(action: MessageAction) {
     if (busy) return
@@ -90,10 +92,11 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
     if (checkAuthor && !roster.data) return <LoadState loading="Загружаем участников группы" pending={roster.pending} retry={roster.retry} />
     if (!canDelete) return <Note>{groups.noRights}</Note>
     return <View style={{ gap: space.md }}>
-      <Label>{strings.confirm}</Label>
+      <Label>{saved ? 'Удалить сообщение из Избранного?' : strings.confirm}</Label>
       <AppText numberOfLines={3}>{row.text || row.attachment?.name || media.sticker}</AppText>
       {!!error && <Notice text={error} />}
-      <Confirmation label={strings.remove} detail={strings.deleteHint} danger disabled={busy}
+      <Confirmation label={saved ? strings.deleteSaved : strings.remove}
+        detail={saved ? strings.savedHint : strings.deleteHint} danger disabled={busy}
         cancel={mode ? close : () => setDeleting(false)} onPress={() => submit({ kind: 'delete' })} />
     </View>
   }
@@ -148,7 +151,10 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
     {canReplyTo(row, chat.blocked, thread.canReply) &&
       <Option label={strings.reply} icon={Reply} symbol="arrowshape.turn.up.left" disabled={busy}
         onPress={() => { thread.onReply(row.message_id); close() }} />}
-    {forwardingEnabled && online && !chat.blocked && !leaveVoice.current &&
+    {savedEnabled && !saved && canForward &&
+      <Option label={strings.saveToSaved} icon={Bookmark} symbol="bookmark" disabled={busy}
+        onPress={() => { if (!leaveVoice.current) { close(); void saveMessage(chat, row) } }} />}
+    {canForward &&
       <Option label="Переслать" icon={Forward} symbol="arrowshape.turn.up.right" disabled={busy}
         onPress={() => { if (!leaveVoice.current) show({ messageId: row.message_id, mode: 'forward' }) }} />}
     {copyText && <Option label={strings.copy} icon={Copy} symbol="doc.on.doc" disabled={busy}
@@ -159,7 +165,7 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
       setDraft({ text: row.text, mentions: row.mentions })
       setError('')
     }} />}
-    {canDelete && <Option label={strings.deleteForAll} icon={Trash2} symbol="trash" danger disabled={busy}
+    {canDelete && <Option label={saved ? strings.deleteSaved : strings.deleteForAll} icon={Trash2} symbol="trash" danger disabled={busy}
       onPress={() => {
         if (web) return show({ messageId: row.message_id, mode: 'delete' })
         setError('')

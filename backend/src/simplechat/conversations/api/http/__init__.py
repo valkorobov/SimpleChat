@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from simplechat.conversations.application.ports.inbound import (
@@ -14,6 +14,11 @@ from simplechat.conversations.application.ports.inbound import (
     SystemEventKind,
 )
 from simplechat.conversations.domain import Role
+from simplechat.shared.errors import AppError
+
+
+class OpenSavedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class OpenDirectRequest(BaseModel):
@@ -58,7 +63,7 @@ class ReadReceiptResponse(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    kind: Literal["direct", "group"]
+    kind: Literal["direct", "group", "saved"]
     chat_id: UUID
     membership_id: UUID
     peer: PeerResponse | None
@@ -97,7 +102,7 @@ class ChatResponse(BaseModel):
                 else None,
             )
         return cls(
-            kind="direct" if item.peer else "group",
+            kind="saved" if item.saved else "direct" if item.peer else "group",
             title=item.title,
             description=item.description,
             members_count=item.members_count,
@@ -148,6 +153,7 @@ class SecurityChatPreviewResponse(BaseModel):
 
 class ChatCapabilities(BaseModel):
     replies: bool
+    saved_messages: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
     forwarding: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
     voice_messages: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
 
@@ -166,6 +172,20 @@ def make_router(
     include_list: bool = False,
 ) -> APIRouter:
     router = APIRouter(prefix="/chats", tags=["chats"])
+
+    @router.post("/saved", responses={201: {"model": ChatResponse}})
+    async def open_saved(
+        request: Request,
+        response: Response,
+        body: OpenSavedRequest | None = None,
+        actor: UUID = Depends(get_actor),
+        service: ConversationActions = Depends(get_service),
+    ) -> ChatResponse:
+        if request.query_params:
+            raise AppError("invalid_request", 422)
+        item, created = await service.open_saved(actor)
+        response.status_code = 201 if created else 200
+        return ChatResponse.from_item(item)
 
     @router.post("/direct")
     async def open_direct(
@@ -200,6 +220,7 @@ def add_list_route(
 ) -> None:
     @router.get("")
     async def list_chats(
+        include_saved: bool = False,
         service: ChatListReader = Depends(get_service),
         actor: UUID = Depends(get_actor),
     ) -> ChatListResponse:
@@ -218,11 +239,16 @@ def add_list_route(
                 unread_count=event.unread_count,
             )
         return ChatListResponse(
-            items=[ChatResponse.from_item(item) for item in page.items],
+            items=[
+                ChatResponse.from_item(item)
+                for item in page.items
+                if include_saved or not item.saved
+            ],
             system=system,
             own_avatar_id=page.own_avatar_id,
             capabilities=ChatCapabilities(
                 replies=True,
+                saved_messages=include_saved and os.getenv("SIMPLECHAT_SAVED_MESSAGES") == "1",
                 forwarding=os.getenv("SIMPLECHAT_FORWARDING") == "1",
                 voice_messages=os.getenv("SIMPLECHAT_VOICE_MESSAGES") == "1",
             ),

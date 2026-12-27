@@ -21,6 +21,7 @@ from tests.integration import test_api, test_media
 from tests.integration.stack import Cluster, gateway
 from tests.integration.test_api import PASSWORD, Session, auth
 from tests.integration.test_groups import account, group, join, membership
+from tests.integration.test_message_actions import command, send
 from tests.socket_client import web_socket
 
 ARCHIVE_DIR = Path(__file__).resolve().parents[3] / "ops" / "backup"
@@ -178,6 +179,9 @@ async def test_restore_with_live_revocations(
         json={"token": None, "device_secret": os.urandom(32).hex()},
     )
     assert response.status_code == 204
+    monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
+    saved = (await api.post("chats/saved", headers=auth(alice))).raise_for_status().json()
+    note = await send(api, alice, saved, command("private note"))
     room = await group(api, alice)
     owner = membership(alice, room)
     member = await join(api, alice, room, bob)
@@ -264,7 +268,7 @@ async def test_restore_with_live_revocations(
             await archive.restore(vault, url, target, sid, first)
         started = monotonic()
         result = await archive.restore(vault, url, target, sid, receipt)
-        assert result["assets"] == 1 and result["objects"] == 2 and result["messages"] == 1
+        assert result["assets"] == 1 and result["objects"] == 2 and result["messages"] == 2
         assert target.size("objects/" + removed_id + "/content") is None
         assert target.size("objects/" + removed_id + "/preview") is None
         for owner in ("profile", "inbox"):
@@ -346,6 +350,12 @@ async def test_restore_with_live_revocations(
             owner_auth = await login("alice")
             guest_auth = await login("boris")
             assert (await restored.get("me", headers=owner_auth)).json() == alice["profile"]
+            reopened = await restored.post("chats/saved", headers=owner_auth)
+            assert reopened.status_code == 200
+            assert reopened.json()["membership_id"] == saved["membership_id"]
+            assert reopened.json()["last_message"]["message_id"] == note["message_id"]
+            private_path = "chats/" + saved["chat_id"] + "/messages"
+            assert (await restored.get(private_path, headers=guest_auth)).status_code == 404
             [restored_chat] = (await restored.get("chats", headers=owner_auth)).json()["items"]
             assert restored_chat["read_receipts"] == [{"after_seq": "0", "through_seq": seq}]
             assert (await restored.get("chats", headers=guest_auth)).json()["items"] == []

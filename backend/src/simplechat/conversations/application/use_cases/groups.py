@@ -320,6 +320,8 @@ class GroupService:
     ) -> None:
         async with self.uow.transaction():
             grant = await self.access.authorize(actor, chat, mid, write=True)
+            if grant.saved and (muted is not None or hidden is not None):
+                raise AppError("invalid_preferences", 422)
             if (hidden and grant.group) or sum(
                 bool(flag) for flag in (hidden, archived, pinned)
             ) > 1:

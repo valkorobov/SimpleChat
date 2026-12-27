@@ -35,7 +35,7 @@ export function ChatInfo({ chat, quick = false }: { chat: Chat; quick?: boolean 
   const update = (fields: Parameters<typeof commands.preferences>[0]) =>
     run(() => commands.preferences(fields), () => show(null))
   const compact = isIOS && fontScale <= 1.15 && width >= 360
-  const subtitle = chat.peer ? '@' + chat.peer.username : groups[chat.role]
+  const subtitle = chat.kind === 'saved' ? 'Личные заметки и файлы' : chat.peer ? '@' + chat.peer.username : groups[chat.role]
   return <View style={{ gap: quick ? space.xs : isIOS ? space.lg : space.md }}>
     {quick ? <Separator /> : isIOS ? <View style={{ alignItems: 'center', gap: space.xs }}>
       <Avatar name={chat.title} size={80} chat={chat} />

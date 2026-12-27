@@ -519,6 +519,17 @@
             "title": "Replies",
             "type": "boolean"
           },
+          "saved_messages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Messages"
+          },
           "voice_messages": {
             "anyOf": [
               {
@@ -639,7 +650,8 @@
           "kind": {
             "enum": [
               "direct",
-              "group"
+              "group",
+              "saved"
             ],
             "title": "Kind",
             "type": "string"
@@ -2627,6 +2639,12 @@
           "account_id"
         ],
         "title": "OpenDirectRequest",
+        "type": "object"
+      },
+      "OpenSavedRequest": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "OpenSavedRequest",
         "type": "object"
       },
       "Options": {
@@ -6392,6 +6410,16 @@
         "operationId": "list_chats_v1_chats_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "include_saved",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Saved",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-SimpleChat-Client",
             "required": true,
@@ -6593,6 +6621,96 @@
         "summary": "Create",
         "tags": [
           "groups"
+        ]
+      }
+    },
+    "/v1/chats/saved": {
+      "post": {
+        "operationId": "open_saved_v1_chats_saved_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OpenSavedRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Saved",
+        "tags": [
+          "chats"
         ]
       }
     },

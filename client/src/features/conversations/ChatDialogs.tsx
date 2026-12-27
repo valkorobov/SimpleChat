@@ -79,7 +79,8 @@ function DialogContent({ dialog: panel, rowAnchor }: { dialog: ChatPanel; rowAnc
     : dialog === 'createGroup' ? 'write'
     : editingGroup ? 'chatInfo' : null
   const title = card ? ru.profile : typeof dialog === 'object' ? member ? groups.member : message
-    ? dialog.mode === 'forward' ? 'Кому переслать' : dialog.mode === 'edit' ? messages.edit : dialog.mode === 'delete' ? messages.deleteForAll : messages.menu
+    ? dialog.mode === 'forward' ? 'Кому переслать' : dialog.mode === 'edit' ? messages.edit
+      : dialog.mode === 'delete' ? (chat?.kind === 'saved' ? messages.deleteSaved : messages.deleteForAll) : messages.menu
     : ru.event : titles[dialog]
   const key = byId ? panel.profileId : byName ? '@' + panel.handle
     : typeof dialog !== 'object' ? dialog : member ? dialog.memberId

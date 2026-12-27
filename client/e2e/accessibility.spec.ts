@@ -95,7 +95,7 @@ test('Загрузка чатов сменяется ошибкой и повт�
   await prepareFixture(page)
   const pending = Promise.withResolvers<void>()
   let failures = 0
-  await page.route('**/v1/chats', async route => {
+  await page.route('**/v1/chats?include_saved=true', async route => {
     await pending.promise
     await route.fulfill({ status: 503, json: { code: 'unavailable' } })
     failures++
@@ -115,7 +115,7 @@ test('Загрузка чатов сменяется ошибкой и повт�
   const retry = button(page, 'Попробовать снова')
   await expect(retry).toBeVisible()
   await expect(loading).toHaveCount(0)
-  await page.unroute('**/v1/chats')
+  await page.unroute('**/v1/chats?include_saved=true')
   await retry.click()
   const row = page.getByRole('button', { name: /^Максим Лебедев,/ })
   await expect(row).toBeVisible()

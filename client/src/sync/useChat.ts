@@ -4,7 +4,7 @@ import * as Network from 'expo-network';
 import { useContext, useEffect, useMemo, useReducer, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
-  changeMessage, getChats, getEvents, getHistory, getMessageContext, getPresence, markRead, openDirect, sendMessage,
+  changeMessage, getChats, getEvents, getHistory, getMessageContext, getPresence, markRead, openDirect, openSaved, sendMessage,
   type Chat, type ChatList, type History, type Message, type MessageAction, type MessageContext,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
@@ -326,11 +326,31 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
   }
 
-  type Transfer = { id: string; source: string; target: Chat; state: 'sending' | 'preparing' | 'failed' | 'sent'; error?: string };
-  let transfer: Transfer | undefined;
+  type Transfer = {
+    id: string; source: string; target?: Pick<Chat, 'kind' | 'membership_id' | 'title'>;
+    state: 'sending' | 'preparing' | 'failed' | 'sent';
+    error?: string; retrySave?: Pick<Message, 'message_id' | 'content_version'>;
+  };
+  const transfers = new Map<string, Transfer>();
+  function latestTransfer(source?: string) {
+    if (!source || !transfers.size) return;
+    return [...transfers.values()].reverse().find(item => item.source === source &&
+      (item.retrySave || item.error || item.state === 'sent' || queue.list().some(row => row.id === item.id)));
+  }
+  function startTransfer(transfer: Transfer) {
+    for (const prior of transfers.values()) {
+      if (prior.source === transfer.source && (prior.state === 'sent' || prior.error)) transfers.delete(prior.id);
+    }
+    if (transfer.target) {
+      const { membership_id, kind, title } = transfer.target;
+      transfer.target = { membership_id, kind, title };
+    }
+    transfers.set(transfer.id, transfer);
+  }
   function progress(id: string, state: Transfer['state'], error?: string) {
-    if (transfer?.id !== id || transfer.state === 'sent') return;
-    transfer = { ...transfer, state, error };
+    const transfer = transfers.get(id);
+    if (!transfer || transfer.state === 'sent') return;
+    transfers.set(id, { ...transfer, state, error });
     render();
   }
 
@@ -344,7 +364,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         source_message_id: row.message_id, source_content_version: row.content_version },
     }, ready(target));
     if (!item) return false;
-    transfer = { id: item.id, target, source: source.membership_id, state: 'sending' };
+    startTransfer({ id: item.id, target, source: source.membership_id, state: 'sending' });
     if (item.status === 'sending') void transmit(target, item);
     else {
       // A cold iOS destination must catch up without selecting it or advancing its read cursor.
@@ -576,9 +596,12 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       render();
     }
     presence.reconcile(rows);
-    if (transfer && transfer.state !== 'sent' && !transfer.error &&
-        !rows.some(row => row.membership_id === transfer?.target.membership_id)) {
-      progress(transfer.id, 'failed', 'Чат получателя больше недоступен');
+    for (const transfer of transfers.values()) {
+      if (!rows.some(row => row.membership_id === transfer.source)) transfers.delete(transfer.id);
+      else if (transfer.target && transfer.state !== 'sent' && !transfer.error &&
+          !rows.some(row => row.membership_id === transfer.target?.membership_id)) {
+        progress(transfer.id, 'failed', 'Чат получателя больше недоступен');
+      }
     }
     queue.retain(owner, rows);
     const listed = new Map(rows.map(chat => [chat.chat_id, chat.last_event_seq]));
@@ -629,7 +652,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     if (!current(signal)) return;
     if (!rows) {
       for (const id of requested) {
-        if (transfer?.id === id) progress(id, 'failed');
+        if (transfers.has(id)) progress(id, 'failed');
         else manual.add(id);
       }
       return;
@@ -782,6 +805,58 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
     reload();
     return chat;
+  }
+
+  let openingSaved: Promise<Chat> | undefined;
+  function getSaved() {
+    const known = chats().find(chat => chat.kind === 'saved');
+    if (known) return Promise.resolve(known);
+    if (!online() || !current(controller.signal)) return Promise.reject(new ApiError(0, 'offline'));
+    openingSaved ??= open(() => openSaved(sessionId)).finally(() => { openingSaved = undefined; });
+    return openingSaved;
+  }
+
+  // The source ID covers first open, before an outbox command has its own ID.
+  async function saveMessage(source: Chat, row: Pick<Message, 'message_id' | 'content_version'>) {
+    const { message_id: id, content_version } = row;
+    const membership = source.membership_id;
+    if (source.kind === 'saved' || !writable(source) || source.chat_id !== selected ||
+        !foreground || !online() || transfers.get(id)?.state === 'sending') return;
+    const known = chats().find(chat => chat.kind === 'saved');
+    const pending = known && queue.list(known.chat_id).find(item => item.forward?.source_message_id === id);
+    if (pending) {
+      // Restore a dismissed retry action without issuing a second command.
+      if (pending.status === 'failed') {
+        startTransfer({ id: pending.id, source: membership, target: known, state: 'failed' });
+        render();
+      }
+      return;
+    }
+    startTransfer({ id, source: membership, state: 'sending', retrySave: { message_id: id, content_version } });
+    render();
+    let target: Chat;
+    try {
+      target = await getSaved();
+    } catch {
+      if (current(controller.signal)) progress(id, 'failed');
+      return;
+    }
+    if (!current(controller.signal) || source.chat_id !== selected || !member(source)) {
+      transfers.delete(id);
+      return;
+    }
+    if (queue.list(target.chat_id).some(item => item.forward?.source_message_id === id)) {
+      transfers.delete(id);
+      render();
+      return;
+    }
+    const latest = replies.get(membership)?.contextMessage(id) ??
+      historyOf(source)?.items.find(item => item.message_id === id);
+    if (!latest || latest.deleted_at || latest.content_version !== content_version) {
+      progress(id, 'failed', 'Сообщение изменилось или больше недоступно.');
+    } else if (forward(source, latest, target)) {
+      transfers.delete(id);
+    } else progress(id, 'failed');
   }
 
   function start() {
@@ -1075,6 +1150,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       },
       onDiscard(key: string) {
         queue.remove(key);
+        transfers.delete(key);
         manual.delete(key);
         if (id) errors.delete(id);
         if (chat) trimReplies(chat);
@@ -1109,7 +1185,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
-    forward,
+    forward, getSaved, saveMessage,
     async checkOrigin(group: Chat, target: string, signal: AbortSignal) {
       const source = selected;
       const request = AbortSignal.any([signal, memberSignal(group.membership_id)]);
@@ -1118,15 +1194,13 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       return current(request) && selected === source && member(group) &&
         page.items.some(row => row.message_id === target && !row.deleted_at);
     },
-    get transfer() {
-      if (transfer && !transfer.error && transfer.state !== 'sent' && !queue.list().some(item => item.id === transfer?.id)) {
-        return undefined;
-      }
-      return transfer;
-    },
-    dismissTransfer() { transfer = undefined; render(); },
+    latestTransfer,
+    dismissTransfer(id: string) { transfers.delete(id); render(); },
     retryTransfer() {
+      const source = chats().find(item => item.chat_id === selected);
+      const transfer = latestTransfer(source?.membership_id);
       if (!transfer || !online() || transfer.state !== 'failed' || transfer.error) return;
+      if (source && transfer.retrySave) return void saveMessage(source, transfer.retrySave);
       manual.add(transfer.id);
       progress(transfer.id, 'sending');
       reload();
@@ -1188,8 +1262,11 @@ export function useChat(session: Session, selectedId?: string) {
   const actions = sync.actions(locked ? undefined : chat, locked ? [] : feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
   return {
+    savedEnabled: list.data?.capabilities?.saved_messages === true || chats.some(chat => chat.kind === 'saved'),
+    getSaved: sync.getSaved, saveMessage: sync.saveMessage,
     forwardingEnabled: list.data?.capabilities?.forwarding === true,
-    checkOrigin: sync.checkOrigin, forward: sync.forward, transfer: sync.transfer, dismissTransfer: sync.dismissTransfer, retryTransfer: sync.retryTransfer,
+    checkOrigin: sync.checkOrigin, forward: sync.forward, transfer: sync.latestTransfer(chat?.membership_id),
+    dismissTransfer: sync.dismissTransfer, retryTransfer: sync.retryTransfer,
     voiceEnabled: list.data?.capabilities?.voice_messages === true,
     chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,

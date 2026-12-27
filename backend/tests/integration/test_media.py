@@ -80,6 +80,37 @@ async def upload(
     return grant
 
 
+async def test_saved_attachment_access(objects, api, users, monkeypatch):
+    from tests.integration.test_message_actions import send
+
+    monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
+    alice, bob = users
+    saved = (await api.post("chats/saved", headers=auth(alice))).raise_for_status().json()
+    denied = await api.post(
+        "uploads",
+        headers=membership(bob, saved),
+        json={
+            "chat_id": saved["chat_id"],
+            "size": len(picture()),
+            "name": "note.jpg",
+            "mime": "image/jpeg",
+            "kind": "photo",
+        },
+    )
+    assert denied.status_code == 404
+    grant = await upload(api, membership(alice, saved), saved, picture())
+    note = await send(
+        api,
+        alice,
+        saved,
+        {"kind": "photo", "asset_id": grant["asset_id"], "client_message_id": str(uuid4())},
+    )
+    for variant in ["preview", "content"]:
+        path = "messages/" + note["message_id"] + "/attachment?variant=" + variant
+        assert (await api.get(path, headers=auth(bob))).status_code == 404
+        assert (await api.get(path, headers=auth(alice))).raise_for_status().content
+
+
 async def test_history_preview_revocation_rejoin_and_cleanup(
     objects: Storage, api: AsyncClient, users: tuple[Session, Session], engine: AsyncEngine, app
 ) -> None:

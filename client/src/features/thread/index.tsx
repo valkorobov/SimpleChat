@@ -1,5 +1,5 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
-import { ChevronLeft, Info, MessagesSquare, Phone, Video } from 'lucide-react-native'
+import { Bookmark, ChevronLeft, Info, MessagesSquare, Phone, Video } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
@@ -134,7 +134,7 @@ function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
   onLoadMore, onRetry, onDiscard, positions, active, onRead, footer, navigation,
 }: ThreadProps & { footer: RefObject<ViewInstance | null>; navigation: ReturnType<typeof useReplyNavigation> }) {
-  const { show, thread, session, onMenuVisible, forwardingEnabled, online, leaveVoice } = useChats()
+  const { show, thread, session, onMenuVisible, savedEnabled, saveMessage, forwardingEnabled, online, leaveVoice } = useChats()
   const { onChangeMessage, onReply, onSendWithoutReply, canReply, getReply } = thread
   const { visit, destination, highlighted, context, open } = navigation
   const roster = useMembers(chat, nativeActions && chat.role === 'admin')
@@ -155,14 +155,17 @@ function History({
     loadEarlier: !visit && hasMore && !fetchingMore && !error ? onLoadMore : undefined,
   })
   const { divider, pinned, away, attach, capture, seek } = position
-  const handlers = useRef({ onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open })
+  const handlers = useRef({ onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open, chat })
   useLayoutEffect(() => {
-    handlers.current = { onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open }
+    handlers.current = { onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open, chat }
   })
   const actions = useMemo(() => ({
     onMenu: (messageId: string, mode?: MessageMode, anchor?: MenuAnchor) => {
       if (mode !== 'forward' || !leaveVoice.current) show({ messageId, mode, anchor })
     },
+    onSave: savedEnabled && chat.kind !== 'saved' ? (row: Message) => {
+      if (!leaveVoice.current) void saveMessage(handlers.current.chat, row)
+    } : undefined,
     onView: (attachmentId: string) => show({ attachmentId }),
     onRetry: (id: string) => handlers.current.onRetry(id),
     onDiscard: (id: string) => handlers.current.onDiscard(id),
@@ -171,7 +174,7 @@ function History({
     onJump: (target: string, source: string) => handlers.current.open(target, capture(source)),
     onReaction: (id: string, emoji: string, add: boolean) =>
       handlers.current.onChangeMessage(id, { kind: 'reaction', emoji, add }),
-  }), [show, capture, leaveVoice])
+  }), [show, capture, leaveVoice, savedEnabled, saveMessage, chat.kind])
   const continuous = useRef<ViewInstance>(null)
   useLayoutEffect(() => {
     if (Platform.OS === 'web' && continuous.current) {
@@ -228,6 +231,7 @@ function History({
       attach={attachCell}
       mine={mine}
       highlighted={rowKey(item) === (contextRows ? visit?.target : highlighted)}
+      savedChat={chat.kind === 'saved'}
       canForward={forwardingEnabled && online && !chat.blocked && !leaveVoice.current}
       capture={capture}
       canReply={canReply}
@@ -246,7 +250,8 @@ function History({
     />
   }
 
-  if (rows.length) {
+  const emptySaved = chat.kind === 'saved' && !hasMore && !pending.length && !context && messages.every(row => row.deleted_at)
+  if (rows.length && !emptySaved) {
     return (
       <View style={styles.root}>
         <View ref={continuous} style={[styles.root, context && { opacity: 0 }]} aria-hidden={!!context}
@@ -289,9 +294,10 @@ function History({
       {loading ? <Loading text={strings.loading} /> :
         !error && <>
           <View style={[styles.badge, { backgroundColor: colors.sent }]}>
-            <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.text} />
+            <SymbolIcon icon={chat.kind === 'saved' ? Bookmark : MessagesSquare}
+              symbol={chat.kind === 'saved' ? 'bookmark.fill' : 'bubble.left.and.bubble.right'} size={28} color={colors.text} />
           </View>
-          <AppText tone="secondary" style={styles.text}>{strings.firstMessage}</AppText>
+          <AppText tone="secondary" style={styles.text}>{chat.kind === 'saved' ? strings.savedEmpty : strings.firstMessage}</AppText>
         </>}
     </View>
   )

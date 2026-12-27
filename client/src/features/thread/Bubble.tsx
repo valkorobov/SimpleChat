@@ -34,6 +34,8 @@ export type Actions = {
 
 type BubbleProps = Actions & {
   row: Row
+  savedChat: boolean
+  onSave?: (row: Message) => void
   canForward: boolean
   capture: (id: string) => Anchor
   canReply: boolean
@@ -198,7 +200,7 @@ function StickerBubble({ id, pendingLabel, ...props }: BubbleProps & { id: strin
 function BubbleContent({
   row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
   onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
-  canForward, capture, canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted, sticker,
+  savedChat, onSave, canForward, capture, canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted, sticker,
 }: BubbleProps & { sticker?: ReturnType<typeof useSticker> }) {
   const { colors } = useTheme()
   const key = rowKey(row)
@@ -213,6 +215,7 @@ function BubbleContent({
   const rights = message && messageRights(message, mine, blocked, moderate)
   const reply = canReplyTo(message, blocked, canReply) ? () => onReply(key) : undefined
   const forward = canForward && message && !deleted ? () => onMenu(key, 'forward') : undefined
+  const save = forward && message && onSave ? () => onSave(message) : undefined
   const canAct = !!rights && (rights.react || rights.edit || rights.remove || !!forward || !!reply || (rights.copy && !!getCopyText()))
   const bubble = useRef<ViewInstance>(null)
   const menuButton = useRef<ViewInstance>(null)
@@ -235,10 +238,12 @@ function BubbleContent({
     .filter(Boolean).join(', ')
   const menu = canAct ? {
     accessibilityActions: [{ name: 'menu', label: strings.menu }, ...(reply ? [{ name: 'reply', label: strings.reply }] : []),
+      ...(save ? [{ name: 'save', label: strings.saveToSaved }] : []),
       ...(forward ? [{ name: 'forward', label: 'Переслать' }] : [])],
     onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
       if (nativeEvent.actionName === 'menu') open()
       if (nativeEvent.actionName === 'reply') reply?.()
+      if (nativeEvent.actionName === 'save') save?.()
       if (nativeEvent.actionName === 'forward') forward?.()
     },
   } : undefined
@@ -262,10 +267,11 @@ function BubbleContent({
         reaction: symbol, selected, run: () => react(id, !selected) })
     }
     if (reply) commands.push({ id: 'reply', title: strings.reply, symbol: 'arrowshape.turn.up.left', run: reply })
+    if (save) commands.push({ id: 'save', title: strings.saveToSaved, symbol: 'bookmark', run: save })
     if (forward) commands.push({ id: 'forward', title: 'Переслать', symbol: 'arrowshape.turn.up.right', run: forward })
     if (rights.copy) commands.push({ id: 'copy', title: strings.copy, symbol: 'doc.on.doc' })
     if (rights.edit) commands.push({ id: 'edit', title: strings.edit, symbol: 'pencil', run: () => onMenu(key, 'edit') })
-    if (rights.remove) commands.push({ id: 'delete', title: strings.deleteForAll, symbol: 'trash',
+    if (rights.remove) commands.push({ id: 'delete', title: savedChat ? strings.deleteSaved : strings.deleteForAll, symbol: 'trash',
       destructive: true, run: () => onMenu(key, 'delete') })
   }
   return (

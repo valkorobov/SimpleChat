@@ -7,6 +7,7 @@ import test from 'node:test'
 import type { Chat, ChatList, History, Message } from '../src/api/chat'
 import { createCache, unlock } from '../src/storage/manager.ts'
 import { repository } from '../src/storage/repository.ts'
+import { outgoingStatus } from '../src/sync/read.ts'
 import { validList } from '../src/sync/validList.ts'
 import { validSnapshot, validHistory } from '../src/sync/validHistory.ts'
 import { CACHE_TTL } from '../src/storage/types.ts'
@@ -33,6 +34,23 @@ function message(seq: string, target = chat): Message {
 function page(target = chat, seq = target.last_event_seq): History {
   return { membership_id: target.membership_id, items: [message(seq, target)], has_more: false, snapshot_seq: seq }
 }
+
+test('saved messages keep a single private membership in the cache without read marks', async () => {
+  const saved: Chat = { ...other, kind: 'saved', title: 'Избранное', members_count: 1 }
+  const snapshot = { items: [chat, saved] }
+  assert.ok(validList(snapshot))
+  for (const invalid of [{ role: 'owner' }, { unread_count: 1 }, { members_count: 2 }, { muted: true },
+    { hidden: true }, { blocked: true }, { read_receipts: [{ after_seq: '0', through_seq: '1' }] }] as Partial<Chat>[]) {
+    assert.equal(validList({ items: [{ ...saved, ...invalid }] }), false)
+  }
+  assert.equal(validList({ items: [saved, { ...saved, chat_id: 'c', membership_id: 'third' }] }), false)
+  assert.equal(outgoingStatus(saved, message('1', saved), 'sender'), undefined)
+  const { store } = await setup()
+  await store.saveList(snapshot, now, hints)
+  await store.saveHistory(saved, page(saved), now)
+  assert.deepEqual(await store.restore(now + 1), { list: snapshot, checkedAt: now })
+  assert.equal((await store.read(saved))?.history.items[0].text, 'Привет')
+})
 
 async function setup() {
   const db = sqlite()

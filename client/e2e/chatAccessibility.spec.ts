@@ -116,7 +116,7 @@ test('Фокус виден у крайних и единственной под
 })
 
 test('После блокировки входящий текст можно скопировать, у удалённого сообщения меню нет', async ({ page }) => {
-  const chats = page.waitForResponse('**/v1/chats')
+  const chats = page.waitForResponse('**/v1/chats?include_saved=true')
   await openFixture(page)
   const row = page.getByRole('button', { name: /^Максим Лебедев,/ })
   const history = page.waitForResponse('**/v1/chats/*/messages')
@@ -127,7 +127,7 @@ test('После блокировки входящий текст можно с�
   Object.assign(deleted, { deleted_at: deleted.created_at, text: '' })
   const chat = list.items.find((item: { chat_id: string }) => item.chat_id === live.chat_id)
   chat.blocked = true
-  await page.route('**/v1/chats', route => route.fulfill({ json: list }))
+  await page.route('**/v1/chats?include_saved=true', route => route.fulfill({ json: list }))
   await page.route('**/v1/chats/*/messages', route => route.fulfill({ json: messages }))
   await page.goto('/')
   await row.click()

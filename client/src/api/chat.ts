@@ -19,13 +19,19 @@ export type EventPage = Schema['EventPageResponse']
 export type Profile = Schema['Profile']
 
 export async function getChats(sessionId: string, signal: AbortSignal, activity = false) {
-  const list = await api.request<ChatList>('/chats', { sessionId, signal, activity })
+  const list = await api.request<ChatList>('/chats?include_saved=true', { sessionId, signal, activity })
   if (isIOS && !validList(list)) throw new ApiError(502, 'invalid_chat_list')
   return list
 }
 
 export function getPresence(sessionId: string, signal: AbortSignal) {
   return api.request<PresenceSnapshot>('/presence', { sessionId, signal })
+}
+
+export async function openSaved(sessionId: string) {
+  const chat = await api.request<Chat>('/chats/saved', { method: 'POST', sessionId, activity: true })
+  if (!validList({ items: [chat] }) || chat.kind !== 'saved') throw new ApiError(502, 'invalid_chat_list')
+  return chat
 }
 
 export function openDirect(sessionId: string, accountId: string) {

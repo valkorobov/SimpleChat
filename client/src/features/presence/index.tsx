@@ -36,7 +36,7 @@ export function useThreadSubtitle(chat?: Chat) {
   const writing = useSyncExternalStore(typing.subscribe, () => typing.visible(chat), () => false)
   if (writing) return { full: 'Печатает…', compact: 'Печатает…', online: status?.online,
     hasStatus: true, typing: true }
-  const fallback = chat?.kind === 'group' ? groups.people(chat.members_count) :
+  const fallback = chat?.kind === 'saved' ? 'Личные заметки и файлы' : chat?.kind === 'group' ? groups.people(chat.members_count) :
     chat?.peer ? '@' + chat.peer.username.replace(/^@/, '') : ''
   return { full: status?.full ?? fallback, compact: status?.compact ?? fallback,
     online: status?.online, hasStatus: !!status }

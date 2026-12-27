@@ -1,11 +1,11 @@
-import { LogOut } from 'lucide-react-native'
-import { useEffect, useState } from 'react'
+import { Bookmark, LogOut } from 'lucide-react-native'
+import { useContext, useEffect, useState } from 'react'
 import { AppState } from 'react-native'
 import { isIPad } from '../../platform/apple'
 import { ListRow } from '../../ui/controls'
 import { PhoneSheet } from '../../ui/Sheet'
 import { ru } from '../../ui/strings'
-import type { LocalPanel } from '../chatContext'
+import { CachedPane, type LocalPanel } from '../chatContext'
 import { local } from '../offline/content'
 import type { LocalAccess } from '../offline/Local'
 import { DataStorage } from './DataStorage'
@@ -14,7 +14,11 @@ import { AppearanceSettings, PreferenceList } from './PreferenceList'
 type Open = (page: LocalPanel) => void
 
 export function OfflinePreferences({ open, onForget }: { open: Open; onForget?: () => void }) {
+  const pane = useContext(CachedPane)
+  const saved = pane?.chats.find(chat => chat.kind === 'saved')
   return <PreferenceList open={open}
+    saved={saved && <ListRow label="Избранное" icon={Bookmark} symbol="bookmark.fill" disclosure
+      onPress={() => { open(null); pane?.select(saved) }} />}
     exit={<ListRow testID="offline-forget" label={local.forget} icon={LogOut}
       symbol="rectangle.portrait.and.arrow.right" danger disabled={!onForget} onPress={() => onForget?.()} />} />
 }

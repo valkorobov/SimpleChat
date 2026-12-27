@@ -1,3 +1,4 @@
+import { Bookmark } from 'lucide-react-native'
 import { useContext } from 'react'
 import { View, Text } from 'react-native'
 import { useTheme } from './theme'
@@ -7,12 +8,23 @@ import { PrivateImage } from '../features/media/PrivateImage'
 import { avatarKey } from '../features/media/images'
 import { MediaOwner } from '../features/offline/MediaOwner'
 
+export function SavedAvatar({ size = 44 }: { size?: number }) {
+  const { colors } = useTheme()
+  return <View accessible={false} aria-hidden style={{
+    width: size, height: size, borderRadius: size / 2, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: colors.accent,
+  }}>
+    <Bookmark size={size * .5} color={colors.onAccent} fill={colors.onAccent} />
+  </View>
+}
+
 export function Avatar({ name, size = 44, chat, accountId, revision, local }: {
   name: string; size?: number; chat?: Chat; accountId?: string; revision?: string | null; local?: boolean
 }) {
   const { colors } = useTheme()
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => [...part][0]).join('').toUpperCase()
   const access = useContext(MediaOwner)
+  if (chat?.kind === 'saved') return <SavedAvatar size={size} />
   const readOnly = local || access?.readOnly
   const sessionId = readOnly ? undefined : api.current()?.session_id
   const cacheKey = avatarKey(chat, accountId && access?.owner.accountId === accountId ? revision : undefined)

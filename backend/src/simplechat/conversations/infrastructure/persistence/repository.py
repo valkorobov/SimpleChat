@@ -69,7 +69,11 @@ def _entries(
             ReadReceiptRow,
             and_(ReadReceiptRow.chat_id == ChatRow.id, ReadReceiptRow.sender_id == account_id),
         )
-        .where(MembershipRow.account_id == account_id, ChatRow.closed_at.is_(None))
+        .where(
+            MembershipRow.account_id == account_id,
+            ChatRow.closed_at.is_(None),
+            or_(ChatRow.saved_owner_id.is_(None), ChatRow.saved_owner_id == account_id),
+        )
     )
 
 
@@ -106,12 +110,44 @@ def _entry(
         )
         if receipts
         else (),
+        saved=chat.kind == "saved",
     )
 
 
 @dataclass(slots=True)
 class SqlConversationRepository:
     session: AsyncSession
+
+    async def open_saved(
+        self, actor: UUID, chat: UUID, membership: UUID, now: datetime, *, create: bool
+    ) -> tuple[DirectEntry, bool]:
+        created = False
+        if create:
+            claimed = await self.session.scalar(
+                pg_insert(ChatRow)
+                .values(id=chat, kind="saved", saved_owner_id=actor, created_at=now)
+                .on_conflict_do_nothing(
+                    index_elements=[ChatRow.saved_owner_id],
+                    index_where=ChatRow.saved_owner_id.is_not(None),
+                )
+                .returning(ChatRow.id)
+            )
+            if claimed is not None:
+                await self.session.execute(
+                    insert(MembershipRow).values(
+                        id=membership, account_id=actor, chat_id=chat, opened_at=now
+                    )
+                )
+                created = True
+
+        # A concurrent creator commits both rows before ON CONFLICT returns.
+        query = _entries(actor).where(ChatRow.saved_owner_id == actor).with_for_update(of=ChatRow)
+        row = (await self.session.execute(query)).one_or_none()
+        if row is None:
+            raise AppError(
+                "saved_disabled" if not create else "chat_not_found", 403 if not create else 404
+            )
+        return _entry(*row._tuple()), created
 
     async def open_direct(
         self,
@@ -206,6 +242,7 @@ class SqlConversationRepository:
             .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
             .where(
                 MembershipRow.account_id == account_id,
+                or_(ChatRow.saved_owner_id.is_(None), ChatRow.saved_owner_id == account_id),
                 MembershipRow.chat_id == chat_id,
                 ChatRow.closed_at.is_(None),
             )
@@ -220,13 +257,21 @@ class SqlConversationRepository:
             row.kind == "group",
             bool(pair and await blocked(self.session, pair)),
             row.last_read_seq,
+            saved=row.kind == "saved",
         )
 
     async def readers(self, chat_id: UUID) -> set[UUID]:
         query = (
             select(MembershipRow.account_id)
             .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
-            .where(MembershipRow.chat_id == chat_id, ChatRow.closed_at.is_(None))
+            .where(
+                MembershipRow.chat_id == chat_id,
+                ChatRow.closed_at.is_(None),
+                or_(
+                    ChatRow.saved_owner_id.is_(None),
+                    ChatRow.saved_owner_id == MembershipRow.account_id,
+                ),
+            )
         )
         return set(await self.session.scalars(query))
 

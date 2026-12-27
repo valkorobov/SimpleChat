@@ -1,3 +1,4 @@
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from uuid import UUID
@@ -36,6 +37,22 @@ class ConversationService:
     system: SystemPreviewReader | None = None
     media: Avatars | None = None
     prepare_profiles: Callable[[set[UUID]], Awaitable[None]] | None = None
+
+    async def open_saved(self, account_id: UUID) -> tuple[ChatItem, bool]:
+        async with self.uow.transaction(snapshot=False):
+            entry, created = await self.repository.open_saved(
+                account_id,
+                self.ids.new(),
+                self.ids.new(),
+                self.clock.now(),
+                create=os.getenv("SIMPLECHAT_SAVED_MESSAGES") == "1",
+            )
+            previews = await self.previews.previews(
+                account_id, {entry.chat_id: entry.last_read_seq}
+            )
+            if created:
+                await self.changes.user_changed(account_id)
+            return _item(entry, None, previews.get(entry.chat_id)), created
 
     async def open_direct(self, account_id: UUID, peer_id: UUID) -> ChatItem:
         if self.prepare_profiles:
@@ -85,7 +102,8 @@ class ConversationService:
             ids = {e.peer_id for e in entries if e.peer_id is not None}
             avatars = (
                 await self.media.avatars(
-                    ids | {account_id}, {e.chat_id for e in entries if not e.peer_id}
+                    ids | {account_id},
+                    {e.chat_id for e in entries if not e.peer_id and not e.saved},
                 )
                 if self.media
                 else {}
@@ -110,7 +128,7 @@ class ConversationService:
             ids.update(
                 previews[e.chat_id].message.sender_id
                 for e in entries
-                if e.peer_id is None and e.chat_id in previews
+                if not e.saved and e.peer_id is None and e.chat_id in previews
             )
             peers = await self.profiles.profiles(ids)
             items = []
@@ -120,7 +138,7 @@ class ConversationService:
                     # A partial response would look like revoked access to the client.
                     raise AppError("profile_unavailable", 503)
                 preview = previews.get(entry.chat_id)
-                if preview and not peer:
+                if preview and not peer and not entry.saved:
                     preview = replace(
                         preview,
                         message=replace(
@@ -150,7 +168,7 @@ class ConversationService:
             previews = await self.previews.previews(account_id, {chat_id: position})
             if changed:
                 affected = {account_id}
-                if not access.blocked:
+                if not access.blocked and not access.saved:
                     spans = await self.previews.receipt_spans(
                         chat_id, account_id, access.last_read_seq, position
                     )
@@ -202,7 +220,8 @@ def _item(entry: DirectEntry, peer: Peer | None, preview: ChatPreview | None) ->
         chat_id=entry.chat_id,
         membership_id=entry.membership_id,
         peer=peer,
-        title=peer.display_name if peer else entry.title or "",
+        saved=entry.saved,
+        title="Избранное" if entry.saved else peer.display_name if peer else entry.title or "",
         description=entry.description,
         members_count=entry.members_count,
         role=entry.role,
@@ -217,5 +236,5 @@ def _item(entry: DirectEntry, peer: Peer | None, preview: ChatPreview | None) ->
         last_read_seq=entry.last_read_seq,
         read_receipts=entry.read_receipts,
         last_message=preview.message if preview else None,
-        unread_count=preview.unread_count if preview else 0,
+        unread_count=preview.unread_count if preview and not entry.saved else 0,
     )

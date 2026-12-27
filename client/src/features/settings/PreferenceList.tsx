@@ -61,9 +61,10 @@ export function AppearanceSettings() {
 
 // The read-only shell supplies only local navigation. Neither the profile nor
 // account actions are fetched or inferred from the current transport session.
-export function PreferenceList({ account, open, exit, error }: {
+export function PreferenceList({ account, open, exit, error, saved }: {
   account?: Account
   open: (page: LocalPage) => void
+  saved?: ReactNode
   exit: ReactNode
   error?: ReactNode
 }) {
@@ -87,6 +88,7 @@ export function PreferenceList({ account, open, exit, error }: {
       </Pressable>
     </Section>
     <SettingsGroup>
+      {saved}
       <ListRow label={ru.theme} icon={Moon} symbol="circle.lefthalf.filled" value={ru[mode]}
         disabled={account?.busy} disclosure onPress={() => open('appearance')} />
       {isIOS && <ListRow label={ru.storage} icon={HardDrive} symbol="internaldrive" disabled={account?.busy}

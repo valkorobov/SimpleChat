@@ -60,6 +60,7 @@ test('only message hints can open a direct chat and both kinds require current g
     assert.deepEqual(hint, { kind, chatId: chat_id, membershipId: membership_id })
     assert.equal(canOpenPush(hint, [group]), true)
     assert.equal(canOpenPush(hint, [{ ...group, kind: 'direct' }]), kind === 'message')
+    assert.equal(canOpenPush(hint, [{ ...group, kind: 'saved' }]), false)
     assert.equal(canOpenPush(hint, []), false)
     for (const change of [{ hidden: true }, { muted: true }, { blocked: true },
       { chat_id: membership_id }, { membership_id: chat_id }]) {

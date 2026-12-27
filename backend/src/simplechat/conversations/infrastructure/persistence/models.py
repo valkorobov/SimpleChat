@@ -20,7 +20,17 @@ from simplechat.shared.database import Base
 
 class ChatRow(Base):
     __tablename__ = "chats"
-    __table_args__ = (CheckConstraint("last_event_seq >= 0", name="nonnegative_event_seq"),)
+    __table_args__ = (
+        CheckConstraint("last_event_seq >= 0", name="nonnegative_event_seq"),
+        CheckConstraint("(kind='saved') = (saved_owner_id IS NOT NULL)", name="saved_owner"),
+        Index(
+            "uq_chats_saved_owner",
+            "saved_owner_id",
+            unique=True,
+            postgresql_where=text("saved_owner_id IS NOT NULL"),
+        ),
+    )
+    saved_owner_id: Mapped[UUID | None]
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(16))

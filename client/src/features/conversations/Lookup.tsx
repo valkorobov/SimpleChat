@@ -14,6 +14,7 @@ import { ru } from '../../ui/strings'
 import { useChats } from '../chatContext'
 import { Note, Option } from '../groups/controls'
 import { groupError, groups } from '../groups/strings'
+import { SavedEntry } from './SavedEntry'
 
 function usePublicProfile(sessionId: string, id?: string) {
   return useQuery({
@@ -128,6 +129,7 @@ export function Lookup({ select, inviteTo, initialName = '', link = false }: {
   const person = stale ? undefined : details.data ?? peer
   return <View style={{ gap: 16 }}>
     {!link && <>
+      {!inviteTo && <SavedEntry />}
       {!inviteTo && <Option label={groups.createGroup} icon={Users} symbol="person.2" onPress={() => show('createGroup')} />}
       <AppText tone="secondary">{ru.searchInfo}</AppText>
       <Field icon={Search} symbol="magnifyingglass" invalid={!!error} autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"

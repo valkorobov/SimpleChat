@@ -25,12 +25,13 @@ function validReceipts(chat: Chat) {
 // Only a complete, unambiguous membership list can renew offline access.
 export function validList(list: ChatList) {
   if (!Array.isArray(list?.items)) return false
+  let saved = false
   const chats = new Set<string>()
   const memberships = new Set<string>()
   for (const chat of list.items) {
     if (!chat || !identifier(chat.chat_id) || !identifier(chat.membership_id) ||
       chats.has(chat.chat_id) || memberships.has(chat.membership_id) ||
-      !['direct', 'group'].includes(chat.kind) || typeof chat.hidden !== 'boolean' || typeof chat.archived !== 'boolean' ||
+      !['direct', 'group', 'saved'].includes(chat.kind) || typeof chat.hidden !== 'boolean' || typeof chat.archived !== 'boolean' ||
       typeof chat.blocked !== 'boolean' || typeof chat.blocked_by_me !== 'boolean' || typeof chat.muted !== 'boolean' ||
       !['owner', 'admin', 'member'].includes(chat.role) || !Number.isSafeInteger(chat.members_count) || chat.members_count < 0 ||
       !timestamp(chat.created_at) || (chat.pinned_at !== null && !timestamp(chat.pinned_at)) ||
@@ -39,6 +40,11 @@ export function validList(list: ChatList) {
       typeof chat.title !== 'string' || !sequence(chat.last_event_seq) || !sequence(chat.last_read_seq) ||
       !Number.isSafeInteger(chat.unread_count) || chat.unread_count < 0 ||
       BigInt(chat.last_read_seq) > BigInt(chat.last_event_seq) || !validReceipts(chat)) return false
+    if (chat.kind === 'saved') {
+      if (saved || chat.role !== 'member' || chat.members_count !== 1 || chat.avatar_id != null ||
+        chat.hidden || chat.blocked || chat.blocked_by_me || chat.muted || chat.unread_count || chat.read_receipts?.length) return false
+      saved = true
+    }
     const last = chat.last_message
     if (last !== null && (!last || !identifier(last.message_id) || !identifier(last.sender_id) ||
       !timestamp(last.created_at) || (last.deleted_at != null && !timestamp(last.deleted_at)) ||

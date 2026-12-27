@@ -42,6 +42,13 @@ test('a row menu follows the live membership and never falls back to another ope
 
 test('menu, accessibility actions and details reflect the current preferences', () => {
   const actions = (chat: Chat) => chatShortcuts(chat).map(({ name, label, fields }) => [name, label, fields])
+  assert.deepEqual(actions({ ...row, kind: 'saved' }), [
+    ['pin', 'Закрепить', { pinned: true }],
+    ['archive', 'В архив', { archived: true }],
+  ])
+  assert.deepEqual(actions({ ...row, kind: 'saved', archived: true }), [
+    ['archive', 'Вернуть из архива', { archived: false }],
+  ])
   assert.deepEqual(actions(row), [
     ['pin', 'Закрепить', { pinned: true }],
     ['mute', 'Отключить уведомления', { muted: true }],

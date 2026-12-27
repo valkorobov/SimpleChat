@@ -64,6 +64,7 @@ def fingerprint_row_sql(table: str) -> str:
     additions = {
         "invites": ("request_id",),
         "profiles": ("bio", "username_changed_at"),
+        "chats": ("saved_owner_id",),
         "messages": (
             "reply_to_message_id",
             "forward_author",
