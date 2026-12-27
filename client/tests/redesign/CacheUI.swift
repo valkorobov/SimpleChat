@@ -64,12 +64,29 @@ extension DesignUI {
 
     private var tablet: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
+    @discardableResult
+    private func checkOfflineHeader() -> CGRect {
+        let frame = checkChatsHeader()
+        guard !tablet else { return frame }
+        let bar = app.navigationBars.firstMatch
+        let title = bar.staticTexts["Чаты"].firstMatch.frame
+        let create = bar.buttons["Новый чат"].frame
+        XCTAssertTrue(connection.isHittable)
+        let status = connection.frame
+        print("offline-retry", status)
+        XCTAssertEqual(status.midX, frame.midX, accuracy: 1)
+        XCTAssertEqual(status.midY, create.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(title.maxX, status.minX)
+        XCTAssertLessThanOrEqual(status.maxX, create.minX)
+        return frame
+    }
+
     func testCacheNavigation() {
         openThread()
         let live = viewport.frame
         let last = bubble(100087).frame
         restartCached("offline")
-        checkChatsHeader()
+        checkOfflineHeader()
         capture("offline-list")
         checkOfflineAction("Новый чат")
         cachedRow.tap()
@@ -121,7 +138,7 @@ extension DesignUI {
         let header = checkChatsHeader()
         capture("online-list")
         restartCached("hold-refresh")
-        XCTAssertEqual(checkChatsHeader(), header)
+        XCTAssertEqual(checkOfflineHeader(), header)
         XCTAssertTrue(app.buttons["Архив"].isHittable)
         app.buttons["Архив"].tap()
         XCTAssertTrue(localRow(229).waitForExistence(timeout: 5))
@@ -129,6 +146,7 @@ extension DesignUI {
         capture("offline-archive")
         app.buttons["К чатам"].tap()
         XCTAssertTrue(cachedRow.waitForExistence(timeout: 5))
+        XCTAssertEqual(checkOfflineHeader(), header)
         fixture("cache/session-only")
     }
 

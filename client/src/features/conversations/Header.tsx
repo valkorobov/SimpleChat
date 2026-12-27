@@ -25,6 +25,10 @@ function SettingsButton() {
   return 'local' in pane ? <LocalSettingsButton onPress={() => pane.show('settings')} /> : <ProfileButton />
 }
 
+function ConnectionTitle() {
+  return <Connection />
+}
+
 function newChat(pane: ReturnType<typeof useChatPane>) {
   if ('local' in pane) explainOffline(pane.local)
   else pane.show('write')
@@ -89,6 +93,8 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     else (document.getElementById('archive-link') ?? document.getElementById('chat-search'))?.focus()
   }, [archive])
   const write = () => newChat(pane)
+  const phoneList = isIPhone && !archive
+  const connecting = 'local' in pane || pane.reconnecting
   const search = isIOS && (isIPad || searchTab) && <Stack.SearchBar ref={searchBar} placement={searchTab ? 'automatic' : 'stacked'}
     placeholder={searchTab ? ru.searchPlaceholder : ru.chatSearch} autoCapitalize="none"
     tintColor={colors.accent} textColor={colors.text} cancelButtonText={groups.cancel}
@@ -96,9 +102,12 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     onCancelButtonPress={() => onSearch('')} />
   if (searchTab) return search
   if (isIOS) return <>
-    {/* UIKit places its large title below toolbar items. Keep the bold phone
-        title and the system compose button in the same navigation bar row. */}
-    <Stack.Screen options={{ title: isIPhone && !archive ? '' : title }} />
+    {/* Center the retry control in the navigation bar independently of the
+        different widths of the leading title and trailing compose button. */}
+    <Stack.Screen options={{
+      title: phoneList ? '' : title,
+      headerTitle: phoneList && connecting ? ConnectionTitle : undefined,
+    }} />
     <Stack.Toolbar placement="left">
       {archive
         ? <Stack.Toolbar.Button icon="chevron.backward" accessibilityLabel={ru.back} onPress={back} />
@@ -107,12 +116,12 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
             {isIPad ? <SettingsButton /> :
               <AppText accessibilityRole="header" testID="chats-title" variant="title" numberOfLines={1}
                 maxFontSizeMultiplier={1.15} style={styles.phoneTitle}>{title}</AppText>}
-            <Connection compact={isIPad} />
+            {isIPad && <Connection compact />}
           </View>
         </Stack.Toolbar.View>}
     </Stack.Toolbar>
     <Stack.Toolbar placement="right">
-      {archive && ('local' in pane || pane.reconnecting) &&
+      {archive && connecting &&
         <Stack.Toolbar.View hidesSharedBackground><Connection compact /></Stack.Toolbar.View>}
       <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={ru.write}
         variant="prominent" tintColor={prominentTint} onPress={write} />
