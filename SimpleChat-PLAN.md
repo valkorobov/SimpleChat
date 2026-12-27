@@ -115,6 +115,8 @@ Identity, Chat, Realtime, Media, Notifications, Presence, File Delivery, Profile
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
+Следующий предложенный этап — [выделить Calls из Realtime](docs/calls-service-plan.md). Управление звонками и сигнализация перейдут в отдельный процесс. Основное соединение с чатами и доставка `call.changed` останутся в Realtime.
+
 | Компонент | Назначение |
 |---|---|
 | FastAPI и Pydantic | HTTP API, WebSocket, валидация входных данных, OpenAPI |
