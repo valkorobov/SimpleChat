@@ -22,7 +22,8 @@ export function ChatTabs() {
     light: paletteFor('light', highContrast).accent,
     dark: paletteFor('dark', highContrast).accent,
   })
-  return <NativeTabs tintColor={tint} disableTransparentOnScrollEdge>
+  // UIKit draws white digits on the tab badge in both appearances.
+  return <NativeTabs tintColor={tint} badgeBackgroundColor={paletteFor('light', highContrast).accent} disableTransparentOnScrollEdge>
     <NativeTabs.Trigger name="(list)" testID="tab-chats">
       <NativeTabs.Trigger.Icon sf={{ default: 'bubble.left.and.bubble.right', selected: 'bubble.left.and.bubble.right.fill' }} />
       <NativeTabs.Trigger.Label>{ru.chats}</NativeTabs.Trigger.Label>

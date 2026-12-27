@@ -104,7 +104,7 @@ function ChatNavigator({ session }: { session: Session }) {
                 headerShown: detail,
                 title: ru.chats,
                 statusBarStyle: scheme === 'dark' ? 'light' : 'dark',
-                headerTintColor: colors.accent,
+                headerTintColor: colors.text,
                 headerUserInterfaceStyle: scheme,
                 headerTransparent: detail,
                 headerShadowVisible: false,
@@ -114,9 +114,10 @@ function ChatNavigator({ session }: { session: Session }) {
                   headerBackButtonDisplayMode: 'minimal',
                 }),
                 ...(isIPad && wide && { gestureEnabled: false }),
-                contentStyle: tabs && !wide ? { backgroundColor: colors.surface }
-                  : isIOS && !detail ? { backgroundColor: colors.surface, paddingTop: top, paddingBottom: bottom }
-                  : { backgroundColor: colors.canvas, paddingBottom: isIOS ? bottom : 0 },
+                contentStyle: {
+                  backgroundColor: colors.canvas,
+                  ...(isIOS && (!tabs || wide) && { paddingTop: detail ? 0 : top, paddingBottom: bottom }),
+                },
                 animation: wide || web || reduceMotion ? 'none' : 'default',
               }
             }} />

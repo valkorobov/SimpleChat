@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
+import { light, paletteFor } from '../src/ui/colors'
 import { button, field } from './chat'
+import { rgb } from './colors'
 import { openFixture, prepareFixture } from './fixture'
 
 test('Наведение и нажатие различаются, инициалы профиля остаются непрозрачными', async ({ page }) => {
@@ -28,7 +30,7 @@ test('Наведение и нажатие различаются, инициа�
   await page.mouse.down()
   try {
     await expect(profile).toHaveCSS('opacity', '1')
-    await expect(profile).toHaveCSS('background-color', 'rgb(0, 100, 80)')
+    await expect(profile).toHaveCSS('background-color', rgb(light.accent))
   } finally { await page.mouse.move(1, 1); await page.mouse.up() }
   await page.getByRole('button', { name: /^Выходные в горах,/ }).click()
   await button(page, 'Отправить').hover()
@@ -46,7 +48,8 @@ test('Границы поиска и реакций видны, выделени
   const reaction = button(page, '❤️ 3').locator(':scope > div')
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
-    const edge = colorScheme === 'light' ? 'rgb(107, 126, 119)' : 'rgb(140, 158, 151)'
+    const palette = paletteFor(colorScheme, false)
+    const edge = rgb(palette.outline)
     await expect(search).toHaveCSS('border-top-width', '1px')
     await expect(search).toHaveCSS('border-top-color', edge)
     await expect(reaction).toHaveCSS('border-top-color', edge)
@@ -56,8 +59,7 @@ test('Границы поиска и реакций видны, выделени
         const style = getComputedStyle(el, '::selection')
         return [style.backgroundColor, style.color]
       })
-      expect(selected).toEqual(colorScheme === 'light'
-        ? ['rgb(0, 100, 80)', 'rgb(255, 255, 255)'] : ['rgb(133, 227, 194)', 'rgb(16, 36, 29)'])
+      expect(selected).toEqual([rgb(palette.accent), rgb(palette.onAccent)])
     }
   }
 })
@@ -116,12 +118,13 @@ test('Просмотр фото сохраняет тёмную палитру �
       const high = await page.evaluate(() => matchMedia('(prefers-contrast: more)').matches)
       await button(page, 'Закрыть').press('Tab')
       await expect(zoom).toBeFocused()
-      await expect(zoom).toHaveCSS('outline-color', high ? 'rgb(208, 217, 255)' : 'rgb(166, 184, 255)')
+      const viewer = paletteFor('dark', high)
+      await expect(zoom).toHaveCSS('outline-color', rgb(viewer.focus))
       for (const label of ['Закрыть', 'Увеличить', 'Показать подпись']) {
         const control = button(page, label)
         await control.hover()
-        await expect(control.locator('svg')).toHaveAttribute('stroke', high ? '#97FAD4' : '#85E3C2')
-        await expect(control).toHaveCSS('background-color', high ? 'rgb(33, 47, 40)' : 'rgb(50, 62, 57)')
+        await expect(control.locator('svg')).toHaveAttribute('stroke', viewer.text)
+        await expect(control).toHaveCSS('background-color', rgb(viewer.pressed))
       }
     }
   }

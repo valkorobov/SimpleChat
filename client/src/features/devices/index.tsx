@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Monitor, Smartphone, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type Ref } from 'react'
-import { Pressable, Text, View, type ViewInstance } from 'react-native'
+import { Pressable, View, type ViewInstance } from 'react-native'
 import type { Proof } from '../../api/factors'
 import { listDevices, revokeDevice, type Device } from '../../api/security'
 import { ApiError } from '../../api/transport'
@@ -34,7 +34,7 @@ function Details({ device, hideNetwork = false }: { device: Device; hideNetwork?
   return <View style={{ gap: space.sm, padding: isIOS ? space.md : 0 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }}>
       <View style={{ padding: 10, borderRadius: 22, backgroundColor: colors.sent }}>
-        <SymbolIcon icon={Icon} symbol={ios ? 'iphone' : 'desktopcomputer'} size={22} color={colors.accent} />
+        <SymbolIcon icon={Icon} symbol={ios ? 'iphone' : 'desktopcomputer'} size={22} color={colors.text} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <AppText variant="headline">{device.device_name}</AppText>
@@ -59,14 +59,13 @@ function EndButton({ label, hint, onPress, disabled, busy, ref }: {
   return <Pressable ref={ref} accessibilityLabel={label} accessibilityHint={hint} accessibilityRole="button"
     accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => ({ minHeight: 46, justifyContent: 'center', alignItems: 'center', borderRadius: 12,
-      backgroundColor: pressed ? colors.reaction : colors.surface, opacity: disabled ? .6 : 1 })}>
+      backgroundColor: disabled ? colors.disabled : pressed ? colors.pressed : colors.surface })}>
     {busy ? <Spinner color={colors.danger} /> :
-      <Text style={{ color: colors.danger, fontSize: 16, fontWeight: '600', textAlign: 'center' }}>{label}</Text>}
+      <AppText tone={disabled ? 'onDisabled' : 'danger'} style={{ textAlign: 'center' }}>{label}</AppText>}
   </Pressable>
 }
 
 export function Devices({ sessionId, confirmDevice }: { sessionId: string; confirmDevice?: () => void }) {
-  const { colors } = useTheme()
   const { show } = useChats()
   const client = useQueryClient()
   const { data, isPending, isError, refetch } = useQuery({
@@ -112,7 +111,7 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
   useEffect(() => { if (blocked) setRequest(undefined) }, [blocked])
   if (isPending) return <Loading text="Загружаем устройства" />
   const retry = <View style={{ gap: 12 }}>
-    <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{text.refreshFailed}</Text>
+    <AppText accessibilityRole="alert" tone="danger">{text.refreshFailed}</AppText>
     <Action label={ru.tryAgain} onPress={() => void refetch()} />
   </View>
   if (!data || !current) return retry
@@ -162,7 +161,7 @@ export function Devices({ sessionId, confirmDevice }: { sessionId: string; confi
   return <View style={{ gap: space.lg }}>
     {confirmation && <SheetDetail title="Завершение сессии" back={cancel}>{confirmation}</SheetDetail>}
     {isError && retry}
-    {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{error}</Text>}
+    {!!error && <AppText accessibilityRole="alert" tone="danger">{error}</AppText>}
     <Label>{text.current}</Label>
     <Section><Details device={current} /></Section>
     {restricted && current.restricted_until && <Note>{text.wait(unlockTime(current.restricted_until))}</Note>}

@@ -25,7 +25,7 @@ function excerpt(quote?: Reply) {
 function QuoteText({ author, text }: { author: string; text: string }) {
   const { colors } = useTheme()
   return <View style={[styles.fragment, { borderLeftColor: author ? colors.accent : colors.outline }]}>
-    {!!author && <AppText variant="caption" numberOfLines={1} tone="accent"
+    {!!author && <AppText variant="caption" numberOfLines={1}
       style={{ fontWeight: '600' }}>{author}</AppText>}
     <AppText variant="callout" numberOfLines={1} tone={author ? 'text' : 'secondary'}>{text}</AppText>
   </View>
@@ -59,7 +59,7 @@ export function Quote({ sourceId, quote, author, jump, onLongPress }: {
   }
   return <Pressable nativeID={testID} testID={testID} accessibilityRole="button" accessibilityLabel={strings.jumpToReply(author, text)}
     onPress={() => jump(quote.message_id, sourceId)} onLongPress={onLongPress}
-    style={({ pressed }) => [styles.quote, { backgroundColor: pressed ? colors.pressed : colors.reaction }]}>
+    style={({ pressed }) => [styles.quote, { backgroundColor: pressed ? colors.selected : colors.reaction }]}>
     {content}
   </Pressable>
 }

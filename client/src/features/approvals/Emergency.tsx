@@ -110,7 +110,7 @@ export function Emergency({ confirmDevice }: { confirmDevice?: () => void }) {
   return <View ref={prompt} style={{ gap: space.lg }}>
     <Section>
       <View style={[layout.row, isIOS && { padding: space.md }]}>
-        {isIOS && <SymbolIcon icon={Smartphone} symbol="iphone" size={28} color={colors.accent} />}
+        {isIOS && <SymbolIcon icon={Smartphone} symbol="iphone" size={28} color={colors.text} />}
         <View style={{ flex: 1, gap: space.xs }}>
           <Label>Вы останетесь в аккаунте здесь</Label>
           <Note>{current.device_name} · {current.os}</Note>

@@ -75,7 +75,7 @@ function SessionGate() {
   // The native navigation bars own their top insets, including during an interactive pop.
   const nativeStack = session && isIOS && !checking && !error
   return <SafeAreaView edges={nativeStack ? ['left', 'right'] : undefined}
-    style={{ flex: 1, backgroundColor: isIOS && !session ? colors.canvas : colors.surface }}>
+    style={{ flex: 1, backgroundColor: colors.canvas }}>
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       {checking ? <Loading text="Проверяем сессию" fill />
         : error ? <>

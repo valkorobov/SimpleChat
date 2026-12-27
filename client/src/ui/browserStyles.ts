@@ -7,6 +7,7 @@ export const panelOpacityPercent = 94
 export function browserStyles(c: Palette) {
   return `
     :root {
+      background-color: ${c.canvas};
       accent-color: ${c.accent};
       scrollbar-color: ${c.outline} transparent;
       --sc-focus: ${c.focus};
@@ -26,6 +27,9 @@ export function browserStyles(c: Palette) {
     @media (forced-colors: none) {
       ::selection { background: ${c.accent}; color: ${c.onAccent} }
       [data-sc="viewer"] ::selection { background: ${dark.accent}; color: ${dark.onAccent} }
+      html[data-high-contrast="true"] [data-sc="viewer"] ::selection {
+        background: ${darkHighContrast.accent}; color: ${darkHighContrast.onAccent};
+      }
     }
     input, textarea { caret-color: ${c.accent} }
     /* Field and the composer draw a single focus ring around the entire control. */
@@ -66,11 +70,11 @@ export function browserStyles(c: Palette) {
       color: ${c.text};
       border-radius: 20px;
       overflow: hidden;
-      box-shadow: 0 16px 52px rgba(0, 20, 12, .22);
+      box-shadow: 0 0 0 1px ${c.divider}, 0 16px 52px rgba(0, 0, 0, .22);
     }
     .sc-dialog[open] { display: flex; flex-direction: column }
     .sc-dialog::backdrop { background: ${c.backdrop} }
-    .sc-dialog[data-popup="true"] { width: 324px; box-shadow: 0 8px 36px rgba(0, 20, 12, .22) }
+    .sc-dialog[data-popup="true"] { width: 324px; box-shadow: 0 0 0 1px ${c.divider}, 0 8px 36px rgba(0, 0, 0, .22) }
     .sc-dialog[data-popup="true"]::backdrop { background: transparent }
     .sc-dialog:has([data-sc="reactions"]) { width: 410px }
     .sc-dialog > div { min-height: 0; max-height: inherit }
@@ -90,11 +94,13 @@ export function browserStyles(c: Palette) {
       }
       [data-sc="icon"]:not([aria-disabled="true"]):hover:not(:active),
       [data-sc="mention"]:hover:not(:active),
-      [data-sc="row"]:not([aria-disabled="true"]):hover,
+      [data-sc="row"]:not([aria-disabled="true"]):hover:not(:active),
       :is(nav,[role="navigation"]) [role="button"][id^="chat-"]:not([aria-current]):hover,
       #thread-title[role="button"]:hover { background-color: var(--sc-pressed) !important }
       [data-sc="message"]:not(:hover):not(:focus-within) > [data-sc="icon"] { opacity: 0 }
-      [data-sc="reactions"] > [role="button"]:hover { background-color: ${c.selected} !important }
+      [data-sc="reactions"] > [role="button"]:not([aria-disabled="true"]):hover:not(:active) {
+        background-color: ${c.selected} !important;
+      }
     }
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, white, black)) {
       @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {

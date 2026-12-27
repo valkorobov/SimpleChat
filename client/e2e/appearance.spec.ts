@@ -39,6 +39,7 @@ test('Системное оформление и выбор темы в наст
   await expect(input).toBeFocused()
   await expect(input).toHaveValue(draft)
   const dark = await input.evaluate(node => getComputedStyle(node).color)
+  const edge = await bar.evaluate(node => getComputedStyle(node).borderTopColor)
 
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce', contrast: 'more' })
   // Some WebKit builds accept emulation options without activating the media query.
@@ -54,7 +55,8 @@ test('Системное оформление и выбор темы в наст
   }
   await expectPreferences(true)
   if (support.contrast) {
-    await expect(input).not.toHaveCSS('color', dark)
+    await expect(input).toHaveCSS('color', dark)
+    await expect(bar).not.toHaveCSS('border-top-color', edge)
     await expect(bar).toHaveCSS('backdrop-filter', 'none')
   }
   await expect(input).toBeFocused()
@@ -63,6 +65,7 @@ test('Системное оформление и выбор темы в наст
   await page.emulateMedia({ ...normal, colorScheme: 'dark' })
   await expectPreferences(false)
   await expect(input).toHaveCSS('color', dark)
+  await expect(bar).toHaveCSS('border-top-color', edge)
   await expect(input).toBeFocused()
 
   const radio = (name: string) => page.getByRole('radio', { name, exact: true })

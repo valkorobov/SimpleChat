@@ -134,7 +134,7 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
           onPress={() => submit({ kind: 'reaction', emoji: id, add: !selected })}
           aria-pressed={web ? selected : undefined}
           style={({ pressed }) => ({ minWidth: web ? 44 : 48, minHeight: web ? 44 : 48, alignItems: 'center', justifyContent: 'center',
-            borderRadius: 16, backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.reaction })}>
+            borderRadius: 16, backgroundColor: pressed ? colors.canvas : selected ? colors.selected : colors.reaction })}>
           <AppText style={{ fontSize: 24, lineHeight: 30 }}>{symbol}</AppText>
           {selected && <View style={{ position: 'absolute', right: 2, bottom: 2 }}>
             <SymbolIcon icon={Check} symbol="checkmark" size={12} color={colors.accent} bold />

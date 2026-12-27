@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
+import { paletteFor } from '../src/ui/colors'
 import { button } from './chat'
+import { rgb } from './colors'
 import { openFixture } from './fixture'
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
@@ -151,18 +153,16 @@ test('Нажатие «Отправить файлом» меняет фон, с
   const [picker] = await Promise.all([page.waitForEvent('filechooser'), button(page, 'Прикрепить файл').click()])
   await picker.setFiles('assets/icon-ios.png')
   const original = button(page, 'Отправить файлом')
-  for (const [colorScheme, foreground, background] of [
-    ['light', 'rgb(0, 100, 80)', 'rgb(225, 233, 229)'],
-    ['dark', 'rgb(133, 227, 194)', 'rgb(50, 62, 57)'],
-  ] as const) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    const palette = paletteFor(colorScheme, false)
     await page.emulateMedia({ colorScheme })
     await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme)
     await original.hover()
     await page.mouse.down()
     try {
       await expect(original).toHaveCSS('opacity', '1')
-      await expect(original).toHaveCSS('background-color', background)
-      await expect(original.getByText('Отправить файлом')).toHaveCSS('color', foreground)
+      await expect(original).toHaveCSS('background-color', rgb(palette.pressed))
+      await expect(original.getByText('Отправить файлом')).toHaveCSS('color', rgb(palette.accent))
     } finally {
       await page.mouse.move(1, 1)
       await page.mouse.up()

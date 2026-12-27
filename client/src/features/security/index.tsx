@@ -23,7 +23,7 @@ export function SecurityThread({ back }: { back: () => void }) {
   const feed = useEvents(true)
   return <View style={{ flex: 1, backgroundColor: colors.canvas, paddingBottom: keyboardInset }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16,
-      borderBottomWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface }}>
+      borderBottomWidth: 1, borderColor: colors.divider, backgroundColor: colors.canvas }}>
       {!wide && <IconButton icon={ArrowLeft} symbol="chevron.backward" label={ru.back} onPress={back} />}
       {isIPad && wide && <IconButton icon={PanelLeft} symbol="sidebar.left" onPress={toggleSidebar}
         label={sidebarHidden ? ru.showSidebar : ru.hideSidebar} />}
@@ -39,7 +39,7 @@ export function SecurityThread({ back }: { back: () => void }) {
     {feed.rows.length > 0 ? <SecurityHistory feed={feed} /> :
       feed.isSuccess ? <Center icon={ShieldCheck} text={security.noAlerts} /> : <View style={{ flex: 1 }} />}
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16,
-      borderTopWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface }}>
+      borderTopWidth: 1, borderColor: colors.divider, backgroundColor: colors.canvas }}>
       <LockKeyhole color={colors.secondary} size={16} />
       <Text style={{ color: colors.secondary, fontSize: 15 }}>{security.readOnly}</Text>
     </View>

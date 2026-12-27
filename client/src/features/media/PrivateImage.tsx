@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Image, Platform, Text, View, type ImageStyle } from 'react-native'
+import { Image, Platform, View, type ImageStyle } from 'react-native'
 import { api, ApiError } from '../../api/transport'
 import type { ImageBytes } from '../../api/transport/http'
 import { imageSource } from '../../platform/privateImage'
-import { Loading, Spinner } from '../../ui/controls'
+import { AppText, Loading, Spinner } from '../../ui/controls'
 import { useTheme } from '../../ui/theme'
 import { media } from './strings'
 
@@ -35,7 +35,7 @@ export function PrivateImage({ path, sessionId, style, fallback, cover, label, o
     onError={() => { setUrl(''); onFailure?.(false) }} />
   if (fallback) return fallback
   return <View style={{ width: style.width, height: style.height, alignItems: 'center', justifyContent: 'center' }}>
-    {url === '' ? <Text style={{ color: colors.danger }}>{media.unavailable}</Text> :
+    {url === '' ? <AppText tone="danger">{media.unavailable}</AppText> :
       label ? <Loading text={media.loadingPhoto} /> : <Spinner color={colors.accent} />}
   </View>
 }

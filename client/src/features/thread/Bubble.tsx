@@ -178,7 +178,7 @@ function BubbleContent({
             >
               {!!commands.length && <ContextActions items={commands} copy={row.text}
                 onVisible={visible => onMenuVisible(key, visible)} />}
-              {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton || separate} numberOfLines={1} variant="callout" tone="accent"
+              {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton || separate} numberOfLines={1} variant="callout"
                 style={styles.author}>{author}</AppText>}
               {hasQuote && <Quote sourceId={key} quote={quote} author={quoteAuthor}
                 jump={onJump} onLongPress={nativeActions ? undefined : action} />}

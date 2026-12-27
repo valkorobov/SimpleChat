@@ -48,7 +48,7 @@ export const ConversationRow = memo(function ConversationRow({ item, accountId, 
         <Avatar name={item.title} size={avatarSize} chat={item} />
         {online && <View aria-hidden pointerEvents="none" testID={'online-' + item.chat_id}
           style={[styles.online, { backgroundColor: colors.accent,
-            borderColor: selected ? colors.selected : colors.surface }]} />}
+            borderColor: selected ? colors.selected : colors.canvas }]} />}
       </View>
     </RowContent>
   </ChatRowButton>
@@ -67,7 +67,7 @@ export function SecurityRow({ latest, unread, selected, select }: Selection & {
     accessibilityLabel={label} accessibilityState={{ selected }} testID="security-row"
     nativeID={web ? 'chat-security' : undefined} aria-current={web && selected ? 'page' : undefined}
     style={({ pressed }) => [(!isIOS || wide) && styles.inset, isIPad && { cursor: 'pointer' },
-      { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.surface }]}>
+      { backgroundColor: pressed ? colors.pressed : selected ? colors.selected : colors.canvas }]}>
     <RowContent title={security.title} selected={selected} time={time} text={text} unread={unread}>
       <Shield size={avatarSize} />
     </RowContent>

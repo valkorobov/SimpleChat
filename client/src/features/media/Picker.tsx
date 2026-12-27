@@ -96,7 +96,7 @@ export function UploadCard({ upload }: { upload: ReturnType<typeof useUpload> })
         ? <Image aria-hidden source={{ uri: file.uri }}
             style={{ height: 52, width: 52, borderRadius: kind === 'avatar' ? 26 : radius.field }} />
         : kind === 'video' ? <View style={{ height: 64, width: 76 }}><Player source={{ uri: file.uri }} preview /></View>
-        : <SymbolIcon icon={FileText} symbol="doc" size={30} color={colors.accent} />}
+        : <SymbolIcon icon={FileText} symbol="doc" size={30} color={colors.text} />}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <AppText numberOfLines={2} ellipsizeMode="middle" variant="headline">{file.name}</AppText>
         <AppText variant="caption" tone="secondary" style={{ fontVariant: ['tabular-nums'] }}>

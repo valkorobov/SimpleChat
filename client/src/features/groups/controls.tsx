@@ -100,8 +100,10 @@ export function Confirmation({ label, detail, onPress, cancel, danger, disabled,
     <Note>{detail}</Note>
     <Action label={label} disabled={disabled} danger={danger} onPress={onPress} />
     <Pressable ref={cancelRef} accessibilityRole="button" disabled={disabled} onPress={cancel}
-      style={{ minHeight: target, justifyContent: 'center', alignItems: 'center' }}>
-      <AppText tone="accent">{groups.cancel}</AppText>
+      {...(Platform.OS === 'web' && { dataSet: { sc: 'row' } })}
+      style={({ pressed }) => ({ minHeight: target, justifyContent: 'center', alignItems: 'center',
+        borderRadius: radius.button, backgroundColor: disabled ? colors.disabled : pressed ? colors.selected : 'transparent' })}>
+      <AppText tone={disabled ? 'onDisabled' : 'accent'}>{groups.cancel}</AppText>
     </Pressable>
   </View>
 }

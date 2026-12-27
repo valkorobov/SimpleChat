@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
+import { paletteFor } from '../src/ui/colors'
 import { button } from './chat'
+import { rgb } from './colors'
 import { openFixture } from './fixture'
 
 test('Стрелки открывают все края увеличенного фото, Page Down прокручивает подпись', async ({ page }) => {
@@ -87,9 +89,9 @@ test('Число переданных байтов и доступный про�
           await page.emulateMedia({ colorScheme, contrast: 'more' })
           await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme)
           await expect(page.locator('html')).toHaveAttribute('data-high-contrast', 'true')
-          await expect(meter).toHaveCSS('background-color', colorScheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(12, 20, 16)')
-          await expect(meter.locator('div')).toHaveCSS('background-color',
-            colorScheme === 'light' ? 'rgb(0, 71, 52)' : 'rgb(151, 250, 212)')
+          const palette = paletteFor(colorScheme, true)
+          await expect(meter).toHaveCSS('background-color', rgb(palette.surface))
+          await expect(meter.locator('div')).toHaveCSS('background-color', rgb(palette.accent))
         }
         if (browserName === 'chromium') {
           await page.emulateMedia({ forcedColors: 'active' })

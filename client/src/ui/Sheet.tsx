@@ -6,7 +6,7 @@ import { FormScroll } from './FormScroll'
 import { space } from './metrics'
 import type { SheetSize } from './platformTypes'
 import { ru } from './strings'
-import { useTheme } from './theme'
+import { useProminentTint, useTheme } from './theme'
 
 type Page = { key: string; title: string; content: ReactNode }
 type Detail = Page & { back: () => void }
@@ -52,6 +52,7 @@ export function PhoneSheet({ pages: source, size, hidden, back: pop, close, visi
   onDismiss?: () => void
 }) {
   const { colors, scheme, reduceMotion } = useTheme()
+  const prominentTint = useProminentTint()
   const { fontScale, height } = useWindowDimensions()
   const [detail, setDetail] = useState<Detail>()
   const [sheetHeight, setSheetHeight] = useState<number>()
@@ -94,7 +95,7 @@ export function PhoneSheet({ pages: source, size, hidden, back: pop, close, visi
               onDismissed={index && top ? back : undefined}
               contentStyle={{ flex: 1, backgroundColor: colors.canvas }}
               headerConfig={{
-                title, titleColor: colors.text, color: colors.accent, hideShadow: true,
+                title, titleColor: colors.text, color: colors.text, hideShadow: true,
                 experimental_userInterfaceStyle: scheme, backButtonDisplayMode: 'minimal',
                 headerLeftBarButtonItems: index ? undefined : [{
                   type: 'button', icon: { type: 'sfSymbol', name: 'xmark' }, accessibilityLabel: ru.close,
@@ -102,7 +103,7 @@ export function PhoneSheet({ pages: source, size, hidden, back: pop, close, visi
                 }],
                 headerRightBarButtonItems: top && form?.label && form.submit ? [{
                   type: 'button', icon: { type: 'sfSymbol', name: 'checkmark' }, accessibilityLabel: form.label,
-                  variant: 'prominent', tintColor: colors.accent, disabled: form.disabled || !!pending,
+                  variant: 'prominent', tintColor: prominentTint, disabled: form.disabled || !!pending,
                   onPress: form.submit,
                 }] : undefined,
               }}>

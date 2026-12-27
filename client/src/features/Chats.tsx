@@ -121,7 +121,7 @@ export function Chats({ searchTab = false }: { searchTab?: boolean }) {
   if (sidebar) return <Sidebar archive={archive} back={actions.back}>{list}</Sidebar>
   // The native stack finds its scroll view through the screen's first child.
   if (isIOS) return <>{list}{header}</>
-  return <View style={{ flex: 1, backgroundColor: colors.surface }}>
+  return <View style={{ flex: 1, backgroundColor: colors.canvas }}>
     {header}{searchField}{list}
   </View>
 }

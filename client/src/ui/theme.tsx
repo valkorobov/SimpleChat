@@ -73,7 +73,7 @@ export function ThemeProvider({ children }: PropsWithChildren) {
     ...(scheme === 'dark' ? DarkTheme : DefaultTheme),
     colors: {
       primary: colors.accent, background: colors.canvas, card: colors.surface,
-      text: colors.text, border: colors.divider, notification: colors.danger,
+      text: colors.text, border: colors.divider, notification: colors.accent,
     },
   }), [scheme, colors])
   const value = useMemo(() => ({ mode, setMode, scheme, colors, reduceMotion, highContrast }),
@@ -91,6 +91,14 @@ export function useTheme() {
   const context = useContext(Theme)
   if (!context) throw new Error('Missing ThemeProvider')
   return context
+}
+
+// iOS 26 draws a light symbol on a prominent button's tinted fill.
+// Older versions use the tint for the symbol itself, without a fill.
+export function useProminentTint() {
+  const { colors, highContrast } = useTheme()
+  return Platform.OS === 'ios' && parseInt(Platform.Version, 10) >= 26
+    ? paletteFor('light', highContrast).accent : colors.accent
 }
 
 // Keep controls legible on a black media backdrop without changing the app's

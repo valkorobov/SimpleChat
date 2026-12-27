@@ -77,7 +77,7 @@ export function Thread(props: ThreadProps) {
       behavior={isIOS && keyboardInset === undefined ? 'padding' : undefined}
     >
       {isIOS ? <PhoneToolbar back={onBack} /> : <View style={[styles.header, { borderColor: colors.divider,
-        backgroundColor: colors.surface }]}>
+        backgroundColor: colors.canvas }]}>
         {onBack ? <IconButton icon={ChevronLeft} label={strings.back} onPress={onBack} /> : <View style={layout.icon} />}
         <View accessibilityRole="header" accessibilityLabel={chat.title} style={{ minWidth: 0, flexShrink: 1 }}>
           <Pressable nativeID="thread-title" style={[styles.peer, compactTitle && styles.compactPeer]} accessibilityRole="button"
@@ -305,7 +305,7 @@ function History({
       {loading ? <Loading text={strings.loading} /> :
         !error && <>
           <View style={[styles.badge, { backgroundColor: colors.sent }]}>
-            <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.accent} />
+            <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right" size={28} color={colors.text} />
           </View>
           <AppText tone="secondary" style={styles.text}>{strings.firstMessage}</AppText>
         </>}

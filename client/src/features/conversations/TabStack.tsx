@@ -13,7 +13,7 @@ export function TabStack({ tab }: { tab: 'chats' | 'settings' | 'searchTab' }) {
   return <Stack screenOptions={{
     title: ru[tab],
     headerShown: !wide,
-    headerTintColor: colors.accent,
+    headerTintColor: colors.text,
     headerUserInterfaceStyle: scheme,
     headerTransparent: true,
     headerShadowVisible: false,
@@ -21,6 +21,6 @@ export function TabStack({ tab }: { tab: 'chats' | 'settings' | 'searchTab' }) {
     headerLargeTitleShadowVisible: false,
     headerLargeTitleStyle: { color: colors.text },
     headerTitleStyle: { color: colors.text },
-    contentStyle: { backgroundColor: tab === 'settings' ? colors.canvas : colors.surface },
+    contentStyle: { backgroundColor: colors.canvas },
   }} />
 }

@@ -138,8 +138,8 @@ export function Access() {
         contentContainerStyle={[styles.page, { paddingTop: 76, paddingBottom: space.xxl }]}>
         <View style={[styles.panel, { gap: space.xxl }]}>
           <View style={{ alignItems: 'center', gap: space.sm }}>
-            <View style={[styles.phoneLogo, { backgroundColor: colors.accent }]}>
-              <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right.fill" size={35} color={colors.onAccent} />
+            <View style={[styles.phoneLogo, { backgroundColor: colors.text }]}>
+              <SymbolIcon icon={MessagesSquare} symbol="bubble.left.and.bubble.right.fill" size={35} color={colors.canvas} />
             </View>
             <AppText accessibilityRole="header" dynamicTypeRamp="largeTitle" style={styles.phoneTitle}>{s.brand}</AppText>
           </View>
@@ -160,7 +160,7 @@ export function Access() {
   }
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: wide ? colors.canvas : colors.surface }}
+      style={{ flex: 1, backgroundColor: colors.canvas }}
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={[styles.page, !wide && { paddingBottom: space.xxl },
@@ -171,8 +171,8 @@ export function Access() {
         wide && { padding: short ? space.lg : 32, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider },
       ]}>
         <View style={styles.brand}>
-          <View style={[styles.logo, { backgroundColor: colors.accent }]}>
-            <MessagesSquare aria-hidden color={colors.onAccent} size={27} strokeWidth={2} />
+          <View style={[styles.logo, { backgroundColor: colors.text }]}>
+            <MessagesSquare aria-hidden color={colors.canvas} size={27} strokeWidth={2} />
           </View>
           <AppText dynamicTypeRamp="title1" style={styles.wordmark}>{s.brand}</AppText>
         </View>

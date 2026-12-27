@@ -469,6 +469,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
         ? messages.find(message => message.message_id === body.reply_to_message_id) : undefined
       if (replyTests && body.reply_to_message_id && !target) return send({ code: 'message_not_found' }, 404)
       const message = append(body.text, true, iso(Date.now()), body.client_message_id)
+      if (body.mentions) message.mentions = body.mentions
       if (target) message.reply_to = quote(target, chat.kind === 'group')
       send(message, 201)
       notify({ type: 'chat.changed', chat_id: chatId, last_event_seq: chat.last_event_seq })

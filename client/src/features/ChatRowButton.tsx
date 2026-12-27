@@ -96,7 +96,7 @@ export function ChatRowButton({ item, select, label, selected, children }: {
       if (action) apply(action)
     }}
     style={{ borderRadius: rounded ? 16 : 0, cursor: isIPad ? 'pointer' : undefined,
-      backgroundColor: selected ? colors.selected : colors.surface }}>
+      backgroundColor: selected ? colors.selected : colors.canvas }}>
     {({ pressed }) => <View style={[styles.button, rounded && { borderRadius: 16 },
       pressed && { backgroundColor: colors.pressed }]}>
       {isIPad && <ContextActions onVisible={visible => onMenuVisible('row:' + item.membership_id, visible)} items={[

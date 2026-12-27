@@ -21,7 +21,7 @@ export function AppText({ variant = 'body', tone = 'text', style, headingLevel =
   const { colors } = useTheme()
   return <Text dynamicTypeRamp={textRamp[variant]} {...props}
     {...(Platform.OS === 'web' && props.accessibilityRole === 'header' && { 'aria-level': headingLevel })}
-    style={[typography[variant], { color: colors[tone] }, style]} />
+    style={[typography[variant], { color: colors[tone] }, tone === 'danger' && { fontWeight: '700' }, style]} />
 }
 
 // A sheet can leave previous pages mounted. Never speak their background updates
@@ -108,14 +108,14 @@ export function Action({ label, onPress, disabled = false, busy = false, icon, s
   ButtonProps & { confirmation?: boolean; secondary?: boolean }) {
   const submit = useFormScroll()?.submit
   const { colors } = useTheme()
-  const tone = disabled && !busy ? 'onDisabled' : danger ? 'onDanger' : secondary ? 'accent' : 'onAccent'
+  const tone = disabled && !busy ? 'onDisabled' : danger ? 'onDanger' : secondary ? 'text' : 'onAccent'
   const backgroundColor = disabled && !busy ? colors.disabled : danger ? colors.danger : secondary ? colors.surface : colors.accent
   return <Pressable ref={confirmation ? submit : undefined} accessibilityLabel={label} accessibilityRole="button"
     {...(Platform.OS === 'web' && { dataSet: { sc: secondary ? 'row' : 'primary' } })}
     aria-busy={busy} disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => [styles.action, { backgroundColor },
       secondary && { borderWidth: 1, borderColor: colors.outline },
-      pressed && { backgroundColor: secondary ? colors.pressed : colors.text }]}>
+      pressed && { backgroundColor: secondary ? colors.pressed : danger ? colors.secondary : colors.text }]}>
     {busy ? <Spinner color={colors[tone]} /> : <>
       {icon && <SymbolIcon icon={icon} symbol={symbol} size={20} color={colors[tone]} />}
       <AppText variant="headline" tone={tone} style={styles.centered}>{label}</AppText>
@@ -126,7 +126,7 @@ export function Action({ label, onPress, disabled = false, busy = false, icon, s
 export function IconButton({ label, icon, symbol, onPress, selected, disabled = false, busy = false, danger, ref }:
   ButtonProps & { icon: LucideIcon; selected?: boolean; ref?: Ref<ViewInstance> }) {
   const { colors } = useTheme()
-  const color = disabled ? colors.onDisabled : danger ? colors.danger : colors.accent
+  const color = disabled ? colors.onDisabled : danger ? colors.danger : selected ? colors.accent : colors.text
   return <Pressable ref={ref} accessibilityLabel={label} accessibilityRole="button" disabled={disabled || busy}
     {...(Platform.OS === 'web' && { dataSet: { sc: 'icon' } })}
     aria-busy={busy} aria-pressed={Platform.OS === 'web' ? selected : undefined}
@@ -145,7 +145,7 @@ export function ListRow({ label, subtitle, value, hint, icon, symbol, onPress, d
 }) {
   const { colors } = useTheme()
   const tone = disabled ? 'onDisabled' : danger ? 'danger' : action ? 'accent' : 'text'
-  const iconColor = disabled || danger ? colors[tone] : colors.accent
+  const iconColor = colors[tone]
   return <Pressable ref={ref} accessibilityLabel={label} accessibilityHint={hint ?? subtitle}
     tabIndex={Platform.OS === 'web' && checked === false ? -1 : undefined}
     {...(Platform.OS === 'web' && { dataSet: { sc: 'row' } })}
@@ -231,7 +231,7 @@ export function Center({ icon, symbol, text, subtitle, action }: {
   const { colors } = useTheme()
   return <View style={styles.empty}>
     {icon && <View style={[styles.badge, { backgroundColor: colors.selected }]}>
-      <SymbolIcon icon={icon} symbol={symbol} size={28} color={colors.accent} />
+      <SymbolIcon icon={icon} symbol={symbol} size={28} color={colors.text} />
     </View>}
     <AppText variant="title" style={styles.centered}>{text}</AppText>
     {!!subtitle && <AppText tone="secondary" style={[styles.centered, { maxWidth: 280 }]}>{subtitle}</AppText>}

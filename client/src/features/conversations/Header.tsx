@@ -8,7 +8,7 @@ import { AppText, IconButton } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { ru } from '../../ui/strings'
-import { useTheme } from '../../ui/theme'
+import { useProminentTint, useTheme } from '../../ui/theme'
 import { usePageTitle } from '../../ui/usePageTitle'
 import { useChats } from '../chatContext'
 import { groups } from '../groups/strings'
@@ -22,12 +22,13 @@ type ListActions = {
 // write to the selected conversation's navigation item in Expo Router.
 export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch'> & { children: ReactNode }) {
   const { colors, scheme } = useTheme()
+  const prominentTint = useProminentTint()
   const { show } = useChats()
   return <ScreenStack style={{ flex: 1 }}>
     <ScreenStackItem screenId="sidebar" style={StyleSheet.absoluteFill} activityState={2}
-      contentStyle={{ flex: 1, backgroundColor: colors.surface }}
+      contentStyle={{ flex: 1, backgroundColor: colors.canvas }}
       headerConfig={{
-        title: archive ? groups.archive : ru.chats, color: colors.accent, titleColor: colors.text,
+        title: archive ? groups.archive : ru.chats, color: colors.text, titleColor: colors.text,
         largeTitle: true, largeTitleColor: colors.text, largeTitleHideShadow: true, hideShadow: true,
         experimental_userInterfaceStyle: scheme, translucent: true, backgroundColor: 'transparent',
         headerLeftBarButtonItems: archive ? [{
@@ -36,7 +37,7 @@ export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch
         }] : undefined,
         headerRightBarButtonItems: [{
           type: 'button', icon: { type: 'sfSymbol', name: 'square.and.pencil' }, variant: 'prominent',
-          tintColor: colors.accent, accessibilityLabel: ru.write, onPress: () => show('write'),
+          tintColor: prominentTint, accessibilityLabel: ru.write, onPress: () => show('write'),
         }],
         children: !archive && <ScreenStackHeaderLeftView hidesSharedBackground><ProfileButton /></ScreenStackHeaderLeftView>,
       }}>
@@ -47,6 +48,7 @@ export function Sidebar({ archive, back, children }: Omit<ListActions, 'onSearch
 
 export function ListHeader({ archive, back, onSearch, searchTab, query }: ListActions & { searchTab: boolean; query: string }) {
   const { colors } = useTheme()
+  const prominentTint = useProminentTint()
   const { show, chat, securitySelected } = useChats()
   const searchBar = useRef<SearchBarCommands>(null)
   const initialQuery = useRef(query)
@@ -83,7 +85,7 @@ export function ListHeader({ archive, back, onSearch, searchTab, query }: ListAc
     </Stack.Toolbar>}
     <Stack.Toolbar placement="right">
       <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={ru.write}
-        variant="prominent" tintColor={colors.accent} onPress={write} />
+        variant="prominent" tintColor={prominentTint} onPress={write} />
     </Stack.Toolbar>
     {search}
   </>
@@ -123,10 +125,10 @@ function ListLink({ inbox, count, onPress }: { inbox?: boolean; count: number; o
     nativeID={Platform.OS === 'web' && !inbox ? 'archive-link' : undefined}
     accessibilityValue={count ? { text: inbox ? String(count) : ru.unread(count) } : undefined}
     style={({ pressed }) => [layout.row, styles.link, wide && { gap: space.sm, cursor: 'pointer' }, { borderColor: colors.divider,
-      backgroundColor: pressed ? colors.pressed : colors.surface }]}>
+      backgroundColor: pressed ? colors.pressed : colors.canvas }]}>
     <View style={{ width: isIOS && !wide ? 52 : 44, alignItems: 'center' }}>
       <SymbolIcon icon={inbox ? Mail : Archive} symbol={inbox ? 'envelope' : 'archivebox'}
-        color={colors.accent} size={21} />
+        color={colors.text} size={21} />
     </View>
     <AppText variant={wide ? 'callout' : 'body'} style={{ flex: 1, fontWeight: '500' }}>{label}</AppText>
     {count > 0 && <AppText variant="callout" tone="accent" style={{ fontWeight: '600' }}>{count}</AppText>}

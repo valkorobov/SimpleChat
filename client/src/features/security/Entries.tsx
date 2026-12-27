@@ -39,7 +39,7 @@ export function EventButton({ event, onPress, expanded, track }: ItemProps) {
     })}>
     <SymbolIcon icon={Icon} symbol={warning ? 'exclamationmark.shield' : event.kind === 'login' ? 'arrow.right.to.line'
       : event.kind === 'registration' ? 'person.badge.plus' : Icon === LogOut ? 'rectangle.portrait.and.arrow.right' : 'checkmark.shield'}
-      color={warning ? colors.danger : colors.accent} size={22} />
+      color={warning ? colors.danger : colors.secondary} size={22} />
     <View style={{ flex: 1, gap: 4 }}>
       <Text ref={ref} style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '600' }}>
         {text}
@@ -53,12 +53,11 @@ export function EventButton({ event, onPress, expanded, track }: ItemProps) {
 }
 
 export function Status({ loading, error, retry }: { loading: boolean; error: unknown; retry: () => void }) {
-  const { colors } = useTheme()
   if (loading) return <Loading text="Загружаем события" />
   if (!error) return null
   const message = error instanceof ApiError && error.status === 429 ? ru.slowDown : ru.network
   return <View style={{ padding: 16, gap: 12 }}>
-    <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 16 }}>{message}</Text>
+    <AppText accessibilityRole="alert" tone="danger">{message}</AppText>
     <Action label={ru.tryAgain} onPress={retry} />
   </View>
 }

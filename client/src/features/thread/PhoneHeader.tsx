@@ -48,14 +48,14 @@ export function PhoneToolbar({ back }: { back?: () => void }) {
     {/* Direct links may not have a previous screen in the stack. */}
     {wide ? <Stack.Toolbar placement="left">
       <Stack.Toolbar.Button icon="sidebar.left" accessibilityLabel={sidebarHidden ? ru.showSidebar : ru.hideSidebar}
-        tintColor={colors.accent} onPress={toggleSidebar} />
+        tintColor={colors.text} onPress={toggleSidebar} />
     </Stack.Toolbar> : !canGoBack && back && <Stack.Toolbar placement="left">
       <Stack.Toolbar.Button icon="chevron.backward" accessibilityLabel={strings.back}
-        tintColor={colors.accent} onPress={back} />
+        tintColor={colors.text} onPress={back} />
     </Stack.Toolbar>}
     <Stack.Toolbar placement="right">
       <Stack.Toolbar.Button icon="info.circle" accessibilityLabel={groups.chatInfo}
-        tintColor={colors.accent} onPress={() => show('chatInfo')} />
+        tintColor={colors.text} onPress={() => show('chatInfo')} />
     </Stack.Toolbar>
   </>
 }

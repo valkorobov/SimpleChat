@@ -39,6 +39,24 @@ for (const scheme of ['light', 'dark'] as const) {
   for (const highContrast of [false, true]) {
     const palette = paletteFor(scheme, highContrast)
     const minimumText = highContrast ? 7 : 4.5
+    test(`Monochrome ${scheme} canvas and blue accents with Increase Contrast ${highContrast ? 'on' : 'off'}`, () => {
+      assert.equal(palette.canvas, scheme === 'dark' ? '#000000' : '#FFFFFF')
+      assert.equal(palette.text, scheme === 'dark' ? '#FFFFFF' : '#000000')
+      assert.equal(new Set([palette.canvas, palette.surface, palette.sent]).size, 3)
+      for (const [key, color] of Object.entries(palette)) {
+        if (key === 'backdrop') {
+          assert.match(color, /^rgba\(0,0,0,0\.\d+\)$/)
+          continue
+        }
+        const [red, green, blue] = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16))
+        if (key === 'accent' || key === 'focus') {
+          assert.ok(red < green && green < blue, `${key} should be blue: ${color}`)
+        } else {
+          assert.ok(red === green && green === blue, `${key} should be neutral: ${color}`)
+        }
+      }
+    })
+
     test(`ADR-008 contrast in the ${scheme} palette with Increase Contrast ${highContrast ? 'on' : 'off'}`, () => {
       const expected = highContrast ? { light: lightHighContrast, dark: darkHighContrast } : { light, dark }
       assert.equal(palette, expected[scheme])
@@ -59,7 +77,7 @@ for (const scheme of ['light', 'dark'] as const) {
       check('onDanger', 'danger', minimumText)
       // The pressed fill changes without dimming the label or the icon.
       check('onAccent', 'text', minimumText)
-      check('onDanger', 'text', minimumText)
+      check('onDanger', 'secondary', minimumText)
       check('onDisabled', 'disabled', minimumText)
     })
   }

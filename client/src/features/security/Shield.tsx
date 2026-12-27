@@ -6,7 +6,7 @@ import { useTheme } from '../../ui/theme'
 export function Shield({ size }: { size: number }) {
   const { colors } = useTheme()
   return <View aria-hidden style={{ width: size, height: size, borderRadius: size / 2,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent }}>
-    <SymbolIcon icon={ShieldCheck} symbol="checkmark.shield.fill" color={colors.onAccent} size={26} />
+    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.text }}>
+    <SymbolIcon icon={ShieldCheck} symbol="checkmark.shield.fill" color={colors.canvas} size={26} />
   </View>
 }
