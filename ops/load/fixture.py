@@ -16,7 +16,14 @@ import asyncpg
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parents[1] / "backend"
-GROUPS = {"realtime.v1", "notifications.v1", "media", "chat-media", "chat.profiles.v1"}
+GROUPS = {
+    "profile.directory.v1",
+    "realtime.v1",
+    "notifications.v1",
+    "media",
+    "chat-media",
+    "chat.profiles.v1",
+}
 
 
 class Stack:
@@ -30,6 +37,19 @@ class Stack:
         }
         for key in (
             "REFRESH_KEY",
+            "PROFILE_PASSWORD",
+            "INBOX_PASSWORD",
+            "PROFILE_DLQ_KEY",
+            "INBOX_IDENTITY_RPC_KEY",
+            "FILES_IDENTITY_RPC_KEY",
+            "PRESENCE_IDENTITY_RPC_KEY",
+            "INBOX_RPC_KEY",
+            "FILES_RPC_KEY",
+            "PROFILE_RPC_KEY",
+            "PRESENCE_RPC_KEY",
+            "HEARTBEAT_RPC_KEY",
+            "S3_READER_KEY",
+            "S3_UPLOAD_KEY",
             "PUSH_KEY",
             "INTERNAL_TOKEN",
             "IDENTITY_PASSWORD",
@@ -157,19 +177,27 @@ class Stack:
             "python",
             "-c",
             """
-import httpx, json
+import httpx, json, math
 queries = {
     'outbox': 'max(max_over_time(simplechat_outbox_pending[1h]))',
     'oldest_seconds': 'max(max_over_time(simplechat_outbox_oldest_seconds[1h]))',
     'notifications_lag': 'max_over_time((sum(kafka_consumer_group_lag_ratio{group="notifications.v1"}))[1h:10s])',
     'realtime_lag': 'max_over_time((sum(kafka_consumer_group_lag_ratio{group="realtime.v1"}))[1h:10s])',
-    'websockets': 'max(max_over_time(simplechat_websockets[1h]))'
+    'websockets': 'max(max_over_time(simplechat_websockets[1h]))',
+    'profile_lag': 'max_over_time((sum(kafka_consumer_group_lag_ratio{group="profile.directory.v1"}))[1h:10s])',
 }
+for name, route in [('presence_renew', '/internal/presence/renew'),
+                    ('inbox_snapshot', '/internal/inbox/snapshot')]:
+    buckets = 'simplechat_http_duration_seconds_bucket{http_route="' + route + '"}'
+    queries[name + '_p95_seconds'] = (
+        'max_over_time((histogram_quantile(0.95,sum by (le)(rate(' + buckets + '[1m]))))[1h:10s])'
+    )
 with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
     peaks = {}
     for key,query in queries.items():
         rows = http.get('/api/v1/query',params={'query':query}).raise_for_status().json()['data']['result']
-        peaks[key] = float(rows[0]['value'][1]) if rows else None
+        value = float(rows[0]['value'][1]) if rows else math.nan
+        peaks[key] = value if math.isfinite(value) else None
     print(json.dumps(peaks))
 """,
         )
@@ -191,7 +219,15 @@ async def environment(ratio):
         async with AsyncExitStack() as stack_db:
             port = await stack.port("db", 5432)
             stack.databases = {}
-            for owner in ("identity", "chat", "media", "notifications", "realtime"):
+            for owner in (
+                "identity",
+                "chat",
+                "media",
+                "notifications",
+                "realtime",
+                "profile",
+                "inbox",
+            ):
                 conn = await asyncpg.connect(
                     host="127.0.0.1",
                     port=port,

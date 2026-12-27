@@ -32,36 +32,88 @@ type Database = async_sessionmaker[AsyncSession]
 _http: httpx.AsyncClient | None = None
 
 
-def _token() -> str:
-    value = os.environ.get("SIMPLECHAT_INTERNAL_TOKEN", "")
+_presence_http: httpx.AsyncClient | None = None
+
+# Only the caller and its target receive the credential for a new RPC.
+_SCOPED = {
+    "/internal/profiles/lookup": ("identity", "PROFILE_RPC_KEY"),
+    "/internal/profiles/export": ("identity", "PROFILE_RPC_KEY"),
+    "/internal/files/resolve": ("chat", "FILES_RPC_KEY"),
+    "/internal/inbox/snapshot": ("chat", "INBOX_RPC_KEY"),
+    "/internal/realtime/peers": ("chat", "PRESENCE_RPC_KEY"),
+    "/internal/presence/connect": ("presence", "HEARTBEAT_RPC_KEY"),
+    "/internal/presence/renew": ("presence", "HEARTBEAT_RPC_KEY"),
+    "/internal/presence/disconnect": ("presence", "HEARTBEAT_RPC_KEY"),
+}
+_CLIENTS = {
+    "profile": "PROFILE_RPC_KEY",
+    "inbox": "INBOX_IDENTITY_RPC_KEY",
+    "file-delivery": "FILES_IDENTITY_RPC_KEY",
+    "presence": "PRESENCE_IDENTITY_RPC_KEY",
+}
+_SHARED = {
+    "/internal/resolve": tuple(_CLIENTS.values()),
+    "/internal/security-preview": ("INBOX_IDENTITY_RPC_KEY",),
+    # Old Realtime may own presence during a rollback.
+    "/internal/realtime/peers": ("PRESENCE_RPC_KEY",),
+}
+
+
+def _token(name: str) -> str:
+    value = os.environ.get("SIMPLECHAT_" + name, "")
     if len(value) < 32 or not value.isascii():
-        raise ValueError("Missing or invalid SIMPLECHAT_INTERNAL_TOKEN")
+        raise ValueError(f"Missing or invalid SIMPLECHAT_{name}")
     return value
 
 
 async def internal_auth(request: Request) -> None:
     values = request.headers.getlist("x-internal-token")
-    if len(values) != 1 or not compare_digest(values[0].encode(), _token().encode()):
-        raise AppError("forbidden", 403)
+    path = request.scope["path"]
+    keys = (
+        (_SCOPED[path][1],)
+        if path in _SCOPED and path not in _SHARED
+        else ("INTERNAL_TOKEN", *_SHARED.get(path, ()))
+    )
+    if len(values) == 1:
+        for name in keys:
+            expected = os.getenv("SIMPLECHAT_" + name, "")
+            if len(expected) >= 32 and compare_digest(values[0].encode(), expected.encode()):
+                return
+    raise AppError("forbidden", 403)
 
 
 @asynccontextmanager
 async def http_pool() -> AsyncIterator[None]:
-    global _http
-    async with httpx.AsyncClient(
-        headers={"X-Internal-Token": _token()},
-        timeout=httpx.Timeout(4, connect=1),
-        trust_env=False,
-    ) as client:
-        _http = client
+    global _http, _presence_http
+    service = os.getenv("SIMPLECHAT_SERVICE", "")
+    async with AsyncExitStack() as stack:
+        _http = await stack.enter_async_context(
+            httpx.AsyncClient(
+                headers={"X-Internal-Token": _token(_CLIENTS.get(service, "INTERNAL_TOKEN"))},
+                timeout=httpx.Timeout(4, connect=1),
+                trust_env=False,
+            )
+        )
         try:
+            if service == "realtime":
+                _presence_http = await stack.enter_async_context(
+                    httpx.AsyncClient(
+                        timeout=httpx.Timeout(2, connect=0.5),
+                        limits=httpx.Limits(max_connections=32, max_keepalive_connections=32),
+                        trust_env=False,
+                    )
+                )
             yield
         finally:
-            _http = None
+            _http = _presence_http = None
 
 
 # A consume ticket and a session activity update are not safe to repeat.
 _READS = {
+    "/internal/profiles/lookup",
+    "/internal/profiles/export",
+    "/internal/files/resolve",
+    "/internal/inbox/snapshot",
     "/internal/profiles",
     "/internal/security-preview",
     "/internal/realtime/active",
@@ -77,9 +129,14 @@ _READS = {
 
 
 async def post(service: str, path: str, body: dict[str, Any]) -> Any:
-    if service not in {"identity", "chat"} or not path.startswith("/internal/"):
+    scoped = _SCOPED.get(path)
+    client = _presence_http if service == "presence" else _http
+    if scoped is not None:
+        if service != scoped[0]:
+            raise ValueError("Invalid internal destination")
+    elif service not in {"identity", "chat"} or not path.startswith("/internal/"):
         raise ValueError("Invalid internal destination")
-    if _http is None:
+    if client is None:
         raise RuntimeError("Internal HTTP pool is not running")
     url = os.getenv(f"SIMPLECHAT_{service.upper()}_URL", f"http://{service}:8000")
     retryable = path in _READS or (path == "/internal/resolve" and body.get("activity") is False)
@@ -92,8 +149,11 @@ async def post(service: str, path: str, body: dict[str, Any]) -> Any:
                         SpanKind.CLIENT,
                         attributes={"server.address": service, "http.request.method": "POST"},
                     ) as current:
-                        response = await _http.post(
-                            url + path, json=jsonable_encoder(body), headers=telemetry.headers()
+                        headers = telemetry.headers()
+                        if scoped is not None:
+                            headers["X-Internal-Token"] = _token(scoped[1])
+                        response = await client.post(
+                            url + path, json=jsonable_encoder(body), headers=headers
                         )
                         current.set_attribute("http.response.status_code", response.status_code)
                         if response.status_code >= 500:
@@ -301,7 +361,11 @@ async def _deliver(
 
 
 async def consume(
-    group: str, topics: list[str], handler: Callable[[Event], Awaitable[None]]
+    group: str,
+    topics: list[str],
+    handler: Callable[[Event], Awaitable[None]],
+    *,
+    started: asyncio.Event | None = None,
 ) -> None:
     delay = 1
     while True:
@@ -318,6 +382,8 @@ async def consume(
                 stack.push_async_callback(consumer.stop)
                 dlq = dead_letters.Quarantine(group, _brokers(), stack)
                 await consumer.start()
+                if started is not None:
+                    started.set()
                 while True:
                     batches = await consumer.getmany(timeout_ms=1000, max_records=100)
                     for partition, records in batches.items():

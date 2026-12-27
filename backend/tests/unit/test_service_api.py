@@ -1,5 +1,4 @@
 from dataclasses import replace
-from fnmatch import fnmatchcase
 
 import httpx
 import pytest
@@ -7,7 +6,7 @@ import pytest
 from simplechat import openapi
 from simplechat.bootstrap.settings import ROLES, Settings
 from simplechat.main import create_app, create_service
-from tests.integration.stack import ROUTES
+from tests.integration.stack import route_owner
 
 CONFIG = Settings(
     "postgresql+asyncpg://localhost/schema", bytes(32), "identity", redis_url="redis://localhost"
@@ -33,20 +32,20 @@ def _operations(spec):
 def test_each_operation_is_exposed_by_exactly_one_service() -> None:
     contract = openapi.contract()
     combined = {}
-    owners = {"/.well-known/apple-app-site-association": "identity", "/v1/events": "realtime"}
     for role in ROLES:
         spec = create_app(replace(CONFIG, service=role, push_key=bytes(32))).openapi()
-        assert combined.keys().isdisjoint(spec["paths"])
-        combined.update(_operations(spec))
-        owners.update(dict.fromkeys(spec["paths"], role))
+        for path, methods in _operations(spec).items():
+            for method, operation in methods.items():
+                assert method not in combined.setdefault(path, {}), (method, path)
+                combined[path][method] = operation
+                assert route_owner(method.upper(), path) == role, (method, path)
     assert combined == _operations(contract)
-    for path, owner in owners.items():
-        matches = [
-            role
-            for role, patterns in ROUTES.items()
-            if any(fnmatchcase(path, pattern) for pattern in patterns)
-        ]
-        assert matches == [owner], path
+    assert route_owner("GET", "/v1/events") == "realtime"
+    assert route_owner("GET", "/.well-known/apple-app-site-association") == "identity"
+    assert route_owner("GET", "/v1/profiles/by-username/avatar") == "profile"
+    assert route_owner("GET", "/v1/chats/abc/avatar") == "file-delivery"
+    assert route_owner("PUT", "/v1/chats/abc/avatar") == "chat"
+    assert route_owner("POST", "/internal/files/resolve") is None
 
 
 @pytest.mark.parametrize(
@@ -95,4 +94,29 @@ def test_keys_are_required_only_by_their_owner(
         config = Settings.from_env(role)
         assert bool(config.refresh_key) == (role == "identity")
         assert bool(config.push_key) == (role == "notifications")
-        assert bool(config.redis_url) == (role == "realtime")
+        assert bool(config.redis_url) == (role in {"realtime", "presence"})
+        assert bool(config.database_url) == (role not in {"realtime", "file-delivery"})
+
+
+@pytest.mark.parametrize(
+    ("role", "path", "key"),
+    [
+        ("presence", "/internal/presence/renew", "HEARTBEAT_RPC_KEY"),
+        ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
+        ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
+        ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),
+    ],
+)
+async def test_service_credentials_are_limited_to_specific_operations(
+    role: str, path: str, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
+    monkeypatch.setenv("SIMPLECHAT_PRESENCE_RPC_KEY", "b" * 64)
+    monkeypatch.setenv("SIMPLECHAT_" + key, "c" * 64)
+    api = create_app(replace(CONFIG, service=role))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api), base_url="http://test"
+    ) as client:
+        for token in ("a", "b", "c"):
+            response = await client.post(path, json={}, headers={"X-Internal-Token": token * 64})
+            assert response.status_code == (422 if token == "c" else 403)

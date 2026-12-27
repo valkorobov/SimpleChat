@@ -31,7 +31,7 @@ class PreviewLookup(Protocol):
     ) -> dict[UUID, list[tuple[int, int]]]: ...
 
     async def previews(
-        self, account_id: UUID, positions: dict[UUID, int]
+        self, account_id: UUID, positions: dict[UUID, int], *, include_unread: bool = True
     ) -> dict[UUID, Preview]: ...
 
 

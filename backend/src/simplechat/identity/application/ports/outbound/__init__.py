@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.identity.application.ports.inbound import Profile
+from simplechat.identity.application.ports.inbound import Profile, PublishedProfile
 from simplechat.identity.domain import Invitation
 
 
@@ -47,6 +47,10 @@ class AccountStore(Protocol):
     async def profiles(self, account_ids: set[UUID]) -> dict[UUID, Profile]: ...
 
     async def find_profile(self, username: str) -> Profile | None: ...
+
+    async def published(self, key: UUID | str) -> PublishedProfile | None: ...
+
+    async def export_profiles(self, after: UUID | None, limit: int) -> list[PublishedProfile]: ...
 
     async def add_invite(self, invite: Invitation, digest: bytes) -> None: ...
 

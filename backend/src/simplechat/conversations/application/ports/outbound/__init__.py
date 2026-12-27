@@ -74,5 +74,5 @@ class PreviewReader(Protocol):
     ) -> dict[UUID, list[ReadSpan]]: ...
 
     async def previews(
-        self, account_id: UUID, positions: dict[UUID, int]
+        self, account_id: UUID, positions: dict[UUID, int], *, include_unread: bool = True
     ) -> dict[UUID, ChatPreview]: ...

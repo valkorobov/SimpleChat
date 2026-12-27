@@ -11,6 +11,8 @@ def violations(report):
     if report.get("architecture") == "compose":
         queues = report.get("queues", {})
         groups = {"chat-media", "media", "chat.profiles.v1", "realtime.v1", "notifications.v1"}
+        if "profile" in report.get("revision", {}):
+            groups.add("profile.directory.v1")
         if queues.get("lag") != dict.fromkeys(groups, 0) or queues.get("outbox") != 0:
             yield "Не все группы Kafka и outbox завершили доставку"
         # All 100 warmup sends and every twentieth later send have 199 recipients.

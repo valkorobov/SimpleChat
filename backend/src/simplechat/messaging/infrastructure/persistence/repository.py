@@ -1,7 +1,7 @@
 from itertools import batched
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Uuid, column, delete, func, select, true, update, values
+from sqlalchemy import BigInteger, Uuid, column, delete, func, literal, select, true, update, values
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -230,7 +230,9 @@ class SqlMessageStore:
             result.setdefault(author, []).append((start, end))
         return result
 
-    async def previews(self, account_id: UUID, positions: dict[UUID, int]) -> dict[UUID, Preview]:
+    async def previews(
+        self, account_id: UUID, positions: dict[UUID, int], *, include_unread: bool = True
+    ) -> dict[UUID, Preview]:
         # Bound the number of bind parameters. Read only the supplied memberships,
         # using (chat_id, created_seq) for both the last row and the unread range.
         result: dict[UUID, Preview] = {}
@@ -268,7 +270,9 @@ class SqlMessageStore:
                 .correlate(cursors)
                 .scalar_subquery()
             )
-            query = select(cursors.c.chat_id, last, unread.label("unread_count")).select_from(
+            # Omit the correlated range scan entirely for confirmed Inbox versions.
+            count = unread if include_unread else literal(0)
+            query = select(cursors.c.chat_id, last, count.label("unread_count")).select_from(
                 cursors.join(last, true())
             )
             for row in await self.session.execute(query):

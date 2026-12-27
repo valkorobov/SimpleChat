@@ -6,6 +6,7 @@ from simplechat.conversations.application.ports.inbound import (
     Access,
     ChatItem,
     ChatList,
+    ChatSnapshot,
     Peer,
     ReadState,
 )
@@ -70,8 +71,17 @@ class ConversationService:
 
     async def chat_list(self, account_id: UUID) -> ChatList:
         system = await self.system.preview(account_id) if self.system else None
+        snapshot = await self.snapshot(account_id, {})
+        snapshot.items.sort(key=lambda item: item.sort_key, reverse=True)
+        return ChatList(snapshot.items, system, snapshot.own_avatar_id)
+
+    async def snapshot(
+        self, account_id: UUID, known: dict[UUID, tuple[UUID, int, int]]
+    ) -> ChatSnapshot:
+        """Only skip counts, never infer visibility or card contents from supplied versions."""
         async with self.uow.transaction(snapshot=True):
             entries = await self.repository.entries(account_id)
+            total = len(entries)
             ids = {e.peer_id for e in entries if e.peer_id is not None}
             avatars = (
                 await self.media.avatars(
@@ -81,9 +91,22 @@ class ConversationService:
                 else {}
             )
             if not entries:
-                return ChatList([], system, avatars.get(account_id))
-            positions = {entry.chat_id: entry.last_read_seq for entry in entries}
-            previews = await self.previews.previews(account_id, positions)
+                return ChatSnapshot(account_id, 0, [], avatars.get(account_id), ())
+            reuse = []
+            misses: dict[UUID, int] = {}
+            hits: dict[UUID, int] = {}
+            for entry in entries:
+                version = (entry.chat_id, entry.last_event_seq, entry.last_read_seq)
+                if known.get(entry.membership_id) == version:
+                    hits[entry.chat_id] = entry.last_read_seq
+                    reuse.append(entry.membership_id)
+                else:
+                    misses[entry.chat_id] = entry.last_read_seq
+            previews = await self.previews.previews(account_id, misses) if misses else {}
+            if hits:
+                previews.update(
+                    await self.previews.previews(account_id, hits, include_unread=False)
+                )
             ids.update(
                 previews[e.chat_id].message.sender_id
                 for e in entries
@@ -110,8 +133,7 @@ class ConversationService:
                         avatar_id=avatars.get(entry.peer_id or entry.chat_id),
                     )
                 )
-        items.sort(key=lambda item: item.sort_key, reverse=True)
-        return ChatList(items, system, avatars.get(account_id))
+        return ChatSnapshot(account_id, total, items, avatars.get(account_id), tuple(reuse))
 
     async def mark_read(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID, last_read_seq: int

@@ -17,8 +17,6 @@ from simplechat.identity.infrastructure.persistence.sessions import SqlSessionSt
 from simplechat.media.infrastructure.persistence.models import AssetRow
 from simplechat.messaging.infrastructure.persistence.models import MessageRow
 from simplechat.shared.runtime import SystemClock
-from simplechat.sync.application.ports.outbound import ResyncRequired
-from simplechat.sync.application.use_cases.presence import PresenceScope
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from simplechat.sync.infrastructure.persistence.models import ChatEventRow
 
@@ -87,14 +85,3 @@ async def _purge_journal(
             logger.warning("%s cleanup unavailable, retrying on next interval", store.__name__)
         # Release all locks between batches. Back off when idle or the database is down.
         await asyncio.sleep(0.05 if removed else 60)
-
-
-async def _expire_presence(scope: PresenceScope) -> None:
-    while True:
-        try:
-            async with scope() as service:
-                if await service.expire():
-                    continue
-        except ResyncRequired:
-            logger.warning("Presence cleanup unavailable, retrying on next interval")
-        await asyncio.sleep(5)

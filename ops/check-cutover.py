@@ -1,27 +1,33 @@
-"""Check existing read paths under the Chat login without issuing credentials."""
+"""Verify existing history and files without issuing user credentials.
+
+Run on the host. A private pipe carries the authorized object keys from Chat
+to File Delivery. Neither process needs the other service's credentials.
+"""
 
 import asyncio
+import os
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from uuid import UUID
 
-from simplechat.bootstrap.services import Services
-from simplechat.bootstrap.settings import Settings
-from simplechat.media.infrastructure.storage import Storage
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+async def authorize():
+    from simplechat.bootstrap.services import Services
+    from simplechat.bootstrap.settings import Settings
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-async def main():
     settings = Settings.from_env("chat")
     engine = create_async_engine(
         settings.database_url,
         hide_parameters=True,
         connect_args={"server_settings": {"default_transaction_read_only": "on"}},
     )
-    storage = Storage.from_env()
-    if not storage:
-        raise RuntimeError("Storage disabled")
     try:
         async with AsyncSession(engine) as session:
-            services = Services(session, settings, storage)
+            services = Services(session, settings)
             async with session.begin():
                 members = (
                     await session.execute(
@@ -47,6 +53,7 @@ async def main():
                 page = await services.messaging.history(user, chat)
                 if page.membership_id != membership or len(page.items) != count:
                     raise RuntimeError("History mismatch")
+            count = 0
             for asset, message, chat, user, preview in assets:
                 for variant in (False, True) if preview else (False,):
                     download = await services.media.download(
@@ -56,13 +63,89 @@ async def main():
                         account=user if not chat else None,
                         preview=variant,
                     )
-                    if not download.key.startswith(f"objects/{asset}/") or not storage.read(
-                        download.key, 0, 0
-                    ):
+                    suffix = "preview" if variant else "content"
+                    if download.key != f"objects/{asset}/{suffix}":
                         raise RuntimeError("Asset mismatch")
-            print(f"Chat read paths OK for {len(members)} memberships and {len(assets)} assets")
+                    print(download.key)
+                    count += 1
+            print(f"done {count}")
+            print(
+                f"Chat checked {len(members)} memberships and {len(assets)} assets",
+                file=sys.stderr,
+            )
     finally:
         await engine.dispose()
 
 
-asyncio.run(main())
+def read_objects():
+    from simplechat.media.infrastructure.storage import Storage
+
+    storage = Storage.from_env()
+    if not storage:
+        raise RuntimeError("Storage disabled")
+    for count, line in enumerate(sys.stdin):
+        key = line.rstrip("\n")
+        if key == f"done {count}":
+            if sys.stdin.read():
+                raise RuntimeError("Unexpected trailing data")
+            print(f"File Delivery checked {count} objects")
+            return
+        prefix, asset, variant = key.split("/")
+        if (
+            prefix != "objects"
+            or str(UUID(asset)) != asset
+            or variant not in {"content", "preview"}
+        ):
+            raise RuntimeError("Unexpected asset")
+        body, size = storage.open_stream(key, (0, 0))
+        with closing(body):
+            if size != 1 or len(body.read(1)) != 1:
+                raise RuntimeError("Could not read the first byte")
+    raise RuntimeError("Chat verification interrupted")
+
+
+def verify():
+    script = Path(__file__).resolve()
+    backend = script.parents[1] / "backend"
+    compose = [
+        "docker",
+        "compose",
+        "--project-directory",
+        str(backend),
+        "-f",
+        str(backend / "compose.yaml"),
+    ]
+    run = ["python", "-c", script.read_text()]
+    with subprocess.Popen(
+        [*compose, "exec", "-T", "chat", *run, "chat"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+    ) as chat:
+        assert chat.stdout
+        with chat.stdout:
+            delivery = subprocess.run(
+                [*compose, "exec", "-T", "file-delivery", *run, "file-delivery"],
+                stdin=chat.stdout,
+                check=False,
+            )
+        if chat.wait() or delivery.returncode:
+            raise SystemExit("Cutover verification failed")
+
+
+if __name__ == "__main__":
+    if not sys.argv[1:]:
+        verify()
+    elif sys.argv[1:] == [os.environ.get("SIMPLECHAT_SERVICE")]:
+        try:
+            if sys.argv[1] == "chat":
+                asyncio.run(authorize())
+            elif sys.argv[1] == "file-delivery":
+                read_objects()
+            else:
+                raise ValueError("Unexpected role")
+        except Exception as error:  # noqa: BLE001 - never log object keys or SQL parameters
+            raise SystemExit(
+                f"Verification failed in {sys.argv[1]} ({type(error).__name__})"
+            ) from None
+    else:
+        raise SystemExit("Run this script on the host without arguments")

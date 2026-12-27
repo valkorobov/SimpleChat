@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 from simplechat.bootstrap.settings import database_url
 
 # Source order is a valid load order for each service's local foreign keys.
-TABLES = {
+LEGACY_TABLES = {
     "identity": (
         "accounts profiles invites invite_redemptions security_preferences security_events "
         "auth_keys auth_challenges sessions refresh_tokens refresh_operations ws_tickets "
@@ -29,9 +29,12 @@ TABLES = {
     "notifications": ["push_devices", "push_jobs"],
     "realtime": ["account_presence"],
 }
+TABLES = {**LEGACY_TABLES, "profile": ["public_profiles"], "inbox": ["inbox_counts"]}
 OUTBOX = {"identity", "chat", "media"}
-INBOX = {"chat", "media", "notifications"}
-SCHEMAS = Path("migrations/services")
+INBOX = {"chat", "media", "notifications", "profile"}
+SCHEMAS = Path(__file__).resolve().parents[3] / "migrations/services"
+if not SCHEMAS.is_dir():  # Non-editable install in the migration image.
+    SCHEMAS = Path("migrations/services")
 
 
 def tables(name: str) -> list[str]:
@@ -44,14 +47,18 @@ def tables(name: str) -> list[str]:
 
 def fingerprint_row_sql(table: str) -> str:
     """Canonical JSONB for row t when comparing a cold snapshot across a schema upgrade."""
-    # Optional columns added after the 0018 split have NULL defaults. Ignore
-    # only those NULLs, preserving existing fields, nested JSON and non-null data.
+    # Ignore only post-0018 defaults, preserving non-default values and nested JSON.
     additions = {
         "messages": ("reply_to_message_id",),
         "chat_events": ("membership_action", "subject_membership_id"),
         "push_devices": ("preview_version", "preview_public_key"),
         "push_jobs": ("membership_seq",),
     }
+    if table == "profiles":
+        return (
+            "(CASE WHEN to_jsonb(t)->'profile_version'='1'::jsonb"
+            " THEN to_jsonb(t)-'profile_version' ELSE to_jsonb(t) END)"
+        )
     if table in additions:
         keys = ", ".join(
             f"CASE WHEN to_jsonb(t)->>'{name}' IS NULL THEN '{name}' END"
@@ -93,7 +100,8 @@ async def _prepare(admin: asyncpg.Connection, name: str, registered: bool, resto
         )
     else:
         require(
-            not registered and not restore, f"Missing database {db}. Restore it before migration"
+            not registered and (not restore or name not in LEGACY_TABLES),
+            f"Missing database {db}. Restore it before migration",
         )
         await admin.execute(f"CREATE DATABASE {db} TEMPLATE template0")
         await admin.execute(f"COMMENT ON DATABASE {db} IS '{tag}'")
@@ -251,13 +259,13 @@ async def _freeze(source: asyncpg.Connection) -> None:
     """),
         "Stop writers and disconnect remaining clients before splitting",
     )
-    names = {t for s in TABLES for t in tables(s)}
+    names = {t for s in LEGACY_TABLES for t in tables(s)}
     await source.execute(f"LOCK TABLE {', '.join(sorted(names))} IN SHARE MODE NOWAIT")
     for table, owners in (("service_inbox", INBOX), ("service_outbox", OUTBOX)):
         require(
             not await source.fetchval(
                 f"SELECT EXISTS(SELECT FROM {table} WHERE owner<>ALL($1::text[]))",
-                ["sc_" + name for name in owners],
+                ["sc_" + name for name in owners if name in LEGACY_TABLES],
             ),
             f"Unassigned {table} rows",
         )
@@ -268,7 +276,7 @@ async def migrate(
 ) -> None:
     require(service is None or service in TABLES, "Unknown service")
     require(not (split and restore), "Select a single migration mode")
-    require(not (service and (split or restore)), "Cutover requires all five services")
+    require(not (service and (split or restore)), "Cutover requires all databases")
     names = [service] if service else list(TABLES)
     async with connect() as admin:
         require(
@@ -295,7 +303,7 @@ async def migrate(
         registered = {r[0] for r in await admin.fetch("SELECT service FROM simplechat_databases")}
         require(registered <= TABLES.keys(), "Unknown registered service")
         require(
-            not (legacy and registered != set(TABLES) and not split),
+            not (legacy and not LEGACY_TABLES.keys() <= registered and not split),
             "Existing data found. Follow the offline --split procedure",
         )
         require(not split or (legacy and not registered), "Expected an unsplit source database")
@@ -317,8 +325,11 @@ async def migrate(
                     exists = await conn.fetchval(
                         "SELECT to_regclass('public.simplechat_schema') IS NOT NULL"
                     )
-                    await _schema(conn, name, name in registered or restore)
-                    if split:
+                    # Older archives predate one or both rebuildable projections.
+                    await _schema(
+                        conn, name, name in registered or (restore and name in LEGACY_TABLES)
+                    )
+                    if split and name in LEGACY_TABLES:
                         for table in tables(name):
                             await _transfer(admin, conn, name, table, resume=exists)
                     if restore:

@@ -7,7 +7,18 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / "src" / "simplechat"
-MODULES = {"identity", "conversations", "messaging", "sync", "media", "notifications"}
+MODULES = {
+    "identity",
+    "conversations",
+    "messaging",
+    "sync",
+    "media",
+    "notifications",
+    "inbox",
+    "file_delivery",
+    "presence",
+    "profile",
+}
 
 
 def _imports(path: Path) -> Iterator[tuple[int, str]]:

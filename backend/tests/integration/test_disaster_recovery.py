@@ -1,5 +1,6 @@
 """Opt-in restore drill. All service databases and both S3 buckets are disposable."""
 
+import json
 import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
@@ -60,7 +61,10 @@ async def registry(cluster, monkeypatch):
     import archive
 
     # Synthetic source clusters also have unique database names in a shared test server.
-    addresses = {owner + "_db": cluster.config(owner).database_url for owner in cluster.engines}
+    addresses = {
+        owner + "_db": engine.url.render_as_string(hide_password=False)
+        for owner, engine in cluster.engines.items()
+    }
     original = archive.database_url
 
     def resolve(url, name):
@@ -102,6 +106,46 @@ async def targets(registry, settings):
             stack.push_async_callback(engine.dispose)
             engines[owner] = engine
         yield url, Cluster(settings, engines)
+
+
+@pytest.mark.parametrize("layout", [1, 2])
+async def test_previous_service_sets_restore_with_empty_projections(
+    layout, registry, stores, settings, tmp_path, users, monkeypatch
+):
+    import archive
+
+    source, target = stores
+    owners = archive.LAYOUTS[layout]
+    await registry.execute(
+        "DELETE FROM simplechat_databases WHERE service <> ALL($1::text[])", list(owners)
+    )
+    vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
+    if layout == 1:
+        # Simulate the original five-database writer, which had no layout marker.
+        original = vault.write
+
+        def historical(name, raw):
+            if name.endswith("/manifest"):
+                manifest = json.loads(raw)
+                manifest.pop("layout")
+                raw = archive.encode(manifest)
+            return original(name, raw)
+
+        monkeypatch.setattr(vault, "write", historical)
+
+    sid = await archive.capture(vault, settings.database_url, source)
+    manifest = json.loads(vault.read(sid + "/manifest"))
+    assert set(manifest["chunks"]) == set(owners)
+    assert manifest.get("layout", 1) == layout
+    receipt = await archive.checkpoint(vault, settings.database_url, sid)
+    async with targets(registry, settings) as (address, restored):
+        await archive.restore(vault, address, target, sid, receipt)
+        for owner in ("profile", "inbox"):
+            async with restored.engines[owner].connect() as db:
+                table = archive.TABLES[owner][0]
+                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
+        async with restored.engines["identity"].connect() as db:
+            assert (await db.exec_driver_sql("SELECT count(*) FROM profiles")).scalar() == 3
 
 
 async def test_restore_with_live_revocations(
@@ -181,6 +225,7 @@ async def test_restore_with_live_revocations(
     async with web_socket(app, ticket, presence=True) as events:
         assert '"ready"' in (await events.get())["text"]
         sid = await archive.capture(vault, settings.database_url, source)
+        assert json.loads(vault.read(sid + "/manifest"))["layout"] == 3
     first = await archive.checkpoint(vault, settings.database_url, sid)
     assert (await api.delete(erased, headers=owner)).status_code == 200
     assert (await api.delete(chat + "/members/" + account(bob), headers=owner)).status_code == 204
@@ -193,6 +238,10 @@ async def test_restore_with_live_revocations(
         assert result["assets"] == 1 and result["objects"] == 2 and result["messages"] == 1
         assert target.size("objects/" + removed_id + "/content") is None
         assert target.size("objects/" + removed_id + "/preview") is None
+        for owner in ("profile", "inbox"):
+            async with recovered.engines[owner].connect() as db:
+                table = archive.TABLES[owner][0]
+                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
         async with recovered.engines["identity"].connect() as db:
             for table in [
                 "sessions",
@@ -255,6 +304,7 @@ async def test_restore_with_live_revocations(
 
             owner_auth = await login("alice")
             guest_auth = await login("boris")
+            assert (await restored.get("me", headers=owner_auth)).json() == alice["profile"]
             [restored_chat] = (await restored.get("chats", headers=owner_auth)).json()["items"]
             assert restored_chat["read_receipts"] == [{"after_seq": "0", "through_seq": seq}]
             assert (await restored.get("chats", headers=guest_auth)).json()["items"] == []

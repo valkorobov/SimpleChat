@@ -1,5 +1,6 @@
 """Inject faults only into a new synthetic Compose project. Never accepts a target."""
 
+import argparse
 import asyncio
 import json
 from contextlib import asynccontextmanager
@@ -7,7 +8,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import websockets
-from fixture import environment
+from fixture import HERE, environment
 
 
 def require(ok, reason):
@@ -23,7 +24,70 @@ async def until(check):
             await asyncio.sleep(0.5)
 
 
-async def outages(stack, db, data, tls, endpoint):
+@asynccontextmanager
+async def stopped(stack, *services):
+    await stack.compose("stop", "--timeout", "4", *services)
+    try:
+        yield
+    finally:
+        await stack.compose("start", "--wait", *services)
+
+
+async def verify_rollback(stack, api, reader, profile, inbox):
+    """Prove that the legacy handlers serve the same data with both new owners off."""
+    overrides = {"SIMPLECHAT_PROFILE_OWNER": "identity", "SIMPLECHAT_INBOX_OWNER": "chat"}
+    original = {key: stack.env.get(key) for key in overrides}
+
+    async def recreate():
+        await stack.compose(
+            "up", "-d", "--wait", "--no-deps", "--force-recreate", "identity", "chat", "api"
+        )
+
+    async def compare():
+        for path, expected in (
+            ("/v1/me", profile),
+            ("/v1/profiles/by-username/" + profile["username"], profile),
+            ("/v1/chats", inbox),
+        ):
+            result = await api.get(path, headers=reader)
+            require(result.status_code == 200 and result.json() == expected, "Rollback mismatch")
+
+    try:
+        stack.env.update(overrides)
+        await recreate()
+        async with stopped(stack, "profile", "inbox"):
+            await compare()
+    finally:
+        for key, value in original.items():
+            if value is None:
+                stack.env.pop(key, None)
+            else:
+                stack.env[key] = value
+        await recreate()
+    await compare()
+    print("Profile and Inbox rollback and return to new owners passed", flush=True)
+
+
+@asynccontextmanager
+async def legacy_writer(stack, image):
+    # There must never be two owners of the visit database or the Redis leases.
+    await stack.compose("stop", "realtime")
+    await stack.compose("stop", "presence")
+    original = stack.command
+    stack.command = [*original, "-f", str(HERE / "legacy-realtime.yaml")]
+    stack.env["LOAD_LEGACY_REALTIME"] = image
+    try:
+        await stack.compose("up", "--wait", "-d", "--no-deps", "--force-recreate", "realtime")
+        yield
+    finally:
+        await stack.compose("stop", "realtime")
+        stack.command = original
+        del stack.env["LOAD_LEGACY_REALTIME"]
+        await stack.compose("start", "--wait", "presence")
+        await stack.compose("up", "--wait", "-d", "--no-deps", "--force-recreate", "realtime")
+
+
+async def outages(stack, db, data, tls, endpoint, legacy):
     headers, chats, _, members = data
     path = "/v1/chats/" + chats[1]
     sender = headers[200] | {"X-Membership-Id": str(members[1, 200])}
@@ -34,22 +98,20 @@ async def outages(stack, db, data, tls, endpoint):
     ) as api:
 
         @asynccontextmanager
-        async def socket():
+        async def socket(*, presence=False):
             async def connect():
                 ticket = await api.post("/v1/sessions/ws-tickets", headers=reader)
                 ws = await websockets.connect(
-                    "wss://" + endpoint + "/v1/events",
+                    "wss://" + endpoint + "/v1/events" + ("?presence=1" if presence else ""),
                     ssl=tls,
                     additional_headers={"X-SimpleChat-Client": "ios"},
                     proxy=None,
                 )
-                await ws.send(
-                    json.dumps({"ticket": ticket.raise_for_status().json()["ticket"]})
-                )
+                await ws.send(json.dumps({"ticket": ticket.raise_for_status().json()["ticket"]}))
                 try:
-                    require(
-                        json.loads(await ws.recv())["type"] == "ready", "WSS handshake"
-                    )
+                    ready = json.loads(await asyncio.wait_for(ws.recv(), 12))
+                    require(ready["type"] == "ready", "WSS handshake")
+                    require(bool(ready.get("presence")) == presence, "Presence negotiation")
                     return ws
                 except websockets.ConnectionClosed:
                     await ws.close()
@@ -76,12 +138,17 @@ async def outages(stack, db, data, tls, endpoint):
             )
             return write.json()
 
-        async def wait_hint(ws, message):
+        async def wait_hint(ws, message=None):
             async with asyncio.timeout(90):
                 while True:
                     hint = json.loads(await ws.recv())
+                    if hint.get("type") == "ping":
+                        await ws.send('{"v":1,"type":"pong"}')
+                        if message is None:
+                            return
                     if (
-                        hint.get("type") == "chat.changed"
+                        message is not None
+                        and hint.get("type") == "chat.changed"
                         and hint["chat_id"] == chats[1]
                         and int(hint["last_event_seq"]) >= int(message["created_seq"])
                     ):
@@ -114,10 +181,98 @@ async def outages(stack, db, data, tls, endpoint):
             await stack.compose("start", "--wait", "redis")
         async with socket() as ws:
             await wait_hint(ws, await send())
-    print(
-        "Kafka outbox, retries, Redis disconnect, HTTP catch-up and WSS reconnect passed",
-        flush=True,
-    )
+        print("Kafka outbox, Redis disconnect, HTTP catch-up and WSS reconnect passed", flush=True)
+
+        async def read(route, user=reader):
+            return (await api.get(route, headers=user)).raise_for_status().json()
+
+        profile = await read("/v1/me")
+        require(profile["username"] == "load0201", "Unexpected synthetic profile")
+        lookalike = await api.get("/v1/profiles/by-username/avatar", headers=reader)
+        require(
+            lookalike.status_code == 404 and lookalike.json().get("code") == "profile_not_found",
+            "The exact profile route was intercepted by the avatar wildcard",
+        )
+        async with socket(presence=True) as ws:
+            online = [{"chat_id": chats[1], "online": True, "last_seen_at": None}]
+            require((await read("/v1/presence", headers[200]))["items"] == online, "Not online")
+            async with stopped(stack, "presence"):
+                status = await api.get("/v1/presence", headers=headers[200])
+                require(status.status_code == 503, "Missing Presence did not return 503")
+                # Exercise a failed renewal before delivering through the original socket.
+                await wait_hint(ws)
+                await wait_hint(ws, await send())
+            visits = stack.databases["realtime"]
+            restored_at = await visits.fetchval("SELECT clock_timestamp()")
+            await wait_hint(ws)
+            await wait_hint(ws, await send())
+            # A still-valid Redis entry from before the outage is not proof of recovery.
+            await until(
+                lambda: visits.fetchval(
+                    "SELECT last_seen_at > $2 FROM account_presence WHERE account_id=$1",
+                    UUID(profile["account_id"]),
+                    restored_at,
+                )
+            )
+            require((await read("/v1/presence", headers[200]))["items"] == online, "No recovery")
+        print("Presence outage, live WSS, fresh pong and durable visit passed", flush=True)
+
+        if legacy:
+
+            async def verify_writer():
+                async with socket(presence=True) as ws:
+                    current = await read("/v1/presence", headers[200])
+                    require(current["items"] == online, "Wrong status after writer change")
+                    await wait_hint(ws, await send())
+
+            async with legacy_writer(stack, legacy):
+                await verify_writer()
+            await verify_writer()
+            print("Visit ownership returned to legacy Realtime and back to Presence", flush=True)
+
+        async with socket() as ws:
+            message = await send()
+            await wait_hint(ws, message)
+            attachment = "/v1/messages/" + message["message_id"] + "/attachment"
+            for service, route in (
+                ("profile", "/v1/me"),
+                ("file-delivery", attachment),
+                ("inbox", "/v1/chats"),
+            ):
+                # A text message legitimately has no attachment. A 404 from its
+                # owner is observably different from the unavailable process.
+                expected = 404 if service == "file-delivery" else 200
+                require((await api.get(route, headers=reader)).status_code == expected, service)
+                async with stopped(stack, service):
+                    unavailable = await api.get(route, headers=reader)
+                    require(unavailable.status_code in {502, 503}, f"Fault not visible: {service}")
+                    message = await send()
+                    await wait_hint(ws, message)
+                require((await api.get(route, headers=reader)).status_code == expected, service)
+        print("Profile, File Delivery and Inbox outages preserved message delivery", flush=True)
+
+        inbox = await read("/v1/chats")
+        require(
+            len(inbox["items"]) == 1
+            and inbox["items"][0]["last_message"]["message_id"] == message["message_id"],
+            "Inbox did not recover the latest authorized message",
+        )
+        # A lock forces the same timeout as an unresponsive projection database.
+        # Both endpoints must still serve the owner's current response.
+        for owner, table, route, expected in (
+            ("profile", "public_profiles", "/v1/me", profile),
+            ("inbox", "inbox_counts", "/v1/chats", inbox),
+        ):
+            projection = stack.databases[owner]
+            async with projection.transaction():
+                await projection.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
+                require(await read(route) == expected, f"Projection fallback failed: {owner}")
+        async with stopped(stack, "chat"):
+            denied = await api.get("/v1/chats", headers=reader)
+            require(denied.status_code == 503, "Inbox returned data without Chat authorization")
+        require(await read("/v1/chats") == inbox, "Inbox changed after restarting Chat")
+        print("Projection timeouts and fail-closed Chat access passed", flush=True)
+        await verify_rollback(stack, api, reader, profile, inbox)
 
 
 async def alert(stack, *, initial=False):
@@ -154,7 +309,9 @@ with httpx.Client(base_url="http://prometheus:9090/api/v1/", trust_env=False) as
 async def poison(stack, db):
     # Both records use one Kafka key and partition. The first fails a temporary
     # constraint in the synthetic projection. The second must still be applied.
-    account = uuid4()
+    identity = stack.databases["identity"]
+    account = await identity.fetchval("SELECT account_id FROM profiles WHERE username='load0999'")
+    require(account, "Missing synthetic DLQ account")
     await db.execute("""
         ALTER TABLE chat_profiles ADD CONSTRAINT temporary_failure
         CHECK (display_name <> 'private-dlq-marker')
@@ -162,11 +319,15 @@ async def poison(stack, db):
     ids = []
     for name in ("private-dlq-marker", "newer"):
         ids.append(
-            await stack.databases["identity"].fetchval(
+            await identity.fetchval(
                 """
+            WITH changed AS (
+                UPDATE profiles SET display_name=$2 WHERE account_id=$1
+                RETURNING username, display_name, profile_version
+            )
             INSERT INTO service_outbox(owner,topic,key,kind,payload)
-            VALUES('sc_identity','identity.events.v1',$1,'profile.changed',
-              jsonb_build_object('username','synthetic','display_name',$2::text))
+            SELECT 'sc_identity','identity.events.v1',$1,'profile.changed',to_jsonb(changed)
+            FROM changed
             RETURNING event_id
         """,
                 account,
@@ -232,9 +393,7 @@ asyncio.run(inspect())
         "Replay was not applied exactly once in Chat",
     )
     require(
-        await db.fetchval(
-            "SELECT display_name FROM chat_profiles WHERE account_id=$1", account
-        )
+        await db.fetchval("SELECT display_name FROM chat_profiles WHERE account_id=$1", account)
         == "newer",
         "Late replay overwrote a newer projection",
     )
@@ -244,9 +403,9 @@ asyncio.run(inspect())
     )
 
 
-async def main():
+async def main(legacy):
     async with environment(1.0) as (db, data, tls, endpoint, stack):
-        await outages(stack, db, data, tls, endpoint)
+        await outages(stack, db, data, tls, endpoint, legacy)
         await alert(stack, initial=True)
         await poison(stack, db)
         await alert(stack)
@@ -257,4 +416,6 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
+    asyncio.run(main(parser.parse_args().legacy_realtime_image))

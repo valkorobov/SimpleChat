@@ -60,9 +60,9 @@ class PreviewAdapter:
         return {sender: [ReadSpan(*pair) for pair in ranges] for sender, ranges in spans.items()}
 
     async def previews(
-        self, account_id: UUID, positions: dict[UUID, int]
+        self, account_id: UUID, positions: dict[UUID, int], *, include_unread: bool = True
     ) -> dict[UUID, ChatPreview]:
-        previews = await self.source.previews(account_id, positions)
+        previews = await self.source.previews(account_id, positions, include_unread=include_unread)
         return {
             key: ChatPreview(
                 LastMessage(

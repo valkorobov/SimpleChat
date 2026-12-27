@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-from simplechat.identity.application.ports.inbound import IssuedInvite, Profile
+from simplechat.identity.application.ports.inbound import IssuedInvite, Profile, PublishedProfile
 from simplechat.identity.application.ports.outbound import (
     AccountStore,
     Credentials,
@@ -153,6 +153,17 @@ class AccountService:
 
     async def profiles(self, account_ids: set[UUID]) -> dict[UUID, Profile]:
         return await self.store.profiles(account_ids)
+
+    async def published(self, key: UUID | str) -> PublishedProfile:
+        async with self.uow.transaction(snapshot=True):
+            result = await self.store.published(key)
+        if result is None:
+            raise AppError("profile_not_found", 404)
+        return result
+
+    async def export_profiles(self, after: UUID | None, limit: int) -> list[PublishedProfile]:
+        async with self.uow.transaction(snapshot=True):
+            return await self.store.export_profiles(after, limit)
 
     async def find_profile(self, username: str) -> Profile:
         try:

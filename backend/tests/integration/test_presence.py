@@ -12,12 +12,13 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from simplechat.bootstrap.realtime import IndependentWrites, RemoteAccess
+from simplechat.bootstrap.presence import RemoteContacts
 from simplechat.main import create_app
+from simplechat.presence.application.use_cases import LEASE, PresenceService
+from simplechat.presence.infrastructure.redis_presence import RedisPresence
+from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.shared.runtime import SystemClock
 from simplechat.sync.application.use_cases import presence
-from simplechat.sync.infrastructure.persistence.redis_presence import RedisPresence
-from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration import test_api
 from tests.integration.test_api import Session, auth, open_direct, send_for_read
 from tests.integration.test_groups import account, group, items, join
@@ -45,11 +46,10 @@ async def event(events):
 
 @pytest.fixture
 def leases(app):
-    return presence.PresenceService(
-        IndependentWrites(),
+    return PresenceService(
         RedisPresence(app.redis, app.cluster.database("realtime"), app.prefix),
-        RemoteAccess(),
-        RedisRuntime(app.redis, app.prefix + "channel"),
+        RemoteContacts(),
+        RedisSignals(app.redis, app.prefix + "channel"),
         SystemClock(),
     )
 
@@ -186,9 +186,9 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
 
     async def toggle(identifier: UUID, opening: bool) -> None:
         if opening:
-            await leases.connect(actor, identifier)
+            await leases.connect(actor, identifier, datetime.now(UTC))
         else:
-            await leases.disconnect(actor, identifier, lost=False)
+            await leases.disconnect(identifier, lost=False)
 
     async with online(app, api, bob) as peer:
         for opening in (True, False):
@@ -205,11 +205,11 @@ async def test_renewal_across_batches_skips_expired_and_unknown_connections(
 ) -> None:
     actor = UUID(account(users[0]))
     stale, missing = uuid4(), uuid4()
-    await leases.connect(actor, stale)
+    await leases.connect(actor, stale, datetime.now(UTC))
     await app.redis.zadd(app.prefix + "account:" + str(actor), {str(stale): 0})
     active = {uuid4() for _ in range(501)}
     now = datetime.now(UTC)
-    await leases.store._pulse("connect", {sid: actor for sid in active}, now, now - presence.LEASE)
+    await leases.store._pulse("connect", {sid: actor for sid in active}, now, now - LEASE)
     assert await leases.renew(active | {stale, missing}) == active
     assert not await leases.expire()
 
@@ -222,7 +222,7 @@ async def test_crashed_worker_expires_at_last_pulse_even_before_cleanup(
     await send_for_read(api, alice, direct)
     identifier = uuid4()
     service = leases
-    await service.connect(UUID(account(alice)), identifier)
+    await service.connect(UUID(account(alice)), identifier, datetime.now(UTC))
     assert await service.renew({identifier, uuid4()}) == {identifier}
     [state] = await items(api, bob, "presence")
     assert state["online"]
@@ -237,7 +237,7 @@ async def test_crashed_worker_expires_at_last_pulse_even_before_cleanup(
     assert not await service.renew({identifier})
     assert await service.expire()
     assert not await service.expire()
-    await service.disconnect(UUID(account(alice)), identifier, lost=False)
+    await service.disconnect(identifier, lost=False)
     [state] = await items(api, bob, "presence")
     assert datetime.fromisoformat(state["last_seen_at"]) == last
 
@@ -300,3 +300,56 @@ async def test_heartbeat_cannot_be_forged_or_used_to_select_an_account(
         assert (await events.get())["code"] == 1008
     async with web_socket(app, "invalid", presence=True) as invalid:
         assert (await invalid.get())["code"] == 1008
+
+
+async def test_presence_outage_keeps_delivery_and_recovers_only_after_a_live_pong(
+    app: FastAPI, api: AsyncClient, users: tuple[Session, Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.responses import Response
+
+    alice, bob = users
+    chat = await open_direct(api, alice, bob)
+    await send_for_read(api, alice, chat)
+    now = 0.0
+    monkeypatch.setattr(presence, "monotonic", lambda: now)
+    frames = asyncio.Queue()
+    second = create_app(app.cluster.config("realtime"))
+    service = app.apps["presence"]
+    recovered = asyncio.Event()
+
+    async def unavailable(scope, receive, send):
+        await Response(status_code=503)(scope, receive, send)
+
+    async def restored(scope, receive, send):
+        await service(scope, receive, send)
+        if scope["path"] == "/internal/presence/connect":
+            recovered.set()
+
+    with monkeypatch.context() as outage:
+        async with second.router.lifespan_context(second):
+            outage.setitem(app.apps, "presence", unavailable)
+            async with online(app, api, alice):
+                assert (await api.get("presence", headers=auth(alice))).status_code == 503
+            async with online(second, api, bob, frames=frames) as events:
+                now += presence.PING_INTERVAL
+                seq = await send_for_read(api, alice, chat)
+                assert (await event(events))["last_event_seq"] == seq
+                assert await event(events) == {"v": 1, "type": "ping"}
+
+                outage.setitem(app.apps, "presence", restored)
+                assert await items(api, alice, "presence") == []
+                await frames.put({"type": "websocket.receive", "text": '{"v":1,"type":"pong"}'})
+                seq = await send_for_read(api, alice, chat)
+                assert (await event(events))["last_event_seq"] == seq
+                await asyncio.wait_for(recovered.wait(), 4)
+                states = await items(api, alice, "presence")
+                assert states == [
+                    {"chat_id": chat["chat_id"], "online": True, "last_seen_at": None}
+                ]
+                # Alice's closed socket must never be replayed after recovery.
+                assert await items(api, bob, "presence") == []
+                outage.setitem(app.apps, "presence", unavailable)
+                assert (
+                    await api.delete("sessions/" + bob["session_id"], headers=auth(bob))
+                ).is_success
+                assert (await events.get())["code"] == 1008

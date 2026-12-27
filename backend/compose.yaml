@@ -60,12 +60,19 @@ services:
       SIMPLECHAT_NOTIFICATIONS_PASSWORD: ${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}
       SIMPLECHAT_REALTIME_PASSWORD: ${SIMPLECHAT_REALTIME_PASSWORD:-}
       SIMPLECHAT_MEDIA_PASSWORD: ${SIMPLECHAT_MEDIA_PASSWORD:-}
+      SIMPLECHAT_PROFILE_PASSWORD: ${SIMPLECHAT_PROFILE_PASSWORD:-}
+      SIMPLECHAT_INBOX_PASSWORD: ${SIMPLECHAT_INBOX_PASSWORD:-}
 
   identity:
     <<: *service
     environment:
       <<: *rpc
       SIMPLECHAT_SERVICE: identity
+      SIMPLECHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_PROFILE_RPC_KEY:-}
+      SIMPLECHAT_FILES_IDENTITY_RPC_KEY: ${SIMPLECHAT_FILES_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_INBOX_IDENTITY_RPC_KEY: ${SIMPLECHAT_INBOX_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY: ${SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_identity:${SIMPLECHAT_IDENTITY_PASSWORD:-}@db/identity_db
       SIMPLECHAT_FAILED_LOGINS: ${SIMPLECHAT_FAILED_LOGINS:-5}
       SIMPLECHAT_ACTIVITY_LIMIT: ${SIMPLECHAT_ACTIVITY_LIMIT:-3}
@@ -78,12 +85,62 @@ services:
     environment:
       <<: [*rpc, *objects]
       SIMPLECHAT_SERVICE: chat
+      SIMPLECHAT_S3_ACCESS_KEY: simplechat-upload
+      SIMPLECHAT_S3_SECRET_KEY: ${SIMPLECHAT_S3_UPLOAD_KEY:-}
+      SIMPLECHAT_FILES_RPC_KEY: ${SIMPLECHAT_FILES_RPC_KEY:-}
+      SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
+      SIMPLECHAT_PRESENCE_RPC_KEY: ${SIMPLECHAT_PRESENCE_RPC_KEY:-}
+      SIMPLECHAT_INBOX_OWNER: ${SIMPLECHAT_INBOX_OWNER:-}
+      SIMPLECHAT_FILES_OWNER: ${SIMPLECHAT_FILES_OWNER:-}
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_CHAT_DLQ_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat:${SIMPLECHAT_CHAT_PASSWORD:-}@db/chat_db
       SIMPLECHAT_S3_PUBLIC_ENDPOINT: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
     depends_on:
       <<: *required
+      storage-init: {condition: service_completed_successfully}
+
+  storage-init:
+    build: {context: ., dockerfile: Dockerfile.minio, target: provision}
+    depends_on:
       minio: {condition: service_healthy}
+    environment:
+      SIMPLECHAT_S3_SECRET_KEY: ${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}
+      SIMPLECHAT_S3_READER_KEY: ${SIMPLECHAT_S3_READER_KEY:-}
+      SIMPLECHAT_FILES_OWNER: ${SIMPLECHAT_FILES_OWNER:-file-delivery}
+      SIMPLECHAT_S3_UPLOAD_KEY: ${SIMPLECHAT_S3_UPLOAD_KEY:-}
+
+  file-delivery:
+    <<: *service
+    environment:
+      <<: [*env, *objects]
+      SIMPLECHAT_SERVICE: file-delivery
+      SIMPLECHAT_S3_ACCESS_KEY: simplechat-delivery
+      SIMPLECHAT_S3_SECRET_KEY: ${SIMPLECHAT_S3_READER_KEY:-}
+      SIMPLECHAT_FILES_IDENTITY_RPC_KEY: ${SIMPLECHAT_FILES_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_FILES_RPC_KEY: ${SIMPLECHAT_FILES_RPC_KEY:-}
+    depends_on:
+      storage-init: {condition: service_completed_successfully}
+      migrate: {condition: service_completed_successfully}
+
+  profile:
+    <<: *service
+    environment:
+      <<: *env
+      SIMPLECHAT_SERVICE: profile
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_profile:${SIMPLECHAT_PROFILE_PASSWORD:-}@db/profile_db
+      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_PROFILE_DLQ_KEY:-}
+      SIMPLECHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_PROFILE_RPC_KEY:-}
+
+  inbox:
+    <<: *service
+    environment:
+      <<: *env
+      SIMPLECHAT_SERVICE: inbox
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_inbox:${SIMPLECHAT_INBOX_PASSWORD:-}@db/inbox_db
+      SIMPLECHAT_INBOX_IDENTITY_RPC_KEY: ${SIMPLECHAT_INBOX_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
 
   realtime:
     <<: *service
@@ -91,10 +148,24 @@ services:
       <<: *rpc
       SIMPLECHAT_SERVICE: realtime
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_REALTIME_DLQ_KEY:-}
+      SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
+      SIMPLECHAT_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  presence:
+    <<: *service
+    environment:
+      <<: *env
+      SIMPLECHAT_SERVICE: presence
+      SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
+      SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY: ${SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_PRESENCE_RPC_KEY: ${SIMPLECHAT_PRESENCE_RPC_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/realtime_db
       SIMPLECHAT_REDIS_URL: redis://redis:6379/0
     depends_on:
-      <<: *required
+      migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 
   media:
@@ -127,12 +198,20 @@ services:
 
   api:
     image: caddy:2-alpine
+    environment:
+      SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-profile}
+      SIMPLECHAT_INBOX_OWNER: ${SIMPLECHAT_INBOX_OWNER:-inbox}
+      SIMPLECHAT_FILES_OWNER: ${SIMPLECHAT_FILES_OWNER:-file-delivery}
     depends_on:
       identity: {condition: service_healthy}
       chat: {condition: service_healthy}
       notifications: {condition: service_healthy}
       media: {condition: service_healthy}
       realtime: {condition: service_healthy}
+      profile: {condition: service_started, required: false}
+      presence: {condition: service_started, required: false}
+      inbox: {condition: service_started, required: false}
+      file-delivery: {condition: service_started, required: false}
     volumes:
       - ./Gateway.Caddyfile:/etc/caddy/Caddyfile:ro
       - ../contracts/openapi.json:/srv/openapi.json:ro

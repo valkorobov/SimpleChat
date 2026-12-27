@@ -24,11 +24,20 @@ groups:
         annotations:
           summary: "Группа {{ $labels.group }} не успевает обработать очередь пять минут."
       - alert: ServiceUnavailable
-        expr: (count(max by (job) (simplechat_service_up) == 1) or vector(0)) < 5
+        expr: |
+          absent(simplechat_service_up{job="simplechat/identity"} == 1) or
+          absent(simplechat_service_up{job="simplechat/chat"} == 1) or
+          absent(simplechat_service_up{job="simplechat/media"} == 1) or
+          absent(simplechat_service_up{job="simplechat/realtime"} == 1) or
+          absent(simplechat_service_up{job="simplechat/notifications"} == 1) or
+          absent(simplechat_service_up{job="simplechat/file-delivery"} == 1) or
+          absent(simplechat_service_up{job="simplechat/presence"} == 1) or
+          absent(simplechat_service_up{job="simplechat/inbox"} == 1) or
+          absent(simplechat_service_up{job="simplechat/profile"} == 1)
         for: 1m
         labels: {severity: critical}
         annotations:
-          summary: "Не все пять сервисов сообщают об успешном подключении к БД."
+          summary: "Недоступен сервис {{ $labels.job }} или его зависимость."
       - alert: TooManyServerErrors
         expr: |
           (sum(rate(simplechat_http_duration_seconds_count{http_response_status_code=~"5.."}[5m]))

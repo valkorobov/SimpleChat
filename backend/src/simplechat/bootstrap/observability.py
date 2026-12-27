@@ -104,8 +104,17 @@ async def _observe(database: Database, service: str) -> None:
 
 
 @asynccontextmanager
-async def running(engine: AsyncEngine, database: Database, service: str) -> AsyncIterator[None]:
+async def running(
+    engine: AsyncEngine | None, database: Database | None, service: str
+) -> AsyncIterator[None]:
     with telemetry.exporting(service):
+        if engine is None or database is None:
+            telemetry.metrics.up.set(1)
+            try:
+                yield
+            finally:
+                telemetry.metrics.up.set(0)
+            return
         event.listen(engine.sync_engine, "begin", _transaction)
         monitor = asyncio.create_task(_observe(database, service))
         try:

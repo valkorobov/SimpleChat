@@ -122,6 +122,17 @@ class ChatList:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatSnapshot:
+    """Unsorted rows from a single Chat read. Reused memberships require a local count."""
+
+    account_id: UUID
+    total: int
+    items: list[ChatItem]
+    own_avatar_id: UUID | None
+    reuse: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ReadState:
     membership_id: UUID
     last_read_seq: int
@@ -129,7 +140,11 @@ class ReadState:
     last_event_seq: int
 
 
-class ConversationActions(Protocol):
+class ChatListReader(Protocol):
+    async def chat_list(self, account_id: UUID) -> ChatList: ...
+
+
+class ConversationActions(ChatListReader, Protocol):
     async def mark_read(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID, last_read_seq: int
     ) -> ReadState: ...
@@ -137,5 +152,3 @@ class ConversationActions(Protocol):
     async def open_direct(self, account_id: UUID, peer_id: UUID) -> ChatItem: ...
 
     async def list_chats(self, account_id: UUID) -> list[ChatItem]: ...
-
-    async def chat_list(self, account_id: UUID) -> ChatList: ...

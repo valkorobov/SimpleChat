@@ -66,7 +66,7 @@ jobs:
           mypy
       - name: Upgrade the legacy database, split it and rerun service migrations
         run: |
-          for owner in IDENTITY CHAT MEDIA NOTIFICATIONS REALTIME; do
+          for owner in IDENTITY CHAT MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do
             export "SIMPLECHAT_${owner}_PASSWORD=$(openssl rand -hex 32)"
           done
           alembic upgrade head

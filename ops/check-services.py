@@ -90,7 +90,7 @@ async def check_trace(trace_id: str, forbidden: list[str]) -> None:
             )
             metrics = await grafana.get(
                 "prometheus/api/v1/query",
-                params={"query": "count(max by (job) (simplechat_service_up) == 1)"},
+                params={"query": "max by (job) (simplechat_service_up) == 1"},
             )
             now = int(time.time())
             rates = await grafana.get(
@@ -109,8 +109,19 @@ async def check_trace(trace_id: str, forbidden: list[str]) -> None:
             if not logs.json()["data"]["result"] or not rates.json().get("series"):
                 continue
             count = metrics.json()["data"]["result"]
-            if count and count[0]["value"][1] == "5":
-                print("Grafana trace, TraceQL metrics, Loki correlation and five services passed")
+            expected = {
+                "identity",
+                "chat",
+                "realtime",
+                "media",
+                "notifications",
+                "file-delivery",
+                "presence",
+                "inbox",
+                "profile",
+            }
+            if expected <= {row["metric"]["job"].removeprefix("simplechat/") for row in count}:
+                print("Grafana trace, TraceQL metrics, Loki correlation and nine services passed")
                 return
 
 
@@ -221,12 +232,34 @@ async def check_media(
 
 async def main(codes: list[str], media: bool, traces: bool) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
-        private = await api.post("http://api:8000/internal/profiles", json={"ids": []})
-        if private.status_code != 404:
-            raise RuntimeError("The gateway exposed an internal endpoint")
+        for path in (
+            "profiles",
+            "profiles/export",
+            "profiles/lookup",
+            "inbox/snapshot",
+            "files/resolve",
+            "presence/connect",
+            "presence/renew",
+            "presence/disconnect",
+        ):
+            private = await api.post("http://api:8000/internal/" + path, json={})
+            if private.status_code != 404:
+                raise RuntimeError("The gateway exposed an internal endpoint")
         first, second = codes
         sender, _ = await register(api, first)
         reader, peer = await register(api, second)
+        card = (await api.get("me", headers=reader)).raise_for_status().json()
+        found = await api.get("profiles/by-username/" + card["username"], headers=sender)
+        if card["account_id"] != peer or found.raise_for_status().json() != card:
+            raise RuntimeError("Profile lookup mismatch")
+        # This username also matches the wildcard for profile avatar downloads.
+        conflict = await api.get("profiles/by-username/avatar", headers=reader)
+        if conflict.status_code == 404:
+            if conflict.json()["code"] != "profile_not_found":
+                raise RuntimeError("Unexpected username lookup error")
+        elif conflict.raise_for_status().json()["username"] != "avatar":
+            raise RuntimeError("Wrong service handled the username lookup")
+        (await api.get("presence", headers=reader)).raise_for_status()
         response = await api.post("chats/direct", headers=sender, json={"account_id": peer})
         chat = response.raise_for_status().json()
         sender["X-Membership-Id"] = chat["membership_id"]
@@ -238,6 +271,7 @@ async def main(codes: list[str], media: bool, traces: bool) -> None:
         (await api.delete("notifications/device", headers=reader)).raise_for_status()
         (await api.delete("sessions/" + reader["X-Session-Id"], headers=reader)).raise_for_status()
         for method, path in (
+            ("GET", "me"),
             ("GET", "chats"),
             ("GET", "presence"),
             ("DELETE", "notifications/device"),

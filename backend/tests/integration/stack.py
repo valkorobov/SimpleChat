@@ -1,4 +1,4 @@
-"""Five service schemas and public ASGI endpoints. Only Kafka and the network are local doubles."""
+"""Independent service schemas and public ASGI endpoints. Only Kafka and the network are local doubles."""
 
 import asyncio
 import secrets
@@ -17,17 +17,45 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from starlette.responses import Response
 
 from simplechat import main
-from simplechat.bootstrap import realtime, transport
-from simplechat.bootstrap.settings import Settings
+from simplechat.bootstrap import dead_letters, presence, realtime, transport
+from simplechat.bootstrap.settings import DATABASES, ROLES, Settings
 from simplechat.media.infrastructure.storage import Storage
-from simplechat.sync.infrastructure.persistence.redis_presence import RedisPresence
+from simplechat.presence.infrastructure.redis_presence import RedisPresence
+from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
-ROUTES = {}
-for line in (Path(__file__).resolve().parents[2] / "Gateway.Caddyfile").read_text().splitlines():
-    if line.strip().startswith("@"):
-        name, _, *patterns = line.strip().split()
-        ROUTES[name[1:]] = patterns
+
+def _routes():
+    # Order matters for GET vs PUT avatar and the username "avatar".
+    lines = iter(
+        (Path(__file__).resolve().parents[2] / "Gateway.Caddyfile").read_text().splitlines()
+    )
+    rules = {}
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("@"):
+            name, kind, *patterns = line.split()
+            method = None
+            if kind == "{":
+                _, method = next(lines).split()
+                _, *patterns = next(lines).split()
+                assert next(lines).strip() == "}"
+            rules[name] = (method, patterns)
+        elif line.startswith("handle @"):
+            name = line.split()[1]
+            yield name[1:], *rules[name]
+
+
+ROUTES = tuple(_routes())
+
+
+def route_owner(method, path):
+    for owner, required, patterns in ROUTES:
+        if required and method != required:
+            continue
+        if any(fnmatchcase(path, pattern) for pattern in patterns):
+            return owner
+    return None
 
 
 @dataclass
@@ -36,10 +64,13 @@ class Cluster:
     engines: dict[str, AsyncEngine]
 
     def config(self, owner):
+        binding = DATABASES[owner]
         return replace(
             self.settings,
             service=owner,
-            database_url=self.engines[owner].url.render_as_string(hide_password=False),
+            database_url=self.engines[binding].url.render_as_string(hide_password=False)
+            if binding
+            else "",
             refresh_key=self.settings.refresh_key if owner == "identity" else b"",
             push_key=self.settings.push_key if owner == "notifications" else b"",
         )
@@ -57,8 +88,10 @@ class LocalBroker:
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
 
-    async def consume(self, group, topics, handler):
+    async def consume(self, group, topics, handler, *, started=None):
         self.consumers.setdefault(group, (topics, handler))
+        if started is not None:
+            started.set()
         self.ready.set()
         await asyncio.Event().wait()
 
@@ -90,15 +123,15 @@ class Gateway(FastAPI):
         self.cluster = cluster
 
     async def __call__(self, scope, receive, send):
-        for owner, patterns in ROUTES.items():
-            if any(fnmatchcase(scope["path"], pattern) for pattern in patterns):
-                scope["headers"] = [
-                    (k, v) for k, v in scope["headers"] if k.lower() != b"x-internal-token"
-                ]
-                await self.apps[owner](scope, receive, send)
-                if scope["type"] == "http":
-                    await self.broker.drain(self.cluster)
-                return
+        owner = route_owner(scope.get("method", "GET"), scope["path"])
+        if owner is not None:
+            scope["headers"] = [
+                (k, v) for k, v in scope["headers"] if k.lower() != b"x-internal-token"
+            ]
+            await self.apps[owner](scope, receive, send)
+            if scope["type"] == "http":
+                await self.broker.drain(self.cluster)
+            return
         await Response(status_code=404)(scope, receive, send)
 
 
@@ -129,12 +162,17 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
     async with AsyncExitStack() as stack:
         patch = stack.enter_context(monkeypatch.context())
         patch.setenv("SIMPLECHAT_INTERNAL_TOKEN", token)
+        for key in ("PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
+            patch.setenv("SIMPLECHAT_" + key + "_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_DLQ_KEY", secrets.token_hex(32))
         patch.setattr(main, "_verify_database", verify)
         patch.setattr(transport, "consume", broker.consume)
         patch.setattr(realtime, "consume", broker.consume)
         patch.setattr(transport, "publish", paused)
-        patch.setattr(realtime, "RedisPresence", lambda r, d: RedisPresence(r, d, prefix))
+        patch.setattr(
+            presence, "RedisSignals", lambda r, channel: RedisSignals(r, prefix + "channel")
+        )
+        patch.setattr(presence, "RedisPresence", lambda r, d: RedisPresence(r, d, prefix))
         patch.setattr(realtime, "RedisRuntime", lambda r: RedisRuntime(r, prefix + "channel"))
         client = await stack.enter_async_context(
             httpx.AsyncClient(
@@ -144,6 +182,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             )
         )
         patch.setattr(transport, "_http", client)
+        patch.setattr(transport, "_presence_http", client)
 
         @asynccontextmanager
         async def pool():
@@ -160,14 +199,15 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                 await redis.delete(*keys)
 
         stack.push_async_callback(cleanup)
-        for owner in cluster.engines:
+        for owner in ROLES:
             if owner == "media" and not Storage.from_env():
                 continue
             apps[owner] = main.create_app(cluster.config(owner))
         for service in apps.values():
             await stack.enter_async_context(service.router.lifespan_context(service))
         async with asyncio.timeout(5):
-            while len(broker.consumers) != len(apps):
+            expected = {group for group, (owner, _) in dead_letters.OWNERS.items() if owner in apps}
+            while broker.consumers.keys() != expected:
                 await broker.ready.wait()
                 broker.ready.clear()
         await broker.drain(cluster)

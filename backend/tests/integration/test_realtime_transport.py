@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from simplechat.bootstrap.realtime import forward
 from simplechat.bootstrap.transport import Event
+from simplechat.presence.application.use_cases import LEASE
+from simplechat.presence.infrastructure.redis_presence import RedisPresence
+from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.application.ports.outbound import ResyncRequired
-from simplechat.sync.application.use_cases.presence import LEASE
 from simplechat.sync.domain import ChatChange, PresenceChange, UserChange
-from simplechat.sync.infrastructure.persistence.redis_presence import RedisPresence
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration import test_api
 
@@ -42,7 +43,7 @@ async def test_kafka_hint_reaches_every_replica_but_personal_signals_are_targete
                         left,
                         Event(uuid4(), "identity.events.v1", actor, "session.revoked", {}, now),
                     )
-                    await right.presence_changed({peer})
+                    await RedisSignals(db, channel).presence_changed({peer})
                     await forward(
                         left,
                         Event(uuid4(), "chat.events.v1", chat, "chat.changed", {"seq": 7}, now),
@@ -77,19 +78,28 @@ async def test_concurrent_leases_expiry_and_durable_last_seen(
                 first,
                 second,
             }
-            assert not await store.disconnect(account, first, now, now - LEASE)
+            assert not await store.disconnect(first, now, now - LEASE)
             assert not await store.renew(first, later, later - LEASE)
             assert await store.renew(second, later, later - LEASE)
             assert await store.snapshot({account}, later - LEASE) == {account: None}
-            assert await store.disconnect(account, second, None, later - LEASE)
+            assert await store.disconnect(second, None, later - LEASE) == account
             assert await store.snapshot({account}, later - LEASE) == {account: later}
 
+            # Late connects (including a cancelled HTTP request) cannot
+            # recreate a closed socket or advance the durable visit.
+            assert await store.connect(account, first, later, later - LEASE) is None
+            before_connect = uuid4()
+            assert await store.disconnect(before_connect, now, now - LEASE) is None
+            assert await store.connect(account, before_connect, later, later - LEASE) is None
+            assert await store.snapshot({account}, later - LEASE) == {account: later}
+
+            first = uuid4()
             # A process disappeared before disconnect. Even before Redis evicts
             # the socket key, the lease deadline must prevent resurrection.
             assert await store.connect(account, first, later, later - LEASE)
             assert not await store.renew(first, later + LEASE, later)
             assert await store.snapshot({account}, later) == {account: later}
-            assert await store.expire(later) == (account, True)
+            assert await store.expire(later) == account
             assert await store.expire(later) is None
         finally:
             keys = [key async for key in db.scan_iter(match=prefix + "*")]

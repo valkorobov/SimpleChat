@@ -10,7 +10,19 @@ def database_url() -> str:
     return url
 
 
-ROLES = ("identity", "chat", "realtime", "notifications", "media")
+# Application roles, database bindings and consumer groups are independent.
+DATABASES = {
+    "identity": "identity",
+    "chat": "chat",
+    "realtime": None,
+    "notifications": "notifications",
+    "media": "media",
+    "presence": "realtime",  # Retain the original visit table, migration history and grants.
+    "file-delivery": None,
+    "profile": "profile",
+    "inbox": "inbox",
+}
+ROLES = tuple(DATABASES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +30,9 @@ class Settings:
     database_url: str = field(repr=False)
     refresh_key: bytes = field(repr=False)
     service: str
+    legacy_profiles: bool = False
+    legacy_list: bool = False
+    legacy_files: bool = False
     web_origin: str = "https://localhost"
     apple_app_id: str = ""
     failed_logins: int = 5
@@ -49,9 +64,14 @@ class Settings:
     @classmethod
     def from_env(cls, service: str) -> "Settings":
         return cls(
-            database_url=database_url(),
+            database_url=database_url() if DATABASES.get(service) else "",
             service=service,
-            redis_url=os.environ["SIMPLECHAT_REDIS_URL"] if service == "realtime" else "",
+            legacy_profiles=os.getenv("SIMPLECHAT_PROFILE_OWNER") == "identity",
+            legacy_list=os.getenv("SIMPLECHAT_INBOX_OWNER") == "chat",
+            legacy_files=os.getenv("SIMPLECHAT_FILES_OWNER") == "chat",
+            redis_url=os.environ["SIMPLECHAT_REDIS_URL"]
+            if service in {"realtime", "presence"}
+            else "",
             push_key=bytes.fromhex(os.getenv("SIMPLECHAT_PUSH_KEY", ""))
             if service == "notifications"
             else b"",

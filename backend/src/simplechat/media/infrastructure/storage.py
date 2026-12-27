@@ -76,13 +76,22 @@ class Storage:
             raise ValueError("invalid_size")
         return self._download(key, limit)
 
-    def read(self, key: str, start: int, end: int) -> bytes:
-        if not 0 <= start <= end:
-            raise ValueError("invalid_range")
-        return self._download(key, end - start + 1, Range=f"bytes={start}-{end}")
+    def open_stream(self, key: str, interval: tuple[int, int] | None) -> tuple[Any, int]:
+        options = {"Range": f"bytes={interval[0]}-{interval[1]}"} if interval else {}
+        item = self._objects.get_object(Bucket=self.bucket, Key=key, **options)
+        body = item["Body"]
+        try:
+            if interval:
+                prefix = f"bytes {interval[0]}-{interval[1]}/"
+                if not item.get("ContentRange", "").startswith(prefix):
+                    raise OSError("unexpected_object_range")
+            return body, item["ContentLength"]
+        except Exception:
+            body.close()
+            raise
 
-    def _download(self, key: str, limit: int, **options: str) -> bytes:
-        response = self._objects.get_object(Bucket=self.bucket, Key=key, **options)
+    def _download(self, key: str, limit: int) -> bytes:
+        response = self._objects.get_object(Bucket=self.bucket, Key=key)
         body = response["Body"]
         try:
             if response["ContentLength"] > limit:
@@ -90,7 +99,7 @@ class Storage:
             data: bytes = body.read(limit + 1)
             if len(data) > limit:
                 raise Rejected("size_mismatch")
-            if len(data) != response["ContentLength"] or (options and len(data) != limit):
+            if len(data) != response["ContentLength"]:
                 raise OSError("incomplete_download")
             return data
         finally:

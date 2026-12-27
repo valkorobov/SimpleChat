@@ -12,10 +12,12 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 import asyncpg
 from archive import AESGCM, Archive, capture, checkpoint, database_url, require, restore
+from simplechat.bootstrap import databases
 from simplechat.bootstrap.databases import TABLES, connect, migrate, tables
 from simplechat.media.infrastructure.storage import Storage
 
@@ -221,13 +223,57 @@ async def run(port: int, root: Path, load: bool):
         """)
         await expect_failure(migrate(), "Existing data")
         await expect_failure(migrate(split=True), "Stop writers")
-    await migrate(split=True)
+    # First reproduce an installed five-database stack, including its legacy
+    # registry, then upgrade it without repeating the shared-schema transfer.
+    initial = root / "initial"
+    (initial / "identity").mkdir(parents=True)
+    for name in databases.LEGACY_TABLES:
+        relative = Path(name) / "0001_initial.sql" if name == "identity" else Path(name)
+        (initial / relative).symlink_to((databases.SCHEMAS / relative).resolve())
+    with (
+        patch.object(databases, "TABLES", databases.LEGACY_TABLES),
+        patch.object(databases, "SCHEMAS", initial),
+    ):
+        await migrate(split=True)
+    async with connect() as db:
+        original = dict(
+            await db.fetch("SELECT service,created_at FROM simplechat_databases")
+        )
+        require(
+            original.keys() == databases.LEGACY_TABLES.keys(),
+            "Expected five registered databases",
+        )
+    # The cold archive uses this same comparison across the new default column.
+    fingerprint = databases.fingerprint_row_sql("profiles")
+    query = f"SELECT {fingerprint}::text FROM profiles t ORDER BY account_id"
+    async with connect("identity_db") as db:
+        before = await db.fetch(query)
+        require(
+            len(before) == (1000 if load else 1), "Missing profiles before migration"
+        )
     await expect_failure(migrate(split=True), "unsplit")
     await migrate()
+    await migrate()
     await migrate("chat")
+    async with connect() as db:
+        current = dict(
+            await db.fetch("SELECT service,created_at FROM simplechat_databases")
+        )
+        require(
+            current.keys() == TABLES.keys() and original.items() <= current.items(),
+            "Upgrade replaced an existing registry entry",
+        )
+    async with connect("identity_db") as db:
+        require(await db.fetch(query) == before, "Upgrade changed public profiles")
+        require(
+            await db.fetchval("SELECT bool_and(profile_version=1) FROM profiles"),
+            "Unexpected initial profile version",
+        )
     for owner in TABLES:
         await verify_role(owner, port)
-    print("All role bindings, 25 denied connections, mailboxes and restart verified")
+    print(
+        f"Upgrade from five databases, {len(TABLES) ** 2} denied connections, mailboxes and restart verified"
+    )
 
     assets = [uuid4(), uuid4()]
     source = Storage.from_env()
@@ -253,6 +299,16 @@ async def run(port: int, root: Path, load: bool):
     archive = Archive(
         root / "backups", root / "ledger", AESGCM(AESGCM.generate_key(bit_length=256))
     )
+    async with connect("profile_db") as db:
+        await db.execute("""
+            INSERT INTO public_profiles(account_id,username,display_name,profile_version)
+            VALUES(gen_random_uuid(),'stale','Stale',1)
+        """)
+    async with connect("inbox_db") as db:
+        await db.execute("""
+            INSERT INTO inbox_counts(account_id,chat_id,membership_id,last_event_seq,last_read_seq,unread_count)
+            VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),2,1,1)
+        """)
     url = os.environ["SIMPLECHAT_DATABASE_URL"]
     sid = await capture(archive, url, source)
     stale = await checkpoint(archive, url, sid)
@@ -287,9 +343,17 @@ async def run(port: int, root: Path, load: bool):
             await db.fetchval("SELECT count(*) FROM service_inbox") == 1,
             "Missing restored inbox",
         )
+    for owner in ("profile", "inbox"):
+        async with connect(prefix + "_" + owner) as db:
+            require(
+                not await db.fetchval(
+                    "SELECT EXISTS(SELECT FROM " + TABLES[owner][0] + ")"
+                ),
+                "Stale projection restored",
+            )
     await expect_failure(restore(archive, address, target, sid, receipt), "empty")
     print(
-        "Five logical dumps, access ledger, object revocation and empty-target guards verified"
+        "Seven logical dumps, projection reset, access ledger, object revocation and empty-target guards verified"
     )
 
 

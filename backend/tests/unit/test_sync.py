@@ -296,8 +296,7 @@ async def test_socket_batch_failures_trigger_resync_without_caching_permissions(
 
 
 async def test_slow_renewal_never_pauses_delivery_or_renews_a_stale_connection(monkeypatch) -> None:
-    import asyncio
-    from contextlib import AsyncExitStack, asynccontextmanager
+    from contextlib import AsyncExitStack
 
     from simplechat.sync.application.use_cases import presence
 
@@ -306,11 +305,8 @@ async def test_slow_renewal_never_pauses_delivery_or_renews_a_stale_connection(m
     service = AsyncMock()
     entered, finish = asyncio.Event(), asyncio.Event()
 
-    @asynccontextmanager
-    async def scope():
-        yield service
-
-    shared = presence.Renewals(scope)
+    service.connect.return_value = True
+    shared = presence.Renewals(service)
     live, stale, closing = [presence.Heartbeat(shared) for _ in range(3)]
     async with AsyncExitStack() as stack:
         for pulse in (live, stale, closing):
@@ -337,38 +333,50 @@ async def test_slow_renewal_never_pauses_delivery_or_renews_a_stale_connection(m
         service.renew.assert_awaited_once_with(set(ids))
 
         now += presence.PING_INTERVAL
-        waiting = asyncio.create_task(closing.ping_due())
-        await asyncio.sleep(0)
-        waiting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting
-        finish.set()
+        # A slow Presence backend cannot delay the next ping.
+        assert await closing.ping_due()
         assert await live.ping_due()
-        with pytest.raises(ResyncRequired):
-            await stale.ping_due()
+        assert await stale.ping_due()
+        finish.set()
+        await asyncio.sleep(0)
+        assert not await stale.ping_due()
+        assert service.connect.await_count == 3
 
-        # A failed write cannot reuse the previous successful acknowledgment.
-        service.renew.side_effect = ResyncRequired
+        # No retry on an old pong. Reconnect only the live socket whose lease
+        # expired, only after it replies and its session is checked again.
+        stale.pong()
+        assert not await stale.ping_due()
+        await asyncio.sleep(0)
+        assert service.connect.await_count == 4
+        service.connect.assert_awaited_with(GRANT.account_id, ids[1])
         live.pong()
         assert not await live.ping_due()
-        now += presence.PING_INTERVAL
-        with pytest.raises(ResyncRequired):
-            await live.ping_due()
-        assert service.renew.await_count == 2
+        await asyncio.sleep(0)
+        service.renew.assert_awaited_with({ids[0]})
+    assert service.disconnect.await_count == 3
+
+
+async def test_renewals_limit_every_request_to_500_ids() -> None:
+    from simplechat.sync.application.use_cases.presence import Renewals
+
+    service = AsyncMock()
+    service.renew.side_effect = lambda ids: ids
+    renewals = Renewals(service)
+    ids = {UUID(int=i) for i in range(1001)}
+    batches = {renewals.submit(sid) for sid in ids}
+    assert set.union(*await asyncio.gather(*batches)) == ids
+    assert sorted(len(call.args[0]) for call in service.renew.await_args_list) == [1, 500, 500]
 
 
 async def test_all_renewals_in_a_batch_share_one_timestamp_and_cutoff() -> None:
-    from contextlib import nullcontext
     from datetime import UTC, datetime
 
-    from simplechat.sync.application.ports.outbound.presence import PresenceStore
-    from simplechat.sync.application.use_cases.presence import LEASE, PresenceService
+    from simplechat.presence.application.ports import PresenceStore
+    from simplechat.presence.application.use_cases import LEASE, PresenceService
 
     now = datetime.now(UTC)
     store = create_autospec(PresenceStore, instance=True)
     store.renew_many.return_value = {CHAT}
-    service = PresenceService(
-        Mock(transaction=nullcontext), store, Mock(), Mock(), Mock(now=lambda: now)
-    )
+    service = PresenceService(store, Mock(), Mock(), Mock(now=lambda: now))
     assert await service.renew({CHAT, OTHER}) == {CHAT}
     store.renew_many.assert_awaited_once_with({CHAT, OTHER}, now, now - LEASE)

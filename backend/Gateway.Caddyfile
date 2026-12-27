@@ -8,10 +8,20 @@
 		Cache-Control no-store
 		X-Content-Type-Options nosniff
 	}
-	@identity path /.well-known/apple-app-site-association /v1/me /v1/profiles/by-username/* /v1/registrations /v1/invites /v1/sessions /v1/sessions/* /v1/passkeys/* /v1/factors /v1/factors/* /v1/approvals /v1/approvals/* /v1/recovery /v1/recovery/* /v1/security/*
-	@realtime path /v1/events /v1/presence
+	@identity path /.well-known/apple-app-site-association /v1/registrations /v1/invites /v1/sessions /v1/sessions/* /v1/passkeys/* /v1/factors /v1/factors/* /v1/approvals /v1/approvals/* /v1/recovery /v1/recovery/* /v1/security/*
+	@realtime path /v1/events
+	@presence path /v1/presence
+	@profile path /v1/me /v1/profiles/by-username/*
+	@file-delivery {
+		method GET
+		path /v1/messages/*/attachment /v1/chats/*/avatar /v1/profiles/*/avatar
+	}
+	@inbox {
+		method GET
+		path /v1/chats
+	}
 	@notifications path /v1/notifications/*
-	@chat path /v1/chats /v1/chats/* /v1/messages/* /v1/group-invites /v1/group-invites/* /v1/blocks /v1/blocks/* /v1/me/avatar /v1/profiles/*/avatar /v1/sticker-packs /v1/stickers/* /v1/uploads /v1/uploads/*
+	@chat path /v1/chats/* /v1/messages/* /v1/group-invites /v1/group-invites/* /v1/blocks /v1/blocks/* /v1/me/avatar /v1/sticker-packs /v1/stickers/* /v1/uploads /v1/uploads/*
 	handle @identity {
 		reverse_proxy identity:8000
 	}
@@ -21,8 +31,24 @@
 	handle @notifications {
 		reverse_proxy notifications:8000
 	}
+	handle @presence {
+		reverse_proxy presence:8000
+	}
+	handle @profile {
+		reverse_proxy {$SIMPLECHAT_PROFILE_OWNER:profile}:8000
+	}
+	handle @file-delivery {
+		reverse_proxy {$SIMPLECHAT_FILES_OWNER:file-delivery}:8000
+	}
+	handle @inbox {
+		reverse_proxy {$SIMPLECHAT_INBOX_OWNER:inbox}:8000
+	}
 	handle @chat {
 		reverse_proxy chat:8000
+	}
+	handle_errors {
+		respond @presence 503
+		respond "{err.status_code}" {err.status_code}
 	}
 	handle /openapi.json {
 		root * /srv

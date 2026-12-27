@@ -10,7 +10,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from simplechat.bootstrap import directory, media, notifications, realtime
+from simplechat.bootstrap import directory, media, notifications, profile, realtime, transport
 from simplechat.bootstrap.dead_letters import OWNERS, TOPIC, Letter, key_from_env
 from simplechat.bootstrap.settings import database_url
 from simplechat.bootstrap.transport import Event, Handler, apply_once, decode_event
@@ -46,9 +46,12 @@ async def apply(group: str, event: Event) -> None:
                 != OWNERS[group][0]
             ):
                 raise ValueError("Wrong service login")
-        await apply_once(
-            async_sessionmaker(engine, expire_on_commit=False), group, HANDLERS[group], event
-        )
+        database = async_sessionmaker(engine, expire_on_commit=False)
+        if group == profile.GROUP:
+            async with transport.http_pool():
+                await profile.receive(database, event)
+        else:
+            await apply_once(database, group, HANDLERS[group], event)
     finally:
         await engine.dispose()
 

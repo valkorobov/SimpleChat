@@ -2,14 +2,13 @@
 
 import asyncio
 import logging
-from uuid import UUID
 
 from opentelemetry.trace import SpanKind
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from simplechat.shared import telemetry
-from simplechat.sync.domain import Change, PresenceChange
+from simplechat.sync.domain import Change
 from simplechat.sync.infrastructure.notifications import CHANNEL, encode
 from simplechat.sync.infrastructure.runtime import SignalHub
 
@@ -28,17 +27,9 @@ class RedisRuntime(SignalHub):
             parent = telemetry.parent()
             await self.redis.publish(self.channel, f"{payload}|{parent}" if parent else payload)
 
-    async def presence_changed(self, account_ids: set[UUID]) -> None:
-        # Send only the recipient of an invalidation. The subject, status and
-        # timestamp are accessible exclusively through the authorized snapshot.
-        if account_ids:
-            async with self.redis.pipeline(transaction=False) as pipe:
-                for uid in account_ids:
-                    pipe.publish(self.channel, encode(PresenceChange(uid)))
-                await pipe.execute()
-
     async def _listen(self) -> None:
         delay = 1
+        telemetry.metrics.up.set(0)
         while True:
             try:
                 async with self.redis.pubsub() as bus:
@@ -47,6 +38,7 @@ class RedisRuntime(SignalHub):
                     if not ack or ack["type"] != "subscribe":
                         raise RedisError("Subscription not acknowledged")
                     self._available = True
+                    telemetry.metrics.up.set(1)
                     self._started.set()
                     delay = 1
                     while True:
@@ -68,5 +60,6 @@ class RedisRuntime(SignalHub):
                 logger.warning("Realtime signals unavailable, retrying in %s s", delay)
             finally:
                 self._interrupt()
+                telemetry.metrics.up.set(0)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)

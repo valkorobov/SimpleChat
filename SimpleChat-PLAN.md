@@ -102,9 +102,9 @@
 
 ## 4. Архитектура сервера
 
-Identity, Chat, Realtime, Media и Notifications запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
+Identity, Chat, Realtime, Media, Notifications, Presence, File Delivery, Profile и Inbox запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
 
-Следующее предложение по архитектуре — [выделить Presence, File Delivery, Profile и Inbox](docs/backend-services-plan.md). План предусматривает отдельное переключение каждого сервиса с сохранением публичного API Web и iOS.
+[План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
 | Компонент | Назначение |
 |---|---|
@@ -123,7 +123,11 @@ Identity, Chat, Realtime, Media и Notifications запускаются разд
 | `conversations` | Личные пары, группы, роли, права, позиция чтения и подтверждения автору | `chats`, `direct_chats`, `group_chats`, `memberships`, `read_receipts`, `chat_preferences`, `group_invites`, `user_blocks` |
 | `messaging` | Отправка, проверка версии, удаление и реакции | `messages`, `reactions` |
 | `media` | Загрузки, доступ к бинарным данным, каталог стикеров | `media_assets` в Chat, `media_jobs` в Media |
-| `sync` | Журнал изменений, синхронизация, активные соединения и последнее посещение | `chat_events` в Chat, `account_presence` и ключи Redis в Realtime |
+| `sync` | Журнал изменений, синхронизация, WebSocket и доставка сигналов | `chat_events` в Chat, соединения в Realtime |
+| `presence` | Статусы и последний подтверждённый визит | `account_presence` в `realtime_db`, TTL в Redis |
+| `file_delivery` | Выдача вложений и аватаров по разрешению Chat | Только чтение готовых объектов S3 |
+| `profile` | Публичная карточка и поиск по имени | `public_profiles` в `profile_db` |
+| `inbox` | Список диалогов по свежему снимку Chat | `inbox_counts` в `inbox_db` |
 | `notifications` | Настройки уведомлений, push-токены и повторы доставки | `push_devices`, `push_jobs` |
 
 Внутри каждого доменного модуля применяем одинаковое направление зависимостей.

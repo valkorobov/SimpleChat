@@ -1,11 +1,8 @@
 import asyncio
-from collections.abc import Callable
 from contextlib import aclosing, suppress
-from datetime import datetime
 from typing import Literal
-from uuid import UUID
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from simplechat.shared import telemetry
@@ -15,11 +12,10 @@ from simplechat.sync.application.ports.outbound import (
     SignalSource,
     SocketAccess,
 )
+from simplechat.sync.application.ports.outbound.presence import PresenceClient
 from simplechat.sync.application.use_cases import WatchChanges
 from simplechat.sync.application.use_cases.presence import (
     Heartbeat,
-    PresenceScope,
-    PresenceService,
     Renewals,
 )
 from simplechat.sync.domain import PresenceChange, UserChange
@@ -34,38 +30,6 @@ class PongFrame(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     v: Literal[1]
     type: Literal["pong"]
-
-
-class ContactPresence(BaseModel):
-    chat_id: UUID
-    online: bool
-    last_seen_at: datetime | None
-
-
-class PresenceResponse(BaseModel):
-    server_time: datetime
-    items: list[ContactPresence]
-
-
-def presence_router(
-    get_presence: Callable[..., object], get_actor: Callable[..., object]
-) -> APIRouter:
-    router = APIRouter()
-
-    @router.get("/presence", tags=["chats"])
-    async def presence(
-        service: PresenceService = Depends(get_presence), actor: UUID = Depends(get_actor)
-    ) -> PresenceResponse:
-        page = await service.visible(actor)
-        return PresenceResponse(
-            server_time=page.server_time,
-            items=[
-                ContactPresence(chat_id=chat, online=last is None, last_seen_at=last)
-                for chat, last in page.by_chat.items()
-            ],
-        )
-
-    return router
 
 
 async def _send(
@@ -144,7 +108,7 @@ def make_router(
     runtime: SignalSource,
     access: SocketAccess,
     web_origin: str,
-    presence: PresenceScope | None = None,
+    presence: PresenceClient | None = None,
 ) -> APIRouter:
     router = APIRouter()
     watch = WatchChanges(runtime, access)

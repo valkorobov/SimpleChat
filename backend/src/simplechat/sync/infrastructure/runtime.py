@@ -77,6 +77,10 @@ class SignalHub(ABC):
         self._started = asyncio.Event()
         self._available = False
 
+    @property
+    def available(self) -> bool:
+        return self._available
+
     async def start(self) -> None:
         if self._task is None:
             self._started.clear()

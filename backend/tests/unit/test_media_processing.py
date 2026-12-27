@@ -11,8 +11,8 @@ from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile
 import pytest
 from PIL import Image
 
-from simplechat.media.api.http import serve
-from simplechat.media.application.ports.inbound import Download
+from simplechat.file_delivery.api import ObjectResponse, serve
+from simplechat.file_delivery.application import File
 from simplechat.media.domain import FILE_MIME, MIB
 from simplechat.media.infrastructure import processing
 from simplechat.media.infrastructure.processing import Rejected, process
@@ -159,10 +159,11 @@ def test_any_clean_bytes_are_download_only(name: str, mime: str, scanner: MagicM
 async def test_active_file_content_cannot_be_rendered_inline_even_for_old_metadata() -> None:
     data = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
     service = MagicMock()
-    service.storage.return_value.get.return_value = data
-    item = Download("key", 'схема;".svg', "image/svg+xml", len(data), "file", False)
+    service.open_stream.return_value = (BytesIO(data), len(data))
+    item = File("key", 'схема;".svg', "image/svg+xml", len(data), "file", False)
     response = await serve(service, item, "bytes=0-1")
-    assert response.status_code == 200 and response.body == data
+    assert isinstance(response, ObjectResponse) and response.status_code == 200
+    assert b"".join([part async for part in response.blocks()]) == data
     assert response.headers["content-type"] == FILE_MIME
     assert response.headers["content-disposition"] == (
         "attachment; filename*=UTF-8''%D1%81%D1%85%D0%B5%D0%BC%D0%B0%3B%22.svg"
@@ -255,3 +256,18 @@ def test_hevc_movie_becomes_h264_with_audio_and_poster(tmp_path: Path, scanner: 
     )["streams"]
     assert [s["codec_name"] for s in streams] == ["h264", "aac"]
     assert process(raw, "file", "phone.mov", "video/quicktime").content == raw
+
+
+def test_storage_rejects_an_incorrect_s3_content_range_before_streaming() -> None:
+    body = BytesIO(b"abc")
+    client = MagicMock()
+    client.get_object.return_value = {
+        "ContentRange": "bytes 0-2/9",
+        "ContentLength": 3,
+        "Body": body,
+    }
+    storage = Storage("bucket", client, None)
+    with pytest.raises(OSError, match="unexpected_object_range"):
+        storage.open_stream("video", (3, 5))
+    client.get_object.assert_called_once_with(Bucket="bucket", Key="video", Range="bytes=3-5")
+    assert body.closed

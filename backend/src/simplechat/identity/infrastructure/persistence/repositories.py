@@ -5,7 +5,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from simplechat.identity.application.ports.inbound import Profile
+from simplechat.identity.application.ports.inbound import Profile, PublishedProfile
 from simplechat.identity.application.ports.outbound import Credentials
 from simplechat.identity.domain import Invitation
 from simplechat.shared.errors import AppError
@@ -15,6 +15,10 @@ from .models import AccountRow, InviteRedemptionRow, InviteRow, ProfileRow
 
 def _profile(row: ProfileRow) -> Profile:
     return Profile(row.account_id, row.username, row.display_name)
+
+
+def _published(row: ProfileRow) -> PublishedProfile:
+    return PublishedProfile(row.account_id, row.username, row.display_name, row.profile_version)
 
 
 class SqlAccountStore:
@@ -97,6 +101,17 @@ class SqlAccountStore:
     async def find_profile(self, username: str) -> Profile | None:
         row = await self.session.scalar(select(ProfileRow).where(ProfileRow.username == username))
         return _profile(row) if row is not None else None
+
+    async def published(self, key: UUID | str) -> PublishedProfile | None:
+        column = ProfileRow.account_id if isinstance(key, UUID) else ProfileRow.username
+        row = await self.session.scalar(select(ProfileRow).where(column == key))
+        return _published(row) if row is not None else None
+
+    async def export_profiles(self, after: UUID | None, limit: int) -> list[PublishedProfile]:
+        query = select(ProfileRow).order_by(ProfileRow.account_id).limit(limit)
+        if after is not None:
+            query = query.where(ProfileRow.account_id > after)
+        return [_published(row) for row in await self.session.scalars(query)]
 
     async def add_invite(self, invite: Invitation, digest: bytes) -> None:
         self.session.add(

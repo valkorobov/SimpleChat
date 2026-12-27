@@ -12,24 +12,38 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from simplechat.sync.application.use_cases.presence import LEASE
-from simplechat.sync.infrastructure.persistence.models import PresenceRow
+from simplechat.presence.application.use_cases import LEASE
+from simplechat.presence.infrastructure.models import PresenceRow
 
 # Each account has a set of sockets scored by last confirmed heartbeat. The
 # index stores its newest heartbeat for batched reads and crash detection.
 # An account-level TTL alone would let one dead socket outlive the last live
-# one. Update all three keys atomically when tabs are on different servers.
+# one. A short-lived close marker outlives every acceptable connect request,
+# including a request whose caller timed out before it reached Redis.
+_CLOSE = """
+redis.call('SET', KEYS[2], '1', 'EX', ARGV[1])
+return redis.call('GET', KEYS[1])
+"""
+
 _PULSE = """
-local index, sockets, owner = KEYS[1], KEYS[2], KEYS[3]
+local index, sockets, owner, closed = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
 local op, uid, sid = ARGV[1], ARGV[2], ARGV[3]
 local now, cutoff, ttl = ARGV[4], ARGV[5], ARGV[6]
+if op ~= 'disconnect' then
+    if redis.call('EXISTS', closed) == 1 then return 0 end
+    local prior = redis.call('GET', owner)
+    if prior and prior ~= uid then return 0 end
+    if tonumber(now) + tonumber(ttl) <= tonumber(redis.call('TIME')[1]) then return 0 end
+end
 redis.call('ZREMRANGEBYSCORE', sockets, '-inf', cutoff)
 local first = redis.call('ZCARD', sockets) == 0
 if op == 'disconnect' then
     if redis.call('ZREM', sockets, sid) == 0 then return 0 end
     redis.call('DEL', owner)
 else
-    if op == 'renew' and not redis.call('ZSCORE', sockets, sid) then return 0 end
+    local previous = redis.call('ZSCORE', sockets, sid)
+    if op == 'renew' and not previous then return 0 end
+    if previous and tonumber(previous) >= tonumber(now) then return 1 end
     redis.call('ZADD', sockets, now, sid)
     redis.call('EXPIRE', sockets, ttl)
     redis.call('SET', owner, uid, 'EX', ttl)
@@ -103,6 +117,7 @@ class RedisPresence:
                         self.prefix + "index",
                         f"{self.prefix}account:{account}",
                         f"{self.prefix}socket:{connection}",
+                        f"{self.prefix}closed:{connection}",
                     ],
                     args=(op, str(account), str(connection), *timing),
                     client=pipe,
@@ -111,9 +126,11 @@ class RedisPresence:
 
     async def connect(
         self, account: UUID, connection: UUID, now: datetime, cutoff: datetime
-    ) -> bool:
-        await self._record({account}, now)
+    ) -> bool | None:
         changed = await self._pulse("connect", {connection: account}, now, cutoff)
+        if not changed[connection]:
+            return None
+        await self._record({account}, now)
         return changed[connection] == 2
 
     async def renew(self, connection: UUID, now: datetime, cutoff: datetime) -> bool:
@@ -139,14 +156,26 @@ class RedisPresence:
         return renewed
 
     async def disconnect(
-        self, account: UUID, connection: UUID, now: datetime | None, cutoff: datetime
-    ) -> bool:
+        self, connection: UUID, now: datetime | None, cutoff: datetime
+    ) -> UUID | None:
+        # Fence any delayed connect before resolving the owner. Renewals check
+        # the same marker inside _PULSE, so none can slip past this point.
+        owner = await self.redis.eval(
+            _CLOSE,
+            2,
+            f"{self.prefix}socket:{connection}",
+            f"{self.prefix}closed:{connection}",
+            int(2 * LEASE.total_seconds()),
+        )
+        if not owner:
+            return None
+        account = UUID(owner)
         changes = await self._pulse("disconnect", {connection: account}, now or cutoff, cutoff)
         status = changes[connection]
         if status and now is not None:
             await self._record({account}, now)
-        return status == 2
+        return account if status == 2 else None
 
-    async def expire(self, cutoff: datetime) -> tuple[UUID, bool] | None:
+    async def expire(self, cutoff: datetime) -> UUID | None:
         account = await self.redis.eval(_EXPIRE, 1, self.prefix + "index", cutoff.timestamp())
-        return (UUID(account), True) if account else None
+        return UUID(account) if account else None

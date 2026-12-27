@@ -23,17 +23,53 @@ from uuid import UUID, uuid4
 import asyncpg
 from botocore.exceptions import ClientError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from simplechat.bootstrap.databases import TABLES, tables
+from simplechat.bootstrap.databases import LEGACY_TABLES, TABLES, _schema, tables
 from simplechat.media.infrastructure.storage import Storage
 from sqlalchemy.engine import make_url
 
 CHUNK = 4 * 1024 * 1024
 RETENTION = timedelta(days=30)
 
+# Explicit, ordered owner sets. Restore Identity and validate its access ledger
+# before importing any other database, regardless of JSON key order.
+LAYOUTS = {
+    1: tuple(LEGACY_TABLES),
+    2: (*LEGACY_TABLES, "profile"),
+    3: (*LEGACY_TABLES, "profile", "inbox"),
+}
+
 
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise ValueError(reason)
+
+
+def layout(owners: set[str]) -> int:
+    for version, known in LAYOUTS.items():
+        if owners == set(known):
+            return version
+    raise ValueError("Incomplete or unknown database registry")
+
+
+def validate_manifest(manifest: dict[str, Any]) -> None:
+    chunks = manifest["chunks"]
+    if isinstance(chunks, list):
+        require(
+            "layout" not in manifest and isinstance(manifest["schema"], str),
+            "Unexpected single-database archive",
+        )
+        return
+    require(isinstance(chunks, dict), "Invalid service archive")
+    version = layout(set(chunks))
+    # The first split archives have no layout field. Match the complete,
+    # independent schema inventory even for these older manifests.
+    require(
+        manifest.get("layout", version) == version
+        and isinstance(manifest["schema"], dict)
+        and manifest["schema"].keys() == chunks.keys()
+        and all(isinstance(part, list) and part for part in chunks.values()),
+        "Incomplete service archive",
+    )
 
 
 def encode(value: Any) -> bytes:
@@ -197,12 +233,11 @@ async def consistent(url: str):
                 )
             return
 
-        require(
-            {row["service"] for row in owners} == set(TABLES),
-            "Incomplete database registry",
-        )
+        version = layout({row["service"] for row in owners})
         source += "/" + digest(encode([dict(row) for row in owners]))
-        addresses = {owner: database_url(url, owner + "_db") for owner in TABLES}
+        addresses = {
+            owner: database_url(url, owner + "_db") for owner in LAYOUTS[version]
+        }
         readers = {
             owner: await open_db(address) for owner, address in addresses.items()
         }
@@ -247,6 +282,7 @@ def owner_connection(databases, owner):
 
 async def checkpoint(archive: Archive, url: str, sid: str) -> str:
     manifest = json.loads(archive.read(sid + "/manifest"))
+    validate_manifest(manifest)
     async with consistent(url) as (source, schema, databases):
         require(source == manifest["source"], "Wrong source database")
         require(schema == manifest["schema"], "Incompatible schema")
@@ -361,11 +397,18 @@ async def capture(archive: Archive, url: str, objects: Storage) -> str:
         "files": files,
         "snapshot": digest(encode([chunks, files])),
     }
+    if isinstance(chunks, dict):
+        manifest["layout"] = layout(set(chunks))
     archive.write(sid + "/manifest", encode(manifest))
     return sid
 
 
 def reconciliation(owner: str) -> bytes:
+    # Never authorize a response from the pre-reconciliation projection.
+    if owner == "profile":
+        return b"TRUNCATE public.public_profiles;"
+    if owner == "inbox":
+        return b"TRUNCATE public.inbox_counts;"
     sql = Path(__file__).with_name("reconcile.sql").read_text()
     if owner == "legacy":
         return sql.replace("__ACCOUNT_TABLE__", "accounts").encode()
@@ -430,6 +473,7 @@ async def restore(
 ) -> dict[str, Any]:
     require(re.fullmatch(r"[0-9a-f]{32}", sid) is not None, "Invalid snapshot id")
     manifest = json.loads(archive.read(sid + "/manifest"))
+    validate_manifest(manifest)
     require(
         datetime.fromisoformat(manifest["created"]) + RETENTION > datetime.now(UTC),
         "Snapshot expired",
@@ -452,7 +496,6 @@ async def restore(
     )
     targets = {"legacy": url}
     if split:
-        require(set(manifest["chunks"]) == set(TABLES), "Incomplete service archive")
         targets = {owner: database_url(url, target + "_" + owner) for owner in TABLES}
     require(
         all(len(make_url(address).database) <= 63 for address in targets.values()),
@@ -486,6 +529,11 @@ async def restore(
             "Target bucket must be empty",
         )
         for owner, address in targets.items():
+            if split and owner not in manifest["chunks"]:
+                # Only a missing derived database is allowed by validate_manifest.
+                async with connections[owner].transaction():
+                    await _schema(connections[owner], owner, False)
+                continue
             prefix = sid + "/" + owner if split else sid
             chunks = manifest["chunks"][owner] if split else manifest["chunks"]
             await asyncio.to_thread(

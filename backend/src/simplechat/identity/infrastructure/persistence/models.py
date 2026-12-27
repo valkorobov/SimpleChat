@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.shared.database import Base
@@ -27,11 +27,13 @@ class ProfileRow(Base):
     __table_args__ = (
         CheckConstraint("username ~ '^[a-z0-9_]{4,32}$'", name="username_format"),
         CheckConstraint("char_length(display_name) BETWEEN 1 AND 80", name="name_length"),
+        CheckConstraint("profile_version > 0", name="positive_version"),
     )
 
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
     username: Mapped[str] = mapped_column(String(32), unique=True)
     display_name: Mapped[str] = mapped_column(String(80))
+    profile_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
 
 
 class InviteRow(Base):

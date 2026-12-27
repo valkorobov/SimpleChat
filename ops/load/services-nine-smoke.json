@@ -1,0 +1,241 @@
+{
+  "architecture": "compose",
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 17.23,
+    "inbox": 22952
+  },
+  "sampled_peaks": {
+    "outbox": 200.0,
+    "oldest_seconds": 0.087498,
+    "notifications_lag": 16114.0,
+    "realtime_lag": 0.0,
+    "websockets": 300.0
+  },
+  "trace_ratio": 0.01,
+  "finished_utc": "2026-12-27T01:32:35.556112+00:00",
+  "smoke": true,
+  "backend_sha256": "25369db9075505962712d3725e6e76e055f9980e0c769ace1d854b3be63e2d28",
+  "python": "3.13.15",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "postgres": "18.7",
+  "revision": {
+    "identity": "0002_profile_version.sql",
+    "chat": "0003_membership_notifications.sql",
+    "media": "0001_initial.sql",
+    "notifications": "0002_previews_and_membership.sql",
+    "realtime": "0001_initial.sql",
+    "profile": "0001_initial.sql",
+    "inbox": "0001_initial.sql"
+  },
+  "database_bytes": 132742969,
+  "wss": 300,
+  "presence": false,
+  "pongs": 0,
+  "frames": 21332,
+  "denied": 6,
+  "retries": 13,
+  "accepted": 380,
+  "delivered": 380,
+  "rows": 100579,
+  "http": {
+    "200": 683,
+    "201": 380,
+    "404": 6
+  },
+  "errors": {},
+  "response_bytes": {
+    "warmup.history": {
+      "n": 5,
+      "p50": 26989,
+      "p95": 27159,
+      "p99": 27159,
+      "p100": 27159
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 156456,
+      "p95": 156456,
+      "p99": 156456,
+      "p100": 156456
+    },
+    "steady.history": {
+      "n": 5,
+      "p50": 26955,
+      "p95": 26956,
+      "p99": 26956,
+      "p100": 26956
+    },
+    "steady.list": {
+      "n": 5,
+      "p50": 156675,
+      "p95": 156676,
+      "p99": 156676,
+      "p100": 156676
+    },
+    "burst.history": {
+      "n": 3,
+      "p50": 26951,
+      "p95": 26955,
+      "p99": 26955,
+      "p100": 26955
+    },
+    "burst.list": {
+      "n": 3,
+      "p50": 156676,
+      "p95": 156676,
+      "p99": 156676,
+      "p100": 156676
+    }
+  },
+  "milliseconds": {
+    "loopback_http": {
+      "n": 30,
+      "p50": 1.3,
+      "p95": 2.03,
+      "p99": 19.91,
+      "p100": 19.91
+    },
+    "warmup.schedule": {
+      "n": 100,
+      "p50": 1.57,
+      "p95": 2.23,
+      "p99": 2.25,
+      "p100": 2.29
+    },
+    "warmup.history": {
+      "n": 5,
+      "p50": 21.04,
+      "p95": 40.91,
+      "p99": 40.91,
+      "p100": 40.91
+    },
+    "warmup.send": {
+      "n": 100,
+      "p50": 15.06,
+      "p95": 29.07,
+      "p99": 60.45,
+      "p100": 68.23
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 49.02,
+      "p95": 138.14,
+      "p99": 138.14,
+      "p100": 138.14
+    },
+    "warmup.elapsed": {
+      "n": 1,
+      "p50": 5002.11,
+      "p95": 5002.11,
+      "p99": 5002.11,
+      "p100": 5002.11
+    },
+    "catchup_100": {
+      "n": 20,
+      "p50": 100.69,
+      "p95": 143.77,
+      "p99": 145.79,
+      "p100": 145.79
+    },
+    "steady.schedule": {
+      "n": 100,
+      "p50": 1.42,
+      "p95": 2.27,
+      "p99": 2.62,
+      "p100": 3.33
+    },
+    "steady.history": {
+      "n": 5,
+      "p50": 14.71,
+      "p95": 21.95,
+      "p99": 21.95,
+      "p100": 21.95
+    },
+    "steady.send": {
+      "n": 100,
+      "p50": 13.31,
+      "p95": 20.4,
+      "p99": 26.76,
+      "p100": 71.73
+    },
+    "steady.list": {
+      "n": 5,
+      "p50": 48.41,
+      "p95": 112.89,
+      "p99": 112.89,
+      "p100": 112.89
+    },
+    "steady.elapsed": {
+      "n": 1,
+      "p50": 5001.87,
+      "p95": 5001.87,
+      "p99": 5001.87,
+      "p100": 5001.87
+    },
+    "burst.schedule": {
+      "n": 180,
+      "p50": 0.67,
+      "p95": 1.86,
+      "p99": 2.63,
+      "p100": 8.05
+    },
+    "burst.history": {
+      "n": 3,
+      "p50": 20.8,
+      "p95": 23.59,
+      "p99": 23.59,
+      "p100": 23.59
+    },
+    "burst.send": {
+      "n": 180,
+      "p50": 13.06,
+      "p95": 23.09,
+      "p99": 31.77,
+      "p100": 33.89
+    },
+    "burst.list": {
+      "n": 3,
+      "p50": 47.85,
+      "p95": 55.0,
+      "p99": 55.0,
+      "p100": 55.0
+    },
+    "burst.elapsed": {
+      "n": 1,
+      "p50": 3000.17,
+      "p95": 3000.17,
+      "p99": 3000.17,
+      "p100": 3000.17
+    },
+    "warmup.display": {
+      "n": 100,
+      "p50": 81.58,
+      "p95": 144.22,
+      "p99": 198.87,
+      "p100": 212.5
+    },
+    "steady.display": {
+      "n": 100,
+      "p50": 77.65,
+      "p95": 123.46,
+      "p99": 135.59,
+      "p100": 154.06
+    },
+    "burst.display": {
+      "n": 180,
+      "p50": 103.2,
+      "p95": 156.86,
+      "p99": 184.08,
+      "p100": 186.18
+    }
+  }
+}

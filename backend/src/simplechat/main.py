@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
@@ -14,7 +15,11 @@ from starlette.middleware.base import RequestResponseEndpoint
 from simplechat.bootstrap import (
     dead_letters,
     directory,
+    files,
+    inbox,
     observability,
+    presence,
+    profile,
     push_queries,
     realtime,
     transport,
@@ -24,11 +29,13 @@ from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
 from simplechat.bootstrap.maintenance import _purge, _purge_journal
 from simplechat.bootstrap.services import Services
-from simplechat.bootstrap.settings import Settings
+from simplechat.bootstrap.settings import DATABASES, Settings
 from simplechat.conversations.api import http as conversations
 from simplechat.conversations.api.http import groups
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
+from simplechat.file_delivery import api as delivery
+from simplechat.file_delivery.application import Resolve
 from simplechat.identity.api import http as identity
 from simplechat.identity.api.http import approvals, recovery, security, sessions
 from simplechat.identity.application.use_cases import AccountService
@@ -71,25 +78,40 @@ async def _verify_database(database: transport.Database, service: str) -> None:
 def create_app(config: Settings) -> FastAPI:
     service = config.service
     observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
-    engine = create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
-    database = async_sessionmaker(engine, expire_on_commit=False)
-    storage = Storage.from_env() if service in {"chat", "media"} else None
+    owner = DATABASES[service]
+    engine = (
+        create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
+        if owner
+        else None
+    )
+    database = async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
+    storage = Storage.from_env() if service in {"chat", "media", "file-delivery"} else None
     apns = APNs.from_env() if service == "notifications" else None
     limits = RequestLimits(failure_threshold=config.failed_logins, social_limit=config.social_limit)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
-            stack.push_async_callback(engine.dispose)
+            if engine is not None:
+                stack.push_async_callback(engine.dispose)
             if observe:
                 await stack.enter_async_context(observability.running(engine, database, service))
-            await _verify_database(database, service)
             if service != "media":
                 await stack.enter_async_context(transport.http_pool())
-            if service != "identity":
+            if any(name == service for name, _ in dead_letters.OWNERS.values()):
                 dead_letters.key_from_env()
-            if service == "realtime":
-                await stack.enter_async_context(realtime_lifespan)
+            if owner is not None:
+                assert database is not None
+                await _verify_database(database, owner)
+            if service in {"realtime", "presence"}:
+                await stack.enter_async_context(socket_lifespan)
+            if database is None:
+                yield
+                return
+            if service == "profile":
+                await stack.enter_async_context(profile.running(database))
+            if service == "inbox":
+                await stack.enter_async_context(inbox.running(database))
             if service == "notifications":
                 await stack.enter_async_context(push.running(database, apns, config.push_key))
             async with asyncio.TaskGroup() as group:
@@ -127,8 +149,16 @@ def create_app(config: Settings) -> FastAPI:
 
     @app.get("/health", include_in_schema=False)
     async def health() -> dict[str, str]:
-        async with database() as session:
-            await session.execute(text("SELECT 1"))
+        if database is not None and service not in {"profile", "inbox"}:
+            async with database() as session:
+                await session.execute(text("SELECT 1"))
+        if service == "realtime" and not app.state.runtime.available:
+            raise AppError("realtime_unavailable", 503)
+        if service == "presence":
+            try:
+                await app.state.redis.ping()
+            except (RedisError, OSError, TimeoutError):
+                raise AppError("presence_unavailable", 503) from None
         return {"service": service}
 
     async def association() -> dict[str, dict[str, list[str]]]:
@@ -169,6 +199,7 @@ def create_app(config: Settings) -> FastAPI:
         return JSONResponse({"code": "invalid_request"}, status_code=422)
 
     async def graph() -> AsyncIterator[Services]:
+        assert database is not None
         async with database() as session:
             yield Services(session, config, storage, apns)
 
@@ -216,9 +247,15 @@ def create_app(config: Settings) -> FastAPI:
         limits.check_account(request.scope["path"], session.account_id)
         return session.account_id
 
+    viewer = sessions.make_viewer(resolver, config.web_origin)
+
+    async def local_files(media_service: MediaService = Depends(get_media)) -> Resolve:
+        return files.local_resolver(media_service)
+
     public = []
     internal = []
     if service == "identity":
+        assert database is not None
         public.extend(
             [
                 sessions.make_router(
@@ -232,35 +269,55 @@ def create_app(config: Settings) -> FastAPI:
                 security.make_router(get_security, current),
                 approvals.make_router(get_approvals, current, config.web_origin),
                 recovery.make_router(get_recovery, current, config.web_origin, limits.check_social),
-                identity.make_router(get_accounts, actor),
+                identity.make_router(get_accounts, actor, include_profiles=config.legacy_profiles),
             ]
         )
         internal.extend(
             [
                 directory.router(graph),
+                profile.identity_router(graph),
                 realtime.identity_router(graph),
                 push_queries.identity_router(database),
             ]
         )
     elif service == "chat":
+        assert database is not None
         public.extend(
             [
-                conversations.make_router(get_conversations, actor),
-                media.make_router(
-                    get_media, actor, sessions.make_viewer(resolver, config.web_origin)
+                conversations.make_router(
+                    get_conversations, actor, include_list=config.legacy_list
                 ),
+                media.make_router(get_media, actor),
                 groups.make_router(get_groups, actor),
                 messaging.make_router(get_messaging, actor),
                 messaging.actions_router(get_messaging, actor),
             ]
         )
-        internal.extend([realtime.chat_router(graph), push_queries.chat_router(database)])
+        if config.legacy_files:
+            public.append(delivery.make_router(storage, local_files, actor, viewer))
+        internal.extend(
+            [
+                realtime.chat_router(graph),
+                push_queries.chat_router(database),
+                files.chat_router(get_media),
+                inbox.chat_router(graph),
+            ]
+        )
+    elif service == "file-delivery":
+        public.append(delivery.make_router(storage, files.remote_resolver, actor, viewer))
+    elif service == "profile":
+        assert database is not None
+        public.append(profile.router(database, actor))
+    elif service == "inbox":
+        assert database is not None
+        public.append(inbox.router(database, actor))
     elif service == "notifications":
         public.append(notifications.make_router(get_notifications, current))
     elif service == "realtime":
-        realtime_lifespan = realtime.install(
-            app, database, passive, config.web_origin, config.redis_url
-        )
+        socket_lifespan = realtime.install(app, config.web_origin, config.redis_url)
+    elif service == "presence":
+        assert database is not None
+        socket_lifespan = presence.install(app, database, passive, config.redis_url)
 
     for router in public:
         app.include_router(router, prefix="/v1")

@@ -14,6 +14,13 @@ class Profile:
 
 
 @dataclass(frozen=True, slots=True)
+class PublishedProfile(Profile):
+    """Only for synchronising the public directory with Identity."""
+
+    profile_version: int
+
+
+@dataclass(frozen=True, slots=True)
 class IssuedInvite:
     invite_id: UUID
     code: str = field(repr=False)
@@ -37,11 +44,13 @@ class Accounts(Protocol):
     ) -> Profile: ...
 
 
-class ProfileService(Protocol):
-    async def issue_invite(
-        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7
-    ) -> IssuedInvite: ...
-
+class ProfileReader(Protocol):
     async def find_profile(self, username: str) -> Profile: ...
 
     async def me(self, actor_id: UUID) -> Profile: ...
+
+
+class ProfileService(ProfileReader, Protocol):
+    async def issue_invite(
+        self, actor_id: UUID, max_uses: int = 1, ttl_days: int = 7
+    ) -> IssuedInvite: ...

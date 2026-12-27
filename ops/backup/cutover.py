@@ -9,8 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from archive import AESGCM, CHUNK, Archive, digest, encode, require
-from simplechat.bootstrap.databases import TABLES as OWNERS
+from archive import AESGCM, CHUNK, LAYOUTS, Archive, digest, encode, layout, require
 from simplechat.bootstrap.databases import fingerprint_row_sql, tables
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
@@ -24,7 +23,9 @@ COMPOSE = [
 ]
 OBJECTS = ["python", "-c", Path(__file__).with_name("objects.py").read_text()]
 SOURCE = [*COMPOSE, "exec", "-T", "db"]
-S3 = [*COMPOSE, "run", "--rm", "-T", "--no-deps", "chat"]
+# The offline copy requires full access, including pending uploads. Chat only
+# has a staging credential and File Delivery can only read prepared objects.
+S3 = [*COMPOSE, "run", "--rm", "-T", "--no-deps", "media"]
 TABLES = [
     "accounts",
     "profiles",
@@ -68,19 +69,18 @@ def sql(db, query, database="simplechat"):
     )
 
 
-def is_split(db):
+def registered_owners(db):
     if sql(db, "SELECT to_regclass('public.simplechat_databases') IS NOT NULL") != "t":
-        return False
+        return ()
     registered = set(sql(db, "SELECT service FROM simplechat_databases").splitlines())
-    require(not registered or registered == set(OWNERS), "Partial database registry")
-    return bool(registered)
+    return LAYOUTS[layout(registered)] if registered else ()
 
 
-def fingerprint(db, s3, *, split=None, complete=True):
+def fingerprint(db, s3, owners, *, split=None, complete=True):
     if split is None:
-        split = is_split(db)
+        split = bool(registered_owners(db))
     checks = []
-    for owner in OWNERS:
+    for owner in owners:
         database = owner + "_db" if split else "simplechat"
         queries = []
         for name in tables(owner):
@@ -252,6 +252,10 @@ def capture(archive):
                 "media",
                 "notifications",
                 "realtime",
+                "presence",
+                "file-delivery",
+                "profile",
+                "inbox",
                 "worker",
                 "dev",
                 "migrate",
@@ -259,7 +263,8 @@ def capture(archive):
         ),
         "Stop writers and the web upload proxy first",
     )
-    split = is_split(SOURCE)
+    owners = registered_owners(SOURCE)
+    split = bool(owners)
     if not split:
         require(
             sql(SOURCE, "SELECT version_num FROM alembic_version") == "0018",
@@ -274,10 +279,11 @@ def capture(archive):
         == "0",
         "Drain media processing first",
     )
-    databases = [name + "_db" for name in OWNERS] if split else ["simplechat"]
+    databases = [name + "_db" for name in owners] if split else ["simplechat"]
     snapshot = {
         "version": 2,
-        "fingerprint": fingerprint(SOURCE, S3, split=split),
+        "layout": layout(set(owners)) if split else 0,
+        "fingerprint": fingerprint(SOURCE, S3, owners or LAYOUTS[1], split=split),
         "env": archive.write("env", (BACKEND / ".env").read_bytes()),
         "postgres": {
             database: store(
@@ -329,24 +335,24 @@ def main():
     if args.action != "rehearse":
         require(saved == (BACKEND / ".env").read_bytes(), "Local configuration changed")
     complete = snapshot.get("version") == 2
+    dumps = snapshot["postgres"] if complete else {"simplechat": snapshot["postgres"]}
+    split = "simplechat" not in dumps
+    version = layout({name.removesuffix("_db") for name in dumps}) if split else 0
+    owners = LAYOUTS[version or 1]
+    require(
+        snapshot.get("layout", version) == version
+        and set(dumps)
+        == ({owner + "_db" for owner in owners} if split else {"simplechat"}),
+        "Incomplete database archive",
+    )
     if args.action == "compare":
         require(
-            fingerprint(SOURCE, S3, complete=complete) == snapshot["fingerprint"],
+            fingerprint(SOURCE, S3, owners, complete=complete)
+            == snapshot["fingerprint"],
             "Data changed during cutover",
         )
     else:
         with scratch() as (db, s3, upgrade):
-            dumps = (
-                snapshot["postgres"]
-                if complete
-                else {"simplechat": snapshot["postgres"]}
-            )
-            split = "simplechat" not in dumps
-            require(
-                set(dumps)
-                == ({owner + "_db" for owner in OWNERS} if split else {"simplechat"}),
-                "Incomplete database archive",
-            )
             for database, checksums in dumps.items():
                 if split:
                     sp.check_call(
@@ -378,13 +384,14 @@ def main():
                 )
             load(archive, "objects", snapshot["objects"], [*s3, *OBJECTS, "restore"])
             require(
-                fingerprint(db, s3, split=split, complete=complete)
+                fingerprint(db, s3, owners, split=split, complete=complete)
                 == snapshot["fingerprint"],
                 "Restore mismatch",
             )
             sp.check_call([*upgrade, "restore" if split else "split"])
             require(
-                fingerprint(db, s3, complete=complete) == snapshot["fingerprint"],
+                fingerprint(db, s3, owners, complete=complete)
+                == snapshot["fingerprint"],
                 "Upgrade changed business data",
             )
     print(f"{args.action} OK")

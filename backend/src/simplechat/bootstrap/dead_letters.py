@@ -22,6 +22,7 @@ from simplechat.shared import telemetry
 
 TOPIC = "delivery.dlq.v1"
 OWNERS = {
+    "profile.directory.v1": ("profile", {"identity.events.v1"}),
     "chat.profiles.v1": ("chat", {"identity.events.v1"}),
     "chat-media": ("chat", {"media.events.v1"}),
     "realtime.v1": ("realtime", {"identity.events.v1", "chat.events.v1"}),

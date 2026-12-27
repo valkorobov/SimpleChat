@@ -1,8 +1,8 @@
 """Wire the public Realtime endpoints and the private checks on their owners."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Literal
 from uuid import UUID
 
@@ -11,28 +11,22 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from redis.asyncio import Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
-from redis.exceptions import RedisError
-from sqlalchemy.exc import SQLAlchemyError
 
-from simplechat.bootstrap.maintenance import _expire_presence
 from simplechat.bootstrap.services import Services
-from simplechat.bootstrap.transport import Database, Event, consume, post
-from simplechat.identity.domain.sessions import Session
+from simplechat.bootstrap.transport import Event, consume, post
+from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
 from simplechat.shared.runtime import SystemClock
-from simplechat.sync.api.http import make_router, presence_router
+from simplechat.sync.api.http import make_router
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired
-from simplechat.sync.application.use_cases.presence import PresenceService
 from simplechat.sync.domain import ChatChange, UserChange
 from simplechat.sync.infrastructure.integrations import BatchedAccess
-from simplechat.sync.infrastructure.persistence.redis_presence import RedisPresence
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
 PREFIX = "/internal/realtime"
 _grant = TypeAdapter(Grant)
 _active = TypeAdapter(set[tuple[UUID, UUID, int]])
-_readers = TypeAdapter(set[UUID])
-_peers = TypeAdapter(dict[UUID, UUID])
+_ids = TypeAdapter(set[UUID])
 
 
 class Ticket(BaseModel):
@@ -99,18 +93,55 @@ class RemoteAccess(BatchedAccess):
 
     async def _readers(self, chat_id: UUID) -> set[UUID]:
         data = await post("chat", PREFIX + "/readers", {"chat_id": chat_id})
-        return _readers.validate_python(data)
-
-    async def presence_peers(self, account_id: UUID) -> dict[UUID, UUID]:
-        data = await post("chat", PREFIX + "/peers", {"account_id": account_id})
-        return _peers.validate_python(data)
+        return _ids.validate_python(data)
 
 
-class IndependentWrites:
-    """Lease transitions run atomically in Redis. Each durable visit owns its SQL commit."""
+class RemotePresence:
+    """Bound the queue in front of the separate HTTP pool. Drop work on overload."""
 
-    def transaction(self, *, snapshot: bool = False) -> AbstractAsyncContextManager[None]:
-        return nullcontext()
+    def __init__(self) -> None:
+        self._active = 0
+
+    async def _request(self, method: str, body: dict[str, object]) -> object:
+        if self._active >= 512:
+            telemetry.metrics.failures.add(
+                1, {"component": "presence.queue", "error.type": "QueueFull"}
+            )
+            return None
+        self._active += 1
+        try:
+            async with asyncio.timeout(2):
+                return await post("presence", "/internal/presence/" + method, body)
+        except AppError:
+            return None
+        except (TimeoutError, OSError) as exc:
+            telemetry.failure("presence." + method, exc)
+            return None
+        finally:
+            self._active -= 1
+
+    async def connect(self, account: UUID, connection: UUID) -> bool:
+        result = await self._request(
+            "connect",
+            {
+                "account_id": account,
+                "connection_id": connection,
+                "confirmed_at": SystemClock().now(),
+            },
+        )
+        return result is True
+
+    async def renew(self, connections: set[UUID]) -> set[UUID]:
+        result = await self._request("renew", {"ids": connections})
+        if not isinstance(result, list):
+            return set()
+        try:
+            return _ids.validate_python(result) & connections
+        except ValidationError:
+            return set()
+
+    async def disconnect(self, connection: UUID, *, lost: bool) -> None:
+        await self._request("disconnect", {"connection_id": connection, "lost": lost})
 
 
 async def forward(runtime: RedisRuntime, event: Event) -> None:
@@ -126,8 +157,6 @@ async def forward(runtime: RedisRuntime, event: Event) -> None:
 
 def install(
     app: FastAPI,
-    database: Database,
-    passive: Callable[..., Awaitable[Session]],
     web_origin: str,
     redis_url: str,
 ) -> AbstractAsyncContextManager[None]:
@@ -139,29 +168,11 @@ def install(
         retry=Retry(NoBackoff(), 0),
     )
     runtime = RedisRuntime(redis)
-    access = RemoteAccess()
-    presence = PresenceService(
-        IndependentWrites(), RedisPresence(redis, database), access, runtime, SystemClock()
+    app.state.redis = redis
+    app.state.runtime = runtime
+    app.include_router(
+        make_router(runtime, RemoteAccess(), web_origin, RemotePresence()), prefix="/v1"
     )
-
-    async def actor(session: Session = Depends(passive)) -> UUID:
-        return session.account_id
-
-    @asynccontextmanager
-    async def scope() -> AsyncIterator[PresenceService]:
-        try:
-            yield presence
-        except (AppError, ValidationError, RedisError, SQLAlchemyError, OSError):
-            raise ResyncRequired from None
-
-    async def get_presence() -> AsyncIterator[PresenceService]:
-        try:
-            yield presence
-        except (ValidationError, RedisError, SQLAlchemyError, OSError):
-            raise AppError("presence_unavailable", 503) from None
-
-    app.include_router(presence_router(get_presence, actor), prefix="/v1")
-    app.include_router(make_router(runtime, access, web_origin, scope), prefix="/v1")
 
     async def publish(event: Event) -> None:
         await forward(runtime, event)
@@ -171,14 +182,12 @@ def install(
         try:
             await runtime.start()
             async with asyncio.TaskGroup() as tasks:
-                cleanup = tasks.create_task(_expire_presence(scope))
                 relay = tasks.create_task(
                     consume("realtime.v1", ["chat.events.v1", "identity.events.v1"], publish)
                 )
                 try:
                     yield
                 finally:
-                    cleanup.cancel()
                     relay.cancel()
         finally:
             await runtime.stop()

@@ -1,0 +1,279 @@
+{
+  "finished_utc": "2026-12-27T01:34:29.136422+00:00",
+  "backend_sha256": "25369db9075505962712d3725e6e76e055f9980e0c769ace1d854b3be63e2d28",
+  "list_comparison_ms": {
+    "list_200": {
+      "inbox_before": {
+        "n": 40,
+        "p50": 24.17,
+        "p95": 28.15,
+        "p99": 75.33,
+        "p100": 75.33
+      },
+      "chat": {
+        "n": 40,
+        "p50": 26.22,
+        "p95": 28.96,
+        "p99": 72.84,
+        "p100": 72.84
+      },
+      "inbox_after": {
+        "n": 40,
+        "p50": 25.87,
+        "p95": 28.51,
+        "p99": 69.68,
+        "p100": 69.68
+      },
+      "inbox_combined": {
+        "n": 80,
+        "p50": 25.19,
+        "p95": 28.51,
+        "p99": 75.33,
+        "p100": 75.33
+      },
+      "inbox_minus_chat_ms": {
+        "p50": -1.03,
+        "p95": -0.45
+      }
+    },
+    "backlog_100000": {
+      "inbox_before": {
+        "n": 40,
+        "p50": 10.8,
+        "p95": 13.07,
+        "p99": 13.56,
+        "p100": 13.56
+      },
+      "chat": {
+        "n": 40,
+        "p50": 16.72,
+        "p95": 19.53,
+        "p99": 19.91,
+        "p100": 19.91
+      },
+      "inbox_after": {
+        "n": 40,
+        "p50": 11.15,
+        "p95": 14.69,
+        "p99": 17.73,
+        "p100": 17.73
+      },
+      "inbox_combined": {
+        "n": 80,
+        "p50": 11.0,
+        "p95": 13.68,
+        "p99": 17.73,
+        "p100": 17.73
+      },
+      "inbox_minus_chat_ms": {
+        "p50": -5.72,
+        "p95": -5.85
+      }
+    }
+  },
+  "parallel_downloads": 3,
+  "phase_seconds": 5,
+  "messages_per_second": 20,
+  "searches_per_second": 4,
+  "rss_sample_ms": 50,
+  "phases": {
+    "baseline": {
+      "elapsed_seconds": 5.002,
+      "downloaded_mib": 0,
+      "rss": {
+        "chat": {
+          "start_mib": 156.48,
+          "peak_mib": 156.88,
+          "samples": 101
+        },
+        "file-delivery": {
+          "start_mib": 153.48,
+          "peak_mib": 153.48,
+          "samples": 99
+        }
+      },
+      "milliseconds": {
+        "first_byte": {
+          "n": 0
+        },
+        "download": {
+          "n": 0
+        },
+        "search": {
+          "n": 20,
+          "p50": 7.35,
+          "p95": 8.51,
+          "p99": 9.15,
+          "p100": 9.15
+        },
+        "send": {
+          "n": 100,
+          "p50": 10.85,
+          "p95": 16.69,
+          "p99": 27.77,
+          "p100": 31.96
+        },
+        "list": {
+          "n": 5,
+          "p50": 31.73,
+          "p95": 38.26,
+          "p99": 38.26,
+          "p100": 38.26
+        },
+        "history": {
+          "n": 5,
+          "p50": 12.62,
+          "p95": 14.89,
+          "p99": 14.89,
+          "p100": 14.89
+        }
+      }
+    },
+    "10_mib": {
+      "elapsed_seconds": 5.063,
+      "downloaded_mib": 1150,
+      "rss": {
+        "chat": {
+          "start_mib": 156.88,
+          "peak_mib": 157.25,
+          "samples": 103
+        },
+        "file-delivery": {
+          "start_mib": 153.48,
+          "peak_mib": 155.06,
+          "samples": 101
+        }
+      },
+      "milliseconds": {
+        "first_byte": {
+          "n": 115,
+          "p50": 20.5,
+          "p95": 27.07,
+          "p99": 33.79,
+          "p100": 55.6
+        },
+        "download": {
+          "n": 115,
+          "p50": 132.5,
+          "p95": 151.04,
+          "p99": 166.63,
+          "p100": 168.16
+        },
+        "search": {
+          "n": 20,
+          "p50": 12.58,
+          "p95": 17.46,
+          "p99": 17.54,
+          "p100": 17.54
+        },
+        "send": {
+          "n": 100,
+          "p50": 20.32,
+          "p95": 28.07,
+          "p99": 40.05,
+          "p100": 60.27
+        },
+        "list": {
+          "n": 5,
+          "p50": 55.51,
+          "p95": 72.89,
+          "p99": 72.89,
+          "p100": 72.89
+        },
+        "history": {
+          "n": 5,
+          "p50": 21.4,
+          "p95": 29.07,
+          "p99": 29.07,
+          "p100": 29.07
+        }
+      }
+    },
+    "100_mib": {
+      "elapsed_seconds": 5.37,
+      "downloaded_mib": 1200,
+      "rss": {
+        "chat": {
+          "start_mib": 157.25,
+          "peak_mib": 157.61,
+          "samples": 109
+        },
+        "file-delivery": {
+          "start_mib": 155.06,
+          "peak_mib": 156.16,
+          "samples": 107
+        }
+      },
+      "milliseconds": {
+        "first_byte": {
+          "n": 12,
+          "p50": 21.06,
+          "p95": 46.9,
+          "p99": 46.9,
+          "p100": 46.9
+        },
+        "download": {
+          "n": 12,
+          "p50": 1219.08,
+          "p95": 1858.23,
+          "p99": 1858.23,
+          "p100": 1858.23
+        },
+        "search": {
+          "n": 20,
+          "p50": 12.74,
+          "p95": 18.53,
+          "p99": 22.87,
+          "p100": 22.87
+        },
+        "send": {
+          "n": 100,
+          "p50": 21.43,
+          "p95": 40.28,
+          "p99": 57.97,
+          "p100": 74.39
+        },
+        "list": {
+          "n": 5,
+          "p50": 78.73,
+          "p95": 110.13,
+          "p99": 110.13,
+          "p100": 110.13
+        },
+        "history": {
+          "n": 5,
+          "p50": 32.05,
+          "p95": 36.19,
+          "p99": 36.19,
+          "p100": 36.19
+        }
+      }
+    }
+  },
+  "peak_rss_delta_100_minus_10_mib": {
+    "chat": 0.36,
+    "file-delivery": 1.1
+  },
+  "checks": {
+    "same_lists": true,
+    "s3_permissions": true,
+    "file_rollback_and_grant_removal": true,
+    "s3_outage_and_recovery": true,
+    "nonmember_denied": true,
+    "avatar_lookup_route": true,
+    "below_full_payload_growth": true
+  },
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 1.15,
+    "inbox": 3273
+  }
+}

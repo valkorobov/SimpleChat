@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from simplechat.conversations.application.ports.inbound import (
     ChatItem,
+    ChatListReader,
     ConversationActions,
     SystemEventKind,
 )
@@ -155,7 +156,12 @@ class ChatListResponse(BaseModel):
     capabilities: ChatCapabilities | None = None
 
 
-def make_router(get_service: Callable[..., object], get_actor: Callable[..., object]) -> APIRouter:
+def make_router(
+    get_service: Callable[..., object],
+    get_actor: Callable[..., object],
+    *,
+    include_list: bool = False,
+) -> APIRouter:
     router = APIRouter(prefix="/chats", tags=["chats"])
 
     @router.post("/direct")
@@ -181,9 +187,17 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
             last_event_seq=str(state.last_event_seq),
         )
 
+    if include_list:
+        add_list_route(router, get_service, get_actor)
+    return router
+
+
+def add_list_route(
+    router: APIRouter, get_service: Callable[..., object], get_actor: Callable[..., object]
+) -> None:
     @router.get("")
     async def list_chats(
-        service: ConversationActions = Depends(get_service),
+        service: ChatListReader = Depends(get_service),
         actor: UUID = Depends(get_actor),
     ) -> ChatListResponse:
         page = await service.chat_list(actor)
@@ -206,5 +220,3 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
             own_avatar_id=page.own_avatar_id,
             capabilities=ChatCapabilities(replies=True),
         )
-
-    return router

@@ -16,6 +16,11 @@ const configured = require("node:util").parseEnv(existing);
 const missing = [];
 for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHAT_PASSWORD",
                       "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD",
+                      "PROFILE_PASSWORD", "INBOX_PASSWORD", "PROFILE_DLQ_KEY",
+                      "INBOX_RPC_KEY", "FILES_RPC_KEY", "PROFILE_RPC_KEY",
+                      "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY", "S3_READER_KEY",
+                      "S3_UPLOAD_KEY", "INBOX_IDENTITY_RPC_KEY", "FILES_IDENTITY_RPC_KEY",
+                      "PRESENCE_IDENTITY_RPC_KEY",
                       "CHAT_DLQ_KEY", "NOTIFICATIONS_DLQ_KEY", "REALTIME_DLQ_KEY", "MEDIA_DLQ_KEY"]) {
   const name = "SIMPLECHAT_" + suffix;
   if (!process.env[name] && !(name in configured)) {
@@ -67,7 +72,7 @@ case "${1:-up}" in
     prepare_env
     ;;
   split-databases)
-    if [ -n "$(compose ps --status running -q web api identity chat realtime media notifications migrate dev)" ]; then
+    if [ -n "$(compose ps --status running -q web api identity chat realtime media notifications presence file-delivery profile inbox migrate dev)" ]; then
       echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
       exit 1
     fi
@@ -94,6 +99,7 @@ case "${1:-up}" in
       chat.profiles.v1|chat-media) owner=chat ;;
       media) owner=media ;;
       realtime.v1) owner=realtime ;;
+      profile.directory.v1) owner=profile ;;
       notifications.v1) owner=notifications ;;
       *) echo 'Использование: ./simplechat dlq show|replay GROUP PARTITION OFFSET' >&2; exit 2 ;;
     esac
@@ -107,9 +113,9 @@ case "${1:-up}" in
     ;;
   observability-stop)
     export SIMPLECHAT_OTLP_ENDPOINT=""
-    running=$(compose ps --status running --services identity chat realtime media notifications)
+    running=$(compose ps --status running --services identity chat realtime media notifications presence file-delivery profile inbox)
     if [ -n "$running" ]; then
-      # Only the five selected Compose service names can occur here.
+      # Only the selected Compose service names can occur here.
       compose up -d --wait --no-deps $running
     fi
     compose --profile observability stop grafana collector tempo loki prometheus
@@ -153,7 +159,8 @@ case "${1:-up}" in
     compose run --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 -e SIMPLECHAT_TEST_S3=1 -e SIMPLECHAT_S3_ENDPOINT=http://minio:9000 \
       -e SIMPLECHAT_S3_BUCKET=simplechat-test -e SIMPLECHAT_S3_ACCESS_KEY=simplechat-local \
       -e SIMPLECHAT_S3_SECRET_KEY="${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}" \
-      -e SIMPLECHAT_CLAMAV_HOST=clamav dev uv run --frozen pytest -q tests/integration/test_media.py
+      -e SIMPLECHAT_CLAMAV_HOST=clamav dev uv run --frozen pytest -q tests/integration/test_media.py \
+      tests/integration/test_avatars.py tests/integration/test_push_delivery.py::test_photo_reply_with_a_link_in_the_caption
     ;;
   e2e)
     shift
