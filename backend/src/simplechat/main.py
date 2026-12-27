@@ -324,7 +324,11 @@ def create_app(config: Settings) -> FastAPI:
     elif service == "realtime":
         call_config = calls.CallConfig.load()
         socket_lifespan = realtime.install(
-            app, config.web_origin, config.redis_url, calls=call_config.supports
+            app,
+            config.web_origin,
+            config.redis_url,
+            calls=call_config.supports,
+            video=call_config.supports_video,
         )
         call_service = calls.Calls(CallStore(app.state.redis, app.state.runtime), call_config)
         public.append(calls.router(call_service, current, config.web_origin))

@@ -3,7 +3,7 @@ import type { Transport } from './http';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export type Change = 'user.changed' | 'presence.changed' | 'call.changed' | { chatId: string; lastEventSeq: string };
-type Ready = { presence: boolean; calls: boolean };
+type Ready = { presence: boolean; calls: boolean; video: boolean };
 
 export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
   if (typeof data !== 'string' || data.length > 4096
@@ -11,7 +11,10 @@ export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
   try {
     const event = JSON.parse(data);
     if (event?.v !== 1) return 'resync';
-    if (event.type === 'ready') return { presence: event.presence === true, calls: event.calls === true };
+    if (event.type === 'ready') {
+      const calls = event.calls === true;
+      return { presence: event.presence === true, calls, video: calls && event.video === true };
+    }
     if (event.type === 'ping') return 'ping';
     if (event.type === 'presence.changed') return 'presence.changed';
     if (event.type === 'call.changed') return 'call.changed';
@@ -31,7 +34,7 @@ export function decodeEvent(data: unknown): Ready | 'resync' | 'ping' | Change {
 export function connect(
   api: Transport,
   onChange: (change?: Change) => void,
-  onStatus?: (connected: boolean, presence: boolean, calls: boolean) => void,
+  onStatus?: (connected: boolean, presence: boolean, calls: boolean, video: boolean) => void,
   presence = true,
 ): () => void {
   const sessionId = api.current()?.session_id;
@@ -46,7 +49,7 @@ export function connect(
     if (signal.aborted) return;
     clearTimeout(timer);
     socket = undefined;
-    onStatus?.(false, false, false);
+    onStatus?.(false, false, false, false);
     timer = setTimeout(start, Math.min(30000, delay * (1 + Math.random() / 4)));
     delay = Math.min(30000, delay * 2);
   }
@@ -83,7 +86,7 @@ export function connect(
           ready = event;
           if (ready.presence) expectPing();
           delay = 1000;
-          onStatus?.(true, ready.presence, ready.calls);
+          onStatus?.(true, ready.presence, ready.calls, ready.video);
           onChange();
         } else if (event === 'ping') {
           if (!ready?.presence) return;

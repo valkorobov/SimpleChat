@@ -18,6 +18,7 @@ from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 RING = 30
 LEASE = 25
 type Side = Literal["caller", "callee"]
+type Media = Literal["audio", "video"]
 
 
 class Endpoint(BaseModel):
@@ -46,6 +47,19 @@ class Room(BaseModel):
     expires_at: datetime
     started: datetime
     accepted: datetime | None = None
+    caller_video: bool = False
+    requested_media: Media = "audio"
+    video_enabled: bool = False
+    answered_media: Media = "audio"
+
+    def serialized(self) -> str:
+        # _CHANGE and _SIGNAL compare the entire JSON byte for byte. Preserve
+        # legacy reservations (including their nulls) on a rolling upgrade.
+        if not self.caller_video:
+            return self.model_dump_json(
+                exclude={"caller_video", "requested_media", "video_enabled", "answered_media"}
+            )
+        return self.model_dump_json()
 
     def side(self, account: UUID) -> Side:
         if account == self.caller.account:
@@ -165,8 +179,18 @@ class CallStore:
             await self.runtime.publish(CallChange(uid))
 
     async def create(
-        self, endpoint: Endpoint, recipient: UUID, chat: UUID, membership: UUID, request: UUID
+        self,
+        endpoint: Endpoint,
+        recipient: UUID,
+        chat: UUID,
+        membership: UUID,
+        request: UUID,
+        *,
+        caller_video: bool = False,
+        requested_media: Media = "audio",
     ) -> tuple[Room, bool]:
+        if requested_media == "video" and not caller_video:
+            raise AppError("call_unavailable", 403)
         now = datetime.now(UTC)
         room = Room(
             id=uuid4(),
@@ -176,6 +200,8 @@ class CallStore:
             membership=membership,
             started=now,
             expires_at=now + timedelta(seconds=RING),
+            caller_video=caller_video,
+            requested_media=requested_media,
         )
         cid = await self.redis.eval(
             _CREATE,
@@ -185,7 +211,7 @@ class CallStore:
             f"{self.prefix}limit:{endpoint.account}",
             self.drain_key,
             str(room.id),
-            room.model_dump_json(),
+            room.serialized(),
             RING,
         )
         if cid == "draining":
@@ -201,6 +227,7 @@ class CallStore:
                 or prior.caller != endpoint
                 or prior.chat != chat
                 or prior.membership != membership
+                or prior.requested_media != requested_media
             ):
                 raise AppError("call_gone", 409)
             return prior, False
@@ -213,25 +240,36 @@ class CallStore:
             5,
             *self.keys(room),
             self.drain_key,
-            room.model_dump_json(),
+            room.serialized(),
             str(room.id),
-            replacement.model_dump_json() if replacement else "",
+            replacement.serialized() if replacement else "",
             LEASE,
         )
         if changed:
             await self.notify(room, reason)
         return bool(changed)
 
-    async def accept(self, room: Room, endpoint: Endpoint) -> Room:
+    async def accept(
+        self,
+        room: Room,
+        endpoint: Endpoint,
+        *,
+        callee_video: bool = False,
+        answer_video: bool = False,
+    ) -> Room:
         if room.recipient != endpoint.account:
             raise AppError("call_unavailable", 403)
         if room.callee is None:
             now = datetime.now(UTC)
+            enabled = room.caller_video and callee_video
+            with_video = enabled and answer_video and room.requested_media == "video"
             updated = room.model_copy(
                 update={
                     "callee": endpoint,
                     "accepted": now,
                     "expires_at": now + timedelta(seconds=LEASE),
+                    "video_enabled": enabled,
+                    "answered_media": "video" if with_video else "audio",
                 }
             )
             if await self.change(room, updated, "accepted"):
@@ -283,7 +321,7 @@ class CallStore:
                 _SIGNAL,
                 4,
                 *self.keys(room),
-                room.model_dump_json(),
+                room.serialized(),
                 action,
                 side,
                 "callee" if side == "caller" else "caller",

@@ -85,10 +85,12 @@ class APNs:
         return await self._send(job_id, token, payload, voip=False)
 
     async def send_voip(
-        self, delivery_id: UUID, token: str, call_id: UUID, expires_at: str
+        self, delivery_id: UUID, token: str, call_id: UUID, expires_at: str, video: bool = False
     ) -> Outcome:
         # VoIP is only for live invitations. Keep even the caller's name off the wire.
         payload: dict[str, object] = {"aps": {}, "call_id": str(call_id), "expires_at": expires_at}
+        if video:
+            payload["requested_media"] = "video"
         return await self._send(delivery_id, token, payload, voip=True)
 
     async def _send(

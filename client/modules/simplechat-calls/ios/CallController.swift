@@ -18,6 +18,12 @@ private final class VoiceCall {
   var system = false
   var pending: CXCallAction?
   var transport: CallTransport?
+  var requestedVideo = false
+  var videoAction: UUID?
+  var reportedVideo = false
+  lazy var video = CallVideo { [weak self] in
+    if let self { CallController.shared.videoChanged(self) }
+  }
 
   init(id: UUID, binding: CallBinding, title: String, caller: Bool, quiet: Bool) {
     self.id = id
@@ -32,7 +38,10 @@ private final class VoiceCall {
     var value: [String: Any] = [
       "callId": id.wire, "sessionId": binding.session.wire, "title": title, "quiet": quiet,
       "phase": phase, "muted": muted, "speaker": speaker, "connectedAt": connectedAt as Any,
+      "requestedVideo": requestedVideo, "videoEnabled": video.enabled,
+      "camera": video.camera, "remoteCamera": video.remoteCamera, "front": video.input?.front ?? true,
     ]
+    if let notice = video.notice { value["videoNotice"] = notice }
     if let chat { value["chatId"] = chat.wire }
     return value
   }
@@ -50,6 +59,9 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   private var account: (origin: String, session: UUID)?
   private var binding: CallBinding?
   private var active: VoiceCall?
+  private var cameraRequest: (id: UUID, complete: (Bool) -> Void)?
+  private var cameraResult: Bool?
+  private var preparedVideo = false
   private enum PushToken { case pending, valid(String), invalidated }
   private var token: PushToken = .pending
   private var notice: String?
@@ -62,7 +74,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     config.maximumCallsPerCallGroup = 1
     config.supportedHandleTypes = [.generic]
     config.includesCallsInRecents = false
-    config.supportsVideo = false
+    config.supportsVideo = true
     provider = CXProvider(configuration: config)
     super.init()
     provider.setDelegate(self, queue: .main)
@@ -75,6 +87,12 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
       AVAudioSession.routeChangeNotification, object: audio)
     NotificationCenter.default.addObserver(self, selector: #selector(activated), name:
       UIApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(stopCapture), name:
+      UIScene.willDeactivateNotification, object: nil)
+    for event in [UIApplication.protectedDataWillBecomeUnavailableNotification,
+      UIScene.didEnterBackgroundNotification, UIScene.didDisconnectNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(background), name: event, object: nil)
+    }
   }
 
   var snapshot: [String: Any]? { active?.snapshot }
@@ -150,6 +168,8 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   func clear(sessionID: String?, logout: Bool = true) throws {
     if let sessionID, UUID(uuidString: sessionID) != (binding?.session ?? account?.session) { return }
     if let active { finish(active, .remoteEnded, notify: true) }
+    completeCamera(false)
+    preparedVideo = false
     if logout { account = nil }
     binding = nil
     token = .pending
@@ -163,6 +183,117 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     if !hasPermission, binding != nil {
       try? clear(sessionID: nil, logout: false)
     }
+    if let cameraResult { completeCamera(cameraResult) }
+    if AVCaptureDevice.authorizationStatus(for: .video) != .authorized { stopCapture() }
+  }
+
+  private var foreground: Bool {
+    let app = UIApplication.shared
+    return enabled && app.isProtectedDataAvailable && app.applicationState == .active
+      && app.connectedScenes.contains { $0.activationState == .foregroundActive }
+  }
+
+  @objc private func stopCapture() {
+    active?.videoAction = nil
+    active?.video.stopCamera()
+  }
+
+  @objc private func background() {
+    stopCapture()
+    completeCamera(false)
+    preparedVideo = false
+    active?.video.decide(false)
+  }
+
+  // The permission dialog can temporarily deactivate the scene. Complete only
+  // after reactivation and discard the result on lock, background, or hangup.
+  private func completeCamera(_ granted: Bool) {
+    guard let request = cameraRequest else { return }
+    cameraRequest = nil
+    cameraResult = nil
+    request.complete(granted && foreground)
+  }
+
+  private func cameraAccess(_ complete: @escaping (Bool) -> Void) {
+    guard foreground, cameraRequest == nil, CallCamera.available else { return complete(false) }
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized: complete(true)
+    case .notDetermined:
+      let id = UUID()
+      cameraRequest = (id, complete)
+      AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.cameraRequest?.id == id else { return }
+          if UIApplication.shared.applicationState == .inactive { self.cameraResult = granted }
+          else { self.completeCamera(granted) }
+        }
+      }
+    default: complete(false)
+    }
+  }
+
+  // The HTTP invitation occurs between prepareVideo and present. A lock or
+  // account switch in that interval invalidates the outgoing camera choice.
+  func prepareVideo(_ complete: @escaping (Bool) -> Void) {
+    preparedVideo = false
+    guard active == nil else { return complete(false) }
+    cameraAccess { [weak self] allowed in
+      guard let self, self.active == nil else { return complete(false) }
+      self.preparedVideo = allowed
+      complete(allowed)
+    }
+  }
+
+  private func capture(_ call: VoiceCall) {
+    guard active === call, foreground, cameraRequest == nil, call.video.input == nil else { return }
+    let epoch = call.video.permissionEpoch
+    cameraAccess { [weak self, weak call] allowed in
+      guard let self, let call, self.active === call,
+        self.foreground, call.video.permissionEpoch == epoch else { return }
+      guard allowed else {
+        return call.video.message("Проверьте доступ к камере в настройках iOS.")
+      }
+      let camera = CallCamera { [weak call] camera, error in
+        guard let call, call.video.input === camera else { return }
+        if let error { call.video.stopCamera(error) }
+        else { call.video.message(nil) }
+      }
+      guard camera.start(front: true) else { return call.video.message("Камера недоступна.") }
+      call.video.setInput(camera)
+    }
+  }
+
+  func camera() {
+    guard let call = active else { return }
+    if call.video.input != nil { call.video.stopCamera() }
+    else if call.video.enabled { capture(call) }
+  }
+
+  func flip() {
+    guard foreground, let call = active, let camera = call.video.input as? CallCamera else { return }
+    if !camera.start(front: !camera.front) { call.video.message("Другая камера недоступна.") }
+  }
+
+  func receive(_ allow: Bool) {
+    guard foreground else { return }
+    active?.video.decide(allow)
+  }
+
+  func videoTrack(callID: String, local: Bool) -> (track: RTCVideoTrack, mirror: Bool)? {
+    guard let call = active, call.id.wire == callID, foreground,
+      let track = local ? call.video.localTrack : call.video.remoteTrack else { return nil }
+    return (track, local && call.video.input?.front == true)
+  }
+
+  fileprivate func videoChanged(_ call: VoiceCall) {
+    guard active === call else { return }
+    let invitation = call.phase == "incoming" || call.phase == "ringing"
+    let video = invitation ? call.requestedVideo : (call.video.input != nil || call.video.remoteTrack != nil)
+    if call.system, video != call.reportedVideo {
+      call.reportedVideo = video
+      provider.reportCall(with: call.id, updated: update(video: video))
+    }
+    change()
   }
 
   func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
@@ -196,7 +327,8 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     let expired = CallInvitation.expired(payload.dictionaryPayload["expires_at"] as? String)
     if !expired, binding == nil { binding = try? CallBinding.load() }
     if !expired, let id, let binding, active == nil, id != lastCall, hasPermission {
-      let call = prepare(id: id, binding: binding, title: generic, caller: false, quiet: false)
+      let video = payload.dictionaryPayload["requested_media"] as? String == "video"
+      let call = prepare(id: id, binding: binding, title: generic, caller: false, quiet: false, video: video)
       report(call, completion: completion)
       return
     }
@@ -213,7 +345,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     }
   }
 
-  private func update() -> CXCallUpdate {
+  private func update(video: Bool = false) -> CXCallUpdate {
     let info = CXCallUpdate()
     info.localizedCallerName = generic
     info.remoteHandle = CXHandle(type: .generic, value: generic)
@@ -221,12 +353,14 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     info.supportsGrouping = false
     info.supportsUngrouping = false
     info.supportsDTMF = false
+    info.hasVideo = video
     return info
   }
 
   private func report(_ call: VoiceCall, completion: @escaping () -> Void) {
     call.system = true
-    provider.reportNewIncomingCall(with: call.id, update: update()) { [weak self] error in
+    call.reportedVideo = call.requestedVideo
+    provider.reportNewIncomingCall(with: call.id, update: update(video: call.requestedVideo)) { [weak self] error in
       DispatchQueue.main.async {
         defer { completion() }
         guard let self else { return }
@@ -238,30 +372,43 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     change()
   }
 
-  func present(id: String, title: String, caller: Bool, quiet: Bool) throws {
+  func present(id: String, title: String, caller: Bool, quiet: Bool, video: Bool) throws {
     guard let id = UUID(uuidString: id), let binding, enabled else { throw CallError.invalidSession }
     guard id != lastCall, id != active?.id else { return }
     guard active == nil else { throw CallError.unavailable }
-    let call = prepare(id: id, binding: binding, title: title, caller: caller, quiet: quiet)
-    if caller { start(call) }
+    if caller, video, !foreground || !preparedVideo { throw CallError.unavailable }
+    let call = prepare(id: id, binding: binding, title: title, caller: caller, quiet: quiet, video: video)
+    if caller {
+      if video { capture(call) }
+      start(call, video: video)
+    }
     else if quiet { call.transport?.ring() }
     else { report(call) {} }
     change()
   }
 
-  private func prepare(id: UUID, binding: CallBinding, title: String, caller: Bool, quiet: Bool) -> VoiceCall {
+  private func prepare(id: UUID, binding: CallBinding, title: String, caller: Bool, quiet: Bool,
+    video: Bool) -> VoiceCall {
+    preparedVideo = false
     let call = VoiceCall(id: id, binding: binding, title: title, caller: caller, quiet: quiet)
+    call.requestedVideo = video
     active = call
-    call.transport = CallTransport(binding: binding, id: id, caller: caller) { [weak self, weak call] event in
+    call.transport = CallTransport(binding: binding, id: id, caller: caller,
+      video: call.video) { [weak self, weak call] event in
       guard let self, let call, self.active === call else { return }
       switch event {
-      case .details(let chat, _):
-        guard call.chat != chat else { return }
+      case .details(let chat, let video):
+        guard call.chat != chat || call.requestedVideo != video else { return }
         call.chat = chat
-      case .selected:
+        call.requestedVideo = video
+        return self.videoChanged(call)
+      case .selected(let video):
         call.phase = "connecting"
         call.pending?.fulfill()
         call.pending = nil
+        if video, !call.caller, call.videoAction != nil { self.capture(call) }
+        call.videoAction = nil
+        return self.videoChanged(call)
       case .connected:
         if call.connectedAt == nil {
           call.connectedAt = Date().timeIntervalSince1970 * 1000
@@ -290,17 +437,26 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     }
   }
 
-  private func start(_ call: VoiceCall) {
+  private func start(_ call: VoiceCall, video: Bool) {
     call.system = true
-    request(CXStartCallAction(call: call.id, handle: CXHandle(type: .generic, value: generic)), for: call)
+    let action = CXStartCallAction(call: call.id, handle: CXHandle(type: .generic, value: generic))
+    action.isVideo = video
+    call.reportedVideo = video
+    if video && !call.caller { call.videoAction = action.uuid }
+    request(action, for: call)
   }
 
-  func answer() {
+  func answer(video: Bool) {
     guard let call = active, call.phase == "incoming" else { return }
+    let withCamera = video && call.requestedVideo && foreground
     // A muted chat has a silent in-app invitation. Join CallKit only when
     // the recipient actually answers, without first ringing the device.
-    if call.quiet { start(call) }
-    else { request(CXAnswerCallAction(call: call.id), for: call) }
+    if call.quiet { start(call, video: withCamera) }
+    else {
+      let action = CXAnswerCallAction(call: call.id)
+      call.videoAction = withCamera ? action.uuid : nil
+      request(action, for: call)
+    }
   }
 
   func end() {
@@ -336,6 +492,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   private func finish(_ call: VoiceCall, _ reason: CXCallEndedReason, notify: Bool, report: Bool = true) {
     guard active === call else { return }
     active = nil
+    completeCamera(false)
     lastCall = call.id
     call.pending?.fail()
     call.pending = nil
@@ -385,7 +542,10 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
     guard call.pending == nil, call.phase == "incoming" else { return action.fail() }
     call.pending = action
     call.phase = "connecting"
-    call.transport?.answer()
+    // System and headset actions never inherit a concurrent in-app choice.
+    let video = call.videoAction == action.uuid && foreground
+    if !video { call.videoAction = nil }
+    call.transport?.answer(video: video)
     change()
   }
 
@@ -417,6 +577,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   }
 
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    stopCapture()
     let rtc = RTCAudioSession.sharedInstance()
     rtc.isAudioEnabled = false
     rtc.audioSessionDidDeactivate(audioSession)

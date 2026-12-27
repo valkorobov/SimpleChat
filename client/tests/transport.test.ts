@@ -294,9 +294,13 @@ test('only versioned, bounded WSS signals can target a single chat', () => {
   const chatId = '94862582-aa73-4be9-8aaf-8277ffde911e';
   const event = { v: 1, type: 'chat.changed', chat_id: chatId, last_event_seq: '9007199254740993' };
   assert.deepEqual(decodeEvent(JSON.stringify(event)), { chatId, lastEventSeq: event.last_event_seq });
-  assert.deepEqual(decodeEvent('{"v":1,"type":"ready"}'), { presence: false, calls: false });
-  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","presence":true}'), { presence: true, calls: false });
-  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","calls":true}'), { presence: false, calls: true });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready"}'), { presence: false, calls: false, video: false });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","presence":true}'), { presence: true, calls: false, video: false });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","calls":true}'), { presence: false, calls: true, video: false });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","calls":true,"video":true}'),
+    { presence: false, calls: true, video: true });
+  assert.deepEqual(decodeEvent('{"v":1,"type":"ready","video":true}'),
+    { presence: false, calls: false, video: false });
   assert.equal(decodeEvent('{"v":1,"type":"call.changed"}'), 'call.changed');
   assert.equal(decodeEvent('{"v":1,"type":"presence.changed"}'), 'presence.changed');
   assert.equal(decodeEvent('{"v":1,"type":"ping"}'), 'ping');
@@ -357,8 +361,8 @@ test('a socket authenticates with a fresh ticket after disconnection and stops o
   assert.equal(updates.filter(event => event === 'call.changed').length, 1);
   // A legacy server never promised heartbeats. Keep chat delivery connected.
   t.mock.timers.tick(60000);
-  assert.deepEqual(states, [[true, true, true], [false, false, false], [true, true, false],
-    [false, false, false], [true, false, false]]);
+  assert.deepEqual(states, [[true, true, true, false], [false, false, false, false], [true, true, false, false],
+    [false, false, false, false], [true, false, false, false]]);
   await api.logout();
   t.mock.timers.tick(60000);
   await new Promise<void>(resolve => setImmediate(resolve));

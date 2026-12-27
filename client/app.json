@@ -8,6 +8,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "dev.simplechat.mobile",
+      "buildNumber": "7",
       "supportsTablet": true,
       "infoPlist": {
         "SimpleChatCallsAccessGroup": "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)",
@@ -24,7 +25,7 @@
       "expo-router", "expo-secure-store", "expo-video",
       ["expo-image-picker", {
         "photosPermission": "Выберите фото или видео для сообщения или аватара.",
-        "cameraPermission": false,
+        "cameraPermission": "Камера нужна, чтобы собеседник видел вас во время видеозвонка в SimpleChat.",
         "microphonePermission": "Микрофон нужен, чтобы собеседник слышал вас во время звонка в SimpleChat."
       }]
     ]

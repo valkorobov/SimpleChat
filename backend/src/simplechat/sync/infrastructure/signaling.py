@@ -5,11 +5,11 @@ import json
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError, model_validator
 from redis.exceptions import RedisError
 
 from simplechat.shared import telemetry
@@ -56,8 +56,37 @@ class Connected(Frame):
     route: Literal["direct", "relay", "unknown"]
 
 
+# Keep UUID spelling intact when relaying an acknowledgement between Swift
+# and the browser. Neither endpoint has to canonicalize IDs minted by its peer.
+type RequestId = Annotated[str, Field(pattern=r"(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")]
+
+
+class MediaState(Frame):
+    type: Literal["media"]
+    generation: int = Field(gt=0)
+    camera: Literal["off", "requested", "on", "paused"]
+    request_id: RequestId | None = None
+    reply_to: RequestId | None = None
+    receive: bool
+
+    @model_validator(mode="after")
+    def matching_ids(self) -> Self:
+        if (self.camera == "off") != (self.request_id is None):
+            raise ValueError("A camera request must identify the active source")
+        if self.receive and self.reply_to is None:
+            raise ValueError("Consent must identify a camera request")
+        return self
+
+
+class VideoFrame(Frame):
+    type: Literal["video_frame"]
+    generation: int = Field(gt=0)
+    elapsed_ms: int = Field(ge=0, le=86_400_000)
+
+
 type WireFrame = Annotated[
-    PingReply | Restart | Description | Candidate | Connected, Field(discriminator="type")
+    PingReply | Restart | Description | Candidate | Connected | MediaState | VideoFrame,
+    Field(discriminator="type"),
 ]
 
 
@@ -170,8 +199,9 @@ class SignalConnection:
         ping = monotonic() + PING_INTERVAL
         pending = False
         started = window = monotonic()
-        count = restarts = 0
-        connected = False
+        count = restarts = media_count = 0
+        connected = decoded = False
+        camera = "off"
         while True:
             if monotonic() >= ping:
                 if pending:
@@ -205,7 +235,8 @@ class SignalConnection:
                     generation = message["generation"]
                     seq = 0
                     started = monotonic()
-                    connected = False
+                    connected = decoded = False
+                    camera = "off"
                     await self.send(json.dumps({"type": "start", "generation": generation}))
                 elif message["to"] == side:
                     seq += 1
@@ -215,7 +246,7 @@ class SignalConnection:
                 continue
             if monotonic() - window >= 10:
                 window = monotonic()
-                count = restarts = 0
+                count = restarts = media_count = 0
             count += 1
             if count > 200:
                 raise ValueError
@@ -227,6 +258,22 @@ class SignalConnection:
                 continue
             if generation == 0 or frame.generation != generation:
                 continue
+            if isinstance(frame, MediaState | VideoFrame):
+                media_count += 1
+                if not room.video_enabled or media_count > 40 or len(raw.encode()) > 1024:
+                    raise ValueError
+                if isinstance(frame, VideoFrame):
+                    if not decoded:
+                        decoded = True
+                        telemetry.metrics.video_frame.record(
+                            frame.elapsed_ms / 1000, {"side": side}
+                        )
+                    continue
+                if frame.camera != camera:
+                    telemetry.metrics.camera_changes.add(
+                        1, {"previous": camera, "state": frame.camera, "side": side}
+                    )
+                    camera = frame.camera
             if isinstance(frame, Connected):
                 if not connected:
                     connected = True

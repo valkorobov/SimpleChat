@@ -61,6 +61,8 @@ class Instruments:
         self.sent = meter.create_counter("simplechat.websocket.sent")
         self.calls = meter.create_counter("simplechat.calls")
         self.call_connect = meter.create_histogram("simplechat.call.connect.duration", unit="s")
+        self.video_frame = meter.create_histogram("simplechat.call.video.first_frame", unit="s")
+        self.camera_changes = meter.create_counter("simplechat.call.video.transitions")
 
 
 metrics = Instruments(NoOpMeterProvider().get_meter("simplechat"))

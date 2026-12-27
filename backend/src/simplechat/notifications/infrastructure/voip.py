@@ -62,6 +62,8 @@ async def ring(
     call_id: UUID,
     expires_at: datetime,
     exclude_sessions: list[UUID],
+    *,
+    video: bool = False,
 ) -> None:
     # Realtime checks the live invitation and Chat permissions before this RPC.
     # Confirm the target registration and session just before each actual send.
@@ -89,7 +91,7 @@ async def ring(
         encrypted = row.ciphertext
         token = key.decrypt(encrypted[:12], encrypted[12:], b"voip:" + device_id.bytes)
         outcome = await apns.send_voip(
-            uuid4(), token.hex(), call_id, expires_at.astimezone(UTC).isoformat()
+            uuid4(), token.hex(), call_id, expires_at.astimezone(UTC).isoformat(), video
         )
         if outcome.invalid:
             # Keep the foreground credential and any concurrently refreshed token.

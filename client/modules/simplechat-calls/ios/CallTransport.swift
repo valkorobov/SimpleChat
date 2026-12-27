@@ -10,6 +10,14 @@ struct CallTicket: Decodable {
   let ticket: String
   let ice_servers: [Server]
   let relay_only: Bool
+  let video_enabled: Bool?
+
+  func refreshICE(after age: Duration) -> Bool {
+    // A signaling socket may survive well beyond the one-hour TURN credentials.
+    age >= .seconds(50 * 60) && ice_servers.contains { server in
+      server.urls.contains { $0.hasPrefix("turn:") || $0.hasPrefix("turns:") }
+    }
+  }
 }
 
 private struct Snapshot: Decodable {
@@ -20,6 +28,8 @@ private struct Snapshot: Decodable {
     let state: String
     let selected: Bool
     let peer_name: String
+    let requested_media: String?
+    let answered_media: String?
   }
   let call: Call?
 }
@@ -43,8 +53,8 @@ final class CallTransport {
   }()
 
   enum Event {
-    case details(chat: UUID, name: String)
-    case selected
+    case details(chat: UUID, video: Bool)
+    case selected(video: Bool)
     case connected
     case recovering
     case ended, answeredElsewhere, failed
@@ -52,6 +62,7 @@ final class CallTransport {
 
   private let requests: CallRequests
   private let caller: Bool
+  private let video: CallVideo
   private let emit: (Event) -> Void
   private var peer: CallPeer?
   private var control: Task<Void, Never>?
@@ -67,9 +78,10 @@ final class CallTransport {
   private var disconnected: ContinuousClock.Instant?
   private var offline: ContinuousClock.Instant?
 
-  init(binding: CallBinding, id: UUID, caller: Bool, emit: @escaping (Event) -> Void) {
+  init(binding: CallBinding, id: UUID, caller: Bool, video: CallVideo, emit: @escaping (Event) -> Void) {
     requests = CallRequests(binding: binding, id: id)
     self.caller = caller
+    self.video = video
     self.emit = emit
   }
 
@@ -96,9 +108,9 @@ final class CallTransport {
           guard let call = snapshot.call, call.call_id == requests.id,
             call.direction == (caller ? "outgoing" : "incoming") else { return emit(.ended) }
           lastSuccess = .now
-          emit(.details(chat: call.chat_id, name: call.peer_name))
+          emit(.details(chat: call.chat_id, video: call.requested_media == "video"))
           if call.state == "accepted" {
-            if caller && call.selected { beginMedia() }
+            if caller && call.selected { beginMedia(answeredVideo: call.answered_media == "video") }
             else { emit(.answeredElsewhere) }
             return
           }
@@ -112,7 +124,7 @@ final class CallTransport {
     }
   }
 
-  func answer() {
+  func answer(video: Bool) {
     guard !closed, !caller, !accepting, !selected else { return }
     accepting = true
     control?.cancel()
@@ -120,12 +132,13 @@ final class CallTransport {
       let requestID = UUID()
       for attempt in 0...1 {
         do {
-          let snapshot: Snapshot = try await Self.fetch(requests.request(.accept, requestID: requestID))
+          let snapshot: Snapshot = try await Self.fetch(requests.request(.accept, requestID: requestID,
+            answerVideo: video))
           guard !closed, !Task.isCancelled else { return }
           guard let call = snapshot.call, call.call_id == requests.id, call.state == "accepted",
             call.selected, call.direction == "incoming" else { return emit(.answeredElsewhere) }
-          emit(.details(chat: call.chat_id, name: call.peer_name))
-          beginMedia()
+          emit(.details(chat: call.chat_id, video: call.requested_media == "video"))
+          beginMedia(answeredVideo: video && call.answered_media == "video")
           return
         } catch CallError.expired {
           if !closed { emit(.answeredElsewhere) }
@@ -144,7 +157,8 @@ final class CallTransport {
     timer?.invalidate()
     control?.cancel()
     socket?.cancel(with: .normalClosure, reason: nil)
-    peer?.close()
+    if let peer { peer.close() }
+    else { video.close() }
     peer = nil
     guard notify else { return }
     let actions: [CallRequests.Action] = selected || caller ? [.end] : (accepting ? [.decline, .end] : [.decline])
@@ -161,12 +175,13 @@ final class CallTransport {
     peer?.mute(muted)
   }
 
-  private func beginMedia() {
+  private func beginMedia(answeredVideo: Bool) {
     guard !closed, !selected else { return }
     selected = true
-    emit(.selected)
+    video.selected(video: answeredVideo)
+    emit(.selected(video: answeredVideo))
     guard !closed else { return }
-    peer = CallPeer(caller: caller, output: { [weak self] in self?.send($0) },
+    peer = CallPeer(caller: caller, video: video, output: { [weak self] in self?.send($0) },
       state: { [weak self] in self?.connection($0) })
     peer?.mute(muted)
     disconnected = .now
@@ -174,7 +189,8 @@ final class CallTransport {
     control = Task { @MainActor in
       while !closed && !Task.isCancelled {
         do {
-          let ticket: CallTicket = try await Self.fetch(requests.request(.ticket))
+          var ticket: CallTicket = try await Self.fetch(requests.request(.ticket))
+          var issued = ContinuousClock.now
           guard !closed, !Task.isCancelled else { return }
           let stream = Self.session.webSocketTask(with: try requests.signal())
           stream.maximumMessageSize = 128 * 1024
@@ -196,6 +212,12 @@ final class CallTransport {
             case "ready": break
             default:
               if type == "start" {
+                if ticket.refreshICE(after: issued.duration(to: .now)) {
+                  video.suspend()
+                  ticket = try await Self.fetch(requests.request(.ticket))
+                  guard !closed, !Task.isCancelled else { return }
+                  issued = .now
+                }
                 generation = data["generation"] as? Int
                 offline = nil
                 requestedRestart = false
@@ -208,6 +230,7 @@ final class CallTransport {
           return
         } catch {
           guard !closed else { return }
+          video.suspend()
           socket?.cancel(with: .goingAway, reason: nil)
           socket = nil
           if offline == nil { offline = .now }
@@ -240,6 +263,7 @@ final class CallTransport {
 
   private func check() {
     guard !closed else { return }
+    peer?.tick()
     if let offline, offline.duration(to: .now) >= .seconds(12) { return emit(.failed) }
     if socket != nil && lastFrame.duration(to: .now) > .seconds(13) {
       socket?.cancel(with: .goingAway, reason: nil)

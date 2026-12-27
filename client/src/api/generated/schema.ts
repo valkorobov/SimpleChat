@@ -1541,9 +1541,12 @@ export interface components {
             relay_only: boolean;
             /** Ticket */
             ticket: string;
+            /** Video Enabled */
+            video_enabled: boolean;
         };
         /** CallView */
         CallView: {
+            answered_media: components["schemas"]["Media"];
             /**
              * Call Id
              * Format: uuid
@@ -1568,6 +1571,7 @@ export interface components {
             muted: boolean;
             /** Peer Name */
             peer_name: string;
+            requested_media: components["schemas"]["Media"];
             /** Selected */
             selected: boolean;
             /**
@@ -1719,6 +1723,8 @@ export interface components {
              * Format: uuid
              */
             request_id: string;
+            /** @default audio */
+            requested_media: components["schemas"]["Media"];
         };
         /** CurrentSession */
         CurrentSession: {
@@ -2065,6 +2071,8 @@ export interface components {
              */
             membership_id: string;
         };
+        /** @enum {string} */
+        Media: "audio" | "video";
         /** MemberResponse */
         MemberResponse: {
             /**
@@ -3273,6 +3281,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                "x-call-video"?: "1" | null;
                 "X-SimpleChat-Client": "web" | "ios";
                 "X-Session-Id"?: string | null;
             };
@@ -3377,6 +3386,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                "x-call-video"?: "1" | null;
+                "x-call-answer"?: "video" | null;
                 "X-SimpleChat-Client": "web" | "ios";
                 "X-Session-Id"?: string | null;
             };

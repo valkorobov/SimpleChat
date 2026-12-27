@@ -259,18 +259,26 @@
           "ticket": {
             "title": "Ticket",
             "type": "string"
+          },
+          "video_enabled": {
+            "title": "Video Enabled",
+            "type": "boolean"
           }
         },
         "required": [
           "ticket",
           "ice_servers",
-          "relay_only"
+          "relay_only",
+          "video_enabled"
         ],
         "title": "CallTicket",
         "type": "object"
       },
       "CallView": {
         "properties": {
+          "answered_media": {
+            "$ref": "#/components/schemas/Media"
+          },
           "call_id": {
             "format": "uuid",
             "title": "Call Id",
@@ -302,6 +310,9 @@
             "title": "Peer Name",
             "type": "string"
           },
+          "requested_media": {
+            "$ref": "#/components/schemas/Media"
+          },
           "selected": {
             "title": "Selected",
             "type": "boolean"
@@ -323,7 +334,9 @@
           "selected",
           "muted",
           "expires_at",
-          "peer_name"
+          "peer_name",
+          "requested_media",
+          "answered_media"
         ],
         "title": "CallView",
         "type": "object"
@@ -756,6 +769,10 @@
             "format": "uuid",
             "title": "Request Id",
             "type": "string"
+          },
+          "requested_media": {
+            "$ref": "#/components/schemas/Media",
+            "default": "audio"
           }
         },
         "required": [
@@ -1610,6 +1627,13 @@
         ],
         "title": "MarkReadRequest",
         "type": "object"
+      },
+      "Media": {
+        "enum": [
+          "audio",
+          "video"
+        ],
+        "type": "string"
       },
       "MemberResponse": {
         "properties": {
@@ -4508,6 +4532,23 @@
         "parameters": [
           {
             "in": "header",
+            "name": "x-call-video",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Call-Video"
+            }
+          },
+          {
+            "in": "header",
             "name": "X-SimpleChat-Client",
             "required": true,
             "schema": {
@@ -4757,6 +4798,40 @@
               "format": "uuid",
               "title": "Call Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-call-video",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Call-Video"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-call-answer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "video",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Call-Answer"
             }
           },
           {

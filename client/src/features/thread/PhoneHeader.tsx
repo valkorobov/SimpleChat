@@ -40,7 +40,7 @@ function ThreadTitle({ chat, detailWidth, subtitle, onPress, readOnly }: {
   const { colors } = useTheme()
   const { fontScale } = useWindowDimensions()
   const dial = useDial(readOnly ? undefined : chat)
-  const maxWidth = Math.max(target, detailWidth - (dial ? 218 : 152))
+  const maxWidth = Math.max(target, detailWidth - (dial?.video ? 262 : dial ? 218 : 152))
   const showAvatar = !dial || maxWidth >= 190
   const available = Math.max(0, maxWidth - (showAvatar ? 36 + space.sm : 0))
   const scale = Math.min(fontScale, 1.08)
@@ -83,7 +83,9 @@ export function PhoneToolbar({ back }: { back?: () => void }) {
     </Stack.Toolbar>}
     <Stack.Toolbar placement="right">
       {dial && <Stack.Toolbar.Button icon="phone" accessibilityLabel="Позвонить"
-        tintColor={colors.text} onPress={dial} />}
+        tintColor={colors.text} onPress={dial.audio} />}
+      {dial?.video && <Stack.Toolbar.Button icon="video" accessibilityLabel="Видеозвонок"
+        tintColor={colors.text} onPress={dial.video} />}
       <Stack.Toolbar.Button icon="info.circle" accessibilityLabel={groups.chatInfo}
         tintColor={colors.text} onPress={info} />
     </Stack.Toolbar>

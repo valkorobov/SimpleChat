@@ -6,8 +6,10 @@ type Schema = components['schemas']
 export type Call = Schema['CallView']
 export type Ticket = Schema['CallTicket']
 export type VoipRegistration = Schema['VoIPRegistration']
+export type CameraState = 'off' | 'requested' | 'on' | 'paused'
 
 export type CallStatus = {
+  callId?: string
   title: string
   chatId?: string
   phase: 'permission' | 'incoming' | 'ringing' | 'connecting' | 'active' | 'reconnecting'
@@ -15,6 +17,15 @@ export type CallStatus = {
   connectedAt: number | null
   speaker?: boolean
   playbackBlocked?: boolean
+  requestedVideo?: boolean
+  videoEnabled?: boolean
+  camera?: CameraState
+  remoteCamera?: CameraState
+  front?: boolean
+  localStream?: MediaStream
+  remoteStream?: MediaStream
+  videoNotice?: string
+  audioFallback?: boolean
 }
 
 export type DeviceStatus = 'disabled' | 'checking' | 'enabled' | 'foreground' | 'blocked' | 'failed'
@@ -27,8 +38,12 @@ export type CallState = {
 export type Calls = {
   start(): () => void
   refresh(): void
-  dial(chat: Chat): void
-  answer(): void
+  dial(chat: Chat, video?: boolean): void
+  answer(video?: boolean): void
+  camera(): void
+  flip(): void
+  receive(allow: boolean): void
+  audioOnly?(): void
   mute(): void
   end(): void
   play?(): void
@@ -63,12 +78,15 @@ export class CallAPI {
   private readonly sessionId: string
   private readonly endpoint: () => string
   private readonly uuid: () => string
+  private readonly supportsVideo: boolean
 
-  constructor(api: Pick<Transport, 'request'>, sessionId: string, endpoint: () => string, uuid: () => string) {
+  constructor(api: Pick<Transport, 'request'>, sessionId: string, endpoint: () => string, uuid: () => string,
+    supportsVideo = true) {
     this.api = api
     this.sessionId = sessionId
     this.endpoint = endpoint
     this.uuid = uuid
+    this.supportsVideo = supportsVideo
   }
 
   async current(signal: AbortSignal) {
@@ -79,13 +97,21 @@ export class CallAPI {
     return result.enabled ? result.call : null
   }
 
-  private async command(path: string, chat?: Chat) {
+  private async command(path: string, options: { chat?: Chat; answer?: boolean; video?: boolean }) {
+    // A voice call can later carry video. Only explicit video invitations
+    // change the request body, which legacy servers validate strictly.
+    const { chat, answer } = options
+    const video = this.supportsVideo && options.video
+    const headers: Record<string, string> = {}
+    if ((chat || answer) && this.supportsVideo) headers['X-Call-Video'] = '1'
+    if (answer && video) headers['X-Call-Answer'] = 'video'
     const body = {
       request_id: this.uuid(), endpoint_id: this.endpoint(),
       ...(chat && { chat_id: chat.chat_id, membership_id: chat.membership_id }),
+      ...(chat && video && { requested_media: 'video' }),
     }
     const send = () => this.api.request<Schema['CallSnapshot']>(path, {
-      method: 'POST', sessionId: this.sessionId, body, activity: true,
+      method: 'POST', sessionId: this.sessionId, body, headers, activity: true,
     })
     try {
       return (await send()).call
@@ -96,12 +122,12 @@ export class CallAPI {
     }
   }
 
-  dial(chat: Chat) {
-    return this.command('/calls', chat)
+  dial(chat: Chat, video = false) {
+    return this.command('/calls', { chat, video })
   }
 
-  act(id: string, action: 'accept' | 'decline' | 'end') {
-    return this.command('/calls/' + encodeURIComponent(id) + '/' + action)
+  act(id: string, action: 'accept' | 'decline' | 'end', video = false) {
+    return this.command('/calls/' + encodeURIComponent(id) + '/' + action, { answer: action === 'accept', video })
   }
 
   ticket(id: string, signal: AbortSignal) {

@@ -1,5 +1,9 @@
 import { ApiError } from '../../api/transport/http.ts'
 import type { CallAPI, Ticket } from './model.ts'
+import type { CallVideo, MediaState } from './video.ts'
+import { selectedRoute } from './videoQuality.ts'
+
+export { selectedRoute }
 
 type Events = {
   status: (connected: boolean) => void
@@ -8,6 +12,7 @@ type Events = {
 }
 
 type Signal =
+  | MediaState
   | { type: 'start'; generation: number }
   | { type: 'offer' | 'answer'; generation: number; sdp: string }
   | { type: 'ice'; generation: number; candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }
@@ -21,18 +26,12 @@ function configuration(ticket: Ticket): RTCConfiguration {
   }
 }
 
-// Never report raw statistics: they can include IP addresses and ports.
-export function selectedRoute(stats: RTCStatsReport): 'relay' | 'direct' | 'unknown' {
-  for (const transport of stats.values()) {
-    if (transport.type !== 'transport' || !transport.selectedCandidatePairId) continue
-    const pair = stats.get(transport.selectedCandidatePairId)
-    if (!pair) continue
-    const local = stats.get(pair.localCandidateId)?.candidateType
-    const remote = stats.get(pair.remoteCandidateId)?.candidateType
-    if (local === 'relay' || remote === 'relay') return 'relay'
-    if (local && remote) return 'direct'
-  }
-  return 'unknown'
+function preferH264(channel: RTCRtpTransceiver) {
+  try {
+    const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs
+    const h264 = (codec: RTCRtpCodec) => Number(codec.mimeType.toLowerCase() === 'video/h264')
+    if (codecs) channel.setCodecPreferences([...codecs].sort((a, b) => h264(b) - h264(a)))
+  } catch { /* Older WebKit versions use the engine's codec order. */ }
 }
 
 // The call controller owns the local stream. This object owns its single
@@ -42,6 +41,7 @@ export class VoicePeer {
   private pc?: RTCPeerConnection
   private audio = new Audio()
   private controller = new AbortController()
+  private refreshTurnAt = Infinity
   private generation = -1
   private reported = -1
   private candidates: RTCIceCandidateInit[] = []
@@ -54,13 +54,16 @@ export class VoicePeer {
   private readonly caller: boolean
   private readonly stream: MediaStream
   private readonly events: Events
+  private video?: CallVideo
+  private channel?: RTCRtpTransceiver
 
-  constructor(api: CallAPI, id: string, caller: boolean, stream: MediaStream, events: Events) {
+  constructor(api: CallAPI, id: string, caller: boolean, stream: MediaStream, events: Events, video?: CallVideo) {
     this.api = api
     this.id = id
     this.caller = caller
     this.stream = stream
     this.events = events
+    this.video = video
   }
 
   private cancel(key: string) {
@@ -83,13 +86,21 @@ export class VoicePeer {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value))
   }
 
+  private configure(ticket: Ticket) {
+    const config = configuration(ticket)
+    if (this.pc) this.pc.setConfiguration(config)
+    else this.attach(config)
+    const turn = ticket.ice_servers.some(server => server.urls.some(url => /^turns?:/i.test(url)))
+    this.refreshTurnAt = turn ? Date.now() + 50 * 60_000 : Infinity
+  }
+
   private async open() {
     const { signal } = this.controller
     try {
       const ticket = await this.api.ticket(this.id, signal)
       if (signal.aborted) return
-      if (this.pc) this.pc.setConfiguration(configuration(ticket))
-      else this.attach(ticket)
+      if (!ticket.video_enabled) this.disableVideo()
+      this.configure(ticket)
       const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/v1/calls/signal')
       this.socket = ws
       this.generation = -1
@@ -109,7 +120,16 @@ export class VoicePeer {
             return
           }
           work = work.then(() => ws === this.socket ? this.receive(ws, message) : undefined)
-            .catch(() => { if (ws === this.socket) this.events.ended(true) })
+            .catch(() => {
+              if (ws !== this.socket) return
+              if (this.video && !this.established && this.pc &&
+                ['start', 'offer', 'answer'].includes(message.type)) {
+                // Retry a failed initial SDP exchange once, with audio only.
+                this.disableVideo()
+                this.replacePeer(this.pc)
+                this.emit({ type: 'restart', generation: this.generation })
+              } else this.events.ended(true)
+            })
         } catch { this.events.ended(true) }
       }
       ws.onerror = ws.onclose = () => { if (ws === this.socket) this.retry() }
@@ -137,10 +157,30 @@ export class VoicePeer {
     })
   }
 
-  private attach(ticket: Ticket) {
-    const pc = new RTCPeerConnection(configuration(ticket))
+  private disableVideo() {
+    this.video?.disable()
+    this.video = undefined
+    this.channel = undefined
+  }
+
+  private replacePeer(pc: RTCPeerConnection) {
+    const config = pc.getConfiguration()
+    pc.close()
+    this.channel = undefined
+    this.remoteReady = false
+    this.attach(config)
+  }
+
+  private attach(config: RTCConfiguration) {
+    const pc = new RTCPeerConnection(config)
     this.pc = pc
     for (const track of this.stream.getAudioTracks()) pc.addTrack(track, this.stream)
+    if (this.video && this.caller) {
+      try {
+        this.channel = pc.addTransceiver('video', { direction: 'sendrecv' })
+        preferH264(this.channel)
+      } catch { this.disableVideo() }
+    }
     pc.ontrack = ({ track }) => {
       if (pc !== this.pc || track.kind !== 'audio') return
       this.audio.srcObject = new MediaStream([track])
@@ -179,8 +219,30 @@ export class VoicePeer {
       this.generation = generation
       this.remoteReady = false
       this.candidates = []
+      this.video?.start(generation, frame => this.emit(frame))
+      // The other side can reconnect while this socket stays open longer
+      // than coturn's one-hour credentials. Refresh before gathering ICE.
+      // The unused, single-use socket ticket expires in Redis after 15s.
+      if (Date.now() >= this.refreshTurnAt) {
+        try {
+          const ticket = await this.api.ticket(this.id, this.controller.signal)
+          if (ws !== this.socket) return
+          this.configure(ticket)
+        } catch (reason) {
+          if (ws !== this.socket) return
+          if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) {
+            return this.events.ended(false)
+          }
+          // A temporary ticket failure need not interrupt a viable direct path.
+        }
+      }
       if (pc.connectionState === 'connected') this.events.status(true)
-      if (!this.caller) return
+      if (!this.caller) {
+        // A caller retrying initial setup may offer audio only. A peer with
+        // the first answer already applied cannot drop a negotiated m-line.
+        if (this.channel && !this.established) this.replacePeer(pc)
+        return
+      }
       if (pc.signalingState !== 'stable') await pc.setLocalDescription({ type: 'rollback' })
       const offer = await pc.createOffer({ iceRestart: this.established || !!pc.localDescription })
       if (ws !== this.socket) return
@@ -189,6 +251,10 @@ export class VoicePeer {
       return
     }
     if (generation !== this.generation || generation < 0) return
+    if (type === 'media') {
+      this.video?.remoteState(message)
+      return
+    }
     if (message.type === 'ice') {
       const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex }
       if (this.remoteReady) await pc.addIceCandidate(candidate)
@@ -201,10 +267,23 @@ export class VoicePeer {
     this.remoteReady = true
     for (const candidate of this.candidates.splice(0)) await pc.addIceCandidate(candidate)
     if (type === 'offer' && ws === this.socket) {
+      // Reuse the offered m-line. Adding a transceiver on both peers can
+      // otherwise negotiate a second, unusable video section.
+      const channel = pc.getTransceivers?.().find(item => item.receiver.track.kind === 'video')
+      if (channel) {
+        channel.direction = this.video ? 'sendrecv' : 'inactive'
+        if (this.video) {
+          this.channel = channel
+          preferH264(channel)
+        }
+      }
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
       if (ws === this.socket) this.emit({ type: 'answer', generation, sdp: answer.sdp })
     }
+    if (ws !== this.socket) return
+    if (this.video && this.channel?.currentDirection === 'sendrecv') this.video.connected(pc, this.channel)
+    else this.disableVideo()
     this.reportConnection()
   }
 
@@ -220,11 +299,14 @@ export class VoicePeer {
     this.cancel('ping')
     const previous = this.socket
     this.socket = undefined
+    this.video?.suspend()
     previous?.close()
   }
 
   close() {
     this.controller.abort()
+    this.video?.close()
+    this.video = undefined
     this.closeSocket()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()

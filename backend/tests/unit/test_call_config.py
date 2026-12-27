@@ -8,8 +8,33 @@ from simplechat.bootstrap.calls import CallConfig
 
 @pytest.fixture(autouse=True)
 def clear_call_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    for suffix in ("CALLS", "CALLS_ACCOUNTS", "TURN_URLS", "TURN_SECRET", "TURN_RELAY_ONLY"):
+    for suffix in (
+        "CALLS",
+        "CALLS_ACCOUNTS",
+        "VIDEO_CALLS",
+        "VIDEO_CALLS_ACCOUNTS",
+        "TURN_URLS",
+        "TURN_SECRET",
+        "TURN_RELAY_ONLY",
+    ):
         monkeypatch.delenv(f"SIMPLECHAT_{suffix}", raising=False)
+
+
+def test_video_pilot_only_narrows_existing_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b, c = uuid4(), uuid4(), uuid4()
+    monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.setenv("SIMPLECHAT_CALLS_ACCOUNTS", f"{a}, {b}")
+    assert not CallConfig.load().supports_video(a)
+    monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS", "1")
+    assert CallConfig.load().supports_video(a)
+    monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS", f"{a}, {c}")
+    cfg = CallConfig.load()
+    assert cfg.supports_video(a) and not cfg.supports_video(c)
+    assert cfg.supports(b) and not cfg.supports_video(b)
+    assert not cfg.video_pair(a, b) and not cfg.video_pair(b, a)
+    monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS", "bad-uuid")
+    cfg = CallConfig.load()
+    assert cfg.supports(a) and not cfg.supports_video(a)
 
 
 def test_pilot_and_short_lived_credentials(monkeypatch: pytest.MonkeyPatch) -> None:

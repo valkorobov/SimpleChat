@@ -36,6 +36,8 @@ SECRET = "48" * 32
 @pytest.fixture(autouse=True)
 def calls_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS", "1")
+    monkeypatch.delenv("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS", raising=False)
     monkeypatch.delenv("SIMPLECHAT_CALLS_ACCOUNTS", raising=False)
     monkeypatch.delenv("SIMPLECHAT_TURN_URLS", raising=False)
     monkeypatch.delenv("SIMPLECHAT_TURN_RELAY_ONLY", raising=False)
@@ -152,12 +154,14 @@ async def test_cold_launch_preserves_push_until_explicit_invalidation(
     await verify(alice, changed["device_secret"])
 
 
+@pytest.mark.parametrize("video", [False, True])
 async def test_live_call_only_wakes_the_dormant_iphone(
     api: httpx.AsyncClient,
     users: tuple[Session, Session],
     alice_other_device: Session,
     provider: Provider,
     monkeypatch: pytest.MonkeyPatch,
+    video: bool,
 ) -> None:
     delivered = asyncio.Event()
     send = provider.apns.send_voip
@@ -179,7 +183,11 @@ async def test_live_call_only_wakes_the_dormant_iphone(
         "chat_id": chat["chat_id"],
         "membership_id": chat["membership_id"],
     }
-    active = (await api.post("calls", headers=auth(caller), json=dial)).raise_for_status().json()
+    outgoing = auth(caller)
+    if video:
+        outgoing["X-Call-Video"] = "1"
+        dial["requested_media"] = "video"
+    active = (await api.post("calls", headers=outgoing, json=dial)).raise_for_status().json()
     cid = active["call"]["call_id"]
     headers = auth(foreground) | {"X-Call-Endpoint": str(uuid4())}
     seen = (await api.get("calls/current", headers=headers)).raise_for_status().json()
@@ -196,14 +204,23 @@ async def test_live_call_only_wakes_the_dormant_iphone(
     await asyncio.wait_for(delivered.wait(), 5)
     [request] = provider.requests
     assert request.url.path == "/3/device/" + TOKEN
-    assert json.loads(request.content)["call_id"] == cid
+    pushed = json.loads(request.content)
+    assert pushed["call_id"] == cid
+    assert pushed.get("requested_media") == ("video" if video else None)
+    assert set(pushed) <= {"aps", "call_id", "expires_at", "requested_media"}
     locked = {
         "Authorization": f"Call {alice_other_device['session_id']}:{SECRET}",
         "X-Call-Endpoint": str(uuid4()),
+        "X-Call-Video": "1",
     }
     action = {"request_id": str(uuid4()), "endpoint_id": locked["X-Call-Endpoint"]}
     answer = await api.post(f"calls/{cid}/accept", headers=locked, json=action)
     assert answer.raise_for_status().json()["call"]["selected"]
+    assert answer.json()["call"]["answered_media"] == "audio"
+    result = await api.post(
+        f"calls/{cid}/ticket", headers=locked, json={"endpoint_id": action["endpoint_id"]}
+    )
+    assert result.raise_for_status().json()["video_enabled"] is video
     assert (await api.get("calls/current", headers=headers)).json()["call"] is None
 
 

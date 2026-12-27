@@ -41,6 +41,10 @@ struct CallBindingTests {
       precondition(command.url?.absoluteString == path + "/" + action.rawValue)
       precondition(command.value(forHTTPHeaderField: "Authorization") == authorization)
       precondition(command.httpMethod == "POST")
+      precondition(command.value(forHTTPHeaderField: "X-Call-Video") == (action == .accept ? "1" : nil))
+      precondition(command.value(forHTTPHeaderField: "X-Call-Answer") == nil)
+      let explicit = try requests.request(action, answerVideo: true)
+      precondition(explicit.value(forHTTPHeaderField: "X-Call-Answer") == (action == .accept ? "video" : nil))
       let body = try JSONDecoder().decode([String: String].self, from: command.httpBody!)
       var expected = ["endpoint_id": item.endpoint.wire]
       if action != .ticket { expected["request_id"] = requestID.wire }

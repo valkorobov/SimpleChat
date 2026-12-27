@@ -161,6 +161,7 @@ def install(
     redis_url: str,
     *,
     calls: Callable[[UUID], bool] | None = None,
+    video: Callable[[UUID], bool] | None = None,
 ) -> AbstractAsyncContextManager[None]:
     redis = Redis.from_url(
         redis_url,
@@ -173,7 +174,9 @@ def install(
     app.state.redis = redis
     app.state.runtime = runtime
     app.include_router(
-        make_router(runtime, RemoteAccess(), web_origin, RemotePresence(), calls=calls),
+        make_router(
+            runtime, RemoteAccess(), web_origin, RemotePresence(), calls=calls, video=video
+        ),
         prefix="/v1",
     )
 

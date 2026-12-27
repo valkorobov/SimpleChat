@@ -13,6 +13,7 @@ services:
       - /tmp:mode=1777,size=4m
       - /var/lib/coturn:mode=1777,size=4m
     environment:
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-131072}
       TURN_IP: ${TURN_IP:?set the dedicated host IPv4 address}
       TURN_REALM: ${TURN_REALM:?set the DNS name in the TLS certificate}
     volumes:

@@ -161,8 +161,12 @@ async def test_websocket_filters_nonmembers_and_sends_only_decimal_cursor() -> N
 
 
 @pytest.mark.parametrize("requested,eligible", [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize("video,pilot", [(True, True), (True, False), (False, True)])
 async def test_call_hint_requires_private_subscription_and_pilot_access(
-    requested: bool, eligible: bool
+    requested: bool,
+    eligible: bool,
+    video: bool,
+    pilot: bool,
 ) -> None:
     source = Source()
     access = create_autospec(SocketAccess, instance=True)
@@ -170,11 +174,26 @@ async def test_call_hint_requires_private_subscription_and_pilot_access(
     access.active.return_value = True
     app = FastAPI()
     allowed = GRANT.account_id if eligible else OTHER
-    app.include_router(make_router(source, access, ORIGIN, calls=lambda uid: uid == allowed))
-    async with web_socket(app, "test-ticket", path="/events", calls=requested) as events:
+    app.include_router(
+        make_router(
+            source,
+            access,
+            ORIGIN,
+            calls=lambda uid: uid == allowed,
+            video=lambda uid: pilot and uid == GRANT.account_id,
+        )
+    )
+    async with web_socket(
+        app, "test-ticket", path="/events", calls=requested, video=video
+    ) as events:
         ready = json.loads((await events.get())["text"])
         enabled = requested and eligible
-        assert ready == {"v": 1, "type": "ready", **({"calls": True} if enabled else {})}
+        assert ready == {
+            "v": 1,
+            "type": "ready",
+            **({"calls": True} if enabled else {}),
+            **({"video": True} if enabled and video and pilot else {}),
+        }
         for uid in (OTHER, GRANT.account_id):
             source.buffer.put(CallChange(uid))
         source.buffer.put(UserChange(GRANT.account_id))

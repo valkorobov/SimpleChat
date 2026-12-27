@@ -5,6 +5,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Literal
 from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -122,6 +123,7 @@ class VoIPRing(BaseModel):
     call_id: UUID
     expires_at: AwareDatetime
     exclude_sessions: list[UUID] = Field(max_length=PAGE)
+    requested_media: Literal["audio", "video"] = "audio"
 
 
 def voip_router(database: Database, apns: APNs | None, key: bytes) -> APIRouter:
@@ -147,6 +149,7 @@ def voip_router(database: Database, apns: APNs | None, key: bytes) -> APIRouter:
                 check.call_id,
                 check.expires_at,
                 check.exclude_sessions,
+                video=check.requested_media == "video",
             )
 
     return router

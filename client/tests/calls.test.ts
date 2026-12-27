@@ -12,6 +12,7 @@ const chat = {
 } as Chat
 
 const invitation: Call = {
+  requested_media: 'audio', answered_media: 'audio',
   call_id: 'call', chat_id: 'pair', direction: 'incoming', muted: true,
   peer_name: chat.title, selected: false, state: 'ringing', expires_at: new Date().toISOString(),
 }
@@ -24,6 +25,27 @@ test('dial is offered only after sending the first message in an accessible pers
   assert.ok(!callable({ ...chat, kind: 'group' }))
   assert.equal(duration(-1), '00:00')
   assert.equal(duration(90.8), '01:30')
+})
+
+test('advertise video for upgrades, request and answer with video only on explicit actions', async () => {
+  const sent: RequestOptions[] = []
+  const api = new CallAPI({
+    async request<T>(_path: string, options: RequestOptions = {}) {
+      sent.push(options)
+      return { enabled: true, call: invitation } as T
+    },
+  }, 'session', () => 'tab', () => 'id')
+  await api.dial(chat)
+  await api.dial(chat, true)
+  await api.act('call', 'accept')
+  await api.act('call', 'accept', true)
+  await api.act('call', 'decline')
+  const dial = { request_id: 'id', endpoint_id: 'tab', chat_id: 'pair', membership_id: 'member' }
+  assert.deepEqual(sent[0].body, dial)
+  assert.deepEqual(sent[1].body, { ...dial, requested_media: 'video' })
+  for (const command of sent.slice(0, 3)) assert.deepEqual(command.headers, { 'X-Call-Video': '1' })
+  assert.deepEqual(sent[3].headers, { 'X-Call-Video': '1', 'X-Call-Answer': 'video' })
+  assert.deepEqual(sent[4].headers, {})
 })
 
 test('lost command response reuses the same request and tab, with no tab secret in URLs', async () => {

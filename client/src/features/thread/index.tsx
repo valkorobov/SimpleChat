@@ -1,5 +1,5 @@
 import { useHeaderHeight } from 'expo-router/react-navigation'
-import { ChevronLeft, Info, MessagesSquare, Phone } from 'lucide-react-native'
+import { ChevronLeft, Info, MessagesSquare, Phone, Video } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type ViewInstance,
@@ -59,7 +59,7 @@ export function Thread(props: ThreadProps) {
   const keyboardInset = useKeyboardInset()
   const { chat, onBack, error, onReload } = props
   const dial = useDial(chat)
-  const compactTitle = detailWidth < (dial ? 402 : 358) && chat.kind === 'direct'
+  const compactTitle = detailWidth < (dial?.video ? 446 : dial ? 402 : 358) && chat.kind === 'direct'
   const headerHeight = useHeaderHeight()
   const footer = useRef<ViewInstance>(null)
   const [available, setAvailable] = useState(0)
@@ -88,7 +88,7 @@ export function Thread(props: ThreadProps) {
         <View accessibilityRole="header" accessibilityLabel={chat.title} style={{ minWidth: 0, flexShrink: 1 }}>
           <Pressable nativeID="thread-title" style={[styles.peer, compactTitle && styles.compactPeer]} accessibilityRole="button"
             accessibilityLabel={chat.title} aria-describedby="thread-subtitle" onPress={() => show('chatInfo')}>
-            {(!dial || detailWidth >= 358) && <Avatar name={chat.title} size={38} chat={chat} />}
+            {(!dial || detailWidth >= (dial.video ? 402 : 358)) && <Avatar name={chat.title} size={38} chat={chat} />}
             <View style={{ minWidth: 0, flexShrink: 1 }}>
               <AppText variant="headline" numberOfLines={1}>{chat.title}</AppText>
               <WebSubtitle chat={chat} compact={compactTitle} />
@@ -96,7 +96,8 @@ export function Thread(props: ThreadProps) {
           </Pressable>
         </View>
         <View style={{ flexDirection: 'row' }}>
-          {dial && <IconButton label="Позвонить" icon={Phone} onPress={dial} />}
+          {dial && <IconButton label="Позвонить" icon={Phone} onPress={dial.audio} />}
+          {dial?.video && <IconButton label="Видеозвонок" icon={Video} onPress={dial.video} />}
           <IconButton label={groups.chatInfo} icon={Info} onPress={() => show('chatInfo')} />
         </View>
       </View>}

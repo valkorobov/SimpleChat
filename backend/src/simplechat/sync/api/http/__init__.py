@@ -41,14 +41,17 @@ async def _send(
     web: bool,
     heartbeat: Heartbeat | None,
     calls: Callable[[UUID], bool] | None,
+    video: Callable[[UUID], bool] | None,
 ) -> None:
-    async with aclosing(watch.stream(ticket, web, heartbeat, calls)) as stream:
+    async with aclosing(watch.stream(ticket, web, heartbeat, calls, video)) as stream:
         async for change in stream:
             async with asyncio.timeout(5):
-                if change is None or change == "calls":
+                if change is None or change == "calls" or change == "video":
                     ready: dict[str, object] = {"v": 1, "type": "ready"}
-                    if change == "calls":
+                    if change is not None:
                         ready["calls"] = True
+                    if change == "video":
+                        ready["video"] = True
                     if heartbeat:
                         ready["presence"] = True
                     await socket.send_json(ready)
@@ -94,6 +97,7 @@ async def _serve(
     web: bool,
     heartbeat: Heartbeat | None,
     calls: Callable[[UUID], bool] | None,
+    video: Callable[[UUID], bool] | None,
 ) -> None:
     async with asyncio.timeout(5):
         frame = await socket.receive()
@@ -104,7 +108,7 @@ async def _serve(
         await socket.close(code=1009 if isinstance(body, str) else 1003)
         return
     ticket = TicketFrame.model_validate_json(body).ticket
-    sender = asyncio.create_task(_send(socket, watch, ticket, web, heartbeat, calls))
+    sender = asyncio.create_task(_send(socket, watch, ticket, web, heartbeat, calls, video))
     receiver = asyncio.create_task(_receive(socket, heartbeat))
     try:
         # The client may disconnect while the server is waiting for its first notification.
@@ -126,6 +130,7 @@ def make_router(
     presence: PresenceClient | None = None,
     *,
     calls: Callable[[UUID], bool] | None = None,
+    video: Callable[[UUID], bool] | None = None,
 ) -> APIRouter:
     router = APIRouter()
     watch = WatchChanges(runtime, access)
@@ -159,6 +164,7 @@ def make_router(
                     web,
                     heartbeat,
                     calls if socket.query_params.get("calls") == "1" else None,
+                    video if socket.query_params.get("video") == "1" else None,
                 )
             except (AppError, ValidationError):
                 await socket.close(code=1008)

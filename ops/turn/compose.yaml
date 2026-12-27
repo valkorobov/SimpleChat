@@ -3,6 +3,8 @@ services:
   turn:
     image: coturn/coturn:4.19.2@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
     entrypoint: ["/bin/sh", "/etc/simplechat/start.sh", "test"]
+    environment:
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-393216}
     ports:
       - "127.0.0.1:55347:3478/udp"
       - "127.0.0.1:55347:3478/tcp"

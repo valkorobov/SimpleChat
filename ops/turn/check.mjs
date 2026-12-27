@@ -36,11 +36,11 @@ try {
   const result = await page.evaluate(async lists => {
     const peers = lists.map(iceServers => new RTCPeerConnection({ iceServers, iceTransportPolicy: 'all' }))
     const [a, b] = peers
-    // Chromium supplies synthetic audio. No real microphone or audio output.
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    // Both tracks are synthetic. Check actual inbound media, not just ICE.
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
     const queue = [[], []]
     for (const [i, pc] of peers.entries()) {
-      pc.addTrack(stream.getAudioTracks()[0], stream)
+      for (const track of stream.getTracks()) pc.addTrack(track, stream)
       const peer = peers[1 - i]
       pc.onicecandidate = ({ candidate }) => {
         if (!candidate) return
@@ -62,18 +62,20 @@ try {
       const local = stats.get(pair?.localCandidateId)
       const remote = stats.get(pair?.remoteCandidateId)
       const audioIn = values.find(row => row.type === 'inbound-rtp' && row.kind === 'audio')
+      const videoIn = values.find(row => row.type === 'inbound-rtp' && row.kind === 'video')
       return {
         state: pc.connectionState,
         local: local?.candidateType,
         remote: remote?.candidateType,
         transport: local?.relayProtocol,
         packets: audioIn?.packetsReceived ?? 0,
+        frames: videoIn?.framesDecoded ?? 0,
       }
     }
     let rows
     for (let i = 0; i < 100; i++) {
       rows = await Promise.all(peers.map(summary))
-      if (rows.every(row => row.packets > 10)) break
+      if (rows.every(row => row.packets > 10 && row.frames > 10)) break
       await new Promise(resolve => setTimeout(resolve, 150))
     }
     for (const pc of peers) pc.close()
@@ -81,7 +83,7 @@ try {
     return rows
   }, servers)
   console.table(result)
-  if (!result.every(row => row.state === 'connected' && row.packets > 10 &&
+  if (!result.every(row => row.state === 'connected' && row.packets > 10 && row.frames > 10 &&
     row.local === 'relay' && row.remote === 'relay' && row.transport === 'tcp')) {
     throw new Error('Expected bidirectional RTP through a TURN/TCP relay with direct UDP unavailable')
   }

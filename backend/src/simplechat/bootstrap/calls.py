@@ -1,4 +1,4 @@
-"""Wire direct audio calls to Chat, Identity, Notifications and Realtime."""
+"""Wire direct calls to Chat, Identity, Notifications and Realtime."""
 
 import asyncio
 import base64
@@ -26,7 +26,7 @@ from simplechat.identity.api.http import sessions
 from simplechat.identity.domain.sessions import Session
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
-from simplechat.sync.infrastructure.calls import CallStore, Endpoint, Room
+from simplechat.sync.infrastructure.calls import CallStore, Endpoint, Media, Room
 from simplechat.sync.infrastructure.signaling import SignalConnection
 
 
@@ -107,6 +107,7 @@ class CallCommand(CallEndpoint):
 class CreateCall(CallCommand):
     chat_id: UUID
     membership_id: UUID
+    requested_media: Media = "audio"
 
 
 class CallView(BaseModel):
@@ -118,6 +119,8 @@ class CallView(BaseModel):
     muted: bool
     expires_at: datetime
     peer_name: str
+    requested_media: Media
+    answered_media: Media
 
 
 class CallSnapshot(BaseModel):
@@ -135,6 +138,11 @@ class CallTicket(BaseModel):
     ticket: str = Field(repr=False)
     ice_servers: list[IceServer]
     relay_only: bool
+    video_enabled: bool
+
+
+def _pilot_accounts(name: str) -> frozenset[UUID]:
+    return frozenset(UUID(a.strip()) for a in os.getenv(name, "").split(",") if a.strip())
 
 
 @dataclass(frozen=True)
@@ -144,6 +152,8 @@ class CallConfig:
     urls: tuple[str, ...] = ()
     secret: str = field(default="", repr=False)
     relay_only: bool = False
+    video: bool = False
+    video_accounts: frozenset[UUID] = frozenset()
 
     @classmethod
     def load(cls) -> "CallConfig":
@@ -159,11 +169,14 @@ class CallConfig:
 
     @classmethod
     def _enabled(cls) -> "CallConfig":
-        accounts = frozenset(
-            UUID(a.strip())
-            for a in os.getenv("SIMPLECHAT_CALLS_ACCOUNTS", "").split(",")
-            if a.strip()
-        )
+        accounts = _pilot_accounts("SIMPLECHAT_CALLS_ACCOUNTS")
+        try:
+            video_accounts = _pilot_accounts("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS")
+            video = os.getenv("SIMPLECHAT_VIDEO_CALLS") == "1"
+        except ValueError:
+            logging.getLogger(__name__).error("Video disabled: invalid video pilot list")
+            video_accounts = frozenset()
+            video = False
         urls = tuple(
             u.strip() for u in os.getenv("SIMPLECHAT_TURN_URLS", "").split(",") if u.strip()
         )
@@ -182,10 +195,28 @@ class CallConfig:
         turn = any(u.startswith("turn") for u in urls)
         if (relay == "1" and not turn) or (turn and (len(secret) < 32 or not secret.isascii())):
             raise ValueError("TURN requires URLs and SIMPLECHAT_TURN_SECRET")
-        return cls(True, accounts, urls, secret, relay == "1")
+        return cls(
+            enabled=True,
+            accounts=accounts,
+            urls=urls,
+            secret=secret,
+            relay_only=relay == "1",
+            video=video,
+            video_accounts=video_accounts,
+        )
 
     def supports(self, uid: UUID) -> bool:
         return self.enabled and (not self.accounts or uid in self.accounts)
+
+    def supports_video(self, uid: UUID) -> bool:
+        return (
+            self.video
+            and self.supports(uid)
+            and (not self.video_accounts or uid in self.video_accounts)
+        )
+
+    def video_pair(self, caller: UUID, recipient: UUID) -> bool:
+        return self.supports_video(caller) and self.supports_video(recipient)
 
     def ice_servers(self) -> list[IceServer]:
         servers = []
@@ -277,6 +308,7 @@ class Calls:
                         "call_id": room.id,
                         "expires_at": room.expires_at,
                         "exclude_sessions": seen,
+                        **({"requested_media": "video"} if room.requested_media == "video" else {}),
                     },
                 )
         except (AppError, RedisError, TimeoutError, OSError) as exc:
@@ -326,6 +358,8 @@ class Calls:
                 direction="incoming" if incoming else "outgoing",
                 state="accepted" if room.callee else "ringing",
                 selected=selected,
+                requested_media=room.requested_media,
+                answered_media=room.answered_media,
                 expires_at=expiry,
                 muted=incoming and pair.muted,
                 peer_name="SimpleChat"
@@ -336,7 +370,7 @@ class Calls:
             ),
         )
 
-    async def dial(self, actor: Actor, data: CreateCall) -> CallSnapshot:
+    async def dial(self, actor: Actor, data: CreateCall, video: bool) -> CallSnapshot:
         if not self.config.supports(actor.account):
             raise AppError("call_unavailable", 403)
         pair = await peers(data.chat_id, actor.account, data.membership_id)
@@ -348,13 +382,22 @@ class Calls:
             data.chat_id,
             data.membership_id,
             data.request_id,
+            caller_video=video and self.config.video_pair(actor.account, pair.recipient),
+            requested_media=data.requested_media,
         )
         if created and not pair.muted:
             self.dispatch(room)
         return await self.snapshot(actor, data.endpoint_id, room.id)
 
     async def action(
-        self, actor: Actor, cid: UUID, command: CallCommand, verb: str
+        self,
+        actor: Actor,
+        cid: UUID,
+        command: CallCommand,
+        verb: str,
+        *,
+        video: bool = False,
+        answer_video: bool = False,
     ) -> CallSnapshot:
         room = await self.store.get(cid)
         if room:
@@ -362,7 +405,13 @@ class Calls:
             endpoint = actor.endpoint(command.endpoint_id)
             if verb == "accept":
                 await self.check(room)
-                await self.store.accept(room, endpoint)
+                await self.store.accept(
+                    room,
+                    endpoint,
+                    callee_video=video
+                    and self.config.video_pair(room.caller.account, room.recipient),
+                    answer_video=answer_video,
+                )
             else:
                 if verb == "decline":
                     if side != "callee" or room.callee:
@@ -436,14 +485,29 @@ def router(calls: Calls, current: Callable[..., object], web_origin: str) -> API
         return await calls.snapshot(actor, x_call_endpoint, call_id)
 
     @api.post("")
-    async def place_call(data: CreateCall, actor: Actor = Depends(normal)) -> CallSnapshot:
-        return await calls.dial(actor, data)
+    async def place_call(
+        data: CreateCall,
+        actor: Actor = Depends(normal),
+        x_call_video: Literal["1"] | None = Header(None),
+    ) -> CallSnapshot:
+        return await calls.dial(actor, data, x_call_video == "1")
 
     @api.post("/{call_id}/accept")
     async def accept_call(
-        call_id: UUID, data: CallCommand, actor: Actor = Depends(participant)
+        call_id: UUID,
+        data: CallCommand,
+        actor: Actor = Depends(participant),
+        x_call_video: Literal["1"] | None = Header(None),
+        x_call_answer: Literal["video"] | None = Header(None),
     ) -> CallSnapshot:
-        return await calls.action(actor, call_id, data, "accept")
+        return await calls.action(
+            actor,
+            call_id,
+            data,
+            "accept",
+            video=x_call_video == "1",
+            answer_video=x_call_answer == "video",
+        )
 
     @api.post("/{call_id}/decline")
     async def decline_call(
@@ -471,6 +535,7 @@ def router(calls: Calls, current: Callable[..., object], web_origin: str) -> API
             ticket=ticket,
             ice_servers=calls.config.ice_servers(),
             relay_only=calls.config.relay_only,
+            video_enabled=room.video_enabled,
         )
 
     @api.websocket("/signal")

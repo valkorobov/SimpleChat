@@ -21,7 +21,8 @@ class WatchChanges:
         web: bool,
         heartbeat: Heartbeat | None = None,
         calls: Callable[[UUID], bool] | None = None,
-    ) -> AsyncGenerator[Change | Literal["ping", "calls"] | None]:
+        video: Callable[[UUID], bool] | None = None,
+    ) -> AsyncGenerator[Change | Literal["ping", "calls", "video"] | None]:
         grant = await self._access.consume(ticket, web)
         if not await self._access.active(grant):
             raise AppError("session_expired", 401)
@@ -29,7 +30,10 @@ class WatchChanges:
             with self._source.subscribe(grant.account_id) as signals:
                 # Negotiate only after verifying the ticket and subscribing.
                 enabled = calls is not None and calls(grant.account_id)
-                yield "calls" if enabled else None
+                if enabled and video is not None and video(grant.account_id):
+                    yield "video"
+                else:
+                    yield "calls" if enabled else None
                 while True:
                     change = None
                     try:

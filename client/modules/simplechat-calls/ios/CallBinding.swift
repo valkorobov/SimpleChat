@@ -93,7 +93,7 @@ struct CallRequests {
 
   enum Action: String { case accept, decline, end, ticket }
 
-  func request(_ action: Action? = nil, requestID: UUID = UUID()) throws -> URLRequest {
+  func request(_ action: Action? = nil, requestID: UUID = UUID(), answerVideo: Bool = false) throws -> URLRequest {
     let suffix = action.map { "/" + $0.rawValue } ?? ""
     guard let url = URL(string: binding.origin + "/v1/calls/" + id.wire + suffix) else {
       throw CallError.invalidSession
@@ -103,6 +103,10 @@ struct CallRequests {
     request.setValue("Call \(binding.session.wire):\(binding.secret)", forHTTPHeaderField: "Authorization")
     if let action {
       request.httpMethod = "POST"
+      if action == .accept {
+        request.setValue("1", forHTTPHeaderField: "X-Call-Video")
+        if answerVideo { request.setValue("video", forHTTPHeaderField: "X-Call-Answer") }
+      }
       var body = ["endpoint_id": binding.endpoint.wire]
       if action != .ticket { body["request_id"] = requestID.wire }
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")

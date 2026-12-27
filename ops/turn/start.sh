@@ -23,6 +23,9 @@ case "$1" in
 esac
 case "$ip" in ''|*[!0-9.]*) exit 1 ;; esac
 case "$realm" in ''|*[!a-zA-Z0-9.-]*) exit 1 ;; esac
+max_bps=${TURN_MAX_BPS:-131072}
+case "$max_bps" in ''|*[!0-9]*) echo "Expected a positive TURN_MAX_BPS" >&2; exit 1 ;; esac
+test "$max_bps" -gt 0 || exit 1
 
 cat > /tmp/turnserver.conf <<EOF
 realm=$realm
@@ -36,7 +39,7 @@ min-port=49160
 max-port=49259
 user-quota=8
 total-quota=90
-max-bps=131072
+max-bps=$max_bps
 no-tcp-relay
 no-multicast-peers
 no-rfc5780

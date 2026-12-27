@@ -1,12 +1,10 @@
 import { connect } from '../../api/transport/events.ts'
-import type { Transport } from '../../api/transport/http.ts'
+import { ApiError, type Transport } from '../../api/transport/http.ts'
 import type { Chat } from '../../api/chat'
+import { release } from './camera.ts'
 import { callable, callError, CallAPI, type Call, type Calls, type CallState, type CallStatus } from './model.ts'
 import { VoicePeer } from './peer.ts'
-
-function stop(stream?: MediaStream) {
-  stream?.getTracks().forEach(track => track.stop())
-}
+import { CallVideo } from './video.ts'
 
 function microphoneError(reason: unknown) {
   if (reason instanceof Error && reason.name === 'NotAllowedError') {
@@ -41,14 +39,21 @@ function ring() {
   return () => { clearInterval(timer); void audio.close().catch(() => {}) }
 }
 
+export function browserVideoSupported() {
+  return typeof window !== 'undefined' && typeof window.RTCPeerConnection?.prototype?.addTransceiver === 'function'
+}
+
 export function browserCalls(transport: Transport, sessionId: string, uuid: () => string,
   update: (state: CallState) => void): Calls {
   const endpoint = uuid()
-  const api = new CallAPI(transport, sessionId, () => endpoint, uuid)
+  const capable = browserVideoSupported()
+  const api = new CallAPI(transport, sessionId, () => endpoint, uuid, capable)
   let live = false
   let view: CallStatus | undefined
   let current: Call | undefined
   let local: MediaStream | undefined
+  let video: CallVideo | undefined
+  let retryVoice: Chat | undefined
   let peer: VoicePeer | undefined
   let silence: (() => void) | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
@@ -81,12 +86,15 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
     clearInterval(poll)
     silence?.()
     silence = undefined
+    view = undefined
+    video?.close()
+    video = undefined
+    retryVoice = undefined
     peer?.close()
     peer = undefined
-    stop(local)
+    release(local)
     local = undefined
     current = undefined
-    view = undefined
     if (live) update({ notice })
   }
 
@@ -101,8 +109,8 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
   function ringing(call: Call) {
     const incoming = call.direction === 'incoming'
     current = call
-    display({ phase: incoming ? 'incoming' : 'ringing', connectedAt: null, title: call.peer_name,
-      chatId: call.chat_id, muted: false })
+    display({ ...view, phase: incoming ? 'incoming' : 'ringing', connectedAt: null, title: call.peer_name,
+      chatId: call.chat_id, callId: call.call_id, muted: false, requestedVideo: capable && call.requested_media === 'video' })
     if (incoming && !call.muted) {
       try { silence = ring() } catch { /* The visual invitation is always available. */ }
     }
@@ -115,7 +123,9 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
     current = call
     clearInterval(poll)
     clearTimeout(deadline)
-    patch({ phase: 'connecting' })
+    const withVideo = view?.requestedVideo === true && call.answered_media === 'video'
+    patch({ phase: 'connecting', callId: call.call_id, requestedVideo: false })
+    video?.accepted(withVideo, call.direction === 'incoming')
     peer = new VoicePeer(api, call.call_id, call.direction === 'outgoing', local, {
       status(connected) {
         if (connected) patch({ phase: 'active', connectedAt: view?.connectedAt ?? Date.now() })
@@ -123,7 +133,7 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
       },
       playback: playbackBlocked => patch({ playbackBlocked }),
       ended: failed => failed ? end('Не удалось восстановить связь.') : finish('Звонок завершён.'),
-    })
+    }, video)
     peer.start()
   }
 
@@ -134,6 +144,7 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
     }
     if (!call) return
     if (call.direction === 'incoming' && call.state === 'ringing') {
+      if (retryVoice) finish()
       if (!current) ringing(call)
       return
     }
@@ -160,7 +171,18 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
     })
   }
 
-  async function begin(chat?: Chat) {
+  function offerVoice(chat: Chat, videoNotice?: string) {
+    release(local)
+    local = undefined
+    video?.close()
+    video = undefined
+    pending = false
+    retryVoice = chat
+    patch({ phase: 'permission', audioFallback: true, videoNotice })
+    refresh()
+  }
+
+  async function begin(chat?: Chat, requestedVideo = false) {
     if (!live || pending || (chat ? !!view || !callable(chat) : view?.phase !== 'incoming')) return
     const invite = current
     const id = ++operation
@@ -169,13 +191,18 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
     silence?.()
     silence = undefined
     display({ title: chat?.title ?? invite!.peer_name, chatId: chat?.chat_id ?? invite!.chat_id,
-      connectedAt: null, muted: false, phase: 'permission' })
+      connectedAt: null, muted: false, phase: 'permission', requestedVideo })
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
       return end('Браузер не поддерживает аудиозвонки. Проверьте HTTPS и обновите браузер.')
     }
+    if (requestedVideo && !capable) {
+      if (chat) return offerVoice(chat, 'В этом браузере доступен только голосовой звонок.')
+      requestedVideo = false
+      patch({ requestedVideo, videoNotice: 'В этом браузере доступен только голосовой звонок.' })
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-      if (id !== operation) return stop(stream)
+      if (id !== operation) return release(stream)
       local = stream
       stream.getAudioTracks()[0].onended = () => {
         if (id === operation) end('Микрофон отключён.')
@@ -184,10 +211,20 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
       if (id === operation) end(microphoneError(reason))
       return
     }
+    video = new CallVideo(uuid, changes => { if (id === operation) patch(changes) })
+    if (chat && requestedVideo) {
+      const ready = await video.open()
+      if (id !== operation) return
+      if (document.hidden) return finish()
+      if (!ready) return offerVoice(chat, view?.videoNotice ?? 'Камера недоступна.')
+    }
     invalidateRead()
     patch({ phase: 'connecting' })
     try {
-      const result = await (chat ? api.dial(chat) : api.act(invite!.call_id, 'accept'))
+      // On incoming video wait for the server to select this tab before
+      // opening the camera. The other endpoints must never start capture.
+      const result = await (chat ? api.dial(chat, requestedVideo)
+        : api.act(invite!.call_id, 'accept', view?.requestedVideo && invite!.requested_media === 'video'))
       if (!result?.selected || (invite && result.call_id !== invite.call_id)) {
         if (id === operation) {
           finish('Звонок уже завершён или принят на другом устройстве.')
@@ -204,6 +241,9 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
       else accepted(result)
     } catch (reason) {
       if (id === operation) {
+        if (chat && requestedVideo && reason instanceof ApiError && reason.code === 'call_unavailable') {
+          return offerVoice(chat, 'Видеозвонок с этим собеседником пока недоступен.')
+        }
         finish(callError(reason))
         // A simultaneous incoming call may have won the reservation while
         // this tab was waiting for permission. Offer it for explicit answer.
@@ -223,6 +263,13 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
       function visibility() {
         hiddenSocket?.()
         hiddenSocket = undefined
+        if (document.hidden) {
+          if (!current && pending && view?.phase === 'permission' && view.requestedVideo) finish()
+          else {
+            if (pending && current && view?.requestedVideo) patch({ requestedVideo: false })
+            video?.hide()
+          }
+        }
         if (document.hidden && transport.current()?.session_id === sessionId) {
           hiddenSocket = connect(transport, event => {
             if (!event || event === 'call.changed') refresh()
@@ -234,19 +281,35 @@ export function browserCalls(transport: Transport, sessionId: string, uuid: () =
         if (current?.selected) end()
         else finish()
       }
+      const unsubscribe = transport.subscribe?.(session => {
+        if (session?.session_id !== sessionId) {
+          live = false
+          finish()
+        }
+      })
       visibility()
       document.addEventListener('visibilitychange', visibility)
       window.addEventListener('pagehide', leave)
       return () => {
         live = false
+        unsubscribe?.()
         document.removeEventListener('visibilitychange', visibility)
         window.removeEventListener('pagehide', leave)
         leave()
       }
     },
     refresh,
-    dial: chat => void begin(chat),
-    answer: () => void begin(),
+    dial: (chat, camera) => void begin(chat, camera),
+    answer: camera => void begin(undefined, camera),
+    audioOnly() {
+      if (!retryVoice) return
+      const chat = retryVoice
+      finish()
+      void begin(chat)
+    },
+    camera: () => video?.toggle(),
+    flip: () => { void video?.open(true) },
+    receive: allow => video?.receive(allow),
     mute() {
       if (!local || !view) return
       for (const track of local.getAudioTracks()) track.enabled = view.muted

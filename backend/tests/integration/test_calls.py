@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from simplechat.bootstrap.calls import CallConfig
+from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
 from simplechat.sync.infrastructure import signaling
 from simplechat.sync.infrastructure.calls import CallStore, Endpoint
@@ -24,7 +26,9 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(autouse=True)
 def calls(monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.setenv("SIMPLECHAT_VIDEO_CALLS", "1")
     monkeypatch.delenv("SIMPLECHAT_CALLS_ACCOUNTS", raising=False)
+    monkeypatch.delenv("SIMPLECHAT_VIDEO_CALLS_ACCOUNTS", raising=False)
     monkeypatch.delenv("SIMPLECHAT_TURN_RELAY_ONLY", raising=False)
     monkeypatch.setenv("SIMPLECHAT_TURN_SECRET", "a" * 32)
     monkeypatch.setenv(
@@ -40,14 +44,112 @@ def dial(chat, endpoint):
     return {**command(endpoint), "chat_id": chat["chat_id"], "membership_id": chat["membership_id"]}
 
 
-async def place(api, users, endpoint):
+VIDEO = {"X-Call-Video": "1"}
+ANSWER_VIDEO = {**VIDEO, "X-Call-Answer": "video"}
+
+
+async def place(api, users, endpoint, video=False):
     a, b = users
     chat = await open_direct(api, a, b)
     await send_for_read(api, a, chat)
     data = dial(chat, endpoint)
-    res = await api.post("calls", headers=auth(a), json=data)
+    res = await api.post("calls", headers=auth(a) | (VIDEO if video else {}), json=data)
     assert res.status_code == 200, res.text
     return res.json()["call"]["call_id"]
+
+
+@pytest.mark.parametrize(
+    "headers,answer,enabled",
+    [({}, "audio", False), (VIDEO, "audio", True), (ANSWER_VIDEO, "video", True)],
+)
+async def test_invitation_and_first_answer_select_media(app, api, users, headers, answer, enabled):
+    a, b = users
+    alice, bob = str(uuid4()), str(uuid4())
+    chat = await open_direct(api, a, b)
+    await send_for_read(api, a, chat)
+    data = dial(chat, alice) | {"requested_media": "video"}
+    # A legacy/offline endpoint cannot request video by changing the body alone.
+    assert (await api.post("calls", headers=auth(a), json=data)).status_code == 403
+    first = (await api.post("calls", headers=auth(a) | VIDEO, json=data)).raise_for_status().json()
+    assert first["call"]["requested_media"] == "video"
+    assert (await api.post("calls", headers=auth(a) | VIDEO, json=data)).json() == first
+    replay = data | {"requested_media": "audio"}
+    assert (await api.post("calls", headers=auth(a) | VIDEO, json=replay)).status_code == 409
+    path = "calls/" + first["call"]["call_id"]
+    incoming = (await api.get(path, headers=auth(b))).raise_for_status().json()
+    assert incoming["call"]["requested_media"] == "video"
+    for mode in (headers, ANSWER_VIDEO, {}):
+        response = await api.post(path + "/accept", headers=auth(b) | mode, json=command(bob))
+        assert response.raise_for_status().json()["call"]["answered_media"] == answer
+    other = await api.post(
+        path + "/accept", headers=auth(b) | ANSWER_VIDEO, json=command(str(uuid4()))
+    )
+    assert other.status_code == 409
+    for user, endpoint in ((a, alice), (b, bob)):
+        ticket = await api.post(
+            path + "/ticket", headers=auth(user), json={"endpoint_id": endpoint}
+        )
+        assert ticket.raise_for_status().json()["video_enabled"] is enabled
+    owner, replica = replicas(app)
+    room = await owner.current(UUID(a["profile"]["account_id"]))
+    assert await replica.get(room.id) == room
+    assert room.video_enabled is enabled and room.answered_media == answer
+
+
+async def test_video_rollback_preserves_accepted_calls(api, users, monkeypatch):
+    a, b = users
+    alice, bob = str(uuid4()), str(uuid4())
+    chat = await open_direct(api, a, b)
+    await send_for_read(api, a, chat)
+
+    async def invite(mode):
+        return await api.post(
+            "calls", headers=auth(a) | VIDEO, json=dial(chat, alice) | {"requested_media": mode}
+        )
+
+    async def answer(response):
+        path = "calls/" + response.raise_for_status().json()["call"]["call_id"]
+        result = await api.post(path + "/accept", headers=auth(b) | ANSWER_VIDEO, json=command(bob))
+        assert result.is_success
+        return path
+
+    async def ticket(path):
+        response = await api.post(path + "/ticket", headers=auth(a), json={"endpoint_id": alice})
+        return response.raise_for_status().json()["video_enabled"]
+
+    active = await answer(await invite("video"))
+    assert await ticket(active)
+    monkeypatch.setattr(CallConfig, "supports_video", lambda self, uid: False)
+    assert await ticket(active)
+    assert (await api.post(active + "/end", headers=auth(b), json=command(bob))).is_success
+    assert (await invite("video")).status_code == 403
+    voice = await answer(await invite("audio"))
+    assert not await ticket(voice)
+
+
+async def test_audio_signaling_rejects_video_control(app, api, users):
+    a, b = users
+    alice, bob = str(uuid4()), str(uuid4())
+    cid = await place(api, users, alice)
+    path = "calls/" + cid
+    assert (await api.post(path + "/accept", headers=auth(b), json=command(bob))).is_success
+
+    async def ticket(user, endpoint):
+        response = await api.post(
+            path + "/ticket", headers=auth(user), json={"endpoint_id": endpoint}
+        )
+        return response.raise_for_status().json()["ticket"]
+
+    channel = "/v1/calls/signal"
+    frames = asyncio.Queue()
+    async with web_socket(app, await ticket(a, alice), path=channel, frames=frames) as x:
+        assert await receive(x) == {"type": "ready"}
+        async with web_socket(app, await ticket(b, bob), path=channel) as y:
+            assert await receive(y) == {"type": "ready"}
+            assert await receive(x) == await receive(y) == {"type": "start", "generation": 1}
+            control = {"type": "media", "camera": "off", "receive": False, "generation": 1}
+            await frames.put({"type": "websocket.receive", "text": json.dumps(control)})
+            assert (await asyncio.wait_for(x.get(), 2))["code"] == 1008
 
 
 async def test_direct_and_blocks(api, users, admin):
@@ -210,7 +312,24 @@ async def test_rejoining_both_endpoints_renews_a_nearly_expired_lease(app):
     a, b = replicas(app)
     left, right = [Endpoint.bind(uuid4(), uuid4(), True, uuid4()) for _ in range(2)]
     ringing, _ = await a.create(left, right.account, uuid4(), uuid4(), uuid4())
-    room = await b.accept(ringing, right)
+    key = a.keys(ringing)[0]
+    legacy = {
+        "id",
+        "chat",
+        "membership",
+        "caller",
+        "recipient",
+        "callee",
+        "expires_at",
+        "started",
+        "accepted",
+    }
+    assert await a.redis.get(key) == ringing.model_dump_json(include=legacy)
+    # An upgraded replica must accept and renew an existing audio reservation
+    # without changing its layout or negotiating video with an older client.
+    room = await b.accept(await b.get(ringing.id), right, callee_video=True, answer_video=True)
+    assert not room.video_enabled and room.answered_media == "audio"
+    assert await b.redis.get(key) == room.model_dump_json(include=legacy)
     assert await a.signal(room, "caller", "one", "join") == 0
     assert await b.signal(room, "callee", "two", "join") == 1
     await a.signal(room, "caller", "one", "leave")
@@ -225,14 +344,24 @@ async def test_rejoining_both_endpoints_renews_a_nearly_expired_lease(app):
     assert await b.signal(room, "callee", "two", "leave") == -2
 
 
-async def test_real_signaling_and_restart(app, api, users, monkeypatch):
+@pytest.mark.parametrize("video", [False, True])
+async def test_real_signaling_and_restart(app, api, users, monkeypatch, video):
     monkeypatch.setattr(signaling, "PING_INTERVAL", 1)
     a, b = users
     alice, bob = [str(uuid4()) for _ in range(2)]
-    cid = await place(api, users, alice)
+    cid = await place(api, users, alice, video=video)
     path = "calls/" + cid
-    result = await api.post(path + "/accept", headers=auth(b), json=command(bob))
+    result = await api.post(path + "/accept", headers=auth(b) | ANSWER_VIDEO, json=command(bob))
     assert result.is_success, result.text
+    assert result.json()["call"]["answered_media"] == "audio"
+    measured = []
+    monkeypatch.setattr(
+        telemetry.metrics.video_frame, "record", lambda *args: measured.append(args)
+    )
+    transitions = []
+    monkeypatch.setattr(
+        telemetry.metrics.camera_changes, "add", lambda count, labels: transitions.append(labels)
+    )
     owner, other = replicas(app)
     await other.redis.set(other.drain_key, "1")
 
@@ -244,6 +373,7 @@ async def test_real_signaling_and_restart(app, api, users, monkeypatch):
         )
         assert "username" not in body["ice_servers"][0]
         assert body["ice_servers"][1]["credential"]
+        assert body["video_enabled"] is video
         return body["ticket"]
 
     sa, sb = await ticket(a, alice), await ticket(b, bob)
@@ -268,10 +398,53 @@ async def test_real_signaling_and_restart(app, api, users, monkeypatch):
                 frame["generation"] = 1
                 await sender.put({"type": "websocket.receive", "text": json.dumps(frame)})
                 assert await receive(receiver) == frame
+            media = {
+                "type": "media",
+                "generation": 1,
+                "camera": "requested",
+                "request_id": str(uuid4()).upper(),
+                "reply_to": None,
+                "receive": False,
+            }
+            if video:
+                # The callee can send the first video without generating an SDP offer.
+                await right.put({"type": "websocket.receive", "text": json.dumps(media)})
+                assert await receive(x) == media
+                approved = media | {
+                    "reply_to": media["request_id"],
+                    "request_id": None,
+                    "receive": True,
+                    "camera": "off",
+                }
+                await left.put({"type": "websocket.receive", "text": json.dumps(approved)})
+                assert await receive(y) == approved
+                sending = media | {"camera": "on"}
+                await right.put({"type": "websocket.receive", "text": json.dumps(sending)})
+                assert await receive(x) == sending
+                for _ in range(2):
+                    await left.put(
+                        {
+                            "type": "websocket.receive",
+                            "text": '{"type":"video_frame","generation":1,"elapsed_ms":250}',
+                        }
+                    )
+                await left.put({"type": "websocket.receive", "text": json.dumps(approved)})
+                assert await receive(y) == approved  # Diagnostics are local to Realtime.
+                assert measured == [(0.25, {"side": "caller"})]
+                assert transitions == [
+                    {"previous": "off", "state": "requested", "side": "callee"},
+                    {"previous": "requested", "state": "on", "side": "callee"},
+                ]
+                assert await owner.get(UUID(cid)) == await other.get(UUID(cid))
             await right.put(
                 {"type": "websocket.receive", "text": '{"type":"restart","generation":1}'}
             )
             assert await receive(x) == await receive(y) == {"type": "start", "generation": 2}
+            if video:
+                await right.put({"type": "websocket.receive", "text": json.dumps(media)})
+                current = media | {"generation": 2, "request_id": str(uuid4())}
+                await right.put({"type": "websocket.receive", "text": json.dumps(current)})
+                assert await receive(x) == current
             for sender, receiver in ((left, x), (right, y)):
                 assert await receive(receiver) == {"type": "ping"}
                 await sender.put({"type": "websocket.receive", "text": '{"type":"pong"}'})

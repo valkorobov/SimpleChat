@@ -1,13 +1,15 @@
-import { Alert, AppState } from 'react-native'
-import type { Transport } from '../../api/transport/http'
+import type { Alert as NativeAlert, AppState as NativeAppState } from 'react-native'
+import { ApiError, type Transport } from '../../api/transport/http.ts'
 import type { Chat } from '../../api/chat'
 import type { NativeVoice } from '../../platform/voice'
-import { CallAPI, callable, callError, type Calls, type CallState, type DeviceStatus, type VoipRegistration } from './model'
+import { CallAPI, callable, callError, type Calls, type CallState, type DeviceStatus, type VoipRegistration } from './model.ts'
+
+type Platform = { Alert: Pick<typeof NativeAlert, 'alert'>; AppState: Pick<typeof NativeAppState, 'addEventListener' | 'currentState'> }
 
 // Swift handles PushKit, CallKit, ongoing signaling and calls answered while
 // locked. Losing the chat UI on backgrounding must never stop that controller.
 export function nativeCalls(voice: NativeVoice, api: Transport, origin: string, sessionId: string, uuid: () => string,
-  update: (state: CallState) => void): Calls {
+  update: (state: CallState) => void, { Alert, AppState }: Platform): Calls {
   const calls = new CallAPI(api, sessionId, () => {
     const endpoint = voice.endpointId()
     if (!endpoint) throw Error('unbound')
@@ -21,6 +23,7 @@ export function nativeCalls(voice: NativeVoice, api: Transport, origin: string, 
   let request: AbortController | undefined
   let running = Promise.resolve()
   let busy = false
+  let backgroundCount = 0
   const current = () => live && api.current()?.session_id === sessionId
   function render(notice?: string) {
     if (!current()) return
@@ -79,7 +82,7 @@ export function nativeCalls(voice: NativeVoice, api: Transport, origin: string, 
         const call = await calls.current(job.signal)
         if (!current() || job.signal.aborted || voice.snapshot() || !voice.enabled()) return
         if (call?.state === 'ringing' && call.direction === 'incoming') {
-          await voice.incoming(call.call_id, call.peer_name, call.muted)
+          await voice.incoming(call.call_id, call.peer_name, call.muted, call.requested_media === 'video')
         }
       } catch { /* Reconcile after reconnect. PushKit remains independent. */ }
     })
@@ -114,31 +117,54 @@ export function nativeCalls(voice: NativeVoice, api: Transport, origin: string, 
     })
   }
 
-  async function dial(chat: Chat) {
+  function offerAudio(chat: Chat, message: string) {
+    Alert.alert('Видео недоступно', message, [
+      { text: 'Отмена', style: 'cancel' },
+      { text: 'Позвонить голосом', onPress: () => void dial(chat) },
+    ])
+  }
+
+  async function dial(chat: Chat, video = false) {
     if (busy || !current() || voice.snapshot() || !callable(chat)) return
+    // The device can lock and unlock while POST /calls is still in flight.
+    // A permission sheet may briefly make the scene inactive, which is fine.
+    const started = backgroundCount
+    const valid = () => current() && (!video || (started === backgroundCount && AppState.currentState !== 'background'))
     busy = true
     try {
       await running
-      if (!current()) return
+      if (!valid()) return
       if (!voice.enabled() && !await voice.enable()) {
         device = 'blocked'
         render('Разрешите доступ к микрофону в настройках iOS.')
         return
       }
+      if (!valid()) return
       await run(register)
-      if (!current() || voice.snapshot()) return
+      if (!valid() || voice.snapshot()) return
       if (!stored || device === 'failed') return render('Не удалось включить звонки. Проверьте подключение.')
-      const call = await calls.dial(chat)
+      if (video) {
+        const ready = await voice.prepareVideo()
+        if (!valid() || voice.snapshot()) return
+        if (!ready) return offerAudio(chat, 'Проверьте доступ к камере в настройках iOS.')
+      }
+      const call = await calls.dial(chat, video)
       if (!call?.selected) return render('Звонок недоступен.')
       try {
-        if (!current()) throw Error('session_changed')
-        await voice.start(call.call_id, chat.title)
+        if (!valid() || (video && AppState.currentState !== 'active')) {
+          void calls.act(call.call_id, 'end').catch(() => {})
+          return
+        }
+        await voice.start(call.call_id, chat.title, video && call.requested_media === 'video')
       } catch (reason) {
         void calls.act(call.call_id, 'end').catch(() => {})
         throw reason
       }
     } catch (reason) {
-      render(callError(reason))
+      if (!valid()) return
+      if (video && reason instanceof ApiError && reason.code === 'call_unavailable') {
+        offerAudio(chat, 'Видеозвонки пока недоступны для этого чата.')
+      } else render(callError(reason))
     } finally { busy = false }
   }
 
@@ -151,6 +177,7 @@ export function nativeCalls(voice: NativeVoice, api: Transport, origin: string, 
         if (bound && AppState.currentState === 'active') void run(register)
       })
       const active = AppState.addEventListener('change', state => {
+        if (state === 'background') backgroundCount++
         if (state !== 'active') return request?.abort()
         if (device === 'blocked') device = 'disabled'
         if (stored?.token && stored.status === 'foreground') stored = undefined
@@ -159,19 +186,23 @@ export function nativeCalls(voice: NativeVoice, api: Transport, origin: string, 
       void run(register)
       return () => {
         live = false
+        backgroundCount++
         request?.abort()
         events.remove()
         active.remove()
       }
     },
     configure, refresh,
-    dial(chat) {
-      if (voice.enabled()) void dial(chat)
+    dial(chat, video) {
+      if (voice.enabled()) void dial(chat, video)
       else Alert.alert('Включить звонки?', 'Разрешите SimpleChat использовать микрофон для разговора. Входящие звонки можно отключить в настройках уведомлений.', [
-        { text: 'Отмена', style: 'cancel' }, { text: 'Позвонить', onPress: () => void dial(chat) },
+        { text: 'Отмена', style: 'cancel' }, { text: 'Позвонить', onPress: () => void dial(chat, video) },
       ])
     },
-    answer: () => voice.answer(),
+    answer: (video = false) => voice.answer(video),
+    camera: () => voice.camera(),
+    flip: () => voice.flip(),
+    receive: allow => voice.receive(allow),
     end: () => voice.end(),
     mute: () => voice.mute(!voice.snapshot()?.muted),
     speaker: () => voice.speaker(!voice.snapshot()?.speaker),

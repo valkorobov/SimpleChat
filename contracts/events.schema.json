@@ -18,6 +18,7 @@
         "v",
         "type"
       ],
+      "dependentRequired": { "video": ["calls"] },
       "properties": {
         "v": {
           "const": 1
@@ -26,6 +27,7 @@
           "const": "ready"
         },
         "calls": { "const": true },
+        "video": { "const": true },
         "presence": {
           "const": true
         }

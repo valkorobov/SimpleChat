@@ -19,6 +19,7 @@ async def web_socket(
     raw: str | None = None,
     presence: bool = False,
     calls: bool = False,
+    video: bool = False,
     frames: asyncio.Queue[dict[str, Any]] | None = None,
 ) -> AsyncIterator[asyncio.Queue[dict[str, Any]]]:
     inbound: asyncio.Queue[dict[str, Any]] = frames if frames is not None else asyncio.Queue()
@@ -30,7 +31,14 @@ async def web_socket(
         "scheme": "wss",
         "path": path,
         "query_string": b"&".join(
-            filter(None, (b"presence=1" if presence else b"", b"calls=1" if calls else b""))
+            filter(
+                None,
+                (
+                    b"presence=1" if presence else b"",
+                    b"calls=1" if calls else b"",
+                    b"video=1" if video else b"",
+                ),
+            )
         ),
         "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
         "subprotocols": [],

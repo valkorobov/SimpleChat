@@ -4,7 +4,7 @@
 
 ## Подключение
 
-Для [аудиозвонков](calls.md) используется та же конфигурация APNs. У PushKit своя регистрация и отдельный токен. Укажите Bundle ID основного приложения, суффикс `.voip` добавляет Notifications.
+Для [голосовых и видеозвонков](calls.md) используется та же конфигурация APNs. У PushKit своя регистрация и отдельный токен. Укажите Bundle ID основного приложения, суффикс `.voip` добавляет Notifications.
 
 1. В Apple Developer включите Push Notifications для App ID приложения, обновите профиль подписи и создайте ключ APNs с доступом к нужному приложению и окружению. Следуйте [руководству Apple по авторизации токеном](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns).
 2. Сохраните файл `.p8` в хранилище секретов. Смонтируйте его с правом чтения только для процесса Notifications. В локальном Compose перед командами `./simplechat` экспортируйте в оболочке `SIMPLECHAT_APNS_KEY_SOURCE` с абсолютным путём к файлу на хосте. Скрипт подключит [файл переопределений](../backend/apns.compose.yaml) и задаст `SIMPLECHAT_APNS_KEY_FILE=/run/secrets/apns.p8` в контейнере. Процесс работает от UID 10001. Не включайте ключ в репозиторий, образ или клиентскую сборку.

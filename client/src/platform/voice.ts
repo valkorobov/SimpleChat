@@ -10,9 +10,13 @@ export type NativeVoice = {
   registration(): VoipRegistration | null
   endpointId(): string | null
   snapshot(): (CallStatus & { sessionId: string; callId: string; quiet: boolean }) | null
-  start(callId: string, title: string): Promise<void>
-  incoming(callId: string, title: string, quiet: boolean): Promise<void>
-  answer(): void
+  prepareVideo(): Promise<boolean>
+  start(callId: string, title: string, video: boolean): Promise<void>
+  incoming(callId: string, title: string, quiet: boolean, video: boolean): Promise<void>
+  answer(video: boolean): void
+  camera(): void
+  flip(): void
+  receive(allow: boolean): void
   end(): void
   mute(muted: boolean): void
   speaker(enabled: boolean): void
