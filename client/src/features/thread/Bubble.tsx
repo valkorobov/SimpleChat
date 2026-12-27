@@ -21,6 +21,8 @@ import { StickerImage, useSticker } from '../media/Picker'
 import { LinkedText } from './LinkedText'
 import { messageParts } from './links'
 import { Quote, quoteExcerpt } from './Quote'
+import { ForwardHeader, HeaderLine } from '../forwarding/Origins'
+import type { Anchor } from './geometry'
 import { SwipeToReply } from './SwipeToReply'
 import { dayLabel, emoji, strings, timeLabel } from './strings'
 import { rowKey, sentAt, type Row } from './timeline'
@@ -32,6 +34,8 @@ export type Actions = {
 
 type BubbleProps = Actions & {
   row: Row
+  canForward: boolean
+  capture: (id: string) => Anchor
   canReply: boolean
   quote?: Reply
   quoteAuthor: string
@@ -159,7 +163,7 @@ export const SavedBubble = memo(function SavedBubble({
   const text = deleted ? strings.deleted : row.text
   const quote = !deleted && row.reply_to
   const reactions = !deleted && row.reactions?.length ? row.reactions : undefined
-  const description = [author, quote && quoteAuthor, quote && quoteExcerpt(quote),
+  const description = [author, row.forwarded_from?.author_display_name, quote && quoteAuthor, quote && quoteExcerpt(quote),
     text, edited && strings.edited, time, receipt && strings[receipt],
     reactions?.map(value => emoji[value.emoji_id] + ' ' + value.count).join(', ')].filter(Boolean).join(', ')
   return <BubbleRow row={row} day={day} divider={divider} attach={attach} joinedAbove={joinedAbove} mine={mine}
@@ -168,6 +172,7 @@ export const SavedBubble = memo(function SavedBubble({
       <View style={[styles.bubble, bubbleShape(mine, joinedAbove, joinedBelow),
         { backgroundColor: mine ? colors.sent : colors.surface }]}>
         {showAuthor && !joinedAbove && <AppText numberOfLines={1} variant="callout" style={styles.author}>{author}</AppText>}
+        {!deleted && row.forwarded_from && <HeaderLine author={row.forwarded_from.author_display_name} />}
         {quote && <Quote sourceId={row.message_id} quote={quote} author={quoteAuthor} />}
         {!deleted && !!attachment && <View style={styles.media}>{attachment}</View>}
         <View style={styles.line}>
@@ -193,7 +198,7 @@ function StickerBubble({ id, pendingLabel, ...props }: BubbleProps & { id: strin
 function BubbleContent({
   row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
   onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
-  canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted, sticker,
+  canForward, capture, canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted, sticker,
 }: BubbleProps & { sticker?: ReturnType<typeof useSticker> }) {
   const { colors } = useTheme()
   const key = rowKey(row)
@@ -201,13 +206,14 @@ function BubbleContent({
   const pending: Pending | null = 'status' in row ? row : null
   const message = 'message_id' in row ? row : undefined
   const deleted = !!message?.deleted_at
-  const label = deleted ? strings.deleted : row.text || sticker?.label || (message?.attachment?.voice ? 'Голосовое сообщение' : message?.attachment?.name) ||
+  const label = deleted ? strings.deleted : pending?.forward ? 'Пересылка сообщения' : row.text || sticker?.label || (message?.attachment?.voice ? 'Голосовое сообщение' : message?.attachment?.name) ||
     (pending?.media && pending.media.kind !== 'sticker' ? pending.media.name : '')
   const edited = !deleted && !!message?.edited_at
   const [failed, setFailed] = useState(false)
   const rights = message && messageRights(message, mine, blocked, moderate)
   const reply = canReplyTo(message, blocked, canReply) ? () => onReply(key) : undefined
-  const canAct = !!rights && (rights.react || rights.edit || rights.remove || !!reply || (rights.copy && !!getCopyText()))
+  const forward = canForward && message && !deleted ? () => onMenu(key, 'forward') : undefined
+  const canAct = !!rights && (rights.react || rights.edit || rights.remove || !!forward || !!reply || (rights.copy && !!getCopyText()))
   const bubble = useRef<ViewInstance>(null)
   const menuButton = useRef<ViewInstance>(null)
   const open = useCallback(() => {
@@ -223,15 +229,17 @@ function BubbleContent({
   // Only an ungrouped paragraph exposes each inline link to VoiceOver. Keep
   // the author, time and menu together on the file button or the metadata.
   const linked = isIOS && parts.some(part => part.kind === 'link' || (part.kind === 'mention' && part.accountId))
-  const separate = linked || (isIOS && hasQuote)
+  const separate = !!message?.forwarded_from || linked || (isIOS && hasQuote)
   const fileButton = isIOS && !!message?.attachment && !deleted
   const description = [author, !linked && (fileButton ? row.text : label), edited && strings.edited, time, status]
     .filter(Boolean).join(', ')
   const menu = canAct ? {
-    accessibilityActions: [{ name: 'menu', label: strings.menu }, ...(reply ? [{ name: 'reply', label: strings.reply }] : [])],
+    accessibilityActions: [{ name: 'menu', label: strings.menu }, ...(reply ? [{ name: 'reply', label: strings.reply }] : []),
+      ...(forward ? [{ name: 'forward', label: 'Переслать' }] : [])],
     onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
       if (nativeEvent.actionName === 'menu') open()
       if (nativeEvent.actionName === 'reply') reply?.()
+      if (nativeEvent.actionName === 'forward') forward?.()
     },
   } : undefined
   const seq = deleted ? undefined : message?.created_seq
@@ -254,6 +262,7 @@ function BubbleContent({
         reaction: symbol, selected, run: () => react(id, !selected) })
     }
     if (reply) commands.push({ id: 'reply', title: strings.reply, symbol: 'arrowshape.turn.up.left', run: reply })
+    if (forward) commands.push({ id: 'forward', title: 'Переслать', symbol: 'arrowshape.turn.up.right', run: forward })
     if (rights.copy) commands.push({ id: 'copy', title: strings.copy, symbol: 'doc.on.doc' })
     if (rights.edit) commands.push({ id: 'edit', title: strings.edit, symbol: 'pencil', run: () => onMenu(key, 'edit') })
     if (rights.remove) commands.push({ id: 'delete', title: strings.deleteForAll, symbol: 'trash',
@@ -308,6 +317,8 @@ function BubbleContent({
             onVisible={visible => onMenuVisible(key, visible)} />}
           {showAuthor && !joinedAbove && <AppText aria-hidden={fileButton || separate} numberOfLines={1} variant="callout"
             style={styles.author}>{author}</AppText>}
+          {!deleted && message?.forwarded_from && <ForwardHeader id={key} capture={capture}
+            author={message.forwarded_from.author_display_name} />}
           {hasQuote && <Quote sourceId={key} quote={quote} author={quoteAuthor}
             jump={onJump} onLongPress={nativeActions ? undefined : action} />}
           {!deleted && !!(sticker || message?.attachment) && (
@@ -319,7 +330,7 @@ function BubbleContent({
           )}
           <View style={styles.line} aria-hidden={fileButton && !linked}
             {...(separate && !linked && !fileButton && { accessible: true, accessibilityLabel: description, ...menu })}>
-            {(deleted || !!row.text || (!!pending?.media && !sticker)) &&
+            {(deleted || !!pending?.forward || !!row.text || (!!pending?.media && !sticker)) &&
               <Text ref={contentRef} selectable={!nativeActions} dynamicTypeRamp="body"
                 style={[styles.body, { color: deleted ? colors.secondary : colors.text }]}>
                 {parts.length ? <LinkedText parts={parts} onLongPress={nativeActions ? undefined : action} /> : label}

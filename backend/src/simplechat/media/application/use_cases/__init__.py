@@ -82,7 +82,7 @@ class MediaService:
 
     async def _owned(self, actor: UUID, upload: UUID, mid: UUID | None, *, lock: bool) -> Asset:
         row = await self.store.lookup(upload=upload)
-        if not row or row.owner_id != actor:
+        if not row or row.owner_id != actor or row.forward_key:
             raise AppError("upload_not_found", 404)
         if row.chat_id:
             await self.permissions.check(
@@ -141,7 +141,11 @@ class MediaService:
         self, asset: UUID, actor: UUID, chat: UUID | None, mid: UUID | None, kind: str
     ) -> Asset:
         row = await self.store.lookup(identifier=asset, lock=True)
-        if not row or (row.owner_id, row.chat_id, row.kind) != (actor, chat, kind):
+        if (
+            not row
+            or row.forward_key
+            or (row.owner_id, row.chat_id, row.kind) != (actor, chat, kind)
+        ):
             raise AppError("asset_not_found", 404)
         if row.membership_id != mid:
             raise AppError("stale_membership", 409)

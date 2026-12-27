@@ -1,5 +1,7 @@
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from uuid import UUID
 
 from simplechat.messaging.application.ports.inbound import (
@@ -9,6 +11,9 @@ from simplechat.messaging.application.ports.inbound import (
     Author,
     DeletedReplyTarget,
     EventPage,
+    ForwardAuthor,
+    ForwardMessage,
+    ForwardOrigin,
     HistoryPage,
     MessageContext,
     MessageView,
@@ -21,6 +26,7 @@ from simplechat.messaging.application.ports.outbound import (
     Attachments,
     ChatState,
     Conversations,
+    Forwarding,
     Journal,
     MessageStore,
     Submission,
@@ -84,6 +90,7 @@ class MessagingService:
     ids: Ids
     assets: Attachments | None = None
     prepare_mentions: Callable[[set[UUID]], Awaitable[None]] | None = None
+    forwarding: Forwarding | None = None
 
     async def _views(
         self,
@@ -154,7 +161,11 @@ class MessagingService:
                 edited_at=row.edited_at,
                 deleted_at=row.deleted_at,
                 reactions=reactions.get(row.message_id, ()),
-                can_edit=actor == row.sender_id
+                forwarded_from=ForwardAuthor(row.forward_author)
+                if row.forward_author and not row.deleted_at
+                else None,
+                can_edit=not row.forward_author
+                and actor == row.sender_id
                 and not access.blocked
                 and row.deleted_at is None
                 and row.kind not in ("sticker", "voice"),
@@ -244,7 +255,8 @@ class MessagingService:
             if row.deleted_at:
                 raise AppError("message_deleted", 409)
             if (
-                row.kind in ("sticker", "voice")
+                row.forward_author is not None
+                or row.kind in ("sticker", "voice")
                 or is_caption != (row.kind != "text")
                 or (is_caption and mentions)
             ):
@@ -280,6 +292,10 @@ class MessagingService:
             marker = replace(
                 row,
                 asset_id=None,
+                forward_author=None,
+                origin_chat=None,
+                origin_message=None,
+                origin_title=None,
                 sticker_id=None,
                 reply_to_message_id=None,
                 text="",
@@ -304,6 +320,96 @@ class MessagingService:
             if not await self.messages.react(actor, identifier, emoji, on):
                 return (await self._views(actor, access, [row]))[0]
             return await self._save(actor, access, row, "reaction.changed")
+
+    async def origins(
+        self, actor: UUID, chat: UUID, mid: UUID, copies: set[UUID]
+    ) -> list[ForwardOrigin]:
+        if not self.forwarding:
+            return []
+        async with self.uow.transaction(snapshot=True):
+            await self.chats.authorize(actor, chat, mid, write=False)
+            return await self.forwarding.origins(actor, chat, copies)
+
+    async def forward(self, cmd: ForwardMessage) -> SendResult | None:
+        store = self.forwarding
+        if not store or cmd.source_chat_id == cmd.chat_id:
+            raise AppError("invalid_forward", 422)
+        digest = sha256(
+            b"forward-v1"
+            + cmd.chat_id.bytes
+            + cmd.membership_id.bytes
+            + cmd.source_chat_id.bytes
+            + cmd.source_membership_id.bytes
+            + cmd.source_message_id.bytes
+            + str(cmd.source_content_version).encode()
+        ).digest()
+        # A committed receipt depends only on current destination access. Finish
+        # this transaction before taking any source locks for a new publication.
+        async with self.uow.transaction(snapshot=False):
+            if await self.messages.find(cmd.account_id, cmd.client_message_id):
+                receipt, _ = await self._find_authorized(cmd, digest)
+                if receipt:
+                    return receipt
+
+        async with self.uow.transaction(snapshot=False):
+            title = await store.lock_chats(cmd)
+            result, access = await self._find_authorized(cmd, digest)
+            if result:
+                return result
+            if os.getenv("SIMPLECHAT_FORWARDING") != "1":
+                raise AppError("forward_disabled", 403)
+            try:
+                source = await self.chats.authorize(
+                    cmd.account_id, cmd.source_chat_id, cmd.source_membership_id, write=False
+                )
+            except AppError as error:
+                raise AppError("message_not_found", 404) from error
+            row = await self._in_chat(cmd.source_chat_id, cmd.source_message_id)
+            if source.blocked or row.deleted_at or source.membership_id != cmd.source_membership_id:
+                raise AppError("message_not_found", 404)
+            if row.content_version != cmd.source_content_version:
+                raise AppError("forward_source_changed", 409)
+            author = row.forward_author
+            group, original, name = row.origin_chat, row.origin_message, row.origin_title
+            if not author:
+                profile = (await self.chats.authors({row.sender_id})).get(row.sender_id)
+                if not profile:
+                    raise AppError("service_unavailable", 503)
+                author = profile.display_name
+                if source.group:
+                    group, original, name = row.chat_id, row.message_id, title
+            if row.sticker_id and (not self.assets or not self.assets.active(row.sticker_id)):
+                raise AppError("sticker_not_found", 404)
+            identifier = self.ids.new()
+            asset = None
+            if row.asset_id:
+                asset = await store.copy(cmd, row.asset_id, digest, identifier)
+                if not asset:
+                    return None
+            seq = await self.chats.advance(cmd.chat_id)
+            message = TextMessage(
+                message_id=identifier,
+                chat_id=cmd.chat_id,
+                sender_id=cmd.account_id,
+                client_message_id=cmd.client_message_id,
+                kind=row.kind,
+                text=row.text,
+                asset_id=asset,
+                sticker_id=row.sticker_id,
+                forward_author=author,
+                origin_chat=group,
+                origin_message=original,
+                origin_title=name,
+                created_seq=seq,
+                updated_seq=seq,
+                content_version=1,
+                created_at=self.clock.now(),
+            )
+            await self.messages.add(Submission(message, digest))
+            await self.journal.message_created(message)
+            return SendResult(
+                (await self._views(cmd.account_id, access, [message]))[0], created=True
+            )
 
     async def send(self, command: SendMessage) -> SendResult:
         if command.kind == "voice" and (command.text or command.mentions or command.sticker_id):
@@ -396,13 +502,15 @@ class MessagingService:
                 return result
 
     async def _find_authorized(
-        self, command: SendMessage, digest: bytes
+        self, command: SendMessage | ForwardMessage, digest: bytes
     ) -> tuple[SendResult | None, ChatState]:
         access = await self.chats.authorize(
             command.account_id, command.chat_id, command.membership_id, write=True
         )
         if access.blocked:
             raise AppError("blocked", 403)
+        if self.forwarding:
+            await self.forwarding.reserve(command.account_id, command.client_message_id, digest)
         previous = await self.messages.find(command.account_id, command.client_message_id)
         if previous is None:
             return None, access

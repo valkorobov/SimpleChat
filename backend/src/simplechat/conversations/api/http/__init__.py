@@ -148,6 +148,7 @@ class SecurityChatPreviewResponse(BaseModel):
 
 class ChatCapabilities(BaseModel):
     replies: bool
+    forwarding: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
     voice_messages: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
 
 
@@ -221,6 +222,8 @@ def add_list_route(
             system=system,
             own_avatar_id=page.own_avatar_id,
             capabilities=ChatCapabilities(
-                replies=True, voice_messages=os.getenv("SIMPLECHAT_VOICE_MESSAGES") == "1"
+                replies=True,
+                forwarding=os.getenv("SIMPLECHAT_FORWARDING") == "1",
+                voice_messages=os.getenv("SIMPLECHAT_VOICE_MESSAGES") == "1",
             ),
         )

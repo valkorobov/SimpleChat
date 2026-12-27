@@ -326,20 +326,76 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
   }
 
+  type Transfer = { id: string; source: string; target: Chat; state: 'sending' | 'preparing' | 'failed' | 'sent'; error?: string };
+  let transfer: Transfer | undefined;
+  function progress(id: string, state: Transfer['state'], error?: string) {
+    if (transfer?.id !== id || transfer.state === 'sent') return;
+    transfer = { ...transfer, state, error };
+    render();
+  }
+
+  function forward(source: Chat, row: Message, target: Chat) {
+    if (!foreground || !online() || !writable(source) || source.chat_id !== selected ||
+      row.deleted_at || row.chat_id !== source.chat_id || !member(target) || target.hidden || target.blocked ||
+      !client.getQueryData<ChatList>(listKey)?.capabilities?.forwarding) return false;
+    const item = queue.enqueue({
+      id: randomUUID(), text: '', chatId: target.chat_id, membershipId: target.membership_id,
+      forward: { source_chat_id: source.chat_id, source_membership_id: source.membership_id,
+        source_message_id: row.message_id, source_content_version: row.content_version },
+    }, ready(target));
+    if (!item) return false;
+    transfer = { id: item.id, target, source: source.membership_id, state: 'sending' };
+    if (item.status === 'sending') void transmit(target, item);
+    else {
+      // A cold iOS destination must catch up without selecting it or advancing its read cursor.
+      manual.add(item.id);
+      reload();
+    }
+    render();
+    return true;
+  }
+
   async function transmit(chat: Chat, item: Pending) {
-    const signal = memberSignal(chat.membership_id);
+    const destination = memberSignal(chat.membership_id);
+    const signal = item.forward
+      ? AbortSignal.any([destination, memberSignal(item.forward.source_membership_id)]) : destination;
     try {
-      const message = await sendMessage(sessionId, item, signal);
+      if (item.forward) progress(item.id, 'sending');
+      let message = await sendMessage(sessionId, item, signal);
+      while ('status' in message) {
+        if (!item.forward) throw new ApiError(502, 'invalid_response');
+        progress(item.id, 'preparing');
+        const delay = Math.max(500, Math.min(5000, message.retry_after_ms));
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (!current(signal) || !member(chat) || !queue.list().some(row => row.id === item.id)) return;
+        if (!foreground || !online() || !ready(chat)) {
+          queue.pausePreparation(item.id);
+          manual.add(item.id);
+          if (foreground && online()) reload();
+          return;
+        }
+        progress(item.id, 'sending');
+        message = await sendMessage(sessionId, item, signal);
+      }
       if (!current(signal) || !member(chat)) return;
       queue.remove(item.id);
       applyReceipt(chat, message);
+      if (item.forward) progress(item.id, 'sent');
     } catch (error) {
       if (!current(signal) || !member(chat)) return;
       const uncertain = error instanceof ApiError && (error.status === 0 || error.status >= 500);
-      if (item.replyToId && error instanceof ApiError && error.status === 409 && error.code === 'reply_target_deleted') {
+      if (item.forward && !uncertain && error instanceof ApiError && [400, 403, 404, 409, 422].includes(error.status)) {
+        queue.remove(item.id);
+        progress(item.id, 'failed', error.code === 'forward_source_changed'
+          ? 'Сообщение изменилось. Проверьте его и перешлите заново.'
+          : error.code === 'forward_copy_failed' ? 'Вложение не переслано. Начните заново.'
+          : error.code === 'message_not_found' ? 'Сообщение больше недоступно'
+          : 'Пересылка недоступна. Выберите сообщение заново.');
+      } else if (item.replyToId && error instanceof ApiError && error.status === 409 && error.code === 'reply_target_deleted') {
         queue.replyDeleted(item.id);
         cacheFor(chat).reject(item.replyToId);
       } else queue.failed(item.id, uncertain);
+      if (item.forward && queue.list().some(row => row.id === item.id && row.status === 'failed')) progress(item.id, 'failed');
       if (uncertain || (error instanceof ApiError && [403, 404, 409].includes(error.status))) reload();
     }
     render();
@@ -368,6 +424,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
           request = signal;
           const restarting = resetting.has(chat.membership_id);
           let previous = restarting ? undefined : historyOf(chat) ?? saved?.history;
+          // An old allow-list could drop authorship even at the latest cursor.
+          if (previous === saved?.history && saved?.refreshHeaders) previous = undefined;
           // Previous builds dropped the voice marker from their disk cache. Fetch
           // authoritative metadata instead of inferring playability from the MIME.
           if (previous === saved?.history && previous?.items.some(row => row.kind === 'file' &&
@@ -453,6 +511,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         canSend: writable(chat), canReply: supportsReplies(),
       }, page.items);
       for (const item of waiting) {
+        if (item.forward && page.items.some(row => row.sender_id === accountId && row.client_message_id === item.id)) {
+          progress(item.id, 'sent');
+        }
         if (!requested.has(item.id)) continue;
         const retry = queue.retry(item.id);
         if (retry) resend.push(retry);
@@ -515,6 +576,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       render();
     }
     presence.reconcile(rows);
+    if (transfer && transfer.state !== 'sent' && !transfer.error &&
+        !rows.some(row => row.membership_id === transfer?.target.membership_id)) {
+      progress(transfer.id, 'failed', 'Чат получателя больше недоступен');
+    }
     queue.retain(owner, rows);
     const listed = new Map(rows.map(chat => [chat.chat_id, chat.last_event_seq]));
     for (const [chatId, seq] of hints) {
@@ -563,7 +628,10 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     const rows = reuseList && !mediaCache.needsList() ? chats() : await syncList(signal).catch(() => undefined);
     if (!current(signal)) return;
     if (!rows) {
-      for (const id of requested) manual.add(id);
+      for (const id of requested) {
+        if (transfer?.id === id) progress(id, 'failed');
+        else manual.add(id);
+      }
       return;
     }
     const active = rows.find(row => row.chat_id === selected);
@@ -580,6 +648,17 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     }
     await Promise.all(rows.filter(chat => targets.has(chat.chat_id))
       .map(chat => refreshHistory(chat, requested, uncertain, signal, accessChecks)));
+    if (!current(signal)) return;
+    if (!foreground || !online()) {
+      for (const item of queue.list()) {
+        if (item.forward && item.status === 'offline' && requested.has(item.id)) manual.add(item.id);
+      }
+      return;
+    }
+    for (const item of queue.list()) {
+      if (item.forward && (requested.has(item.id) || uncertain.has(item.id)) &&
+        item.status !== 'sending' && !manual.has(item.id)) progress(item.id, 'failed');
+    }
   }
 
   function forget(chat: Chat) {
@@ -1030,6 +1109,28 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   }
 
   return {
+    forward,
+    async checkOrigin(group: Chat, target: string, signal: AbortSignal) {
+      const source = selected;
+      const request = AbortSignal.any([signal, memberSignal(group.membership_id)]);
+      const page = await readContext(group, target, () => historyOf(group), () =>
+        getMessageContext(sessionId, group.chat_id, target, request, true));
+      return current(request) && selected === source && member(group) &&
+        page.items.some(row => row.message_id === target && !row.deleted_at);
+    },
+    get transfer() {
+      if (transfer && !transfer.error && transfer.state !== 'sent' && !queue.list().some(item => item.id === transfer?.id)) {
+        return undefined;
+      }
+      return transfer;
+    },
+    dismissTransfer() { transfer = undefined; render(); },
+    retryTransfer() {
+      if (!transfer || !online() || transfer.state !== 'failed' || transfer.error) return;
+      manual.add(transfer.id);
+      progress(transfer.id, 'sending');
+      reload();
+    },
     start, listKey, historyKey, reload, open, actions, checkPush, presence, typing, checkedAt, ready, preview, canTrackRead, online,
     get callRevision() { return callRevision; },
     get videoCalls() { return videoCalls; },
@@ -1087,6 +1188,8 @@ export function useChat(session: Session, selectedId?: string) {
   const actions = sync.actions(locked ? undefined : chat, locked ? [] : feed.data?.items ?? []);
   const chatsError = describe(list.error, strings.chats);
   return {
+    forwardingEnabled: list.data?.capabilities?.forwarding === true,
+    checkOrigin: sync.checkOrigin, forward: sync.forward, transfer: sync.transfer, dismissTransfer: sync.dismissTransfer, retryTransfer: sync.retryTransfer,
     voiceEnabled: list.data?.capabilities?.voice_messages === true,
     chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,

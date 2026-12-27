@@ -14,6 +14,7 @@ export function validHistory(page: History, chat: Pick<Chat, 'chat_id' | 'member
       !Number.isFinite(Date.parse(row.created_at)) || !Number.isSafeInteger(row.content_version) ||
       !sequence(row.created_seq) || !sequence(row.updated_seq) || BigInt(row.created_seq) <= last ||
       BigInt(row.updated_seq) < BigInt(row.created_seq) || typeof row.text !== 'string' ||
+      (row.forwarded_from && (typeof row.forwarded_from.author_display_name !== 'string' || !!row.deleted_at)) ||
       (row.reactions !== undefined && !Array.isArray(row.reactions)) ||
       (row.mentions !== undefined && !Array.isArray(row.mentions)) ||
       (row.reply_to && (!identifier(row.reply_to.message_id) || !sequence(row.reply_to.created_seq) ||

@@ -163,6 +163,18 @@ WHERE deleted_at IS NULL AND (
     OR EXISTS (SELECT 1 FROM chats c WHERE c.id=m.chat_id AND c.closed_at IS NOT NULL)
     OR (asset_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM current_assets a WHERE a.id=m.asset_id))
 );
+-- Older dumps have no forwarding columns. Restore runs before schema upgrades.
+DO $forwards$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='messages'::regclass
+               AND attname='forward_author' AND NOT attisdropped) THEN
+        UPDATE messages SET forward_author=NULL, origin_chat=NULL, origin_message=NULL, origin_title=NULL
+        WHERE deleted_at IS NOT NULL AND forward_author IS NOT NULL;
+        DELETE FROM service_outbox WHERE topic='media.commands.v1' AND kind='media.copy';
+        UPDATE media_assets SET copy_from=NULL WHERE copy_from IS NOT NULL;
+    END IF;
+END
+$forwards$;
 DELETE FROM message_reactions r USING messages m WHERE r.message_id=m.id AND m.deleted_at IS NOT NULL;
 UPDATE media_assets a SET status='expired', removed=true, input_removed=true, lease=NULL
 WHERE status<>'attached' OR NOT EXISTS (SELECT 1 FROM current_assets n WHERE n.id=a.id)
@@ -173,3 +185,13 @@ WHERE status<>'attached' OR NOT EXISTS (SELECT 1 FROM current_assets n WHERE n.i
 DELETE FROM chat_events;
 INSERT INTO chat_event_floors (chat_id,floor) SELECT id,last_event_seq FROM chats WHERE last_event_seq>0
 ON CONFLICT (chat_id) DO UPDATE SET floor=EXCLUDED.floor;
+
+-- @media
+-- A restore never resumes an unpublished copy from the old bucket.
+DO $copies$
+BEGIN
+    IF to_regclass('public.media_jobs') IS NOT NULL THEN
+        DELETE FROM public.media_jobs WHERE kind='media.copy';
+    END IF;
+END
+$copies$;

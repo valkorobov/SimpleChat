@@ -244,3 +244,49 @@ async def test_expired_decoder_writes_after_private_cleanup(
         "private": True,
         "incoming": True,
     }
+
+
+@pytest.mark.parametrize("missing_preview", [True, False])
+async def test_forward_cleanup_after_partial_copy_or_expiry(
+    registry: tuple[Database, Database, UUID], missing_preview: bool
+) -> None:
+    db, media, identifier = registry
+    source = uuid4()
+    async with db.begin() as session:
+        asset = await session.get(AssetRow, identifier)
+        assert asset
+        asset.kind = "photo"
+        asset.input_removed = True
+        asset.content_size = 100
+        asset.has_preview = True
+        asset.forward_key = uuid4()
+        asset.forward_digest = bytes(32)
+        asset.copy_from = source
+        asset.status = "processing"
+    cmd = await latest(db, COMMANDS)
+    assert cmd.kind == "media.copy" and cmd.key == identifier
+    store = MagicMock(spec=Storage)
+    store.size.side_effect = lambda key: (
+        None if missing_preview and key.endswith("/preview") else 100
+    )
+    await apply_once(media, "media", receive_command, cmd)
+    assert await run_one(media, store, _publish, SystemClock().now())
+    result = await latest(media, EVENTS)
+    assert result.kind == ("media.rejected" if missing_preview else "media.copied")
+    if not missing_preview:
+        # A late success cannot bring an expired preparation back to life.
+        assert await reconcile(db, SystemClock().now() + timedelta(minutes=16)) == 1
+    await apply_once(db, "chat-media", receive_result, result)
+    cleanup = await latest(db, COMMANDS)
+    assert cleanup.kind == "media.delete" and cleanup.payload["private"]
+    await apply_once(media, "media", receive_command, cleanup)
+    assert await run_one(media, store, _publish, SystemClock().now())
+    store.remove.assert_any_call(f"objects/{identifier}/content")
+    store.remove.assert_any_call(f"objects/{identifier}/preview")
+    async with media.begin() as session:
+        await receive_command(session, cmd)
+    assert not await run_one(media, store, _publish, SystemClock().now())
+    async with db.begin() as session:
+        await receive_result(session, result)
+        asset = await session.get(AssetRow, identifier)
+        assert asset and asset.status in ("rejected", "expired")

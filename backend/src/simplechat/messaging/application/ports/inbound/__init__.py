@@ -50,6 +50,32 @@ class SendMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class ForwardMessage:
+    account_id: UUID
+    chat_id: UUID
+    membership_id: UUID
+    client_message_id: UUID
+    source_chat_id: UUID
+    source_membership_id: UUID
+    source_message_id: UUID
+    source_content_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class ForwardAuthor:
+    author_display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ForwardOrigin:
+    copy_id: UUID
+    group_title: str
+    chat_id: UUID
+    membership_id: UUID
+    message_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Attachment:
     asset_id: UUID
     name: str
@@ -109,6 +135,7 @@ class MessageView:
     can_delete: bool = False
     kind: MessageKind = "text"
     attachment: Attachment | None = None
+    forwarded_from: ForwardAuthor | None = None
     sticker_id: str | None = None
     reply_to: ReplyPreview | DeletedReplyTarget | None = None
 
@@ -159,6 +186,11 @@ class EventPage:
 
 
 class Messaging(Protocol):
+    async def forward(self, cmd: ForwardMessage) -> SendResult | None: ...
+    async def origins(
+        self, actor: UUID, chat: UUID, mid: UUID, copies: set[UUID]
+    ) -> list[ForwardOrigin]: ...
+
     async def edit(
         self,
         actor: UUID,

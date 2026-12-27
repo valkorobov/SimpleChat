@@ -9,7 +9,7 @@ import type { Anchor } from './thread/geometry'
 import type { useChat } from '../sync/useChat'
 import type { MenuAnchor } from '../ui/platformTypes'
 
-export type MessageMode = 'edit' | 'delete'
+export type MessageMode = 'forward' | 'edit' | 'delete'
 export type MemberMode = 'transfer' | 'remove'
 export type ChatPanel = 'write' | { lookup: string } | 'settings' | 'profile' | 'appearance' | 'storage'
   | { handle: string } | { profileId: string }

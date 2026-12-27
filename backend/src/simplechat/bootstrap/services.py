@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from simplechat.bootstrap import notifications
 from simplechat.bootstrap.calls import CallConfig
 from simplechat.bootstrap.directory import Directory, RemoteSecurity
+from simplechat.bootstrap.forwarding import ForwardStore
 from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.bootstrap.settings import Settings
 from simplechat.conversations.application.use_cases import ConversationService
@@ -166,4 +167,5 @@ class Services:
             ids,
             AttachmentAdapter(self.media),
             prepare_mentions=profiles.refresh_members,
+            forwarding=ForwardStore(session),
         )

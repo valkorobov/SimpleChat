@@ -4,7 +4,7 @@ export const CACHE_TTL = 24 * 60 * 60 * 1000
 
 export type Owner = Readonly<{ origin: string; accountId: string; sessionId: string }>
 export type ListSnapshot = { list: ChatList; checkedAt: number }
-export type SavedHistory = { history: History; checkedAt: number }
+export type SavedHistory = { history: History; checkedAt: number; refreshHeaders?: boolean }
 
 export interface ChatCache {
   bind(owner: Owner | null): Promise<void>

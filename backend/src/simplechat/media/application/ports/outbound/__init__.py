@@ -8,6 +8,7 @@ from simplechat.media.domain import FileInfo, Purpose, Status
 class Asset(Protocol):
     id: UUID
     upload_id: UUID
+    forward_key: UUID | None
     owner_id: UUID
     chat_id: UUID | None
     membership_id: UUID | None

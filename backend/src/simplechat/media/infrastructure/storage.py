@@ -62,6 +62,11 @@ class Storage:
         )
         return url, {"If-None-Match": "*"}
 
+    def copy(self, source: str, target: str) -> None:
+        self._objects.copy_object(
+            Bucket=self.bucket, Key=target, CopySource={"Bucket": self.bucket, "Key": source}
+        )
+
     def size(self, key: str) -> int | None:
         try:
             info = self._objects.head_object(Bucket=self.bucket, Key=key)

@@ -51,6 +51,10 @@ class MessageRow(Base):
     client_message_id: Mapped[UUID]
     submission_digest: Mapped[bytes] = mapped_column(LargeBinary)
     reply_to_message_id: Mapped[UUID | None] = mapped_column(ForeignKey("messages.id"))
+    forward_author: Mapped[str | None] = mapped_column(Text)
+    origin_chat: Mapped[UUID | None]
+    origin_message: Mapped[UUID | None]
+    origin_title: Mapped[str | None] = mapped_column(Text)
     kind: Mapped[MessageKind] = mapped_column(String(16))
     asset_id: Mapped[UUID | None] = mapped_column(ForeignKey("media_assets.id"), unique=True)
     sticker_id: Mapped[str | None] = mapped_column(String(40))

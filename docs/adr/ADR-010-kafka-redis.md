@@ -75,6 +75,8 @@ Profile получил собственную группу и ключ DLQ. См
 | `push.message` | `message_id`, `membership_id` | Notifications |
 | `push.membership` | `membership_id` получателя, `membership_seq` записи о вступлении или исключении | Notifications |
 | `push.security` | `security_event_id` | Notifications |
+| `media.copy` | `upload_id`, `source_id`, `preview`, `size`. Ключом служит новый объект | Media |
+| `media.copied` | `upload_id`. Подтверждает готовность комплекта без публикации сообщения | Chat |
 | `media.process` | `upload_id`, `kind`, `mime`, `size`, `suffix` | Media |
 | `media.delete`, `media.deleted` | `upload_id` и флаги удаления `private`, `incoming` | Media для команды, Chat для результата |
 | `media.ready` | `upload_id`, `digest`, `content_type`, `content_size`, `has_preview`, `width`, `height`, `duration` | Chat |

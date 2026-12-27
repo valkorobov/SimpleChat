@@ -390,14 +390,8 @@ async def check_media_reply(
     assert replay.json()["reply_to"] == {key: removed[key] for key in tombstone}
 
 
-async def test_voice_roundtrip_and_legacy_history(
-    objects: Storage, api: AsyncClient, users, monkeypatch
-):
-    alice, bob = users
-    chat = await group(api, alice)
-    base = f"chats/{chat['chat_id']}/messages"
-    owner = membership(alice, chat)
-    data = await asyncio.to_thread(
+async def voice_clip() -> bytes:
+    return await asyncio.to_thread(
         subprocess.check_output,
         [
             "ffmpeg",
@@ -416,6 +410,16 @@ async def test_voice_roundtrip_and_legacy_history(
             "pipe:1",
         ],
     )
+
+
+async def test_voice_roundtrip_and_legacy_history(
+    objects: Storage, api: AsyncClient, users, monkeypatch
+):
+    alice, bob = users
+    chat = await group(api, alice)
+    base = f"chats/{chat['chat_id']}/messages"
+    owner = membership(alice, chat)
+    data = await voice_clip()
     monkeypatch.delenv("SIMPLECHAT_VOICE_MESSAGES", raising=False)
     request = {
         "chat_id": chat["chat_id"],
@@ -472,3 +476,77 @@ async def test_voice_roundtrip_and_legacy_history(
     )
     assert "attachment" not in (await api.delete(path, headers=owner)).raise_for_status().json()
     assert (await api.get(path + "/attachment", headers=auth(bob))).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["photo", "file", "voice", "video"])
+async def test_forward_attachment_is_independent(objects, api, users, monkeypatch, kind):
+    from tests.integration.test_forwarding import forward
+    from tests.integration.test_message_actions import send
+
+    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+    alice, bob = users
+    source = await group(api, alice)
+    target = await group(api, alice)
+    await join(api, alice, target, bob)
+    owner = membership(alice, source)
+    if kind == "voice":
+        monkeypatch.setenv("SIMPLECHAT_VOICE_MESSAGES", "1")
+        data = await voice_clip()
+        grant = await upload(api, owner, source, data, kind, "voice.webm", "audio/webm")
+    elif kind == "video":
+        grant = await upload(api, owner, source, await video_clip(), kind, "clip.mp4", "video/mp4")
+    elif kind == "file":
+        grant = await upload(api, owner, source, b"hello", kind, "file.txt", "text/plain")
+    else:
+        grant = await upload(api, owner, source, picture())
+    body = {"kind": kind, "asset_id": grant["asset_id"], "client_message_id": str(uuid4())}
+    if kind != "voice":
+        body["caption"] = "Caption"
+    row = await send(api, alice, source, body)
+    req = forward(source, row)
+
+    async def publish():
+        return await api.post(
+            f"chats/{target['chat_id']}/messages", headers=membership(alice, target), json=req
+        )
+
+    first = await publish()
+    assert first.status_code == 202 and first.json()["status"] == "preparing"
+    monkeypatch.delenv("SIMPLECHAT_FORWARDING")
+    assert (await publish()).status_code == 403
+    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+    conflict = await api.post(
+        f"chats/{target['chat_id']}/messages",
+        headers=membership(alice, target),
+        json={"client_message_id": req["client_message_id"], "kind": "text", "text": "collision"},
+    )
+    assert conflict.status_code == 409
+    async with asyncio.timeout(25):
+        while (result := await publish()).status_code == 202:  # noqa: ASYNC110
+            await asyncio.sleep(0.2)
+    assert result.status_code == 201
+    copied = result.json()
+    assert copied["attachment"]["asset_id"] != grant["asset_id"]
+    assert copied["attachment"] | {"asset_id": grant["asset_id"]} == row["attachment"]
+    assert copied.get("caption") == row.get("caption") and copied["kind"] == row["kind"]
+    assert not copied["can_edit"]
+    assert (await publish()).json() == copied
+    (
+        await api.delete("messages/" + row["message_id"], headers=membership(alice, source))
+    ).raise_for_status()
+    if kind == "video":
+        part = await api.get(
+            "messages/" + copied["message_id"] + "/attachment",
+            headers={**auth(bob), "Range": "bytes=2-11"},
+        )
+        assert part.status_code == 206 and len(part.content) == 10
+    for variant in ["preview", "content"] if kind in ("video", "photo") else ["content"]:
+        response = await api.get(
+            "messages/" + copied["message_id"] + "/attachment?variant=" + variant, headers=auth(bob)
+        )
+        assert response.status_code == 200 and response.content
+        if kind == "voice":
+            assert response.headers["content-type"] == "audio/mp4"
+            assert response.content[4:8] == b"ftyp"
+        elif kind == "file":
+            assert response.content == b"hello"

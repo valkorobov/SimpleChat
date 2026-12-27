@@ -1,4 +1,4 @@
-import { Check, Copy, Pencil, Reply, Trash2 } from 'lucide-react-native'
+import { Check, Copy, Forward, Pencil, Reply, Trash2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Platform, Pressable, ScrollView, View, type TextInput } from 'react-native'
 import type { Chat, Message, MessageAction } from '../../api/chat'
@@ -11,6 +11,7 @@ import { SymbolIcon } from '../../ui/platform'
 import { useSheetForm } from '../../ui/Sheet'
 import { useTheme } from '../../ui/theme'
 import { useChats, type MessageMode } from '../chatContext'
+import { ForwardPicker } from '../forwarding/ForwardPicker'
 import { Confirmation, Label, LoadState, Note, Option } from '../groups/controls'
 import { canModerate, canReplyTo, messageRights } from '../groups/permissions'
 import { groupError, groups } from '../groups/strings'
@@ -29,12 +30,13 @@ export function MessageMenu({ chat, messageId, mode }: { chat: Chat; messageId: 
   const row = thread.getContextMessage(messageId) ?? thread.messages.find(message => message.message_id === messageId)
   useEffect(() => { if (!row || row.deleted_at) show(null) }, [row, show])
   if (!row || row.deleted_at) return null
+  if (mode === 'forward') return <ForwardPicker source={chat} row={row} />
   return <Actions chat={chat} row={row} mode={mode} close={() => { if (mounted.current) show(null) }} />
 }
 
 function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: () => void; mode?: MessageMode }) {
   const { colors } = useTheme()
-  const { session, thread, show } = useChats()
+  const { session, thread, show, online, forwardingEnabled, leaveVoice } = useChats()
   const web = Platform.OS === 'web'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -146,6 +148,9 @@ function Actions({ chat, row, close, mode }: { chat: Chat; row: Message; close: 
     {canReplyTo(row, chat.blocked, thread.canReply) &&
       <Option label={strings.reply} icon={Reply} symbol="arrowshape.turn.up.left" disabled={busy}
         onPress={() => { thread.onReply(row.message_id); close() }} />}
+    {forwardingEnabled && online && !chat.blocked && !leaveVoice.current &&
+      <Option label="Переслать" icon={Forward} symbol="arrowshape.turn.up.right" disabled={busy}
+        onPress={() => { if (!leaveVoice.current) show({ messageId: row.message_id, mode: 'forward' }) }} />}
     {copyText && <Option label={strings.copy} icon={Copy} symbol="doc.on.doc" disabled={busy}
       onPress={() => { void copyText(row.text).then(close, () => setError(web ? strings.copyFailed : strings.nativeCopyFailed)) }} />}
     {canEdit && <Option label={strings.edit} icon={Pencil} symbol="pencil" disabled={busy} onPress={() => {

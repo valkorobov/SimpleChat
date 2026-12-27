@@ -28,7 +28,7 @@ const common = ['items', 'membership_id', 'chat_id', 'kind', 'created_at', 'mess
 const listFields = [...common, 'title', 'description', 'peer', 'members_count', 'role', 'avatar_id', 'own_avatar_id',
   'archived', 'hidden', 'pinned_at', 'muted', 'blocked', 'blocked_by_me', 'last_message', 'unread_count',
   'last_event_seq', 'last_read_seq', 'read_receipts', 'after_seq', 'through_seq']
-const historyFields = [...common, 'snapshot_seq', 'has_more', 'updated_seq', 'edited_at', 'content_version',
+const historyFields = [...common, 'forward_headers', 'forwarded_from', 'author_display_name', 'snapshot_seq', 'has_more', 'updated_seq', 'edited_at', 'content_version',
   'client_message_id', 'caption', 'mentions', 'start', 'end', 'reactions', 'count', 'emoji_id', 'mine',
   'reply_to', 'sticker_id', 'attachment', 'asset_id', 'duration', 'has_preview', 'height', 'mime', 'name',
   'size', 'width', 'voice', 'waveform']
@@ -124,9 +124,10 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES, files?: Medi
       chat.chat_id, chat.membership_id)
     if (!row) return
     try {
-      const page: History = JSON.parse(row.body)
+      const { forward_headers, ...page }: History & { forward_headers?: boolean } = JSON.parse(row.body)
       if (row.cursor === page.snapshot_seq && validHistory(page, chat) && page.items.length <= MESSAGE_LIMIT) {
-        return { history: redact(page, chat), checkedAt: validTime(row.checked) ? row.checked : 0 }
+        return { history: redact(page, chat), ...(forward_headers !== true ? { refreshHeaders: true } : {}),
+          checkedAt: validTime(row.checked) ? row.checked : 0 }
       }
     } catch { /* Treat a damaged window like eviction; other chats are independent. */ }
     await dropHistory(chat)
@@ -171,7 +172,7 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES, files?: Medi
         if (chat.last_message?.deleted_at && (old?.last_message?.message_id !== chat.last_message.message_id ||
           old.last_message.deleted_at !== chat.last_message.deleted_at)) {
           const saved = await load(chat)
-          if (saved) await db.runAsync('UPDATE histories SET body=? WHERE id=?', JSON.stringify(saved.history, historyFields), row.id)
+          if (saved) await db.runAsync('UPDATE histories SET body=? WHERE id=?', JSON.stringify({ ...saved.history, forward_headers: !saved.refreshHeaders }, historyFields), row.id)
         }
         if (chat.last_event_seq === row.cursor && BigInt(hints.get(row.id) ?? '0') <= BigInt(row.cursor)) verified.push(row.id)
       }
@@ -216,7 +217,7 @@ export function repository(db: Database, byteLimit = HISTORY_BYTES, files?: Medi
         VALUES(?,?,?,?,(SELECT coalesce(max(used),0)+1 FROM histories),?)
         ON CONFLICT(id) DO UPDATE SET membership=excluded.membership, cursor=excluded.cursor,
           checked=excluded.checked, used=excluded.used, body=excluded.body`, chat.chat_id, chat.membership_id,
-        history.snapshot_seq, checked, JSON.stringify(history, historyFields))
+        history.snapshot_seq, checked, JSON.stringify({ ...history, forward_headers: true }, historyFields))
       // Evict entire least-recent windows. No cursor may survive without its rows.
       await db.runAsync(`DELETE FROM histories WHERE id IN (
         SELECT id FROM (SELECT id, sum(bytes) OVER (ORDER BY used DESC) AS total FROM histories) WHERE total > ?

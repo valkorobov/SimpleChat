@@ -504,6 +504,17 @@
       },
       "ChatCapabilities": {
         "properties": {
+          "forwarding": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forwarding"
+          },
           "replies": {
             "title": "Replies",
             "type": "boolean"
@@ -1091,6 +1102,79 @@
           "entity_id"
         ],
         "title": "EventResponse",
+        "type": "object"
+      },
+      "ForwardAuthor": {
+        "properties": {
+          "author_display_name": {
+            "title": "Author Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author_display_name"
+        ],
+        "title": "ForwardAuthor",
+        "type": "object"
+      },
+      "ForwardOrigin": {
+        "properties": {
+          "chat_id": {
+            "format": "uuid",
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "copy_id": {
+            "format": "uuid",
+            "title": "Copy Id",
+            "type": "string"
+          },
+          "group_title": {
+            "title": "Group Title",
+            "type": "string"
+          },
+          "membership_id": {
+            "format": "uuid",
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          }
+        },
+        "required": [
+          "copy_id",
+          "group_title",
+          "chat_id",
+          "membership_id"
+        ],
+        "title": "ForwardOrigin",
+        "type": "object"
+      },
+      "ForwardPending": {
+        "properties": {
+          "retry_after_ms": {
+            "default": 1200,
+            "title": "Retry After Ms",
+            "type": "integer"
+          },
+          "status": {
+            "const": "preparing",
+            "default": "preparing",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "ForwardPending",
         "type": "object"
       },
       "FullPreview": {
@@ -2437,6 +2521,16 @@
             ],
             "title": "Edited At"
           },
+          "forwarded_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForwardAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/ReadKind"
           },
@@ -2553,6 +2647,26 @@
           "options"
         ],
         "title": "Options",
+        "type": "object"
+      },
+      "OriginQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "message_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Message Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message_ids"
+        ],
+        "title": "OriginQuery",
         "type": "object"
       },
       "Overview": {
@@ -3752,6 +3866,51 @@
           "event_id"
         ],
         "title": "SecurityReadRequest",
+        "type": "object"
+      },
+      "SendForwardBody": {
+        "additionalProperties": false,
+        "properties": {
+          "client_message_id": {
+            "format": "uuid",
+            "title": "Client Message Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "forward",
+            "title": "Kind",
+            "type": "string"
+          },
+          "source_chat_id": {
+            "format": "uuid",
+            "title": "Source Chat Id",
+            "type": "string"
+          },
+          "source_content_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Source Content Version",
+            "type": "integer"
+          },
+          "source_membership_id": {
+            "format": "uuid",
+            "title": "Source Membership Id",
+            "type": "string"
+          },
+          "source_message_id": {
+            "format": "uuid",
+            "title": "Source Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "client_message_id",
+          "source_chat_id",
+          "source_membership_id",
+          "source_message_id",
+          "source_content_version"
+        ],
+        "title": "SendForwardBody",
         "type": "object"
       },
       "SendMediaBody": {
@@ -6859,6 +7018,103 @@
         ]
       }
     },
+    "/v1/chats/{chat_id}/forward-origins": {
+      "post": {
+        "operationId": "forward_origins_v1_chats__chat_id__forward_origins_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OriginQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ForwardOrigin"
+                  },
+                  "title": "Response Forward Origins V1 Chats  Chat Id  Forward Origins Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forward Origins",
+        "tags": [
+          "messaging"
+        ]
+      }
+    },
     "/v1/chats/{chat_id}/invites": {
       "post": {
         "operationId": "invite_v1_chats__chat_id__invites_post",
@@ -7529,6 +7785,7 @@
                 "discriminator": {
                   "mapping": {
                     "file": "#/components/schemas/SendMediaBody",
+                    "forward": "#/components/schemas/SendForwardBody",
                     "photo": "#/components/schemas/SendMediaBody",
                     "sticker": "#/components/schemas/SendStickerBody",
                     "text": "#/components/schemas/SendTextBody",
@@ -7549,6 +7806,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/SendStickerBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SendForwardBody"
                   }
                 ],
                 "title": "Body"
@@ -7577,6 +7837,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForwardPending"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "422": {
             "content": {

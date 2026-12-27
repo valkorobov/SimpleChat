@@ -26,6 +26,10 @@ def _message(row: MessageRow) -> TextMessage:
         client_message_id=row.client_message_id,
         reply_to_message_id=row.reply_to_message_id,
         text=row.text,
+        forward_author=row.forward_author,
+        origin_chat=row.origin_chat,
+        origin_message=row.origin_message,
+        origin_title=row.origin_title,
         kind=row.kind,
         asset_id=row.asset_id,
         sticker_id=row.sticker_id,
@@ -101,6 +105,10 @@ class SqlMessageStore:
         )
         if message.deleted_at:
             statement = statement.values(
+                forward_author=None,
+                origin_chat=None,
+                origin_message=None,
+                origin_title=None,
                 deleted_at=message.deleted_at,
                 deleted_by=actor,
                 deleted_membership_id=mid,
@@ -133,6 +141,10 @@ class SqlMessageStore:
                 client_message_id=message.client_message_id,
                 submission_digest=submission.digest,
                 reply_to_message_id=message.reply_to_message_id,
+                forward_author=message.forward_author,
+                origin_chat=message.origin_chat,
+                origin_message=message.origin_message,
+                origin_title=message.origin_title,
                 kind=message.kind,
                 asset_id=message.asset_id,
                 sticker_id=message.sticker_id,

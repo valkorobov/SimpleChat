@@ -26,6 +26,7 @@ import { groups } from '../groups/strings'
 import { WebSubtitle } from '../presence'
 import { Bubble, type Actions } from './Bubble'
 import { replyAuthor } from './Quote'
+import { TransferNotice } from '../forwarding/ForwardPicker'
 import { ReplyContext, ReplyNavigation, useReplyNavigation } from './ReplyNavigation'
 import type { Anchor } from './geometry'
 import { firstUnread, joins, newDay, rowKey, timeline, type Row } from './timeline'
@@ -111,6 +112,7 @@ export function Thread(props: ThreadProps) {
       )}
       {Platform.OS === 'web' && !chat.blocked && <SkipToComposer />}
       <View style={styles.root}>
+        <TransferNotice />
         {visit && <ReplyNavigation visit={visit} close={close} retry={() => open(visit.target, visit.source)} />}
         {/* Reserve reading space below the return bar, including when its label wraps. */}
         <View style={styles.root} onLayout={event => setAvailable(event.nativeEvent.layout.height)}>
@@ -132,7 +134,7 @@ function History({
   messages, pending, chat, accountId, loading, error, hasMore, fetchingMore, snapshotSeq,
   onLoadMore, onRetry, onDiscard, positions, active, onRead, footer, navigation,
 }: ThreadProps & { footer: RefObject<ViewInstance | null>; navigation: ReturnType<typeof useReplyNavigation> }) {
-  const { show, thread, session, onMenuVisible } = useChats()
+  const { show, thread, session, onMenuVisible, forwardingEnabled, online, leaveVoice } = useChats()
   const { onChangeMessage, onReply, onSendWithoutReply, canReply, getReply } = thread
   const { visit, destination, highlighted, context, open } = navigation
   const roster = useMembers(chat, nativeActions && chat.role === 'admin')
@@ -146,7 +148,7 @@ function History({
     [boundary, loadedBoundary, messages, accountId])
   const [seeking, setSeeking] = useState(false)
   const caughtUp = BigInt(messages.at(-1)?.created_seq ?? '0') <= BigInt(snapshotSeq)
-  const read = useReadPosition(thread.trackRead && active && caughtUp && !seeking && !loading && (!visit || visit.mode === 'local'),
+  const read = useReadPosition(thread.trackRead && !navigation.openingOrigin && active && caughtUp && !seeking && !loading && (!visit || visit.mode === 'local'),
     onRead, footer)
   const position = useFeedPosition({
     membershipId: chat.membership_id, positions, rows, read, destination,
@@ -158,7 +160,9 @@ function History({
     handlers.current = { onRetry, onDiscard, onChangeMessage, onReply, onSendWithoutReply, open }
   })
   const actions = useMemo(() => ({
-    onMenu: (messageId: string, mode?: MessageMode, anchor?: MenuAnchor) => show({ messageId, mode, anchor }),
+    onMenu: (messageId: string, mode?: MessageMode, anchor?: MenuAnchor) => {
+      if (mode !== 'forward' || !leaveVoice.current) show({ messageId, mode, anchor })
+    },
     onView: (attachmentId: string) => show({ attachmentId }),
     onRetry: (id: string) => handlers.current.onRetry(id),
     onDiscard: (id: string) => handlers.current.onDiscard(id),
@@ -167,7 +171,7 @@ function History({
     onJump: (target: string, source: string) => handlers.current.open(target, capture(source)),
     onReaction: (id: string, emoji: string, add: boolean) =>
       handlers.current.onChangeMessage(id, { kind: 'reaction', emoji, add }),
-  }), [show, capture])
+  }), [show, capture, leaveVoice])
   const continuous = useRef<ViewInstance>(null)
   useLayoutEffect(() => {
     if (Platform.OS === 'web' && continuous.current) {
@@ -224,6 +228,8 @@ function History({
       attach={attachCell}
       mine={mine}
       highlighted={rowKey(item) === (contextRows ? visit?.target : highlighted)}
+      canForward={forwardingEnabled && online && !chat.blocked && !leaveVoice.current}
+      capture={capture}
       canReply={canReply}
       quote={quote}
       quoteAuthor={replyAuthor(quote, accountId, chat)}

@@ -25,6 +25,13 @@ type Payload = dict[str, Any]
 type Publish = Callable[[AsyncSession, UUID, str, Payload], Awaitable[None]]
 
 
+class CopyCommand(BaseModel):
+    upload_id: UUID
+    source_id: UUID
+    size: int
+    preview: StrictBool
+
+
 class DeleteCommand(BaseModel):
     upload_id: UUID
     private: StrictBool
@@ -37,6 +44,8 @@ async def schedule(
     """Keep one job per asset, including a tombstone against late process commands."""
     if kind == "media.process":
         args = ProcessCommand(id=asset, **payload).model_dump(mode="json", exclude={"id"})
+    elif kind == "media.copy":
+        args = CopyCommand.model_validate(payload).model_dump(mode="json")
     elif kind == "media.delete":
         args = DeleteCommand.model_validate(payload).model_dump(mode="json")
     else:
@@ -55,10 +64,10 @@ async def schedule(
     assert job is not None
     if job.payload["upload_id"] != args["upload_id"]:
         raise ValueError("media_upload_conflict")
-    if kind == "media.process":
+    if kind in ("media.process", "media.copy"):
         # A command may be reissued by Chat after downtime. Never overwrite an
         # attached object or resurrect a cancelled upload by decoding it again.
-        if job.kind in ("media.ready", "media.rejected"):
+        if job.kind in ("media.ready", "media.rejected", "media.copied"):
             await publish(session, asset, job.kind, job.payload)
         return
     if job.kind in ("media.delete", "media.deleted"):
@@ -89,6 +98,21 @@ def _execute(storage: Storage, task: MediaJob) -> tuple[str, Payload]:
         # Keep the local retry marker out of the result sent to Chat.
         return "media.deleted", command.model_dump(mode="json")
 
+    if task.kind == "media.copy":
+        copy = CopyCommand.model_validate(task.payload)
+        for variant in ["content", "preview"] if copy.preview else ["content"]:
+            key = f"objects/{copy.source_id}/{variant}"
+            target = f"objects/{task.id}/{variant}"
+            size = storage.size(key)
+            if not size or (variant == "content" and size != copy.size):
+                return "media.rejected", {
+                    "upload_id": str(copy.upload_id),
+                    "reason": "copy_missing",
+                }
+            storage.copy(key, target)
+            if storage.size(target) != size:
+                raise OSError("copy_size")
+        return "media.copied", {"upload_id": str(copy.upload_id)}
     source = ProcessCommand(id=task.id, **task.payload)
     try:
         result, digest = prepare(storage, source)
@@ -146,7 +170,7 @@ async def _process(
             # worker removed them. Never clear another worker's lease. Changing
             # its payload makes it schedule a fresh pass when it finishes.
             if (
-                task.kind == "media.process"
+                task.kind in ("media.process", "media.copy")
                 and job.kind in ("media.delete", "media.deleted")
                 and job.payload["private"]
             ):

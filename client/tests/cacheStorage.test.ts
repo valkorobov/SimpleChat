@@ -100,6 +100,19 @@ test('a process restart recovers only explicit list and message fields, with exa
   await second.closeAsync()
 })
 
+test('forwarding cache keeps only authorship and marks older windows for a fresh snapshot', async () => {
+  const { db, store } = await setup()
+  const row: Message = { ...message('1'), forwarded_from: { author_display_name: 'Лена' } }
+  Object.assign(row.forwarded_from!, { group_title: 'Секрет', origin_message: 'original' })
+  await store.saveHistory(chat, { ...page(), items: [row] }, now)
+  const saved = await store.read(chat)
+  assert.deepEqual(saved?.history.items[0].forwarded_from, { author_display_name: 'Лена' })
+  assert.equal(saved?.refreshHeaders, undefined)
+  await db.runAsync("UPDATE histories SET body=json_remove(body, '$.forward_headers')")
+  assert.equal((await store.read(chat))?.refreshHeaders, true)
+  await db.closeAsync()
+})
+
 test('voice history survives a restart with waveform but without the local recording or source URL', async () => {
   const db = sqlite()
   const store = repository(db)

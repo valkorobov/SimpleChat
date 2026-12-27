@@ -2,7 +2,13 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.messaging.application.ports.inbound import Attachment, Author, ChatEvent
+from simplechat.messaging.application.ports.inbound import (
+    Attachment,
+    Author,
+    ChatEvent,
+    ForwardMessage,
+    ForwardOrigin,
+)
 from simplechat.messaging.domain import Reaction, TextMessage
 
 
@@ -82,3 +88,12 @@ class MessageStore(Protocol):
     async def by_ids(self, chat_id: UUID, message_ids: set[UUID]) -> dict[UUID, TextMessage]:
         """Resolve only messages belonging to the authorized chat in the caller's snapshot."""
         ...
+
+
+class Forwarding(Protocol):
+    async def lock_chats(self, cmd: ForwardMessage) -> str | None: ...
+    async def reserve(self, actor: UUID, key: UUID, digest: bytes) -> None: ...
+    async def copy(
+        self, cmd: ForwardMessage, source: UUID, digest: bytes, message: UUID
+    ) -> UUID | None: ...
+    async def origins(self, actor: UUID, chat: UUID, copies: set[UUID]) -> list[ForwardOrigin]: ...

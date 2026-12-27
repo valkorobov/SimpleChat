@@ -57,8 +57,17 @@ export function markRead(sessionId: string, chat: Chat, seq: string, signal: Abo
   return api.request<ReadState>(`/chats/${chat.chat_id}/read`, { method: 'PUT', sessionId, body, signal })
 }
 
+export type ForwardOrigin = Schema['ForwardOrigin']
+
+export function forwardOrigins(sessionId: string, chat: Chat, ids: string[], signal: AbortSignal) {
+  const body: Schema['OriginQuery'] = { message_ids: ids }
+  return api.request<ForwardOrigin[]>(`/chats/${chat.chat_id}/forward-origins`, {
+    method: 'POST', sessionId, signal, body, headers: { 'X-Membership-Id': chat.membership_id },
+  })
+}
+
 export function sendMessage(sessionId: string, item: Pending, signal: AbortSignal) {
-  return api.request<Message>(`/chats/${item.chatId}/messages`, {
+  return api.request<Message | Schema['ForwardPending']>(`/chats/${item.chatId}/messages`, {
     method: 'POST', sessionId, signal, body: sendBody(item), activity: true, headers: { 'X-Membership-Id': item.membershipId },
   })
 }

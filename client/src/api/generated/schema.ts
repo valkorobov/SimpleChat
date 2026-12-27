@@ -449,6 +449,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chats/{chat_id}/forward-origins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forward Origins */
+        post: operations["forward_origins_v1_chats__chat_id__forward_origins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chats/{chat_id}/invites": {
         parameters: {
             query?: never;
@@ -1807,6 +1824,8 @@ export interface components {
         };
         /** ChatCapabilities */
         ChatCapabilities: {
+            /** Forwarding */
+            forwarding?: boolean | null;
             /** Replies */
             replies: boolean;
             /** Voice Messages */
@@ -2025,6 +2044,47 @@ export interface components {
             kind: string;
             /** Seq */
             seq: string;
+        };
+        /** ForwardAuthor */
+        ForwardAuthor: {
+            /** Author Display Name */
+            author_display_name: string;
+        };
+        /** ForwardOrigin */
+        ForwardOrigin: {
+            /**
+             * Chat Id
+             * Format: uuid
+             */
+            chat_id: string;
+            /**
+             * Copy Id
+             * Format: uuid
+             */
+            copy_id: string;
+            /** Group Title */
+            group_title: string;
+            /**
+             * Membership Id
+             * Format: uuid
+             */
+            membership_id: string;
+            /** Message Id */
+            message_id?: string | null;
+        };
+        /** ForwardPending */
+        ForwardPending: {
+            /**
+             * Retry After Ms
+             * @default 1200
+             */
+            retry_after_ms: number;
+            /**
+             * Status
+             * @default preparing
+             * @constant
+             */
+            status: "preparing";
         };
         /** FullPreview */
         FullPreview: {
@@ -2547,6 +2607,7 @@ export interface components {
             deleted_at?: string | null;
             /** Edited At */
             edited_at?: string | null;
+            forwarded_from?: components["schemas"]["ForwardAuthor"] | null;
             kind: components["schemas"]["ReadKind"];
             /** Mentions */
             mentions?: components["schemas"]["Mention-Output"][];
@@ -2592,6 +2653,11 @@ export interface components {
             options: {
                 [key: string]: unknown;
             };
+        };
+        /** OriginQuery */
+        OriginQuery: {
+            /** Message Ids */
+            message_ids: string[];
         };
         /** Overview */
         Overview: {
@@ -3029,6 +3095,36 @@ export interface components {
         SecurityReadRequest: {
             /** Event Id */
             event_id: number;
+        };
+        /** SendForwardBody */
+        SendForwardBody: {
+            /**
+             * Client Message Id
+             * Format: uuid
+             */
+            client_message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "forward";
+            /**
+             * Source Chat Id
+             * Format: uuid
+             */
+            source_chat_id: string;
+            /** Source Content Version */
+            source_content_version: number;
+            /**
+             * Source Membership Id
+             * Format: uuid
+             */
+            source_membership_id: string;
+            /**
+             * Source Message Id
+             * Format: uuid
+             */
+            source_message_id: string;
         };
         /** SendMediaBody */
         SendMediaBody: {
@@ -4402,6 +4498,45 @@ export interface operations {
             };
         };
     };
+    forward_origins_v1_chats__chat_id__forward_origins_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForwardOrigin"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invite_v1_chats__chat_id__invites_post: {
         parameters: {
             query?: never;
@@ -4666,7 +4801,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendTextBody"] | components["schemas"]["SendMediaBody"] | components["schemas"]["SendVoiceBody"] | components["schemas"]["SendStickerBody"];
+                "application/json": components["schemas"]["SendTextBody"] | components["schemas"]["SendMediaBody"] | components["schemas"]["SendVoiceBody"] | components["schemas"]["SendStickerBody"] | components["schemas"]["SendForwardBody"];
             };
         };
         responses: {
@@ -4686,6 +4821,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForwardPending"];
                 };
             };
             /** @description Validation Error */

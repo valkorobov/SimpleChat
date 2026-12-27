@@ -128,3 +128,7 @@ class TextMessage:
     asset_id: UUID | None = None
     sticker_id: str | None = None
     reply_to_message_id: UUID | None = None
+    forward_author: str | None = None
+    origin_chat: UUID | None = None
+    origin_message: UUID | None = None
+    origin_title: str | None = None

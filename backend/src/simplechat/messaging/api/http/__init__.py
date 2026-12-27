@@ -14,6 +14,9 @@ from simplechat.messaging.application.ports.inbound import (
     Attachment,
     Author,
     DeletedReplyTarget,
+    ForwardAuthor,
+    ForwardMessage,
+    ForwardOrigin,
     MessageView,
     Messaging,
     ReplyPreview,
@@ -27,6 +30,26 @@ from simplechat.messaging.domain import (
     ReadKind,
     normalize_line_endings,
 )
+
+
+class SendForwardBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["forward"]
+    client_message_id: UUID
+    source_chat_id: UUID
+    source_membership_id: UUID
+    source_message_id: UUID
+    source_content_version: int = Field(gt=0, strict=True)
+
+
+class ForwardPending(BaseModel):
+    status: Literal["preparing"] = "preparing"
+    retry_after_ms: int = 1200
+
+
+class OriginQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_ids: list[UUID] = Field(min_length=1, max_length=100)
 
 
 class SendTextBody(BaseModel):
@@ -124,6 +147,7 @@ def _reply_response(
 
 
 class MessageResponse(BaseModel):
+    forwarded_from: ForwardAuthor | None = None
     message_id: UUID
     chat_id: UUID
     sender_id: UUID
@@ -155,6 +179,7 @@ class MessageResponse(BaseModel):
             client_message_id=view.client_message_id,
             kind="file" if view.kind == "voice" else view.kind,
             caption=view.text or None if view.attachment else None,
+            forwarded_from=view.forwarded_from,
             attachment=view.attachment,
             sticker_id=view.sticker_id,
             reply_to=_reply_response(view.reply_to),
@@ -211,20 +236,41 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
     @router.post(
         "/messages",
         status_code=201,
-        responses={200: {"model": MessageResponse, "description": "Already accepted"}},
+        response_model=MessageResponse,
+        responses={
+            202: {"model": ForwardPending},
+            200: {"model": MessageResponse, "description": "Already accepted"},
+        },
         response_model_exclude_none=True,
     )
     async def send_message(
         chat_id: UUID,
         body: Annotated[
-            SendTextBody | SendMediaBody | SendVoiceBody | SendStickerBody,
+            SendTextBody | SendMediaBody | SendVoiceBody | SendStickerBody | SendForwardBody,
             Field(discriminator="kind"),
         ],
         response: Response,
         membership_id: Annotated[UUID, Header(alias="X-Membership-Id")],
         actor: Annotated[UUID, Depends(get_actor)],
         service: Annotated[Messaging, Depends(get_service)],
-    ) -> MessageResponse:
+    ) -> MessageResponse | JSONResponse:
+        if isinstance(body, SendForwardBody):
+            forwarded = await service.forward(
+                ForwardMessage(
+                    actor,
+                    chat_id,
+                    membership_id,
+                    body.client_message_id,
+                    body.source_chat_id,
+                    body.source_membership_id,
+                    body.source_message_id,
+                    body.source_content_version,
+                )
+            )
+            if forwarded is None:
+                return JSONResponse(status_code=202, content=ForwardPending().model_dump())
+            response.status_code = 201 if forwarded.created else 200
+            return MessageResponse.from_view(forwarded.message)
         result = await service.send(
             SendMessage(
                 actor,
@@ -248,6 +294,18 @@ def make_router(get_service: Callable[..., object], get_actor: Callable[..., obj
         if not result.created:
             response.status_code = 200
         return MessageResponse.from_view(result.message)
+
+    @router.post("/forward-origins", response_model_exclude_none=True)
+    async def forward_origins(
+        chat_id: UUID,
+        body: OriginQuery,
+        response: Response,
+        membership_id: Annotated[UUID, Header(alias="X-Membership-Id")],
+        actor: Annotated[UUID, Depends(get_actor)],
+        service: Annotated[Messaging, Depends(get_service)],
+    ) -> list[ForwardOrigin]:
+        response.headers["Cache-Control"] = "private, no-store"
+        return await service.origins(actor, chat_id, membership_id, set(body.message_ids))
 
     @router.get("/messages", response_model_exclude_none=True)
     async def get_history(

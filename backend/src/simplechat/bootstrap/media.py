@@ -9,6 +9,7 @@ from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.bootstrap.forwarding import COPY_TTL
 from simplechat.bootstrap.transport import Database, Event, consume_once, emit
 from simplechat.media.infrastructure.jobs import Payload, run_one, schedule
 from simplechat.media.infrastructure.persistence.models import AssetRow
@@ -51,7 +52,9 @@ async def receive_result(session: AsyncSession, event: Event) -> None:
     elif event.kind == "media.rejected":
         row.status = "rejected"
         row.reason = data["reason"]
-    elif event.kind == "media.ready":
+    elif event.kind == "media.copied" and row.copy_from:
+        row.status = "expired" if row.created_at <= now - COPY_TTL else "ready"
+    elif event.kind == "media.ready" and not row.copy_from:
         row.status = "ready"
         row.digest = data["digest"]
         row.content_type = data["content_type"]
@@ -69,7 +72,10 @@ async def reconcile(db: Database, now: datetime) -> int:
     """Expire uploads, collect staging objects and resume work left by the old API."""
     expire = and_(
         AssetRow.status.in_(("pending", "processing", "ready")),
-        AssetRow.created_at <= now - timedelta(days=1),
+        or_(
+            AssetRow.created_at <= now - timedelta(days=1),
+            and_(AssetRow.forward_key.is_not(None), AssetRow.created_at <= now - COPY_TTL),
+        ),
     )
     pending = or_(
         AssetRow.status == "processing",

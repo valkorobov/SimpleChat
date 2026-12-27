@@ -199,8 +199,8 @@ _codec = TypeAdapter(Event)
 _KINDS = {
     "chat.events.v1": {"chat.changed", "user.changed"},
     "identity.events.v1": {"profile.changed", "session.revoked", "user.changed"},
-    "media.commands.v1": {"media.process", "media.delete"},
-    "media.events.v1": {"media.deleted", "media.rejected", "media.ready"},
+    "media.commands.v1": {"media.process", "media.copy", "media.delete"},
+    "media.events.v1": {"media.deleted", "media.rejected", "media.ready", "media.copied"},
     "notification.commands.v1": {"push.message", "push.security", "push.membership"},
 }
 

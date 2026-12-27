@@ -79,7 +79,7 @@ function DialogContent({ dialog: panel, rowAnchor }: { dialog: ChatPanel; rowAnc
     : dialog === 'createGroup' ? 'write'
     : editingGroup ? 'chatInfo' : null
   const title = card ? ru.profile : typeof dialog === 'object' ? member ? groups.member : message
-    ? dialog.mode === 'edit' ? messages.edit : dialog.mode === 'delete' ? messages.deleteForAll : messages.menu
+    ? dialog.mode === 'forward' ? 'Кому переслать' : dialog.mode === 'edit' ? messages.edit : dialog.mode === 'delete' ? messages.deleteForAll : messages.menu
     : ru.event : titles[dialog]
   const key = byId ? panel.profileId : byName ? '@' + panel.handle
     : typeof dialog !== 'object' ? dialog : member ? dialog.memberId
@@ -103,7 +103,7 @@ function DialogContent({ dialog: panel, rowAnchor }: { dialog: ChatPanel; rowAnc
   if (isIOS && parent === 'write') pages.push({ key: parent, title: ru.write, content: <Lookup select={select} /> })
   if (isIOS && parent === 'chatInfo' && chat) pages.push({ key: parent, title: groups.chatInfo, content: <ChatInfo chat={chat} /> })
   pages.push({ key, title, content })
-  const large = editingGroup || dialog === 'createGroup' || dialog === 'chatInfo' || (message && dialog.mode === 'edit')
+  const large = editingGroup || dialog === 'createGroup' || dialog === 'chatInfo' || (message && (dialog.mode === 'edit' || dialog.mode === 'forward'))
   const inset = !anchor && wide && (dialog === 'chatInfo' || editingGroup || message) ? listWidth : 0
   const backLabel = parent === 'chatInfo' ? groups.chatInfo : parent === 'settings' ? ru.backSettings
     : parent ? titles[parent] : undefined

@@ -110,7 +110,7 @@ async def targets(registry, settings):
 
 @pytest.mark.parametrize("layout", [1, 2])
 async def test_previous_service_sets_restore_with_rebuilt_profiles(
-    layout, registry, stores, settings, tmp_path, users, monkeypatch
+    layout, registry, stores, settings, tmp_path, users, monkeypatch, cluster
 ):
     import archive
 
@@ -121,6 +121,12 @@ async def test_previous_service_sets_restore_with_rebuilt_profiles(
     )
     vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
     if layout == 1:
+        # The older message schema has no forwarding columns during reconciliation.
+        async with cluster.engines["chat"].begin() as chat_db:
+            await chat_db.exec_driver_sql(
+                "ALTER TABLE messages DROP COLUMN forward_author, DROP COLUMN origin_chat, "
+                "DROP COLUMN origin_message, DROP COLUMN origin_title"
+            )
         # Simulate the original five-database writer, which had no layout marker.
         original = vault.write
 
@@ -204,6 +210,7 @@ async def test_restore_with_live_revocations(
         await db.exec_driver_sql("""
             INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES
                 ('sc_chat','notification.commands.v1',gen_random_uuid(),'push.message','{}'),
+                ('sc_chat','media.commands.v1',gen_random_uuid(),'media.copy','{}'),
                 ('sc_chat','media.commands.v1',gen_random_uuid(),'media.delete',
                  jsonb_build_object('upload_id',gen_random_uuid(),'private',true,'incoming',true))
         """)
@@ -235,7 +242,8 @@ async def test_restore_with_live_revocations(
         await db.exec_driver_sql(
             """
             INSERT INTO media_jobs(id,kind,payload,available_at)
-            VALUES ($1,'media.delete',jsonb_build_object('upload_id',gen_random_uuid(),'private',true,'incoming',true),now()+interval '1 day')
+            VALUES (gen_random_uuid(),'media.copy','{}',now()+interval '1 day'),
+                   ($1,'media.delete',jsonb_build_object('upload_id',gen_random_uuid(),'private',true,'incoming',true),now()+interval '1 day')
         """,
             (job_id,),
         )
@@ -286,6 +294,11 @@ async def test_restore_with_live_revocations(
         async with recovered.engines["chat"].connect() as db:
             assert not (
                 await db.exec_driver_sql(
+                    "SELECT EXISTS(SELECT FROM service_outbox WHERE kind='media.copy')"
+                )
+            ).scalar()
+            assert not (
+                await db.exec_driver_sql(
                     "SELECT EXISTS(SELECT FROM service_outbox WHERE topic='notification.commands.v1')"
                 )
             ).scalar()
@@ -305,6 +318,11 @@ async def test_restore_with_live_revocations(
                     "SELECT count(*) FROM service_inbox WHERE event_id=$1", (inbox_id,)
                 )
             ).scalar() == 1
+            assert not (
+                await db.exec_driver_sql(
+                    "SELECT EXISTS(SELECT FROM media_jobs WHERE kind='media.copy')"
+                )
+            ).scalar()
             assert (
                 await db.exec_driver_sql("SELECT count(*) FROM media_jobs WHERE id=$1", (job_id,))
             ).scalar() == 1

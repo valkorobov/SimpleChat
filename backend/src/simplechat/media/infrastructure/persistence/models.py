@@ -32,6 +32,13 @@ class AssetRow(Base):
         Index(None, "status", "available_at"),
         Index(None, "owner_id", "created_at"),
         Index(
+            "uq_asset_forward",
+            "owner_id",
+            "forward_key",
+            unique=True,
+            postgresql_where=text("forward_key IS NOT NULL"),
+        ),
+        Index(
             "uq_group_avatar",
             "chat_id",
             unique=True,
@@ -73,5 +80,8 @@ class AssetRow(Base):
     height: Mapped[int | None]
     duration: Mapped[float | None]
     waveform: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
+    forward_key: Mapped[UUID | None]
+    forward_digest: Mapped[bytes | None]
+    copy_from: Mapped[UUID | None]
     input_removed: Mapped[bool] = mapped_column(default=False)
     removed: Mapped[bool] = mapped_column(default=False)

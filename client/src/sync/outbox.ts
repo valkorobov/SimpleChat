@@ -4,7 +4,8 @@ import type { components } from '../api/generated/schema';
 
 type Session = Readonly<{ accountId: string; sessionId: string }>;
 type Membership = Readonly<{ chat_id: string; membership_id: string }>;
-type Command = Readonly<{ chatId: string; membershipId: string; id: string; media?: Media; replyToId?: string } & Draft>;
+type Forward = Readonly<Omit<components['schemas']['SendForwardBody'], 'kind' | 'client_message_id'>>;
+type Command = Readonly<{ chatId: string; membershipId: string; id: string; forward?: Forward; media?: Media; replyToId?: string } & Draft>;
 type Receipt = Readonly<{
   chat_id: string;
   sender_id: string;
@@ -19,6 +20,7 @@ export type Pending = Command & Readonly<{
 /** Retries serialize the original command, never the current draft or quote. */
 export function sendBody(item: Pending) {
   const { media, id: client_message_id, text, mentions, replyToId } = item;
+  if (item.forward) return { kind: 'forward' as const, client_message_id, ...item.forward };
   const body: components['schemas']['SendTextBody' | 'SendMediaBody' | 'SendStickerBody' | 'SendVoiceBody'] =
     !media ? { client_message_id, kind: 'text', text, mentions }
     : media.kind === 'sticker' ? { client_message_id, kind: 'sticker', sticker_id: media.sticker_id }
@@ -53,12 +55,15 @@ export class Outbox {
     this.prune();
     if (this.entries.size >= CAPACITY || this.entries.has(command.id)) return null;
     const text = command.text.replace(/\r\n?/g, '\n');
-    if ((!command.media && !text.trim()) || text.includes('\0') ||
+    if (command.forward && (text || command.media || command.replyToId || command.mentions?.length ||
+      command.chatId === command.forward.source_chat_id)) return null;
+    if ((!command.forward && !command.media && !text.trim()) || text.includes('\0') ||
       Array.from(text).length > (command.media ? 1024 : 4096) ||
       ((command.media?.kind === 'sticker' || command.media?.kind === 'voice') && text)) return null;
     const { id, chatId, membershipId } = command;
     const item: Pending = {
       id, chatId, membershipId, text, createdAt: this.now(), status: online ? 'sending' : 'offline',
+      ...(command.forward ? { forward: { ...command.forward } } : {}),
       ...(command.replyToId ? { replyToId: command.replyToId } : {}),
       ...(command.media ? { media: { ...command.media } } :
         command.mentions?.length ? { mentions: command.mentions.map(value => ({ ...value })) } : {}),
@@ -71,6 +76,11 @@ export class Outbox {
     this.prune();
     return Array.from(this.entries.values(), entry => entry.item)
       .filter(item => chatId === undefined || item.chatId === chatId);
+  }
+
+  pausePreparation(id: string) {
+    const entry = this.entries.get(id);
+    if (entry?.item.forward) entry.item = { ...entry.item, status: 'offline' };
   }
 
   failed(id: string, uncertain: boolean): void {
@@ -113,7 +123,8 @@ export class Outbox {
     if (!this.matches(session)) return;
     const current = new Map(memberships.map(m => [m.chat_id, m.membership_id]));
     for (const { item } of this.entries.values()) {
-      if (current.get(item.chatId) !== item.membershipId) this.remove(item.id);
+      if (current.get(item.chatId) !== item.membershipId ||
+        (item.forward && current.get(item.forward.source_chat_id) !== item.forward.source_membership_id)) this.remove(item.id);
     }
   }
 
@@ -185,7 +196,7 @@ export class Outbox {
   private resend(entry: Entry): Pending {
     entry.canRetry = false;
     // Sending an offline draft manually is its first network attempt.
-    entry.retried = entry.item.status !== 'offline';
+    entry.retried ||= entry.item.status !== 'offline';
     entry.item = { ...entry.item, status: 'sending' };
     return entry.item;
   }
