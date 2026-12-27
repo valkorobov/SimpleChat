@@ -87,15 +87,35 @@ def fingerprint(db, s3, owners, *, split=None, complete=True):
             row = fingerprint_row_sql(name)
             if complete:
                 # Adding a new empty table must preserve older archive fingerprints.
-                optional = name in {"voip_devices", "web_push_state"}
-                if optional:
-                    if not split or sql(
+                optional = name in {
+                    "voip_devices",
+                    "web_push_state",
+                    "username_claims",
+                    "username_history",
+                }
+                if optional and (
+                    not split
+                    or sql(
                         db, f"SELECT to_regclass('public.{name}') IS NOT NULL", database
-                    ) != "t":
-                        continue
+                    )
+                    != "t"
+                ):
+                    continue
                 predicate = (
                     f" WHERE owner='sc_{owner}'" if name.startswith("service_") else ""
                 )
+                # The initial active claim and open period can be derived
+                # exactly from a pre-registry dump. Include every later change.
+                if name in {"username_claims", "username_history"}:
+                    suffix = (
+                        "t.available_at IS NULL"
+                        if name == "username_claims"
+                        else ("t.ended_at IS NULL AND t.started_at=a.created_at")
+                    )
+                    predicate = f""" WHERE NOT EXISTS (
+                        SELECT FROM profiles p JOIN accounts a ON a.id=p.account_id
+                        WHERE p.account_id=t.account_id AND p.username=t.username
+                        AND p.username_changed_at IS NULL AND {suffix})"""
                 having = " HAVING count(*) > 0" if optional else ""
                 queries.append(f"""
                     SELECT '{owner}/{name}',count(*),encode(sha256(coalesce(

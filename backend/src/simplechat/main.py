@@ -135,16 +135,7 @@ def create_app(config: Settings) -> FastAPI:
                 if service == "chat":
                     workers.append(group.create_task(_purge_journal(database)))
                     workers.append(group.create_task(media_process.run_chat(database)))
-                    workers.append(
-                        group.create_task(
-                            transport.consume_once(
-                                database,
-                                "chat.profiles.v1",
-                                ["identity.events.v1"],
-                                directory.project,
-                            )
-                        )
-                    )
+                    workers.append(group.create_task(directory.run(database)))
                 if service == "media":
                     if not storage:
                         raise ValueError("Media requires S3")
@@ -171,9 +162,12 @@ def create_app(config: Settings) -> FastAPI:
                 raise AppError("presence_unavailable", 503) from None
         return {"service": service}
 
-    async def association() -> dict[str, dict[str, list[str]]]:
+    async def association() -> dict[str, object]:
         apps = [config.apple_app_id] if config.apple_app_id else []
-        return {"webcredentials": {"apps": apps}}
+        return {
+            "webcredentials": {"apps": apps},
+            "applinks": {"details": [{"appID": app, "paths": ["/@*"]} for app in apps]},
+        }
 
     if service == "identity":
         app.add_api_route(
@@ -280,6 +274,7 @@ def create_app(config: Settings) -> FastAPI:
                 approvals.make_router(get_approvals, current, config.web_origin),
                 recovery.make_router(get_recovery, current, config.web_origin, limits.check_social),
                 identity.make_router(get_accounts, actor, include_profiles=config.legacy_profiles),
+                identity.editor_router(get_accounts, actor, passive),
             ]
         )
         internal.extend(

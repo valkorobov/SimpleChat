@@ -109,7 +109,7 @@ async def targets(registry, settings):
 
 
 @pytest.mark.parametrize("layout", [1, 2])
-async def test_previous_service_sets_restore_with_empty_projections(
+async def test_previous_service_sets_restore_with_rebuilt_profiles(
     layout, registry, stores, settings, tmp_path, users, monkeypatch
 ):
     import archive
@@ -143,7 +143,9 @@ async def test_previous_service_sets_restore_with_empty_projections(
         for owner in ("profile", "inbox"):
             async with restored.engines[owner].connect() as db:
                 table = archive.TABLES[owner][0]
-                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
+                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == (
+                    3 if owner == "profile" else 0
+                )
         async with restored.engines["identity"].connect() as db:
             assert (await db.exec_driver_sql("SELECT count(*) FROM profiles")).scalar() == 3
 
@@ -260,7 +262,9 @@ async def test_restore_with_live_revocations(
         for owner in ("profile", "inbox"):
             async with recovered.engines[owner].connect() as db:
                 table = archive.TABLES[owner][0]
-                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
+                assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == (
+                    3 if owner == "profile" else 0
+                )
         async with recovered.engines["identity"].connect() as db:
             for table in [
                 "sessions",
@@ -340,6 +344,55 @@ async def test_restore_with_live_revocations(
         print(
             f"Snapshot to recovery point {started - start:.2f}s. Isolated restore and API verification {monotonic() - started:.2f}s."
         )
+
+
+@pytest.mark.parametrize("later", ["none", "rename", "bio", "reservation"])
+async def test_profile_checkpoint(
+    later, registry, stores, settings, tmp_path, users, identity_engine
+):
+    import archive
+
+    source, target = stores
+    vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
+    async with identity_engine.begin() as writer:
+        await writer.exec_driver_sql(
+            "UPDATE profiles SET username='new_alice', "
+            "username_changed_at=(SELECT max(created_at) FROM accounts), bio='Привет' "
+            "WHERE username='alice'"
+        )
+    sid = await archive.capture(vault, settings.database_url, source)
+    if later != "none":
+        async with identity_engine.begin() as writer:
+            await writer.exec_driver_sql(
+                {
+                    "rename": "UPDATE profiles SET username='alice',username_changed_at=now()+interval '91 days' WHERE username='boris'",
+                    "bio": "UPDATE profiles SET bio=NULL WHERE username='new_alice'",
+                    "reservation": "UPDATE username_claims SET available_at=available_at+interval '1 hour' WHERE username='alice'",
+                }[later]
+            )
+    receipt = await archive.checkpoint(vault, settings.database_url, sid)
+    async with targets(registry, settings) as (address, restored):
+        if later != "none":
+            with pytest.raises(ValueError, match="restore rejected for identity"):
+                await archive.restore(vault, address, target, sid, receipt)
+            return
+        await archive.restore(vault, address, target, sid, receipt)
+        async with restored.engines["identity"].connect() as db:
+            assert (
+                await db.exec_driver_sql("SELECT bio FROM profiles WHERE username='new_alice'")
+            ).scalar() == "Привет"
+            assert (
+                await db.exec_driver_sql(
+                    "SELECT available_at > now() FROM username_claims WHERE username='alice'"
+                )
+            ).scalar()
+        for owner, table in (("profile", "public_profiles"), ("chat", "chat_profiles")):
+            async with restored.engines[owner].connect() as db:
+                assert (
+                    await db.exec_driver_sql(
+                        f"SELECT profile_version FROM {table} WHERE username='new_alice'"
+                    )
+                ).scalar() == 2
 
 
 async def test_credentials_changed_since_backup_roll_back_import(

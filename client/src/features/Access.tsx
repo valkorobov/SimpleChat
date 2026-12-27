@@ -9,6 +9,7 @@ import { passkeyLogin } from '../api/factors'
 import { isIOS } from '../platform/apple'
 import { server } from '../platform/credentials'
 import { getPasskeyNotice } from '../platform/passkeys'
+import { username, validDisplayName } from '../sync/profile'
 import { Action, AppText, Field as FormField, IconButton, ListRow, Notice, Separator } from '../ui/controls'
 import { FormScroll } from '../ui/FormScroll'
 import { layout, space, target } from '../ui/metrics'
@@ -67,8 +68,8 @@ function validate(data: Registration, register: boolean): Problem | undefined {
   const length = [...data.password].length
   if (length < 12 || length > 128) return { field: 'password', message: s.invalid_password }
   if (!register) return
-  if (!name.test(data.username)) return { field: 'username', message: s.invalid_username }
-  if (!data.display_name || [...data.display_name].length > 80 || /[\u0000-\u001f\u007f]/.test(data.display_name)) {
+  if (!username(data.username)) return { field: 'username', message: s.invalid_username }
+  if (!validDisplayName(data.display_name)) {
     return { field: 'display_name', message: s.invalid_display_name }
   }
 }
@@ -228,7 +229,7 @@ function AccessForm({ register, toggle, recover, pending, serverRow, short }: {
       login: values.login.trim(),
       password: values.password,
       code: values.code.trim(),
-      username: values.username.trim().replace(/^@/, ''),
+      username: username(values.username) ?? '',
       display_name: values.display_name.trim(),
     }
     const invalid = validate(data, register)

@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { Local, type LocalAccess } from '../../features/offline/Local'
 import { savedSelection } from '../../features/offline/content'
 import { OfflineSettings } from '../../features/settings/OfflineSettings'
+import { ProfileExit, type LeaveProfile } from '../../features/settings/profileExit'
 import { Live } from '../../features/offline/Live'
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -162,10 +163,13 @@ function LiveScreens({ session, id, layout, children, closingSheet }: Screens & 
   // Do not render a previous member's commands even for the first new frame.
   const membership = state.chat?.membership_id
   const [presentation, present] = useState<{ panel: ChatDialog; membership?: string }>({ panel: closingSheet })
+  const leaveProfile = useRef<LeaveProfile | null>(null)
   const show = useCallback((panel: ChatDialog) => {
     const scoped = panel === 'chatInfo' || panel === 'editGroup' || panel === 'invite' ||
       (panel && typeof panel === 'object' && ('messageId' in panel || 'attachmentId' in panel || 'memberId' in panel))
-    present(scoped ? { panel: membership ? panel : null, membership } : { panel })
+    const open = () => present(scoped ? { panel: membership ? panel : null, membership } : { panel })
+    if (leaveProfile.current && panel !== 'profile') leaveProfile.current(open)
+    else open()
   }, [membership])
   const expired = !!presentation.membership && presentation.membership !== membership
   const dialog = expired ? null : presentation.panel
@@ -196,7 +200,7 @@ function LiveScreens({ session, id, layout, children, closingSheet }: Screens & 
     <CallProvider>
       <NotificationProvider>
         {children}
-        {!closingSheet && <ChatDialogHost />}
+        {!closingSheet && <ProfileExit.Provider value={leaveProfile}><ChatDialogHost /></ProfileExit.Provider>}
       </NotificationProvider>
     </CallProvider>
   </ChatContext.Provider>

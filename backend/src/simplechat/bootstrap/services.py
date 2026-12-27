@@ -23,6 +23,7 @@ from simplechat.identity.application.use_cases.factors import FactorService
 from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
+from simplechat.identity.domain.profile import ProfilePolicy
 from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
 from simplechat.identity.infrastructure.integrations.factors import FactorCrypto
 from simplechat.identity.infrastructure.integrations.sessions import TokenSecrets
@@ -91,6 +92,7 @@ class Services:
                 clock,
                 ids,
                 security=self.security,
+                policy=ProfilePolicy.load(),
             )
             self.sessions = SessionService(
                 uow,
@@ -152,6 +154,7 @@ class Services:
             ids,
             self.media,
             prepare_profiles=profiles.prepare,
+            refresh_members=profiles.refresh_members,
         )
         self.messaging = MessagingService(
             uow,
@@ -161,4 +164,5 @@ class Services:
             clock,
             ids,
             AttachmentAdapter(self.media),
+            prepare_mentions=profiles.refresh_members,
         )

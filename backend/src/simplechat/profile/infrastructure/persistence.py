@@ -23,7 +23,7 @@ class PublicProfile(Base):
     )
 
     account_id: Mapped[UUID] = mapped_column(primary_key=True)
-    username: Mapped[str] = mapped_column(String(32), unique=True)
+    username: Mapped[str] = mapped_column(String(32))
     display_name: Mapped[str] = mapped_column(String(80))
     profile_version: Mapped[int] = mapped_column(BigInteger)
 
@@ -49,11 +49,10 @@ async def upsert(session: AsyncSession, entries: list[Entry]) -> None:
 class SqlProjection:
     database: async_sessionmaker[AsyncSession]
 
-    async def cached(self, key: UUID | str) -> Entry | None:
-        column = PublicProfile.account_id if isinstance(key, UUID) else PublicProfile.username
+    async def cached(self, account_id: UUID) -> Entry | None:
         try:
             async with asyncio.timeout(0.25), self.database() as session:
-                row = await session.scalar(select(PublicProfile).where(column == key))
+                row = await session.get(PublicProfile, account_id)
                 return row.entry() if row is not None else None
         except (OSError, SQLAlchemyError, PostgresError) as error:
             telemetry.failure("profile.read", error)

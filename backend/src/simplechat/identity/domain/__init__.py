@@ -29,7 +29,9 @@ def normalize_username(username: str) -> str:
 
 def normalize_display_name(display_name: str) -> str:
     value = display_name.strip()
-    if not 1 <= len(value) <= 80 or any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if not 1 <= len(value) <= 80 or any(
+        ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in value
+    ):
         raise InvalidField("invalid_display_name")
     return value
 

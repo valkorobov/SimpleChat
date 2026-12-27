@@ -1,4 +1,4 @@
-import { Ban, Bell, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react-native'
+import { Ban, Bell, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, UserRound } from 'lucide-react-native'
 import { useState } from 'react'
 import { View } from 'react-native'
 import { api } from '../../api/transport'
@@ -13,8 +13,8 @@ import { groups } from '../groups/strings'
 import { Option } from '../groups/controls'
 import { AvatarEditor } from '../media/Picker'
 import { useNotificationRecovery } from '../notifications'
-import { SettingsGroup } from '../settings/Group'
 import { PreferenceList, SettingsButton } from '../settings/PreferenceList'
+export { PersonalProfile } from '../settings/ProfileEditor'
 
 export function ProfileButton() {
   const { session: { profile }, show, avatar } = useChats()
@@ -31,20 +31,6 @@ const sections = [
   { key: 'journal', icon: ShieldCheck, symbol: 'checkmark.shield' },
   { key: 'blocked', icon: Ban, symbol: 'nosign' },
 ] as const
-
-export function PersonalProfile() {
-  const { session: { profile }, avatar } = useChats()
-  return <View style={{ gap: space.xxl }}>
-    <View style={{ alignItems: 'center', gap: space.sm }}>
-      <Avatar name={profile.display_name} size={104} accountId={profile.account_id} revision={avatar} />
-      <AppText accessibilityRole="header" variant="title" style={{ textAlign: 'center' }}>{profile.display_name}</AppText>
-      <AppText tone="secondary" style={{ textAlign: 'center' }}>@{profile.username}</AppText>
-    </View>
-    <SettingsGroup note="Аватар и публичное имя видны собеседникам. Логин остаётся личным.">
-      <AvatarEditor />
-    </SettingsGroup>
-  </View>
-}
 
 export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') => void }) {
   const { session: { profile }, show, avatar } = useChats()
@@ -76,7 +62,10 @@ export function Preferences({ open }: { open?: (page: 'profile' | 'appearance') 
         <AppText variant="callout" tone="secondary">@{profile.username}</AppText>
       </View>
     </View>
-    <AvatarEditor />
+    <View>
+      <ListRow label={ru.profile} icon={UserRound} symbol="person" disclosure disabled={busy} onPress={() => show('profile')} />
+      <AvatarEditor />
+    </View>
     <AppText variant="callout" tone="secondary" accessibilityRole="header">{ru.theme}</AppText>
     <ThemeSwitch expanded />
     <Separator />

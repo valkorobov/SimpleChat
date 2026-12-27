@@ -59,8 +59,10 @@ def temporary_cluster(api=False):
         )
         s3, objects = start(
             9000,
-            "--tmpfs",
-            "/data:uid=10001,gid=10001",
+            # Use the same filesystem semantics as Compose. MinIO's direct I/O
+            # can reject tmpfs. Docker removes this anonymous volume with --rm.
+            "--volume",
+            "/data",
             "-e",
             "MINIO_ROOT_USER=drill",
             "-e",
@@ -116,9 +118,7 @@ def temporary_cluster(api=False):
             _, redis_port = start(6379, "redis:8.8.6-alpine")
             _, scan_port = start(
                 3310,
-                "--platform",
-                "linux/amd64",
-                "clamav/clamav:stable",
+                "clamav/clamav:stable-debian13-slim",
             )
             os.environ.update(
                 SIMPLECHAT_TEST_DATABASE_URL=os.environ["SIMPLECHAT_DATABASE_URL"],
@@ -236,11 +236,20 @@ async def run(port: int, root: Path, load: bool):
             else Path(name)
         )
         (initial / relative).symlink_to((databases.SCHEMAS / relative).resolve())
+    source = Storage.from_env()
+    require(source is not None, "Missing object storage")
+    source.init()
+    archive = Archive(
+        root / "backups", root / "ledger", AESGCM(AESGCM.generate_key(bit_length=256))
+    )
+    url = os.environ["SIMPLECHAT_DATABASE_URL"]
     with (
         patch.object(databases, "TABLES", databases.LEGACY_TABLES),
         patch.object(databases, "SCHEMAS", initial),
     ):
         await migrate(split=True)
+        old_snapshot = await capture(archive, url, source)
+        old_receipt = await checkpoint(archive, url, old_snapshot)
     async with connect() as db:
         original = dict(
             await db.fetch("SELECT service,created_at FROM simplechat_databases")
@@ -257,6 +266,21 @@ async def run(port: int, root: Path, load: bool):
         require(
             len(before) == (1000 if load else 1), "Missing profiles before migration"
         )
+    # Restore a real pre-registry dump with the old schema before upgrading the
+    # live fixture. The new reader must recreate ownership without an edit.
+    prefix = "simplechat_restore_" + uuid4().hex[:16]
+    async with connect() as admin:
+        for owner in TABLES:
+            await admin.execute(f"CREATE DATABASE {prefix}_{owner} TEMPLATE template0")
+    target = replace(source, bucket="simplechat-restore-" + uuid4().hex)
+    await restore(archive, database_url(url, prefix), target, old_snapshot, old_receipt)
+    async with connect(prefix + "_identity") as db:
+        require(await db.fetch(query) == before, "Restore changed public profiles")
+        require(
+            await db.fetchval("SELECT count(*) FROM username_claims") == len(before),
+            "Missing restored claims",
+        )
+        await db.execute("SELECT sc_verify_usernames()")
     await expect_failure(migrate(split=True), "unsplit")
     await migrate()
     await migrate()
@@ -282,9 +306,6 @@ async def run(port: int, root: Path, load: bool):
     )
 
     assets = [uuid4(), uuid4()]
-    source = Storage.from_env()
-    require(source is not None, "Missing object storage")
-    source.init()
     async with connect("chat_db") as chat:
         require(
             await chat.fetchval("SELECT count(*) FROM messages")
@@ -302,9 +323,6 @@ async def run(port: int, root: Path, load: bool):
                 asset,
             )
             source.put(f"objects/{asset}/content", b"data", "text/plain")
-    archive = Archive(
-        root / "backups", root / "ledger", AESGCM(AESGCM.generate_key(bit_length=256))
-    )
     async with connect("profile_db") as db:
         await db.execute("""
             INSERT INTO public_profiles(account_id,username,display_name,profile_version)
@@ -315,7 +333,6 @@ async def run(port: int, root: Path, load: bool):
             INSERT INTO inbox_counts(account_id,chat_id,membership_id,last_event_seq,last_read_seq,unread_count)
             VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),2,1,1)
         """)
-    url = os.environ["SIMPLECHAT_DATABASE_URL"]
     sid = await capture(archive, url, source)
     stale = await checkpoint(archive, url, sid)
     async with connect("chat_db") as chat:
@@ -349,17 +366,23 @@ async def run(port: int, root: Path, load: bool):
             await db.fetchval("SELECT count(*) FROM service_inbox") == 1,
             "Missing restored inbox",
         )
-    for owner in ("profile", "inbox"):
+    async with connect(prefix + "_inbox") as db:
+        require(
+            not await db.fetchval("SELECT EXISTS(SELECT FROM inbox_counts)"),
+            "Stale inbox",
+        )
+    for owner, table in (("chat", "chat_profiles"), ("profile", "public_profiles")):
         async with connect(prefix + "_" + owner) as db:
             require(
-                not await db.fetchval(
-                    "SELECT EXISTS(SELECT FROM " + TABLES[owner][0] + ")"
+                await db.fetchval(f"SELECT count(*) FROM {table}") == len(before)
+                and not await db.fetchval(
+                    f"SELECT EXISTS(SELECT FROM {table} WHERE username='stale' OR profile_version=0)"
                 ),
-                "Stale projection restored",
+                "Stale profile projection",
             )
     await expect_failure(restore(archive, address, target, sid, receipt), "empty")
     print(
-        "Seven logical dumps, projection reset, access ledger, object revocation and empty-target guards verified"
+        "Seven logical dumps, profile rebuild, access ledger, object revocation and empty-target guards verified"
     )
 
 

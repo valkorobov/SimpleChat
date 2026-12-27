@@ -8,11 +8,13 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 
-from simplechat.bootstrap import profile, replay, transport
+from simplechat.bootstrap import directory as chat
+from simplechat.bootstrap import profile, realtime, replay, transport
 from simplechat.identity.api.http import make_router
 from simplechat.profile.application import Directory, Entry
 from simplechat.profile.infrastructure.persistence import SqlProjection
 from simplechat.shared.errors import AppError
+from simplechat.sync.domain import UserChange
 
 CARD = Entry(UUID(int=1), "alice", "Alice", 3)
 
@@ -54,6 +56,28 @@ async def test_projection_outage_uses_authoritative_source(monkeypatch):
         await reader.find_profile("missing")
 
 
+async def test_cached_identity_never_authorizes_a_handle_or_self_read():
+    source, projection = AsyncMock(), AsyncMock()
+    projection.cached.return_value = CARD
+    reader = Directory(source, projection)
+    source.lookup.side_effect = AppError("service_unavailable", 503)
+    for key in (CARD.username, CARD.account_id):
+        with pytest.raises(AppError, match="service_unavailable"):
+            await reader.lookup(key)
+    projection.cached.assert_not_awaited()
+
+
+async def test_realtime_only_invalidates_the_owner_on_a_profile_update():
+    runtime = AsyncMock()
+    event = transport.Event(
+        uuid4(), "identity.events.v1", CARD.account_id, "profile.changed", {}, datetime.now(UTC)
+    )
+    await realtime.forward(runtime, replace(event, payload={"profile_version": 1}))
+    runtime.publish.assert_not_awaited()
+    await realtime.forward(runtime, replace(event, payload={"profile_version": 2}))
+    runtime.publish.assert_awaited_once_with(UserChange(CARD.account_id))
+
+
 async def test_legacy_event_resolved_before_claim_and_skips_foreign_events(monkeypatch):
     event = transport.Event(
         uuid4(), "identity.events.v1", CARD.account_id, "profile.changed", {}, datetime.now(UTC)
@@ -78,7 +102,8 @@ async def test_legacy_event_resolved_before_claim_and_skips_foreign_events(monke
     claim.assert_not_awaited()
 
 
-async def test_manual_replay_opens_pool_and_reuses_versioned_consumer(monkeypatch):
+@pytest.mark.parametrize("role,group", [("profile", profile.GROUP), ("chat", chat.GROUP)])
+async def test_manual_replay_opens_pool_and_reuses_versioned_consumer(monkeypatch, role, group):
     pool_open = False
 
     @asynccontextmanager
@@ -91,25 +116,54 @@ async def test_manual_replay_opens_pool_and_reuses_versioned_consumer(monkeypatc
             pool_open = False
 
     async def source(service, path, body):
+        if role == "chat":
+            assert pool_open and body == {"ids": {CARD.account_id}}
+            return [asdict(CARD)]
         assert pool_open and body == {"account_id": CARD.account_id}
         return asdict(CARD)
 
     engine = MagicMock(dispose=AsyncMock())
-    engine.connect.return_value.__aenter__.return_value.scalar = AsyncMock(return_value="profile")
+    engine.connect.return_value.__aenter__.return_value.scalar = AsyncMock(return_value=role)
     monkeypatch.setattr(replay, "database_url", lambda: "test")
     monkeypatch.setattr(replay, "create_async_engine", lambda *args, **kwargs: engine)
     monkeypatch.setattr(transport, "http_pool", pool)
     monkeypatch.setattr(transport, "post", source)
+    monkeypatch.setattr(chat, "post", source)
     claim = AsyncMock()
     monkeypatch.setattr(transport, "apply_once", claim)
     event = transport.Event(
         uuid4(), "identity.events.v1", CARD.account_id, "profile.changed", {}, datetime.now(UTC)
     )
-    await replay.apply(profile.GROUP, event)
+    await replay.apply(group, event)
     resolved = claim.await_args.args[-1]
+    assert claim.await_args.args[1] == group
     assert resolved.event_id == event.event_id and resolved.payload["profile_version"] == 3
     assert not pool_open
     engine.dispose.assert_awaited_once()
+
+
+async def test_chat_legacy_event_requires_authoritative_snapshot_before_claim(monkeypatch):
+    event = transport.Event(
+        uuid4(), "identity.events.v1", CARD.account_id, "profile.changed", {}, datetime.now(UTC)
+    )
+    claim = AsyncMock()
+    post = AsyncMock(return_value=[asdict(replace(CARD, account_id=uuid4()))])
+    monkeypatch.setattr(transport, "apply_once", claim)
+    monkeypatch.setattr(chat, "post", post)
+    await chat.receive(None, replace(event, kind="session.revoked"))
+    post.assert_not_awaited()
+    with pytest.raises(ConnectionError):
+        await chat.receive(None, event)
+    claim.assert_not_awaited()
+
+
+async def test_chat_partial_member_snapshot_fails_before_using_stale_profiles(monkeypatch):
+    session = MagicMock()
+    session.in_transaction.return_value = False
+    monkeypatch.setattr(chat, "post", AsyncMock(return_value=[asdict(CARD)]))
+    with pytest.raises(AppError, match="service_unavailable"):
+        await chat.Directory(session).refresh_members({CARD.account_id, uuid4()})
+    session.begin.assert_not_called()
 
 
 async def test_bootstrap_waits_for_subscription_without_blocking_http(monkeypatch):

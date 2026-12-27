@@ -31,6 +31,7 @@ LEGACY_TABLES = {
 }
 TABLES = {
     **LEGACY_TABLES,
+    "identity": [*LEGACY_TABLES["identity"], "username_claims", "username_history"],
     "notifications": [*LEGACY_TABLES["notifications"], "voip_devices", "web_push_state"],
     "profile": ["public_profiles"],
     "inbox": ["inbox_counts"],
@@ -54,6 +55,7 @@ def fingerprint_row_sql(table: str) -> str:
     """Canonical JSONB for row t when comparing a cold snapshot across a schema upgrade."""
     # Ignore only post-0018 defaults, preserving non-default values and nested JSON.
     additions = {
+        "profiles": ("bio", "username_changed_at"),
         "messages": ("reply_to_message_id",),
         "chat_events": ("membership_action", "subject_membership_id"),
         "push_devices": (
@@ -68,9 +70,9 @@ def fingerprint_row_sql(table: str) -> str:
         ),
         "push_jobs": ("membership_seq",),
     }
-    if table == "profiles":
+    if table == "chat_profiles":
         return (
-            "(CASE WHEN to_jsonb(t)->'profile_version'='1'::jsonb"
+            "(CASE WHEN to_jsonb(t)->'profile_version'='0'::jsonb"
             " THEN to_jsonb(t)-'profile_version' ELSE to_jsonb(t) END)"
         )
     if table in additions:
@@ -78,6 +80,8 @@ def fingerprint_row_sql(table: str) -> str:
             f"CASE WHEN to_jsonb(t)->>'{name}' IS NULL THEN '{name}' END"
             for name in additions[table]
         )
+        if table == "profiles":
+            keys += ", CASE WHEN to_jsonb(t)->>'profile_version'='1' THEN 'profile_version' END"
         if table == "push_devices":
             keys += ", CASE WHEN to_jsonb(t)->>'channel'='apns' THEN 'channel' END"
         return f"(to_jsonb(t) - array_remove(ARRAY[{keys}], NULL))"
@@ -348,6 +352,8 @@ async def migrate(
                     if split and name in LEGACY_TABLES:
                         for table in tables(name, legacy=True):
                             await _transfer(admin, conn, name, table, resume=exists)
+                    if name == "identity" and "username_claims" in TABLES[name]:
+                        await conn.execute("SELECT sc_seed_usernames()")
                     if restore:
                         await conn.execute(f"COMMENT ON DATABASE {name}_db IS 'SimpleChat/{name}'")
                     await _grant(conn, name)

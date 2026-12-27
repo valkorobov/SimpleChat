@@ -1,16 +1,23 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.identity.application.ports.inbound import Profile, PublishedProfile
-from simplechat.identity.application.ports.outbound import Credentials
+from simplechat.identity.application.ports.outbound import Credentials, StoredProfile
 from simplechat.identity.domain import Invitation
 from simplechat.shared.errors import AppError
 
-from .models import AccountRow, InviteRedemptionRow, InviteRow, ProfileRow
+from .models import (
+    AccountRow,
+    InviteRedemptionRow,
+    InviteRow,
+    ProfileRow,
+    UsernameClaimRow,
+    UsernameHistoryRow,
+)
 
 
 def _profile(row: ProfileRow) -> Profile:
@@ -19,6 +26,17 @@ def _profile(row: ProfileRow) -> Profile:
 
 def _published(row: ProfileRow) -> PublishedProfile:
     return PublishedProfile(row.account_id, row.username, row.display_name, row.profile_version)
+
+
+def _stored(row: ProfileRow) -> StoredProfile:
+    return StoredProfile(
+        row.account_id,
+        row.username,
+        row.display_name,
+        row.bio,
+        row.profile_version,
+        row.username_changed_at,
+    )
 
 
 class SqlAccountStore:
@@ -43,6 +61,71 @@ class SqlAccountStore:
     async def lock_admin(self, account_id: UUID) -> bool:
         query = select(AccountRow.is_admin).where(AccountRow.id == account_id).with_for_update()
         return await self.session.scalar(query) is True
+
+    async def lock_usernames(self, first: str, second: str | None = None) -> None:
+        await self.session.execute(
+            text("SELECT sc_lock_usernames(:first, :second)"), {"first": first, "second": second}
+        )
+
+    async def profile(self, account_id: UUID, *, lock: bool = False) -> StoredProfile | None:
+        query = select(ProfileRow).where(ProfileRow.account_id == account_id)
+        if lock:
+            # Registration locks an issuing administrator before locking names.
+            # Take this account before any name lock or claim FK check too.
+            await self.session.scalar(
+                select(AccountRow.id).where(AccountRow.id == account_id).with_for_update()
+            )
+            query = query.with_for_update()
+        row = await self.session.scalar(query.execution_options(populate_existing=True))
+        return _stored(row) if row is not None else None
+
+    async def save_profile(self, profile: StoredProfile) -> StoredProfile:
+        # The profile is already locked and version-checked. The shared admission
+        # trigger suppresses a write for either an active or a reserved username.
+        statement = (
+            update(ProfileRow)
+            .where(ProfileRow.account_id == profile.account_id)
+            .values(
+                username=profile.username,
+                username_changed_at=profile.username_changed_at,
+                display_name=profile.display_name,
+                bio=profile.bio,
+            )
+            .returning(ProfileRow)
+            .execution_options(synchronize_session=False, populate_existing=True)
+        )
+        row = await self.session.scalar(statement)
+        if row is None:
+            raise AppError("username_taken", 409)
+        return _stored(row)
+
+    async def cleanup_usernames(self, now: datetime) -> None:
+        claim = UsernameClaimRow
+        expired = (
+            select(claim.username, claim.account_id, claim.available_at)
+            .where(claim.available_at <= now)
+            .order_by(claim.available_at)
+            .limit(512)
+            .with_for_update(skip_locked=True)
+        )
+        await self.session.execute(
+            delete(claim)
+            .where(tuple_(claim.username, claim.account_id, claim.available_at).in_(expired))
+            .execution_options(synchronize_session=False)
+        )
+        period = UsernameHistoryRow
+        closed = (
+            select(period.account_id, period.started_at, period.username)
+            .where(period.ended_at <= now - timedelta(days=90))
+            .order_by(period.ended_at)
+            .limit(512)
+            .with_for_update(skip_locked=True)
+        )
+        await self.session.execute(
+            delete(period)
+            .where(tuple_(period.account_id, period.started_at, period.username).in_(closed))
+            .execution_options(synchronize_session=False)
+        )
 
     async def add_account(
         self,
@@ -106,6 +189,12 @@ class SqlAccountStore:
         column = ProfileRow.account_id if isinstance(key, UUID) else ProfileRow.username
         row = await self.session.scalar(select(ProfileRow).where(column == key))
         return _published(row) if row is not None else None
+
+    async def published_profiles(self, ids: set[UUID]) -> list[PublishedProfile]:
+        if not ids:
+            return []
+        query = select(ProfileRow).where(ProfileRow.account_id.in_(ids))
+        return [_published(row) for row in await self.session.scalars(query)]
 
     async def export_profiles(self, after: UUID | None, limit: int) -> list[PublishedProfile]:
         query = select(ProfileRow).order_by(ProfileRow.account_id).limit(limit)

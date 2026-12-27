@@ -44,10 +44,11 @@ test('the private AASA development mode is explicit and stays out of normal and 
   try {
     process.env = { NODE_ENV: 'test', SIMPLECHAT_WEB_ORIGIN: 'https://chat.test' }
     const normal = configure({ config })
-    assert.deepEqual(normal.ios.associatedDomains, ['webcredentials:chat.test'])
+    assert.deepEqual(normal.ios.associatedDomains, ['webcredentials:chat.test', 'applinks:chat.test'])
     assert.equal(normal.extra.passkeyOrigin, 'https://chat.test')
     process.env.SIMPLECHAT_IOS_ASSOCIATED_DOMAINS_MODE = 'developer'
-    assert.deepEqual(configure({ config }).ios.associatedDomains, ['webcredentials:chat.test?mode=developer'])
+    assert.deepEqual(configure({ config }).ios.associatedDomains,
+      ['webcredentials:chat.test?mode=developer', 'applinks:chat.test?mode=developer'])
     process.env.SIMPLECHAT_APNS_ENVIRONMENT = 'production'
     assert.throws(() => configure({ config }))
     delete process.env.SIMPLECHAT_APNS_ENVIRONMENT

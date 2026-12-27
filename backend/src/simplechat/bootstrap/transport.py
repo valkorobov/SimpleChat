@@ -44,6 +44,7 @@ _SCOPED = {
     "/internal/calls/web-push-claim": ("realtime", "WEB_CALL_RPC_KEY"),
     "/internal/profiles/lookup": ("identity", "PROFILE_RPC_KEY"),
     "/internal/profiles/export": ("identity", "PROFILE_RPC_KEY"),
+    "/internal/profiles/snapshot": ("identity", "CHAT_PROFILE_RPC_KEY"),
     "/internal/files/resolve": ("chat", "FILES_RPC_KEY"),
     "/internal/inbox/snapshot": ("chat", "INBOX_RPC_KEY"),
     "/internal/realtime/peers": ("chat", "PRESENCE_RPC_KEY"),
@@ -118,6 +119,7 @@ async def http_pool() -> AsyncIterator[None]:
 _READS = {
     "/internal/profiles/lookup",
     "/internal/profiles/export",
+    "/internal/profiles/snapshot",
     "/internal/files/resolve",
     "/internal/inbox/snapshot",
     "/internal/profiles",

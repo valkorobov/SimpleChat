@@ -20,7 +20,6 @@ from simplechat.shared import telemetry
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
 HANDLERS: dict[str, Handler] = {
-    "chat.profiles.v1": directory.project,
     "chat-media": media.receive_result,
     "media": media.receive_command,
     "notifications.v1": notifications.handle,
@@ -49,9 +48,10 @@ async def apply(group: str, event: Event) -> None:
             ):
                 raise ValueError("Wrong service login")
         database = async_sessionmaker(engine, expire_on_commit=False)
-        if group == profile.GROUP:
+        if group in (profile.GROUP, directory.GROUP):
+            receive = profile.receive if group == profile.GROUP else directory.receive
             async with transport.http_pool():
-                await profile.receive(database, event)
+                await receive(database, event)
         else:
             handler = HANDLERS[group]
             if group == "notifications.v1":

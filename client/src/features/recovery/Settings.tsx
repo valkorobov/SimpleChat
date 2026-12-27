@@ -5,12 +5,14 @@ import { View } from 'react-native'
 import { findProfile, type Profile } from '../../api/chat'
 import type { Proof } from '../../api/factors'
 import { recoverySettings, type Codes, type RequestInfo } from '../../api/recovery'
+import { ApiError } from '../../api/transport'
 import { isIOS } from '../../platform/apple'
 import { getPasskeyNotice } from '../../platform/passkeys'
 import { useDialogBack, useStepFocus, useStepTrigger } from '../../ui/dialogStep'
 import { Action, ActionGroup, ListRow, StatusText } from '../../ui/controls'
 import { SheetDetail } from '../../ui/Sheet'
 import { space } from '../../ui/metrics'
+import { ru } from '../../ui/strings'
 import { SettingsGroup } from '../settings/Group'
 import { useChats } from '../chatContext'
 import { useFactors, Verify } from '../factors/Verify'
@@ -55,6 +57,7 @@ export function RecoverySettings() {
   const [saved, setSaved] = useState(false)
   const [name, setName] = useState('')
   const [found, setFound] = useState<Profile>()
+  const [lookupError, setLookupError] = useState('')
   const task = useTask()
   const [adding, setAdding] = useState(false)
   const [activated, setActivated] = useState(false)
@@ -117,7 +120,22 @@ export function RecoverySettings() {
       action: 'recovery_contact', description: label + ' · @' + person.username, target,
       submit: async proof => {
         if (action === 'invite') {
+          const verifyStep = activeCheck.current
+          let current: Profile | undefined
+          try {
+            current = await findProfile(sessionId, person.username, new AbortController().signal)
+          } catch (reason) {
+            if (!(reason instanceof ApiError && reason.status === 404)) throw reason
+          }
+          if (activeCheck.current !== verifyStep) return
+          if (current?.account_id !== target) {
+            setFound(current)
+            setLookupError(current ? ru.ownerChanged : ru.nameUnavailable)
+            setVerify(undefined)
+            return
+          }
           await service.invite(target, proof)
+          setLookupError('')
           setFound(undefined)
           setName('')
         } else await service.contact(target, action, proof)
@@ -129,14 +147,18 @@ export function RecoverySettings() {
   const canAdd = !restricted && data.contacts.length < 3
   const search = <View style={{ gap: space.md }}>
     <Input confirmation label="Публичное имя контакта" placeholder="@username" value={name}
-      editable={!task.busy} onChangeText={value => { setName(value); setFound(undefined); task.clear() }} />
+      editable={!task.busy} onChangeText={value => { setName(value); setFound(undefined); setLookupError(''); task.clear() }} />
+    {!!lookupError && <Note>{lookupError}</Note>}
     {found ? <>
       <Person person={found} />
       {found.account_id === profile.account_id || data.contacts.some(person => person.account_id === found.account_id)
         ? <Note>Выберите другого человека.</Note>
         : <Option label="Пригласить контакт" icon={UserPlus} symbol="person.badge.plus" {...contact(found, 'invite', 'Пригласить контакт')} />}
     </> : <Action confirmation label="Найти контакт" busy={task.busy} disabled={!name.trim()}
-      onPress={() => task.run(async () => setFound(await findProfile(sessionId, name, new AbortController().signal)))} />}
+      onPress={() => task.run(async () => {
+        setLookupError('')
+        setFound(await findProfile(sessionId, name, new AbortController().signal))
+      })} />}
     {isIOS && task.feedback}
   </View>
   const detail = identity || codes || (adding && canAdd && search)

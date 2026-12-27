@@ -13,6 +13,11 @@ const session = {
 const grant = { ...session, access_token: 'access-1', refresh_token: 'refresh-1' };
 const login = { login: 'alice', password: 'a-test-passphrase' };
 const denied = () => Response.json({ code: 'invalid_session' }, { status: 401 });
+const owner = {
+  ...session.profile, username: 'alice', display_name: 'Аля', bio: 'Читаю',
+  can_edit_profile: true, can_change_username: true,
+  username_change_available_at: null, profile_version: 12,
+};
 
 function environment(
   t: TestContext,
@@ -43,6 +48,57 @@ function environment(
   const create = () => new Transport(storage, () => crypto.randomUUID());
   return { api: create(), create, storage, requests };
 }
+
+test('only newer owner profiles for this session replace its public fields, even across token rotation', async t => {
+  const { api, storage } = environment(t, 'ios', (path, req) => {
+    if (path === '/v1/sessions') return Response.json(grant);
+    if (path === '/v1/sessions/current') return denied();
+    if (path === '/v1/sessions/refresh') {
+      return Response.json({ ...grant, access_token: 'access-2', refresh_token: 'refresh-2' });
+    }
+    return Response.json(req.headers.get('Authorization'));
+  });
+  await api.login(login);
+  const updated = { ...session, profile: { account_id: 'alice', username: 'alice', display_name: 'Аля' } };
+  const changes: unknown[] = [];
+  api.subscribe(current => changes.push(current));
+  assert.ok(api.applyProfile(session.session_id, owner));
+  assert.ok(!api.applyProfile(session.session_id, { ...owner, username: 'oldname', profile_version: 11 }));
+  assert.throws(() => api.applyProfile('other-session', owner), { code: 'session_changed' });
+  assert.throws(() => api.applyProfile(session.session_id, { ...owner, account_id: 'bob' }), { code: 'session_changed' });
+  assert.deepEqual(await api.restore(), updated);
+  assert.deepEqual(api.current(), updated);
+  assert.deepEqual(changes, [updated]);
+  assert.deepEqual(await storage.read(), { session_id: 'device-A', account_id: 'alice', refresh_token: 'refresh-2' });
+  assert.equal(await api.request('/chats'), 'Bearer access-2');
+});
+
+test('after a web account switch the new profile starts with its own version and ignores old writes', async t => {
+  const other = { session_id: 'device-B', profile: { ...session.profile, account_id: 'bob' } };
+  const { api } = environment(t, 'web', path => Response.json(path === '/v1/sessions' ? session : other));
+  await api.login(login);
+  api.applyProfile(session.session_id, owner);
+  assert.deepEqual(await api.restore(), other);
+  assert.throws(() => api.applyProfile(session.session_id, owner), { code: 'session_changed' });
+  assert.ok(api.applyProfile(other.session_id, { ...owner, account_id: 'bob', username: 'boris', profile_version: 1 }));
+  assert.equal(api.current()?.profile.username, 'boris');
+});
+
+test('profile conflicts carry the current owner or rename deadline without using the message conflict field', async t => {
+  const available = '2027-01-03T08:30:00Z';
+  const { api, requests } = environment(t, 'web', path => {
+    if (path === '/v1/sessions') return Response.json(session);
+    const body = requests.length === 2 ? { code: 'profile_conflict', profile: owner }
+      : { code: 'username_cooldown', username_change_available_at: available };
+    return Response.json(body, { status: 409 });
+  });
+  await api.login(login);
+  const save = () => api.request('/me/profile', { method: 'PATCH', activity: true });
+  await assert.rejects(save(), { status: 409, code: 'profile_conflict', profile: owner, current: undefined });
+  await assert.rejects(save(), { status: 409, code: 'username_cooldown', usernameChangeAvailableAt: available });
+  assert.equal(requests[1].headers.get('X-User-Activity'), '1');
+  assert.equal(requests[1].headers.get('X-CSRF-Protection'), '1');
+});
 
 test('native login sends display hints only on creation, and revoked credentials do not survive restore', async t => {
   let live = true;

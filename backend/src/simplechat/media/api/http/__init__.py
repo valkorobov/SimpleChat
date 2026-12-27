@@ -91,6 +91,13 @@ def make_router(
     ) -> None:
         await service.set_avatar(actor, None, None, body.asset_id)
 
+    @router.delete("/me/avatar", status_code=204)
+    async def delete_profile_avatar(
+        actor: UUID = Depends(get_actor),
+        service: MediaService = Depends(get_service),
+    ) -> None:
+        await service.set_avatar(actor, None, None, None)
+
     @router.put("/chats/{chat_id}/avatar", status_code=204)
     async def put_group_avatar(
         chat_id: UUID,

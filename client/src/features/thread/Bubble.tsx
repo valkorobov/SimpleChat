@@ -222,7 +222,7 @@ function BubbleContent({
     [deleted, row.text, row.mentions])
   // Only an ungrouped paragraph exposes each inline link to VoiceOver. Keep
   // the author, time and menu together on the file button or the metadata.
-  const linked = isIOS && parts.some(part => part.kind === 'link')
+  const linked = isIOS && parts.some(part => part.kind === 'link' || (part.kind === 'mention' && part.accountId))
   const separate = linked || (isIOS && hasQuote)
   const fileButton = isIOS && !!message?.attachment && !deleted
   const description = [author, !linked && (fileButton ? row.text : label), edited && strings.edited, time, status]

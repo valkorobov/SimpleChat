@@ -1,22 +1,28 @@
 """Identity's private HTTP contract and Chat's local public directory."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
+from itertools import batched
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel, Field, RootModel, TypeAdapter, ValidationError
-from sqlalchemy import DateTime, String, select
+from sqlalchemy import BigInteger, DateTime, String, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from simplechat.bootstrap import dead_letters, profile, transport
 from simplechat.bootstrap.transport import Event, post
 from simplechat.identity.application.ports.inbound import Profile
 from simplechat.identity.application.ports.inbound.security import SecurityPreview
 from simplechat.identity.domain.sessions import Client, DeviceInfo, Session
+from simplechat.profile.application import PAGE_SIZE
+from simplechat.shared import telemetry
 from simplechat.shared.database import Base
 from simplechat.shared.errors import AppError
 
@@ -69,7 +75,9 @@ async def _fetch[T](path: str, data: dict[str, object], response: TypeAdapter[T]
 
 _session = TypeAdapter(Session)
 _preview = TypeAdapter(Preview)
-_profiles = TypeAdapter(list[Profile])
+_profiles = TypeAdapter(list[profile.Record])
+_SNAPSHOT = "/internal/profiles/snapshot"
+GROUP = "chat.profiles.v1"
 
 
 class RemoteSessions:
@@ -103,27 +111,119 @@ class ChatProfile(Base):
     username: Mapped[str] = mapped_column(String(32))
     display_name: Mapped[str] = mapped_column(String(80))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    profile_version: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
 
-async def project(session: AsyncSession, event: Event) -> None:
-    if event.kind != "profile.changed":
+async def _snapshot(ids: set[UUID]) -> list[profile.Record]:
+    result: list[profile.Record] = []
+    for batch in batched(sorted(ids), PAGE_SIZE, strict=False):
+        rows = await _fetch("profiles/snapshot", {"ids": set(batch)}, _profiles)
+        seen = {row.account_id for row in rows}
+        if len(rows) != len(seen) or not seen.issubset(batch):
+            raise AppError("service_unavailable", 503)
+        result.extend(sorted(rows, key=lambda row: row.account_id))
+    return result
+
+
+async def _merge(session: AsyncSession, rows: list[profile.Record], at: datetime) -> None:
+    if not rows:
         return
-    change = insert(ChatProfile).values(
-        account_id=event.key,
-        username=event.payload["username"],
-        display_name=event.payload["display_name"],
-        updated_at=event.created_at,
-    )
-    await session.execute(
+    change = insert(ChatProfile).values([{**row.model_dump(), "updated_at": at} for row in rows])
+    updated = await session.execute(
         change.on_conflict_do_update(
             index_elements=[ChatProfile.account_id],
             set_={
                 field: change.excluded[field]
-                for field in ("username", "display_name", "updated_at")
+                for field in ("username", "display_name", "profile_version", "updated_at")
             },
-            where=ChatProfile.updated_at < event.created_at,
-        )
+            where=ChatProfile.profile_version < change.excluded.profile_version,
+        ).returning(ChatProfile.account_id, ChatProfile.profile_version)
     )
+    # Registration (v1) and stale or duplicate events never need a refresh.
+    # Commit these hints with the projection, without touching chat sequences.
+    changed = [uid for uid, version in updated if version > 1]
+    if changed:
+        await session.execute(
+            text("""
+                INSERT INTO service_outbox(topic, key, kind, payload)
+                SELECT DISTINCT 'chat.events.v1', peer.account_id, 'user.changed', '{}'::jsonb
+                FROM memberships me
+                JOIN chats c ON c.id=me.chat_id AND c.closed_at IS NULL
+                JOIN memberships peer ON peer.chat_id=c.id AND peer.account_id<>me.account_id
+                WHERE me.account_id=ANY(CAST(:ids AS uuid[]))
+            """),
+            {"ids": changed},
+        )
+
+
+async def _refresh(session: AsyncSession, rows: list[profile.Record]) -> None:
+    # Avoid locking an entire group on every member list request. The
+    # conditional upsert still fences a newer event racing this initial read.
+    current = {
+        uid: version
+        for uid, version in await session.execute(
+            select(ChatProfile.account_id, ChatProfile.profile_version).where(
+                ChatProfile.account_id.in_([r.account_id for r in rows])
+            )
+        )
+    }
+    newer = [r for r in rows if r.profile_version > current.get(r.account_id, 0)]
+    await _merge(session, newer, datetime.now(UTC))
+
+
+async def project(session: AsyncSession, event: Event) -> None:
+    await _merge(session, [profile.record(event)], event.created_at)
+
+
+async def receive(database: transport.Database, event: Event) -> None:
+    if event.kind != "profile.changed":
+        return
+    if "profile_version" not in event.payload:
+        # There is no ordering guarantee for old records. Upgrade before
+        # opening a transaction, including during a manual replay.
+        try:
+            rows = await _snapshot({event.key})
+        except AppError as error:
+            raise ConnectionError("Identity unavailable") from error
+        if not rows:
+            raise dead_letters.InvalidRecord("Missing profile")
+        event = replace(event, payload=rows[0].model_dump(exclude={"account_id"}))
+    await transport.apply_once(database, GROUP, project, event)
+
+
+async def reconcile(database: transport.Database) -> None:
+    # Kafka offsets may already be committed when restoring an older Chat
+    # snapshot. Scan by stable ID and never overwrite newer concurrent events.
+    after = None
+    while True:
+        rows = profile.page(await post("identity", _SNAPSHOT, {"after": after}), after)
+        if not rows:
+            return
+        async with database.begin() as session:
+            await _refresh(session, rows)
+        after = rows[-1].account_id
+
+
+async def run(database: transport.Database) -> None:
+    started = asyncio.Event()
+    async with asyncio.TaskGroup() as group:
+        group.create_task(
+            transport.consume(
+                GROUP, ["identity.events.v1"], partial(receive, database), started=started
+            )
+        )
+        await started.wait()
+        delay = 1
+        while True:
+            try:
+                await reconcile(database)
+            except Exception as error:
+                telemetry.failure("chat.profiles.reconcile", error)
+                await asyncio.sleep(dead_letters.jitter(delay))
+                delay = min(delay * 2, 60)
+            else:
+                telemetry.log("chat.profiles.reconciled")
+                break
 
 
 class Directory:
@@ -140,23 +240,25 @@ class Directory:
         # A first interaction may race the registration event. Never hold a
         # conversation lock or database connection during this request.
         async with self.session.begin():
-            missing = ids - (await self.profiles(ids)).keys()
+            known = await self.session.scalars(
+                select(ChatProfile.account_id).where(
+                    ChatProfile.account_id.in_(ids), ChatProfile.profile_version > 0
+                )
+            )
+            missing = ids.difference(known)
         if missing:
-            result = await _fetch("profiles", {"ids": missing}, _profiles)
-            if result:
-                async with self.session.begin():
-                    await self.session.execute(
-                        insert(ChatProfile)
-                        .values(
-                            [
-                                dict(
-                                    account_id=p.account_id,
-                                    username=p.username,
-                                    display_name=p.display_name,
-                                    updated_at=datetime.min.replace(tzinfo=UTC),
-                                )
-                                for p in result
-                            ]
-                        )
-                        .on_conflict_do_nothing()
-                    )
+            await self._refresh_profiles(missing, required=False)
+
+    async def refresh_members(self, ids: set[UUID]) -> None:
+        # A partial response must not authorize stale mention labels.
+        await self._refresh_profiles(ids, required=True)
+
+    async def _refresh_profiles(self, ids: set[UUID], *, required: bool) -> None:
+        if self.session.in_transaction():
+            raise RuntimeError("Refresh profiles before entering a Chat transaction")
+        rows = await _snapshot(ids)
+        if required and len(rows) != len(ids):
+            raise AppError("service_unavailable", 503)
+        if rows:
+            async with self.session.begin():
+                await _refresh(self.session, rows)

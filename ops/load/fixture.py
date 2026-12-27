@@ -46,6 +46,7 @@ class Stack:
             "INBOX_RPC_KEY",
             "FILES_RPC_KEY",
             "PROFILE_RPC_KEY",
+            "CHAT_PROFILE_RPC_KEY",
             "PRESENCE_RPC_KEY",
             "HEARTBEAT_RPC_KEY",
             "S3_READER_KEY",
@@ -286,12 +287,17 @@ async def seed(identity, db):
             ],
         )
     async with db.transaction():
+        # The recovery drill also seeds the last single-database schema,
+        # before the chat directory started tracking Identity versions.
+        statement = (
+            "INSERT INTO chat_profiles(account_id,username,display_name,updated_at) VALUES ($1,$2,$2,now())"
+            if identity is db
+            else "INSERT INTO chat_profiles(account_id,username,display_name,updated_at,profile_version) VALUES ($1,$2,$2,now(),1)"
+        )
         await db.executemany(
-            """
-          INSERT INTO chat_profiles(account_id,username,display_name,updated_at)
-          VALUES ($1,$2,$2,now())
-        """,
-            [(uid, f"load{i:04}") for i, uid in enumerate(accounts)],
+            statement + " ON CONFLICT (account_id) DO NOTHING",
+            # Chat may also be importing the same profiles on startup.
+            sorted((uid, f"load{i:04}") for i, uid in enumerate(accounts)),
         )
         await db.executemany(
             """

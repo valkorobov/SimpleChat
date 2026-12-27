@@ -166,7 +166,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_CALLS_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_VOIP_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_WEB_CALL_RPC_KEY", secrets.token_hex(32))
-        for key in ("PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
+        for key in ("PROFILE", "CHAT_PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
             patch.setenv("SIMPLECHAT_" + key + "_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_DLQ_KEY", secrets.token_hex(32))
         patch.setattr(main, "_verify_database", verify)

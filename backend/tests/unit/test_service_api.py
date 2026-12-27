@@ -47,9 +47,24 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
     assert route_owner("GET", "/v1/events") == "realtime"
     assert route_owner("GET", "/.well-known/apple-app-site-association") == "identity"
     assert route_owner("GET", "/v1/profiles/by-username/avatar") == "profile"
+    assert route_owner("GET", "/v1/profiles/abc/avatar") == "file-delivery"
+    assert route_owner("GET", "/v1/profiles/abc") == "identity"
     assert route_owner("GET", "/v1/chats/abc/avatar") == "file-delivery"
     assert route_owner("PUT", "/v1/chats/abc/avatar") == "chat"
     assert route_owner("POST", "/internal/files/resolve") is None
+
+
+async def test_profile_links_share_the_passkey_domain() -> None:
+    app_id = "ABCDEFGHIJ.chat.simple"
+    app = create_app(replace(CONFIG, apple_app_id=app_id))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/.well-known/apple-app-site-association")
+        assert response.raise_for_status().json() == {
+            "webcredentials": {"apps": [app_id]},
+            "applinks": {"details": [{"appID": app_id, "paths": ["/@*"]}]},
+        }
 
 
 @pytest.mark.parametrize(
@@ -111,6 +126,7 @@ def test_keys_are_required_only_by_their_owner(
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
         ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),
+        ("identity", "/internal/profiles/snapshot", "CHAT_PROFILE_RPC_KEY"),
     ],
 )
 async def test_service_credentials_are_limited_to_specific_operations(

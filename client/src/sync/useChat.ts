@@ -8,6 +8,7 @@ import {
   type Chat, type ChatList, type History, type Message, type MessageAction, type MessageContext,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
+import { profileKey, profileQuery } from '../api/profile';
 import { acceptInvite, chatCommands, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory, readContext } from './catchUp';
 import { currentMentions, type Draft } from './mentions';
@@ -43,7 +44,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const owner = { accountId, sessionId };
   const prefix = ['chat', accountId, sessionId] as const;
   const personalKeys = [['security', sessionId], ['devices', sessionId], ['groups', sessionId],
-    ['factors', sessionId], ['approvals', sessionId]];
+    ['factors', sessionId], ['approvals', sessionId], ['public-profile', sessionId]];
   const listKey = [...prefix, 'list'];
   const historyKey = (chat?: Chat) => [...prefix, 'history', chat?.chat_id, chat?.membership_id];
   const queue = new Outbox(owner);
@@ -623,6 +624,9 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   function refreshPersonal(afterSignal = false) {
     if (!foreground || !current(controller.signal)) return;
+    const profile = profileQuery(sessionId);
+    if (afterSignal) void client.cancelQueries({ queryKey: profile.queryKey });
+    void client.fetchQuery(profile).catch(() => { /* Keep the last confirmed profile until the next sync. */ });
     for (const queryKey of personalKeys) {
       // Initial requests without cached data are otherwise reused even if they
       // started before the notification's transaction committed.
@@ -733,6 +737,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         justOpened = true;
         connect();
         if (boot && firstActivation) {
+          refreshPersonal();
           // SessionGate already checked the complete list. A subsequent WSS
           // ready still triggers its own post-subscription reconciliation.
           justOpened = false;
@@ -816,6 +821,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       clearInterval(expiration);
       client.removeQueries({ queryKey: prefix });
       for (const queryKey of personalKeys) client.removeQueries({ queryKey });
+      client.removeQueries({ queryKey: profileKey(sessionId) });
       queue.clear();
       reads.clear();
       verified.clear();
@@ -863,8 +869,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       return !!item;
     }
 
-    // Web keeps its synchronous outbox and browser event handling.
-    if (!writes) return enqueue();
+    // Keep ordinary web sends synchronous. Linked mentions require a fresh roster.
+    if (!writes && (media || !draft.mentions?.length)) return enqueue();
     const signal = memberSignal(id);
     const unchanged = () => current(signal) && selected === chat.chat_id && writable(chat) &&
       drafts.get(id) === original && replies.get(id) === cache && cache.draft === replyToId && validReply();
@@ -890,6 +896,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
           return false;
         }
       }
+      if (!writes) return enqueue();
       const removed = await writes.consume(chat, media?.kind === 'sticker' ? original : undefined);
       if (!unchanged()) {
         // The user may have edited the field or navigated away during I/O.
@@ -987,6 +994,15 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       },
       async onChangeMessage(messageId: string, action: MessageAction) {
         if (!chat) throw new ApiError(409, 'stale_membership');
+        if (action.kind === 'edit' && action.draft.mentions?.length) {
+          const signal = memberSignal(chat.membership_id);
+          const roster = await chatCommands(sessionId, chat).members(signal);
+          const prior = messages.find(message => message.message_id === messageId);
+          if (!current(signal) || !member(chat)) throw new ApiError(409, 'stale_membership');
+          if (currentMentions(action.draft, roster.items, prior).length !== action.draft.mentions.length) {
+            throw new ApiError(422, 'invalid_mentions');
+          }
+        }
         if (action.kind !== 'reaction') return update(chat, messageId, action);
         const key = [chat.membership_id, messageId, action.emoji].join('/');
         return reactions.toggle(key, !action.add, add => update(chat, messageId, { ...action, add }));

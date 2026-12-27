@@ -41,12 +41,17 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly current?: Schema['MessageResponse'];
+  readonly profile?: Schema['OwnProfile'];
+  readonly usernameChangeAvailableAt?: string;
 
-  constructor(status: number, code: string, current?: Schema['MessageResponse']) {
+  constructor(status: number, code: string, current?: Schema['MessageResponse'],
+    conflict?: { profile?: Schema['OwnProfile']; username_change_available_at?: string }) {
     super(code);
     this.status = status;
     this.code = code;
     this.current = current;
+    if (code === 'profile_conflict') this.profile = conflict?.profile;
+    if (code === 'username_cooldown') this.usernameChangeAvailableAt = conflict?.username_change_available_at;
     this.name = 'ApiError';
   }
 }
@@ -60,6 +65,7 @@ export class Transport {
   private session: Session | null = null;
   private access?: string;
   private revision = 0;
+  private profileVersion = 0;
   private listeners = new Set<(session: Session | null) => void>();
   private pending = new Set<AbortController>();
   private checking?: Promise<Session | null>;
@@ -96,13 +102,39 @@ export class Transport {
     };
   };
 
+  // Only install the original session projection. Bio, permissions and
+  // rename deadlines belong exclusively to the in-memory owner query.
+  applyProfile(sessionId: string, profile: Schema['OwnProfile']) {
+    const active = this.session;
+    if (!active || active.session_id !== sessionId || active.profile.account_id !== profile?.account_id) {
+      throw new ApiError(401, 'session_changed');
+    }
+    const { account_id, username, display_name, profile_version } = profile;
+    if (!Number.isSafeInteger(profile_version) || profile_version < 1 ||
+        typeof username !== 'string' || typeof display_name !== 'string') {
+      throw new ApiError(502, 'invalid_profile');
+    }
+    if (profile_version < this.profileVersion) return false;
+    this.profileVersion = profile_version;
+    this.publishSession({ session_id: sessionId, profile: { account_id, username, display_name } });
+    return true;
+  }
+
   private setSession(value: Session | null, access?: string, revoked = false) {
     if (this.session?.session_id !== value?.session_id) {
       this.revision++;
+      this.profileVersion = 0;
       for (const controller of this.pending) controller.abort();
       this.access = undefined;
     }
     if (access) this.access = access;
+    // Login and refresh responses carry no profile version. A token refresh
+    // started before a profile edit may complete after the edit.
+    if (this.session && value && this.profileVersion) return;
+    this.publishSession(value, revoked);
+  }
+
+  private publishSession(value: Session | null, revoked = false) {
     // On a cold iOS launch the reader may already be visible even though
     // the transport has never installed a session.
     if (!revoked && this.session?.session_id === value?.session_id
@@ -162,7 +194,8 @@ export class Transport {
         const data = await response.json().catch(() => null);
         const code = data?.code ?? data?.error?.code ?? 'http_error';
         throw new ApiError(response.status, code,
-          response.status === 409 && code === 'version_conflict' ? data?.current : undefined);
+          response.status === 409 && code === 'version_conflict' ? data?.current : undefined,
+          response.status === 409 && path === '/me/profile' ? data : undefined);
       }
       if (options.binary === 'image') {
         // Only the two raster formats emitted by our media worker are displayable.
@@ -194,7 +227,7 @@ export class Transport {
     } : { session_id });
     const session = { session_id, profile };
     this.setSession(session, native ? access_token ?? undefined : undefined);
-    return session;
+    return this.session!;
   }
 
   // A pre-login challenge cannot refresh, impersonate, or replace a session.
@@ -292,7 +325,7 @@ export class Transport {
             throw new ApiError(401, 'session_changed');
           }
           this.setSession(session);
-          return session;
+          return this.session;
         } catch (error) {
           if (!unauthorized(error)) throw error;
         }

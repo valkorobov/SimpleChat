@@ -7,13 +7,14 @@ module.exports = ({ config }) => {
     /^[.0-9]+$/.test(site.hostname) || process.env.SIMPLECHAT_APNS_ENVIRONMENT === 'production')) {
     throw new Error('Для Associated Domains Development нужен тестовый HTTPS-домен на порту 443 и профиль разработки.')
   }
-  const association = 'webcredentials:' + site.hostname + (developer ? '?mode=developer' : '')
+  const associatedDomains = ['webcredentials', 'applinks'].map(service =>
+    service + ':' + site.hostname + (developer ? '?mode=developer' : ''))
   const mode = process.env.SIMPLECHAT_APNS_ENVIRONMENT === 'production' ? 'production' : 'development'
   return {
     ...config,
     extra: { ...config.extra, passkeyOrigin: site.origin },
     ios: {
-      ...config.ios, associatedDomains: [association],
+      ...config.ios, associatedDomains,
       infoPlist: {
         ...config.ios.infoPlist,
         ...(process.env.EXPO_PUBLIC_CALL_BLUR === '0' && { SimpleChatDisableCallBlur: true }),

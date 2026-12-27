@@ -166,7 +166,7 @@ class MediaService:
         return await self.store.avatars(people, chats)
 
     async def set_avatar(
-        self, actor: UUID, chat: UUID | None, mid: UUID | None, asset: UUID
+        self, actor: UUID, chat: UUID | None, mid: UUID | None, asset: UUID | None
     ) -> None:
         async with self.uow.transaction():
             if chat:
@@ -178,7 +178,10 @@ class MediaService:
                 old.status = "expired"
                 old.available_at = self.clock.now()
                 await self.store.flush()
-            await self._bind(asset, actor, chat, mid, "avatar")
+            elif asset is None:
+                return
+            if asset is not None:
+                await self._bind(asset, actor, chat, mid, "avatar")
             await self.permissions.avatar_changed(actor, chat)
 
     async def download(

@@ -1,14 +1,16 @@
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import asyncpg
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import MetaData, inspect, text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from simplechat.bootstrap import databases
@@ -291,3 +293,79 @@ async def test_notification_reconciliation_before_and_after_web_push(
                     assert await raw.fetchval("SELECT count(*) FROM web_push_state") == 0
     finally:
         await engine.dispose()
+
+
+async def test_identity_upgrade_preserves_versions_and_covers_legacy_inserts(settings: Settings):
+    db = await asyncpg.connect(
+        make_url(settings.database_url)
+        .set(drivername="postgresql")
+        .render_as_string(hide_password=False)
+    )
+    try:
+        scripts = databases.SCHEMAS / "identity"
+        for script in ("0001_initial.sql", "0002_profile_version.sql"):
+            await db.execute((scripts / script).read_text())
+        await db.execute("SET simplechat.service='identity'")
+        start = datetime.now(UTC) - timedelta(days=10)
+
+        async def original_registration(name):
+            uid = uuid4()
+            await db.execute(
+                "INSERT INTO accounts(id,login,created_at) VALUES ($1,$2,$3)", uid, name, start
+            )
+            await db.execute(
+                "INSERT INTO profiles(account_id,username,display_name) VALUES ($1,$2,$2)",
+                uid,
+                name,
+            )
+            return uid
+
+        alice = await original_registration("alice")
+        await db.execute("UPDATE profiles SET display_name='Alice'")
+        query = f"SELECT {databases.fingerprint_row_sql('profiles')}::text FROM profiles t"
+        before = await db.fetchval(query)
+        await db.execute((scripts / "0003_profile_edit.sql").read_text())
+        assert await db.fetchval(query) == before
+        assert await db.fetchval("SELECT count(*) FROM service_outbox") == 2
+        assert await db.fetchval("SELECT profile_version FROM profiles") == 2
+        assert await db.fetchval("SELECT username_changed_at FROM profiles") is None
+        assert await db.fetchval("SELECT started_at FROM username_history") == start
+        assert await db.fetchval("SELECT account_id FROM username_claims") == alice
+        await original_registration("boris")
+        await db.execute("SELECT sc_verify_usernames()")
+        # Also cover a legacy COPY performed with user triggers disabled.
+        await db.execute("DELETE FROM username_claims WHERE username='boris'")
+        await db.execute("DELETE FROM username_history WHERE username='boris'")
+        with pytest.raises(asyncpg.RaiseError):
+            await db.execute("SELECT sc_verify_usernames()")
+        await db.execute("SELECT sc_seed_usernames()")
+        await db.execute("SELECT sc_seed_usernames()")
+        assert await db.fetchval("SELECT count(*) FROM username_history") == 2
+        assert await db.fetchval("SELECT count(*) FROM service_outbox") == 3
+        await db.execute("UPDATE profiles SET bio='Hello' WHERE username='alice'")
+        assert await db.fetchval(query + " WHERE username='alice'") != before
+    finally:
+        await db.close()
+
+
+async def test_identity_split_populates_claims_and_preserves_legacy_fingerprint(
+    legacy_engine: AsyncEngine, identity_engine: AsyncEngine
+) -> None:
+    async with legacy_engine.begin() as old, identity_engine.begin() as new:
+        source = (await old.get_raw_connection()).driver_connection
+        target = (await new.get_raw_connection()).driver_connection
+        await source.execute("""
+            INSERT INTO accounts(id,login,created_at)
+                VALUES(gen_random_uuid(),'origin',now() - interval '100 days');
+            INSERT INTO profiles(account_id,username,display_name) SELECT id,'other','Alice' FROM accounts;
+        """)
+        for table in ("accounts", "profiles"):
+            await databases._transfer(source, target, "identity", table, resume=False)
+            await databases._transfer(source, target, "identity", table, resume=True)
+        query = f"SELECT {databases.fingerprint_row_sql('profiles')}::text FROM profiles t"
+        assert await source.fetchval(query) == await target.fetchval(query)
+        await target.execute("SELECT sc_seed_usernames()")
+        assert await target.fetchval("SELECT username FROM username_claims") == "other"
+        assert await target.fetchval(
+            "SELECT started_at FROM username_history"
+        ) == await source.fetchval("SELECT created_at FROM accounts")

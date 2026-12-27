@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from simplechat.identity.application.ports.inbound import Profile, PublishedProfile
+from simplechat.identity.application.ports.inbound import Profile, PublicProfile, PublishedProfile
 from simplechat.identity.domain import Invitation
 
 
@@ -11,6 +11,12 @@ from simplechat.identity.domain import Invitation
 class Credentials:
     profile: Profile
     password_hash: str | None = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredProfile(PublicProfile):
+    profile_version: int
+    username_changed_at: datetime | None
 
 
 class Passwords(Protocol):
@@ -32,6 +38,12 @@ class AccountStore(Protocol):
 
     async def lock_admin(self, account_id: UUID) -> bool: ...
 
+    async def lock_usernames(self, first: str, second: str | None = None) -> None: ...
+
+    async def profile(self, account_id: UUID, *, lock: bool = False) -> StoredProfile | None: ...
+
+    async def save_profile(self, profile: StoredProfile) -> StoredProfile: ...
+
     async def add_account(
         self,
         profile: Profile,
@@ -49,6 +61,8 @@ class AccountStore(Protocol):
     async def find_profile(self, username: str) -> Profile | None: ...
 
     async def published(self, key: UUID | str) -> PublishedProfile | None: ...
+
+    async def published_profiles(self, ids: set[UUID]) -> list[PublishedProfile]: ...
 
     async def export_profiles(self, after: UUID | None, limit: int) -> list[PublishedProfile]: ...
 

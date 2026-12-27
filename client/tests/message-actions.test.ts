@@ -1,8 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { changeDraft, insertMention, suggestionAt } from '../src/sync/mentions.ts'
+import { changeDraft, currentMentions, insertMention, suggestionAt } from '../src/sync/mentions.ts'
+import { messageParts } from '../src/features/thread/links.ts'
 import { Outbox } from '../src/sync/outbox.ts'
 import { ReactionQueue } from '../src/sync/reactions.ts'
+
+test('unchanged links survive a rename and new links use the current owner only', () => {
+  const old = { start: 0, end: 5, account_id: 'prior' }
+  const next = { start: 6, end: 11, account_id: 'current' }
+  const members = [{ account_id: next.account_id, username: 'nina' }]
+  const prior = { text: '@nina', mentions: [old] }
+  const edit = { text: '@nina @nina @nina', mentions: [old, next] }
+  assert.deepEqual(currentMentions(edit, members, prior), [old, next])
+  assert.deepEqual(currentMentions(edit, members), [next])
+  assert.deepEqual(currentMentions({ ...edit, mentions: [old, { ...next, account_id: 'prior' }] }, members, prior), [old])
+  assert.deepEqual(messageParts(edit.text, edit.mentions), [
+    { kind: 'mention', text: '@nina', accountId: 'prior' }, { kind: 'text', text: ' ' },
+    { kind: 'mention', text: '@nina', accountId: 'current' }, { kind: 'text', text: ' @nina' },
+  ])
+})
 
 const user = { account_id: 'a', display_name: 'Алиса', username: 'alice' }
 

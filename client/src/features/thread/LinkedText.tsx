@@ -1,8 +1,9 @@
-import { useRef, type ReactNode } from 'react'
+import { useContext, useRef, type ReactNode } from 'react'
 import { Alert, Linking, Platform, Text } from 'react-native'
 import { ActionGroup } from '../../ui/controls'
 import { target, typography } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
+import { ChatContext } from '../chatContext'
 import type { MessagePart } from './links'
 import { strings } from './strings'
 
@@ -25,6 +26,16 @@ function webLink(part: Link, index: number, color: string, separate: boolean) {
       }) }}>{part.text}</a>
 }
 
+function MentionLink({ text, profileId, color, onLongPress }: {
+  text: string; profileId: string; color: string; onLongPress?: () => void
+}) {
+  const open = useContext(ChatContext)?.show
+  return <Text style={{ color, fontWeight: '600' }}
+    {...(open && { accessibilityRole: 'button' as const, onLongPress, onPress: () => open({ profileId }) })}>
+    {text}
+  </Text>
+}
+
 export function LinkedText({ parts, onLongPress, readOnly }: {
   parts: MessagePart[]; onLongPress?: () => void; readOnly?: boolean
 }) {
@@ -34,7 +45,9 @@ export function LinkedText({ parts, onLongPress, readOnly }: {
     const part = parts[index]
     if (part.kind === 'text') content.push(part.text)
     else if (part.kind === 'mention') {
-      content.push(<Text key={index} style={{ color: accent, fontWeight: '600' }}>{part.text}</Text>)
+      content.push(!readOnly && part.accountId
+        ? <MentionLink key={index} text={part.text} profileId={part.accountId} color={accent} onLongPress={onLongPress} />
+        : <Text key={index} style={{ color: accent, fontWeight: '600' }}>{part.text}</Text>)
     } else if (readOnly) {
       content.push(<Text key={index} style={{ color: accent, textDecorationLine: 'underline' }}>{part.text}</Text>)
     } else if (Platform.OS !== 'web') {

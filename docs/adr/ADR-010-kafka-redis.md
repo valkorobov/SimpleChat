@@ -70,7 +70,7 @@ Profile получил собственную группу и ключ DLQ. См
 |---|---|---|
 | `chat.changed` | `seq`, `kind`, `entity_id` из журнала чата | Realtime |
 | `user.changed` | Пустой объект, адресат задан ключом | Realtime |
-| `profile.changed` | `username`, `display_name`, `profile_version` | Chat и Profile |
+| `profile.changed` | `username`, `display_name`, `profile_version` | Chat, Profile и Realtime |
 | `session.revoked` | `session_id` | Realtime и Notifications |
 | `push.message` | `message_id`, `membership_id` | Notifications |
 | `push.membership` | `membership_id` получателя, `membership_seq` записи о вступлении или исключении | Notifications |
@@ -80,7 +80,11 @@ Profile получил собственную группу и ключ DLQ. См
 | `media.ready` | `upload_id`, `digest`, `content_type`, `content_size`, `has_preview`, `width`, `height`, `duration` | Chat |
 | `media.rejected` | `upload_id`, `reason` | Chat |
 
-Обработчики независимы. Между разными топиками общего порядка нет. Chat сравнивает время изменения профиля, а [Profile](../../backend/src/simplechat/bootstrap/profile.py) применяет только более высокую `profile_version`. Для прежних записей без версии Profile запрашивает актуальные данные у Identity. После запуска потребителя Profile сверяет каталог с Identity страницами по 250 записей и повторяет успешную сверку через 15 минут. Для файла Chat проверяет идентификатор загрузки и текущее состояние. Notifications повторно проверяет права перед отправкой.
+Обработчики независимы. Между разными топиками общего порядка нет. [Chat](../../backend/src/simplechat/bootstrap/directory.py) и [Profile](../../backend/src/simplechat/bootstrap/profile.py) применяют только более высокую `profile_version` для того же `account_id`. Для прежних записей без версии они запрашивают актуальные данные у Identity. После запуска потребителей оба сервиса загружают каталог страницами по 250 записей. Profile дополнительно сравнивает поля с источником и повторяет успешную сверку через 15 минут.
+
+При изменении профиля Realtime передаёт устройствам владельца `user.changed`. Chat при применении новой версии помещает такую же подсказку в outbox по одному разу для каждого другого участника общих активных чатов. Регистрация с версией 1 не вызывает рассылку. Сигнал не содержит полей профиля, не меняет счётчики непрочитанных и не создаёт push.
+
+Для файла Chat проверяет идентификатор загрузки и текущее состояние. Notifications повторно проверяет права перед отправкой.
 
 ## Что сохраняем при переходе
 

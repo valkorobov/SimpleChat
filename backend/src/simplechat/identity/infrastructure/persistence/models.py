@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from simplechat.shared.database import Base
@@ -33,7 +33,61 @@ class ProfileRow(Base):
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
     username: Mapped[str] = mapped_column(String(32), unique=True)
     display_name: Mapped[str] = mapped_column(String(80))
+    bio: Mapped[str | None] = mapped_column(String(160))
+    username_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     profile_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+
+
+class UsernameClaimRow(Base):
+    __tablename__ = "username_claims"
+    __table_args__ = (
+        CheckConstraint("username ~ '^[a-z0-9_]{4,32}$'", name="username_format"),
+        Index(
+            "uq_username_claims_active",
+            "account_id",
+            unique=True,
+            postgresql_where=text("available_at IS NULL"),
+        ),
+        Index(
+            "ix_username_claims_expiry",
+            "available_at",
+            postgresql_where=text("available_at IS NOT NULL"),
+        ),
+    )
+
+    username: Mapped[str] = mapped_column(String(32), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UsernameHistoryRow(Base):
+    __tablename__ = "username_history"
+    __table_args__ = (
+        CheckConstraint("username ~ '^[a-z0-9_]{4,32}$'", name="username_format"),
+        CheckConstraint("ended_at >= started_at", name="valid_period"),
+        Index(
+            "uq_username_history_active",
+            "account_id",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+        Index(
+            "uq_username_history_name",
+            "username",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+        Index(
+            "ix_username_history_expiry",
+            "ended_at",
+            postgresql_where=text("ended_at IS NOT NULL"),
+        ),
+    )
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    username: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class InviteRow(Base):

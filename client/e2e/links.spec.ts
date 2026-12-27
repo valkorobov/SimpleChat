@@ -61,6 +61,8 @@ test('Ссылки рядом с упоминанием, меню браузер
   })).toBe(true)
   await row.getByLabel(/^Вы, 📍/).focus()
   await page.keyboard.press('Tab')
+  await expect(row.getByRole('button', { name: '@' + username, exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(link).toBeFocused()
   await expect(link).not.toHaveCSS('outline-style', 'none')
   expect(requests).toEqual([])

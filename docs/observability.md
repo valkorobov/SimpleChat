@@ -51,7 +51,8 @@
 | Симптом | Куда смотреть |
 |---|---|
 | Пропали статусы, сообщения приходят | В Realtime проверьте `presence.queue` и `http.presence`. В Presence сравните длительность `POST /internal/presence/renew` и `GET /v1/presence`. При потере подписки Redis появится `redis.listen`, число сокетов упадёт |
-| Поиск замедлился или новая карточка ещё не видна | Сравните `profile.read`, `profile.reconcile` и `POST /internal/profiles/lookup`. Успешная полная сверка оставляет в Loki запись `profile.reconciled` |
+| Поиск или `GET /v1/me` замедлился | В трейсе проверьте `POST /internal/profiles/lookup` в Identity. Каждый запрос подтверждает текущие данные у владельца |
+| После правки в чате видно прежнее имя | Сравните отставание обеих групп профилей, ошибки `profile.reconcile`, `chat.profiles.reconcile` и ответы `POST /internal/profiles/snapshot`. В Loki ищите `profile.reconciled` после сверки Profile и `chat.profiles.reconciled` после загрузки при запуске Chat |
 | Долго открывается список | В трейсе `GET /v1/chats` проверьте `/internal/security-preview` и `/internal/inbox/snapshot`. Ошибки кэша отмечены как `inbox.read`, `inbox.write` и `inbox.cleanup` |
 | Не открывается файл | Проверьте `/internal/files/resolve` в Chat. Ошибка `file.open` возникает при открытии объекта, `file.stream` — во время передачи. Если заголовки уже ушли, в метрике HTTP может остаться 200 или 206 |
 

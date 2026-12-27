@@ -211,7 +211,7 @@ async def test_deletion_is_irreversible_and_replay_and_event_pages_only_return_a
 
 
 async def test_mentions_use_normalized_code_points_and_stable_group_member_ids(
-    api: AsyncClient, users: tuple[Session, Session], admin: Session, engine: AsyncEngine
+    api: AsyncClient, users: tuple[Session, Session], admin: Session, identity_engine: AsyncEngine
 ) -> None:
     alice, boris = users
     chat = await group(api, alice)
@@ -248,11 +248,15 @@ async def test_mentions_use_normalized_code_points_and_stable_group_member_ids(
 
     await join(api, alice, chat, admin)
     # Simulate the former handle being assigned to a different participant.
-    async with engine.begin() as writer:
-        for user, username in ((boris, "new_boris"), (admin, "boris")):
+    async with identity_engine.begin() as writer:
+        for user, username, days in ((boris, "new_boris", 0), (admin, "boris", 91)):
             await writer.execute(
-                text("UPDATE chat_profiles SET username=:name WHERE account_id=:user"),
-                {"name": username, "user": UUID(account(user))},
+                text(
+                    "UPDATE profiles SET username=:name, "
+                    "username_changed_at=(SELECT max(created_at) FROM accounts) + :days * interval '1 day' "
+                    "WHERE account_id=:user"
+                ),
+                {"name": username, "days": days, "user": UUID(account(user))},
             )
     updated = await api.patch(
         f"messages/{sent['message_id']}",
@@ -273,6 +277,17 @@ async def test_mentions_use_normalized_code_points_and_stable_group_member_ids(
         {**command(original), "mentions": [{**mention, "account_id": account(admin)}]},
     )
     assert linked["mentions"][0]["account_id"] == account(admin)
+    mixed = [
+        mention,
+        {"account_id": account(admin), "start": len(original) + 1, "end": len(original) + 7},
+    ]
+    edit = {"text": original + " @boris", "expected_version": 2, "mentions": mixed}
+    path = f"messages/{sent['message_id']}"
+    both = await api.patch(path, headers=headers, json=edit)
+    assert both.raise_for_status().json()["mentions"] == mixed
+    mixed[1]["account_id"] = account(boris)
+    duplicate = await api.patch(path, headers=headers, json={**edit, "expected_version": 3})
+    assert duplicate.status_code == 422 and duplicate.json()["code"] == "invalid_mentions"
 
 
 async def test_blocks_allow_only_own_removal_and_reaction_withdrawal(

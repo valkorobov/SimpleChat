@@ -182,6 +182,24 @@ QUERIES = {
     "assets": "SELECT id FROM media_assets WHERE status='attached'",
 }
 
+# Seal the entire name registry independently of the dump. A cleanup between
+# capture and checkpoint may discard expired rows, but never a live reservation.
+# Both sides use the checkpoint cutoff and UTC for stable timestamps.
+PROFILE_LEDGER = """
+    SELECT jsonb_object_agg(kind, fingerprint) FROM (
+        SELECT kind, encode(sha256(string_agg(h, ''::bytea ORDER BY h)), 'hex') fingerprint
+        FROM (
+            SELECT 'profiles' kind, sha256(convert_to(to_jsonb(p)::text, 'UTF8')) h FROM profiles p
+            UNION ALL
+            SELECT 'claims', sha256(convert_to(to_jsonb(c)::text, 'UTF8')) FROM username_claims c
+            WHERE available_at IS NULL OR available_at > __CUTOFF__
+            UNION ALL
+            SELECT 'history', sha256(convert_to(to_jsonb(h)::text, 'UTF8')) FROM username_history h
+            WHERE ended_at IS NULL OR ended_at + interval '2160 hours' > __CUTOFF__
+        ) rows GROUP BY kind
+    ) fingerprints
+"""
+
 
 def database_url(url: str, name: str) -> str:
     return make_url(url).set(database=name).render_as_string(hide_password=False)
@@ -249,9 +267,14 @@ async def consistent(url: str):
             for owner, guard in guards.items():
                 await barrier.enter_async_context(guard.transaction())
                 await guard.execute("SET LOCAL lock_timeout='3s'")
+                inventory = set(tables(owner))
+                if owner == "identity" and not await guard.fetchval(
+                    "SELECT EXISTS(SELECT FROM simplechat_schema WHERE version='0003_profile_edit.sql')"
+                ):
+                    inventory -= {"username_claims", "username_history"}
                 await guard.execute(
                     "LOCK TABLE simplechat_schema, "
-                    + ", ".join(sorted(tables(owner)))
+                    + ", ".join(sorted(inventory))
                     + " IN SHARE MODE"
                 )
             for owner, db in readers.items():
@@ -295,6 +318,19 @@ async def checkpoint(archive: Archive, url: str, sid: str) -> str:
         at = await owner_connection(databases, "chat").fetchval(
             "SELECT transaction_timestamp()"
         )
+        identity = owner_connection(databases, "identity")
+        if await identity.fetchval(
+            "SELECT to_regclass('public.username_claims') IS NOT NULL"
+        ):
+            await identity.execute("SET LOCAL TIME ZONE 'UTC'")
+            await identity.execute("SELECT sc_verify_usernames()")
+            state["profile_cutoff"] = at.isoformat()
+            state["profile_ledger"] = json.loads(
+                await identity.fetchval(
+                    PROFILE_LEDGER.replace("__CUTOFF__", "$1::timestamptz"), at
+                )
+                or "{}"
+            )
     records = sorted(archive.path("access/" + sid).glob("*.sealed"))
     previous = digest(records[-1].read_bytes()) if records else manifest["snapshot"]
     number = len(records) + 1
@@ -410,6 +446,9 @@ def reconciliation(owner: str) -> bytes:
     if owner == "inbox":
         return b"TRUNCATE public.inbox_counts;"
     sql = Path(__file__).with_name("reconcile.sql").read_text()
+    sql = sql.replace(
+        "__PROFILE_LEDGER__", PROFILE_LEDGER.replace("__CUTOFF__", "cutoff")
+    )
     if owner == "legacy":
         return sql.replace("__ACCOUNT_TABLE__", "accounts").encode()
     require(owner in TABLES, "Unknown database owner")
@@ -464,8 +503,34 @@ $guard$;
             raise
         require(
             p.wait() == 0,
-            f"Database restore rejected for {owner}. Check permissions and access checkpoint, including credential changes.",
+            f"Database restore rejected for {owner}. Check permissions and access checkpoint, including credential and profile changes.",
         )
+
+
+async def rebuild_profiles(connections: dict[str, asyncpg.Connection]) -> None:
+    # No live service or broker is needed to restore a consistent directory.
+    # Upgrade split archives predating the registry before copying any rows.
+    async with AsyncExitStack() as stack:
+        for owner in ("identity", "chat", "profile"):
+            db = connections[owner]
+            await stack.enter_async_context(db.transaction())
+            await _schema(db, owner, True)
+        identity = connections["identity"]
+        await identity.execute("SELECT sc_verify_usernames()")
+        chat, profile = connections["chat"], connections["profile"]
+        await chat.execute("TRUNCATE chat_profiles")
+        await profile.execute("TRUNCATE public_profiles")
+        columns = ("account_id", "username", "display_name", "profile_version")
+        profiles = await identity.cursor(
+            "SELECT account_id,username,display_name,profile_version,now() FROM profiles"
+        )
+        while rows := await profiles.fetch(1000):
+            await chat.copy_records_to_table(
+                "chat_profiles", records=rows, columns=(*columns, "updated_at")
+            )
+            await profile.copy_records_to_table(
+                "public_profiles", records=(row[:4] for row in rows), columns=columns
+            )
 
 
 async def restore(
@@ -539,6 +604,8 @@ async def restore(
             await asyncio.to_thread(
                 import_sql, archive, address, prefix, chunks, state, owner
             )
+        if split:
+            await rebuild_profiles(connections)
         connection = connections["chat" if split else "legacy"]
         attached = {
             str(row["id"]): row["has_preview"]

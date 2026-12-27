@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -56,18 +57,19 @@ def validate_mentions(
 ) -> None:
     """Offsets are Unicode code points in the normalized string, never UTF-16 indices."""
     last = 0
-    original = {prior_text[m.start : m.end].casefold(): m.account_id for m in prior}
+    # Each existing link can survive once, even after the name has changed
+    # hands. Additional occurrences must match the current owner.
+    original = Counter((prior_text[m.start : m.end], m.account_id) for m in prior)
     for mention in mentions:
         if not last <= mention.start < mention.end <= len(text):
             raise InvalidText
-        label = text[mention.start : mention.end].casefold()
-        preserved = original.get(label)
-        if preserved is not None:
-            if preserved != mention.account_id:
-                raise InvalidText
+        label = text[mention.start : mention.end]
+        key = (label, mention.account_id)
+        if original[key]:
+            original[key] -= 1
         elif (
             mention.account_id not in members
-            or label != "@" + members[mention.account_id].casefold()
+            or label.casefold() != "@" + members[mention.account_id].casefold()
         ):
             raise InvalidText
         last = mention.end

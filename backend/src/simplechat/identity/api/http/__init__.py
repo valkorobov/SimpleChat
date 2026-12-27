@@ -12,6 +12,8 @@ from simplechat.identity.application.ports.inbound import (
 )
 from simplechat.identity.domain import MAX_INVITE_DAYS, MAX_INVITE_USES
 
+from .profile import editor_router as editor_router
+
 
 class InviteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)

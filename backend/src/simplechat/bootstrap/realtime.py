@@ -151,6 +151,12 @@ async def forward(runtime: RedisRuntime, event: Event) -> None:
         if type(seq) is not int or not 1 <= seq < 2**63:
             raise ValueError("Invalid chat sequence")
         await runtime.publish(ChatChange(event.key, seq))
+    elif event.topic == "identity.events.v1" and event.kind == "profile.changed":
+        # Version one belongs to registration. This private signal carries no
+        # username, history, profile data or chat identifiers to the socket.
+        version = event.payload.get("profile_version")
+        if type(version) is int and version > 1:
+            await runtime.publish(UserChange(event.key))
     elif event.kind in ("user.changed", "session.revoked"):
         await runtime.publish(UserChange(event.key))
 

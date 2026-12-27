@@ -12,6 +12,7 @@ from simplechat.conversations.infrastructure.persistence.models import ChatRow
 from simplechat.identity.infrastructure.persistence.approvals import ApprovalRow, ProtectionRow
 from simplechat.identity.infrastructure.persistence.factors import ChallengeRow
 from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
+from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
 from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
 from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
 from simplechat.media.infrastructure.persistence.models import AssetRow
@@ -53,6 +54,7 @@ async def _purge(database: async_sessionmaker[AsyncSession], service: str) -> No
                     await SqlSessionStore(session).cleanup(SystemClock().now())
                     await SqlRecoveryStore(session).cleanup(SystemClock().now())
                     now = SystemClock().now()
+                    await SqlAccountStore(session).cleanup_usernames(now)
                     await session.execute(delete(ApprovalRow).where(ApprovalRow.expires_at <= now))
                     await session.execute(
                         delete(ProtectionRow).where(

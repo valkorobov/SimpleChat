@@ -14,7 +14,7 @@ import { PhoneSettings, SettingsContent } from '../settings/PhoneSettings'
 import { MessageMenu } from '../thread/MessageMenu'
 import { strings as messages } from '../thread/strings'
 import { DialogFrame } from './DialogFrame'
-import { Lookup } from './Lookup'
+import { Lookup, ProfileById } from './Lookup'
 
 const titles = { ...ru, ...groups, appearance: ru.theme }
 
@@ -47,7 +47,10 @@ function RowDialog({ membershipId, origin }: { membershipId: string; origin?: Me
 function DialogContent({ dialog: panel, rowAnchor }: { dialog: ChatPanel; rowAnchor?: MenuAnchor }) {
   const { show, chat, wide, listWidth } = useChats()
   const lookup = !!panel && typeof panel === 'object' && 'lookup' in panel
-  const dialog = lookup ? 'write' : panel
+  const byName = !!panel && typeof panel === 'object' && 'handle' in panel
+  const byId = !!panel && typeof panel === 'object' && 'profileId' in panel
+  const card = byName || byId
+  const dialog = lookup || card ? 'write' : panel
   const select = useSelectChat()
   // A native modal is presented above SessionGate's privacy cover.
   const [hidden, setHidden] = useState(false)
@@ -71,16 +74,19 @@ function DialogContent({ dialog: panel, rowAnchor }: { dialog: ChatPanel; rowAnc
   const message = typeof dialog === 'object' && 'messageId' in dialog
   const anchor = message ? dialog.anchor : rowAnchor
   const parent = dialog === 'recovery' || dialog === 'emergency' ? 'factors'
-    : dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' || dialog === 'factors' || dialog === 'notifications' ? 'settings'
+    : dialog === 'profile' || dialog === 'devices' || dialog === 'journal' || dialog === 'blocked' || dialog === 'factors' || dialog === 'notifications' ? 'settings'
     : dialog === 'createGroup' ? 'write'
     : editingGroup ? 'chatInfo' : null
-  const title = typeof dialog === 'object' ? member ? groups.member : message
+  const title = card ? ru.profile : typeof dialog === 'object' ? member ? groups.member : message
     ? dialog.mode === 'edit' ? messages.edit : dialog.mode === 'delete' ? messages.deleteForAll : messages.menu
     : ru.event : titles[dialog]
-  const key = typeof dialog !== 'object' ? dialog : member ? dialog.memberId
+  const key = byId ? panel.profileId : byName ? '@' + panel.handle
+    : typeof dialog !== 'object' ? dialog : member ? dialog.memberId
     : message ? dialog.messageId + (dialog.mode ?? '') : String(dialog.eventId)
   const back = () => show(parent)
-  const content = dialog === 'write' ? <Lookup select={select} initialName={lookup ? panel.lookup : undefined} />
+  const content = byId ? <ProfileById key={key} select={select} id={panel.profileId} />
+    : byName ? <Lookup key={key} select={select} initialName={panel.handle} link />
+    : dialog === 'write' ? <Lookup select={select} initialName={lookup ? panel.lookup : undefined} />
     : isSettingsPanel(dialog) ? <SettingsContent page={dialog} scroll={scroll} />
     : dialog === 'createGroup' ? <GroupEditor select={select} />
     : dialog === 'incoming' ? <Incoming select={select} />

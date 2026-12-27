@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { messageParts } from '../src/features/thread/links.ts'
+import { profileIntent, profilePath } from '../src/platform/profilePath.ts'
+
+test('profile links accept one handle on the associated server and never forward a redirect', () => {
+  const site = 'https://chat.example.org'
+  assert.equal(profileIntent(site + '/@Nina_9', site), '/@nina_9')
+  assert.equal(profilePath('/@Nina_9/'), 'nina_9')
+  for (const path of ['/@n', '/@@nina', '/@nina/friend', '/@nina%2F', '/@нина', '/@nina?url=https://x']) {
+    assert.equal(profilePath(path), undefined)
+    assert.equal(profileIntent(site + path, site), '/')
+  }
+  for (const origin of [site + '.other', 'http://chat.example.org', site + '@example.org', 'simplechat://']) {
+    assert.equal(profileIntent(origin + '/@nina', site), '/')
+  }
+  assert.equal(profileIntent('/chats/1234', site), '/chats/1234')
+  assert.equal(profileIntent('simplechat://chats?profile=other', site), '/')
+  assert.equal(profileIntent('https://other.example.org/%40other', site), '/')
+})
 
 function links(text: string) {
   const parts = messageParts(text)

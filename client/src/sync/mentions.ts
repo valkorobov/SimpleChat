@@ -8,14 +8,25 @@ const nameCharacter = (char?: string) => !!char && /^[a-zA-Z0-9_]$/.test(char)
 
 // A username can change hands between launches. Both the exact code-point
 // range and the account originally selected must still match the roster.
-export function currentMentions(draft: Draft, members: Pick<Profile, 'account_id' | 'username'>[]) {
+export function currentMentions(draft: Draft, members: Pick<Profile, 'account_id' | 'username'>[], prior?: Draft) {
   const names = new Map(members.map(member => [member.account_id, member.username]))
+  const previous = [...(prior?.text ?? '')]
+  const preserved = new Map<string, number>()
+  for (const mention of prior?.mentions ?? []) {
+    const key = mention.account_id + ':' + previous.slice(mention.start, mention.end).join('')
+    preserved.set(key, (preserved.get(key) ?? 0) + 1)
+  }
   const points = [...draft.text]
   let end = 0
   return (draft.mentions ?? []).filter(mention => {
     const name = names.get(mention.account_id)
-    if (!name || mention.start < end || mention.end > points.length || nameCharacter(points[mention.start - 1]) ||
-        nameCharacter(points[mention.end]) || points.slice(mention.start, mention.end).join('') !== '@' + name) return false
+    if (mention.start < end || mention.end <= mention.start || mention.end > points.length ||
+        nameCharacter(points[mention.start - 1]) || nameCharacter(points[mention.end])) return false
+    const label = points.slice(mention.start, mention.end).join('')
+    const key = mention.account_id + ':' + label
+    const left = preserved.get(key) ?? 0
+    if (left) preserved.set(key, left - 1)
+    else if (!name || label !== '@' + name) return false
     end = mention.end
     return true
   })

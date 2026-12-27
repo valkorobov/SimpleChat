@@ -56,6 +56,15 @@ test('Аватар обновляется у всех, закрепление т
       }
     }
 
+    await button(page, 'Профиль').click()
+    await button(page, 'Удалить аватар').click()
+    await expect(page.getByText('Удалить аватар из профиля?')).toBeVisible()
+    await button(page, 'Удалить аватар').click()
+    await expect(page.getByText('Аватар удалён.')).toBeVisible()
+    await expect(button(page, 'Удалить аватар')).toHaveCount(0)
+    for (const view of [page, device, reader]) await expect(image(view)).toHaveCount(0)
+    await button(page, 'К настройкам').click()
+
     // The recipient only sees a new direct chat after the first message.
     // Keep the avatar assertions above independent of message delivery.
     await button(page, 'Закрыть').click()

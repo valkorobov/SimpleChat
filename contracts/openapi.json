@@ -2089,6 +2089,70 @@
         "title": "Overview",
         "type": "object"
       },
+      "OwnProfile": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bio"
+          },
+          "can_change_username": {
+            "title": "Can Change Username",
+            "type": "boolean"
+          },
+          "can_edit_profile": {
+            "title": "Can Edit Profile",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "profile_version": {
+            "title": "Profile Version",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "username_change_available_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username Change Available At"
+          }
+        },
+        "required": [
+          "account_id",
+          "username",
+          "display_name",
+          "bio",
+          "profile_version",
+          "can_edit_profile",
+          "can_change_username",
+          "username_change_available_at"
+        ],
+        "title": "OwnProfile",
+        "type": "object"
+      },
       "Owner": {
         "properties": {
           "account_id": {
@@ -2330,6 +2394,59 @@
         "title": "Profile",
         "type": "object"
       },
+      "ProfileUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bio"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expected_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "title": "ProfileUpdate",
+        "type": "object"
+      },
+      "ProfileVersionError": {
+        "properties": {
+          "code": {
+            "const": "profile_conflict",
+            "title": "Code",
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/OwnProfile"
+          }
+        },
+        "required": [
+          "code",
+          "profile"
+        ],
+        "title": "ProfileVersionError",
+        "type": "object"
+      },
       "Progress": {
         "properties": {
           "approved": {
@@ -2406,6 +2523,42 @@
           }
         },
         "title": "Proof",
+        "type": "object"
+      },
+      "PublicProfile": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bio"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "username",
+          "display_name",
+          "bio"
+        ],
+        "title": "PublicProfile",
         "type": "object"
       },
       "Purpose-Output": {
@@ -3570,6 +3723,40 @@
           "status"
         ],
         "title": "Upload",
+        "type": "object"
+      },
+      "UsernameCooldownError": {
+        "properties": {
+          "code": {
+            "const": "username_cooldown",
+            "title": "Code",
+            "type": "string"
+          },
+          "username_change_available_at": {
+            "format": "date-time",
+            "title": "Username Change Available At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "username_change_available_at"
+        ],
+        "title": "UsernameCooldownError",
+        "type": "object"
+      },
+      "UsernameTakenError": {
+        "properties": {
+          "code": {
+            "const": "username_taken",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "UsernameTakenError",
         "type": "object"
       },
       "ValidationError": {
@@ -7707,6 +7894,60 @@
       }
     },
     "/v1/me/avatar": {
+      "delete": {
+        "operationId": "delete_profile_avatar_v1_me_avatar_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Profile Avatar",
+        "tags": [
+          "media"
+        ]
+      },
       "put": {
         "operationId": "put_profile_avatar_v1_me_avatar_put",
         "parameters": [
@@ -7769,6 +8010,161 @@
         "summary": "Put Profile Avatar",
         "tags": [
           "media"
+        ]
+      }
+    },
+    "/v1/me/profile": {
+      "get": {
+        "operationId": "own_profile_v1_me_profile_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Profile",
+        "tags": [
+          "identity"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_profile_v1_me_profile_patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProfileVersionError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UsernameCooldownError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UsernameTakenError"
+                    }
+                  ],
+                  "title": "Response 409 Edit Profile V1 Me Profile Patch"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Profile",
+        "tags": [
+          "identity"
         ]
       }
     },
@@ -9011,6 +9407,79 @@
           }
         },
         "summary": "Find Profile",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/profiles/{account_id}": {
+      "get": {
+        "operationId": "public_profile_v1_profiles__account_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Public Profile",
         "tags": [
           "identity"
         ]

@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from uuid import UUID
 
@@ -82,6 +83,7 @@ class MessagingService:
     clock: Clock
     ids: Ids
     assets: Attachments | None = None
+    prepare_mentions: Callable[[set[UUID]], Awaitable[None]] | None = None
 
     async def _views(
         self,
@@ -162,6 +164,14 @@ class MessagingService:
             for row in rows
         )
 
+    async def _participants(
+        self, access: ChatState, chat_id: UUID, mentions: tuple[Mention, ...]
+    ) -> set[UUID]:
+        if not access.group:
+            raise AppError("invalid_mentions", 422)
+        members = await self.chats.roles(chat_id)
+        return {m.account_id for m in mentions if m.account_id in members}
+
     async def _mentions(
         self,
         access: ChatState,
@@ -172,12 +182,7 @@ class MessagingService:
     ) -> None:
         if not mentions:
             return
-        if not access.group:
-            raise AppError("invalid_mentions", 422)
-        members = await self.chats.roles(chat_id)
-        authors = await self.chats.authors(
-            {m.account_id for m in mentions if m.account_id in members}
-        )
+        authors = await self.chats.authors(await self._participants(access, chat_id, mentions))
         try:
             validate_mentions(
                 text,
@@ -222,6 +227,14 @@ class MessagingService:
         mentions: tuple[Mention, ...],
         is_caption: bool = False,
     ) -> MessageView:
+        if mentions and self.prepare_mentions:
+            async with self.uow.transaction():
+                access, row = await self._target(actor, mid, identifier)
+                if row.sender_id != actor:
+                    raise AppError("forbidden", 403)
+                ids = await self._participants(access, row.chat_id, mentions)
+            if ids:
+                await self.prepare_mentions(ids)
         async with self.uow.transaction():
             access, row = await self._target(actor, mid, identifier)
             if row.sender_id != actor:
@@ -309,6 +322,16 @@ class MessagingService:
             raise AppError("invalid_mentions", 422) from e
         if command.reply_to_message_id is not None:
             digest = reply_digest(digest, command.reply_to_message_id)
+        if command.mentions and self.prepare_mentions:
+            # Replays work during a directory outage. Never wait for Identity
+            # with a chat lock held. Recheck access and membership on write.
+            async with self.uow.transaction(snapshot=False):
+                result, access = await self._find_authorized(command, digest)
+                if result is not None:
+                    return result
+                ids = await self._participants(access, command.chat_id, command.mentions)
+            if ids:
+                await self.prepare_mentions(ids)
         try:
             async with self.uow.transaction(snapshot=False):
                 result, access = await self._find_authorized(command, digest)

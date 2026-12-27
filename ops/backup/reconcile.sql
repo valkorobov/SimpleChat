@@ -12,6 +12,29 @@ jsonb_to_recordset(data->'accounts') AS x(id uuid, version integer, totp_step in
 CREATE UNIQUE INDEX ON current_accounts(id);
 
 -- @identity
+-- Archives created before profile editing have no registry. A registry always
+-- requires a matching independent proof, including for an empty database.
+SET LOCAL TIME ZONE 'UTC';
+DO $profiles$
+DECLARE
+    cutoff timestamptz;
+    expected jsonb;
+    actual jsonb;
+BEGIN
+    SELECT (data->>'profile_cutoff')::timestamptz, data->'profile_ledger'
+        INTO cutoff, expected FROM restore_policy;
+    IF to_regclass('public.username_claims') IS NOT NULL THEN
+        PERFORM sc_verify_usernames();
+        actual := (__PROFILE_LEDGER__);
+        IF cutoff IS NULL OR expected IS DISTINCT FROM coalesce(actual, '{}'::jsonb) THEN
+            RAISE EXCEPTION 'Stale profile ownership or version';
+        END IF;
+    ELSIF expected IS NOT NULL THEN
+        RAISE EXCEPTION 'Missing profile registry';
+    END IF;
+END
+$profiles$;
+
 -- Do not restore a previous password, lost key, admin privilege or spent code.
 -- A newer PITR point is required if the authentication state has diverged.
 DO $guard$

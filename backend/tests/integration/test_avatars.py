@@ -71,3 +71,7 @@ async def test_profile_avatar_refreshes_owner_and_existing_chats(
         account(alice): second,
         account(bob): None,
     }
+    for _ in range(2):
+        assert (await api.delete("me/avatar", headers=auth(alice))).status_code == 204
+    assert (await snapshot(other))["own_avatar_id"] is None
+    assert (await api.get(url, headers=auth(bob))).status_code == 404

@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from simplechat.shared.errors import AppError
+
 
 @dataclass(frozen=True, slots=True)
 class Profile:
@@ -18,6 +20,48 @@ class PublishedProfile(Profile):
     """Only for synchronising the public directory with Identity."""
 
     profile_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProfile(Profile):
+    bio: str | None = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class OwnProfile(PublicProfile):
+    profile_version: int
+    can_edit_profile: bool
+    can_change_username: bool
+    username_change_available_at: datetime | None
+
+
+class ProfileConflict(AppError):
+    def __init__(self, profile: OwnProfile) -> None:
+        super().__init__("profile_conflict", 409)
+        self.profile = profile
+
+
+class UsernameCooldown(AppError):
+    def __init__(self, available_at: datetime) -> None:
+        super().__init__("username_cooldown", 409)
+        self.available_at = available_at
+
+
+class ProfileEditor(Protocol):
+    async def own_profile(self, actor: UUID) -> OwnProfile: ...
+
+    async def public_profile(self, account_id: UUID) -> PublicProfile: ...
+
+    async def edit_profile(
+        self,
+        actor: UUID,
+        expected_version: int,
+        *,
+        display_name: str | None,
+        username: str | None,
+        bio: str | None,
+        set_bio: bool,
+    ) -> OwnProfile: ...
 
 
 @dataclass(frozen=True, slots=True)

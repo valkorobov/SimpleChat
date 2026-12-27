@@ -1,6 +1,6 @@
 export type MessagePart =
   | { kind: 'text'; text: string }
-  | { kind: 'mention'; text: string }
+  | { kind: 'mention'; text: string; accountId?: string }
   | { kind: 'link'; text: string; href: string }
 
 const opening = '([{（【'
@@ -47,7 +47,7 @@ function destination(value: string) {
   }
 }
 
-export function messageParts(text: string, mentions: readonly { start: number; end: number }[] = []): MessagePart[] {
+export function messageParts(text: string, mentions: readonly { start: number; end: number; account_id?: string }[] = []): MessagePart[] {
   if (!mentions.length && !/https?:\/\//i.test(text)) return text ? [{ kind: 'text', text }] : []
 
   // Server mention offsets count code points. Regex indices and slice use UTF-16.
@@ -68,10 +68,12 @@ export function messageParts(text: string, mentions: readonly { start: number; e
   let match
   while ((match = tokens.exec(text))) {
     while (next < mentions.length && offsets[mentions[next].start] < tokens.lastIndex) {
-      const { start, end } = mentions[next++]
+      const { start, end, account_id } = mentions[next++]
       const from = offsets[start]
       const to = offsets[end]
-      if (from >= cursor && to > from) emit(from, { kind: 'mention', text: text.slice(from, to) })
+      if (from >= cursor && to > from) emit(from, {
+        kind: 'mention', text: text.slice(from, to), ...(account_id && { accountId: account_id }),
+      })
     }
     // A mention inside a word must never turn a prefix of it into a link.
     if (cursor > match.index || text[tokens.lastIndex] === '<' ||

@@ -22,8 +22,6 @@ class Source(Protocol):
 
 
 class Projection(Protocol):
-    async def cached(self, key: UUID | str) -> Entry | None: ...
-
     async def merge(self, entries: list[Entry]) -> None: ...
 
     async def page(self, after: UUID | None) -> list[Entry]: ...
@@ -35,9 +33,9 @@ class Directory:
     projection: Projection
 
     async def lookup(self, key: UUID | str) -> Entry:
-        # Until renames are introduced, an exact hit identifies an immutable owner.
-        # A miss (including an unavailable local database) never establishes absence.
-        return await self.projection.cached(key) or await self.source.lookup(key)
+        # A stale hit could point at a previous owner. The other public read
+        # is /me, which must immediately reflect writes made through Identity.
+        return await self.source.lookup(key)
 
     async def reconcile(self) -> None:
         # Each page commits independently. Resuming at the beginning is safe even

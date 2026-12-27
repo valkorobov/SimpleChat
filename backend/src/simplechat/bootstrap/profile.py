@@ -40,6 +40,14 @@ class Export(BaseModel, extra="forbid"):
     after: UUID | None = None
 
 
+class ByAccounts(BaseModel, extra="forbid"):
+    ids: set[UUID] = Field(min_length=1, max_length=PAGE_SIZE)
+
+
+class Cursor(BaseModel, extra="forbid"):
+    after: UUID | None
+
+
 def identity_router(graph: Callable[..., object]) -> APIRouter:
     api = APIRouter(prefix=PREFIX)
 
@@ -54,6 +62,16 @@ def identity_router(graph: Callable[..., object]) -> APIRouter:
     async def export(data: Export, services: "Services" = Depends(graph)) -> list[PublishedProfile]:
         return await services.accounts.export_profiles(data.after, PAGE_SIZE)
 
+    @api.post("/snapshot")
+    async def snapshot(
+        data: ByAccounts | Cursor, services: "Services" = Depends(graph)
+    ) -> list[PublishedProfile]:
+        # Chat's scoped credential cannot query by username. The legacy
+        # /internal/profiles contract stays unchanged for old consumers.
+        if isinstance(data, ByAccounts):
+            return await services.accounts.published_profiles(data.ids)
+        return await services.accounts.export_profiles(data.after, PAGE_SIZE)
+
     return api
 
 
@@ -66,6 +84,17 @@ class Record(ByAccount, ByName):
 
 
 _page = TypeAdapter(list[Record])
+
+
+def page(data: object, after: UUID | None) -> list[Record]:
+    rows = _page.validate_python(data)
+    if len(rows) > PAGE_SIZE:
+        raise ValueError("Oversized profile page")
+    for row in rows:
+        if after is not None and row.account_id <= after:
+            raise ValueError("Unordered profile page")
+        after = row.account_id
+    return rows
 
 
 class Identity:
@@ -87,14 +116,7 @@ class Identity:
     @staticmethod
     async def page(after: UUID | None) -> list[Entry]:
         data = await transport.post("identity", PREFIX + "/export", {"after": after})
-        rows = _page.validate_python(data)
-        if len(rows) > PAGE_SIZE:
-            raise ValueError("Oversized profile page")
-        for row in rows:
-            if after is not None and row.account_id <= after:
-                raise ValueError("Unordered profile page")
-            after = row.account_id
-        return [row.entry() for row in rows]
+        return [row.entry() for row in page(data, after)]
 
 
 @dataclass(slots=True)
@@ -125,12 +147,15 @@ def router(database: transport.Database, actor: Callable[..., object]) -> APIRou
     return profile_router(get_reader, actor)
 
 
-async def project(session: AsyncSession, event: transport.Event) -> None:
+def record(event: transport.Event) -> Record:
     try:
-        record = Record(account_id=event.key, **event.payload)
+        return Record(account_id=event.key, **event.payload)
     except (ValidationError, TypeError):
         raise dead_letters.InvalidRecord("Invalid public profile payload") from None
-    await upsert(session, [record.entry()])
+
+
+async def project(session: AsyncSession, event: transport.Event) -> None:
+    await upsert(session, [record(event).entry()])
 
 
 async def receive(database: transport.Database, event: transport.Event) -> None:

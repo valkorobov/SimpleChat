@@ -94,17 +94,17 @@ async def test_inbox_atomic_with_projection_and_stale_event(engine: AsyncEngine)
     now = datetime.now(UTC)
     uid = uuid4()
 
-    def change(name, at):
+    def change(name, at, version):
         return Event(
             uuid4(),
             "identity.events.v1",
             uid,
             "profile.changed",
-            {"username": "simplechat", "display_name": name},
+            {"username": "simplechat", "display_name": name, "profile_version": version},
             at,
         )
 
-    event = change("Current", now)
+    event = change("Current", now, 2)
     group = "chat.profiles.v1"
 
     async def crash(session: AsyncSession, event: Event) -> None:
@@ -118,7 +118,7 @@ async def test_inbox_atomic_with_projection_and_stale_event(engine: AsyncEngine)
         assert not await session.get(Inbox, (group, event.event_id))
     await apply_once(db, group, project, event)
     await apply_once(db, group, crash, event)
-    await apply_once(db, group, project, change("Older", now - timedelta(seconds=1)))
+    await apply_once(db, group, project, change("Older", now + timedelta(seconds=1), 1))
     async with db.begin() as session:
         assert (await Directory(session).profiles({uid}))[uid].display_name == "Current"
         assert await session.scalar(select(func.count()).select_from(Inbox)) == 2
@@ -136,8 +136,12 @@ async def test_first_contact_before_registration_event(
             nonlocal calls
             calls += 1
             assert not session.in_transaction()
-            assert (service, path, body) == ("identity", "/internal/profiles", {"ids": {uid}})
-            return [dict(account_id=uid, username="alice", display_name="Alice")]
+            assert (service, path, body) == (
+                "identity",
+                "/internal/profiles/snapshot",
+                {"ids": {uid}},
+            )
+            return [dict(account_id=uid, username="alice", display_name="Alice", profile_version=2)]
 
         monkeypatch.setattr("simplechat.bootstrap.directory.post", resolve)
         directory = Directory(session)

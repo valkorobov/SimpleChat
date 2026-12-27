@@ -53,7 +53,7 @@ test('prebuild embeds one notification service and shares only the preview keych
     const appGroup = '$(AppIdentifierPrefix)dev.simplechat.mobile'
     const shared = appGroup + '.push-previews'
     assert.equal(app['aps-environment'], 'production')
-    assert.deepEqual(app['com.apple.developer.associated-domains'], ['webcredentials:chat.test'])
+    assert.deepEqual(app['com.apple.developer.associated-domains'], ['webcredentials:chat.test', 'applinks:chat.test'])
     assert.deepEqual(app['keychain-access-groups'], [appGroup, shared])
     assert.deepEqual(read(service + '/' + service + '.entitlements')['keychain-access-groups'],
       [appGroup + '.notification-service', shared])

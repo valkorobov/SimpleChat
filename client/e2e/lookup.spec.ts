@@ -35,6 +35,30 @@ test('Поиск по чатам передаёт имя только по за�
   await expect(filter).toHaveValue('@tester')
 })
 
+test('Перед открытием чата имя проверяется повторно, сбой сервера отличается от освобождения имени', async ({ page }) => {
+  await openFixture(page)
+  const opens: string[] = []
+  await page.route('**/v1/chats/direct', route => {
+    opens.push(route.request().postDataJSON().account_id)
+    return route.fulfill({ status: 403, json: { code: 'blocked' } })
+  })
+  await button(page, 'Новый чат').click()
+  await field(page, 'Поиск по имени').fill('friend4')
+  await button(page, 'Найти').click()
+  await expect(button(page, 'Открыть чат')).toBeEnabled()
+  let status = 503
+  await page.route('**/v1/profiles/by-username/friend4', route => route.fulfill({ status, json: {
+    code: status === 503 ? 'service_unavailable' : 'profile_not_found',
+  } }))
+  await button(page, 'Открыть чат').click()
+  await expect(page.getByRole('alert')).toContainText('Не удалось загрузить профиль')
+  await expect(button(page, 'Открыть чат')).toHaveCount(0)
+  status = 404
+  await page.goto('/@FRIEND4')
+  await expect(page.getByRole('alert')).toContainText('Имя недоступно')
+  expect(opens).toEqual([])
+})
+
 test('Повторный поиск участника не отправляет приглашение', async ({ page }) => {
   await openGroup(page)
   const invitations: string[] = []
@@ -56,6 +80,64 @@ test('Повторный поиск участника не отправляет
   await invite.press('Enter')
   await expect(button(page, 'Пригласить участника')).toBeVisible()
   expect(invitations).toEqual(['00000000-0000-4000-8000-000000000103'])
+})
+
+test('Новому владельцу имени нужно подтвердить приглашение отдельно', async ({ page }) => {
+  await openGroup(page)
+  let owner = { account_id: '00000000-0000-4000-8000-000000000103', username: 'friend4', display_name: 'Первый' }
+  const invited: string[] = []
+  await page.route('**/v1/profiles/by-username/friend4', route => route.fulfill({ json: owner }))
+  await page.route('**/v1/chats/*/invites', route => {
+    invited.push(route.request().postDataJSON().account_id)
+    return route.fulfill({ status: 201, json: {} })
+  })
+  await button(page, 'Сведения о чате').click()
+  await button(page, 'Пригласить участника').click()
+  await field(page, 'Поиск по имени').fill('friend4')
+  await button(page, 'Найти').click()
+  await expect(page.getByText('Первый', { exact: true })).toBeVisible()
+  owner = { ...owner, display_name: 'Второй', account_id: '00000000-0000-4000-8000-000000000109' }
+  await button(page, 'Пригласить').click()
+  await expect(page.getByRole('alert')).toContainText('другой владелец')
+  await expect(page.getByText('Второй', { exact: true })).toBeVisible()
+  expect(invited).toEqual([])
+  await button(page, 'Пригласить').click()
+  await expect(button(page, 'Пригласить участника')).toBeVisible()
+  expect(invited).toEqual([owner.account_id])
+})
+
+test('Старое упоминание открывает профиль по UUID, текст рядом остаётся текстом', async ({ page }) => {
+  await openGroup(page)
+  const input = field(page, 'Сообщение')
+  await input.fill('Привет @friend1')
+  await button(page, 'Упомянуть @friend1').click()
+  await input.press('End')
+  await input.pressSequentially('и @friend1!')
+  await button(page, 'Отправить').click()
+  const link = page.getByTestId('message-history').getByRole('button', { name: '@friend1', exact: true })
+  await expect(link).toHaveCount(1)
+  const lookups: string[] = []
+  await page.route('**/v1/profiles/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/avatar')) return route.fallback()
+    lookups.push(path)
+    return route.fulfill({ json: { account_id: path.split('/').pop(),
+      username: 'updated', display_name: 'Новое имя', bio: 'Уже после смены имени' } })
+  })
+  await link.click()
+  await expect(page.getByRole('dialog').getByText('@updated')).toBeVisible()
+  expect(lookups).toEqual(['/v1/profiles/00000000-0000-4000-8000-000000000100'])
+})
+
+test('После смены имени в группе Web оставляет черновик и предлагает новый выбор', async ({ page }) => {
+  await openGroup(page)
+  const input = field(page, 'Сообщение')
+  await input.fill('Привет @friend1')
+  await button(page, 'Упомянуть @friend1').click()
+  await page.route('**/v1/chats/*/members', route => route.fulfill({ json: { items: [], invites: [] } }))
+  await button(page, 'Отправить').click()
+  await expect(page.getByText(/Участник вышел из группы или сменил имя/)).toBeVisible()
+  await expect(input).toHaveValue('Привет @friend1 ')
 })
 
 test('Перетаскивание файла над списком не меняет вложение открытого чата', async ({ page }) => {

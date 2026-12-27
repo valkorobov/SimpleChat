@@ -54,6 +54,7 @@ class GroupService:
     ids: Ids
     media: Avatars
     prepare_profiles: Callable[[set[UUID]], Awaitable[None]] | None = None
+    refresh_members: Callable[[set[UUID]], Awaitable[None]] | None = None
 
     async def _change(
         self, chat: UUID, account: UUID | None = None, membership: MembershipChange | None = None
@@ -136,20 +137,33 @@ class GroupService:
     async def members(
         self, actor: UUID, chat: UUID
     ) -> tuple[list[tuple[Peer, Role, UUID | None]], list[InviteView]]:
-        async with self.uow.transaction(snapshot=True):
-            grant = await self.access.authorize(actor, chat, None, write=False)
-            if not grant.group:
-                raise AppError("chat_not_found", 404)
-            members = await self.store.members(chat)
-            peers = await self.profiles.profiles(set(members))
-            avatars = await self.media.avatars(set(members), set())
-            invites = (
-                await self.store.pending(self.clock.now(), chat=chat)
-                if grant.role != "member"
-                else []
-            )
-            people = [(peers[key], m.role, avatars.get(key)) for key, m in members.items()]
-            return people, await self._expand(invites)
+        # Mention suggestions must work while Kafka is delayed. Never wait
+        # for Identity inside the snapshot. Recheck access after the RPC and
+        # make one extra pass if a new person joined in the meantime.
+        refreshed: set[UUID] = set()
+        for attempt in range(3):
+            async with self.uow.transaction(snapshot=True):
+                grant = await self.access.authorize(actor, chat, None, write=False)
+                if not grant.group:
+                    raise AppError("chat_not_found", 404)
+                members = await self.store.members(chat)
+                invites = (
+                    await self.store.pending(self.clock.now(), chat=chat)
+                    if grant.role != "member"
+                    else []
+                )
+                ids = set(members) | {
+                    uid for i, _ in invites for uid in (i.inviter_id, i.recipient_id)
+                }
+                if not self.refresh_members or ids <= refreshed:
+                    peers = await self.profiles.profiles(set(members))
+                    avatars = await self.media.avatars(set(members), set())
+                    people = [(peers[key], m.role, avatars.get(key)) for key, m in members.items()]
+                    return people, await self._expand(invites)
+            if attempt < 2:
+                await self.refresh_members(ids)
+                refreshed = ids
+        raise AppError("service_unavailable", 503)
 
     async def invites(self, actor: UUID) -> list[InviteView]:
         async with self.uow.transaction(snapshot=True):

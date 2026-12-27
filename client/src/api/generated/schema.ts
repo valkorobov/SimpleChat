@@ -768,10 +768,29 @@ export interface paths {
         /** Put Profile Avatar */
         put: operations["put_profile_avatar_v1_me_avatar_put"];
         post?: never;
-        delete?: never;
+        /** Delete Profile Avatar */
+        delete: operations["delete_profile_avatar_v1_me_avatar_delete"];
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Own Profile */
+        get: operations["own_profile_v1_me_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Profile */
+        patch: operations["edit_profile_v1_me_profile_patch"];
         trace?: never;
     };
     "/v1/messages/{message_id}": {
@@ -942,6 +961,23 @@ export interface paths {
         };
         /** Find Profile */
         get: operations["find_profile_v1_profiles_by_username__username__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/profiles/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Profile */
+        get: operations["public_profile_v1_profiles__account_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2279,6 +2315,28 @@ export interface components {
             /** Votes */
             votes: components["schemas"]["RequestInfo"][];
         };
+        /** OwnProfile */
+        OwnProfile: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Bio */
+            bio: string | null;
+            /** Can Change Username */
+            can_change_username: boolean;
+            /** Can Edit Profile */
+            can_edit_profile: boolean;
+            /** Display Name */
+            display_name: string;
+            /** Profile Version */
+            profile_version: number;
+            /** Username */
+            username: string;
+            /** Username Change Available At */
+            username_change_available_at: string | null;
+        };
         /** Owner */
         Owner: {
             /**
@@ -2379,6 +2437,26 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ProfileUpdate */
+        ProfileUpdate: {
+            /** Bio */
+            bio?: string | null;
+            /** Display Name */
+            display_name?: string;
+            /** Expected Version */
+            expected_version: number;
+            /** Username */
+            username?: string;
+        };
+        /** ProfileVersionError */
+        ProfileVersionError: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "profile_conflict";
+            profile: components["schemas"]["OwnProfile"];
+        };
         /** Progress */
         Progress: {
             /** Approved */
@@ -2398,6 +2476,20 @@ export interface components {
             password?: string | null;
             /** Totp */
             totp?: string | null;
+        };
+        /** PublicProfile */
+        PublicProfile: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Bio */
+            bio: string | null;
+            /** Display Name */
+            display_name: string;
+            /** Username */
+            username: string;
         };
         /** @enum {string} */
         "Purpose-Output": "full" | "totp";
@@ -2835,6 +2927,27 @@ export interface components {
              * Format: uuid
              */
             upload_id: string;
+        };
+        /** UsernameCooldownError */
+        UsernameCooldownError: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "username_cooldown";
+            /**
+             * Username Change Available At
+             * Format: date-time
+             */
+            username_change_available_at: string;
+        };
+        /** UsernameTakenError */
+        UsernameTakenError: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "username_taken";
         };
         /** ValidationError */
         ValidationError: {
@@ -4720,6 +4833,113 @@ export interface operations {
             };
         };
     };
+    delete_profile_avatar_v1_me_avatar_delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    own_profile_v1_me_profile_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnProfile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_profile_v1_me_profile_patch: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnProfile"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileVersionError"] | components["schemas"]["UsernameCooldownError"] | components["schemas"]["UsernameTakenError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_v1_messages__message_id__delete: {
         parameters: {
             query?: never;
@@ -5263,6 +5483,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_profile_v1_profiles__account_id__get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicProfile"];
                 };
             };
             /** @description Validation Error */
