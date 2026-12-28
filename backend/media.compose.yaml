@@ -12,9 +12,10 @@ services:
       - objects:/data
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9000/minio/health/ready"]
-      interval: 5s
+      start_period: 60s
+      interval: 30s
       timeout: 4s
-      retries: 20
+      retries: 3
 
   clamav:
     image: clamav/clamav:stable-debian13-slim

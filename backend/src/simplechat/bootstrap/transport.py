@@ -17,10 +17,17 @@ from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from opentelemetry.trace import SpanKind, StatusCode
 from pydantic import TypeAdapter
-from sqlalchemy import BigInteger, DateTime, Identity, delete, select, text
+from sqlalchemy import BigInteger, DateTime, Identity, delete, event, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import (
+    Mapped,
+    ORMExecuteState,
+    Session,
+    UOWTransaction,
+    mapped_column,
+    sessionmaker,
+)
 
 from simplechat.bootstrap import dead_letters
 from simplechat.shared import telemetry
@@ -318,7 +325,39 @@ def _brokers() -> str:
     return os.environ["SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS"]
 
 
+def _outbox_wakeup(database: Database) -> asyncio.Event:
+    """Wake only this role's publisher after a local write becomes visible."""
+    ready = asyncio.Event()
+    sessions = sessionmaker()
+
+    # Both explicit inserts and trigger-generated events (e.g. media status
+    # updates) matter. Neither reads nor the publisher's DELETE wake it again.
+    @event.listens_for(sessions, "do_orm_execute")
+    def statement(state: ORMExecuteState) -> None:
+        if state.is_insert or state.is_update:
+            state.session.info["outbox_pending"] = True
+
+    @event.listens_for(sessions, "after_flush")
+    def flushed(session: Session, _: UOWTransaction) -> None:
+        if session.new or session.dirty:
+            session.info["outbox_pending"] = True
+
+    @event.listens_for(sessions, "after_commit")
+    def committed(session: Session) -> None:
+        if not session.in_nested_transaction() and session.info.pop("outbox_pending", False):
+            ready.set()
+
+    @event.listens_for(sessions, "after_rollback")
+    def rolled_back(session: Session) -> None:
+        if not session.in_nested_transaction():
+            session.info.pop("outbox_pending", None)
+
+    database.configure(sync_session_class=sessions)
+    return ready
+
+
 async def publish(database: Database) -> None:
+    ready = _outbox_wakeup(database)
     delay = 1
     while True:
         try:
@@ -329,10 +368,17 @@ async def publish(database: Database) -> None:
                 stack.push_async_callback(producer.stop)
                 await producer.start()
                 while True:
+                    # A commit during the SELECT must survive until the next check.
+                    ready.clear()
                     count = await publish_batch(database, producer)
                     delay = 1
                     if not count:
-                        await asyncio.sleep(0.075)
+                        # Reconcile other replicas, raw SQL and missed hints.
+                        try:
+                            async with asyncio.timeout(0.5):
+                                await ready.wait()
+                        except TimeoutError:
+                            pass
         except Exception as error:
             telemetry.failure("kafka.publish", error)
             logger.warning("Outbox publication failed (%s), retrying", type(error).__name__)

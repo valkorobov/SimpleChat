@@ -1,0 +1,93 @@
+"""Local commit hints accelerate the publisher without replacing reconciliation."""
+
+import asyncio
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from simplechat.bootstrap import transport
+from simplechat.identity.infrastructure.persistence.models import AccountRow, ProfileRow
+
+pytestmark = pytest.mark.integration
+
+
+async def test_only_local_committed_writes_wake_the_publisher(engine, identity_engine):
+    chat = async_sessionmaker(engine)
+    identity = async_sessionmaker(identity_engine)
+    messages = transport._outbox_wakeup(chat)
+    profiles = transport._outbox_wakeup(identity)
+    async with chat() as session:
+        async with session.begin():
+            await transport.emit(session, "chat.events.v1", uuid4(), "user.changed", {})
+            await session.rollback()
+        async with session.begin():
+            await session.execute(text("SELECT 1"))
+            await session.execute(select(transport.Outbox))
+        assert not messages.is_set()
+        async with session.begin():
+            async with session.begin_nested():
+                await transport.emit(session, "chat.events.v1", uuid4(), "user.changed", {})
+            assert not messages.is_set()
+    assert messages.is_set() and not profiles.is_set()
+    messages.clear()
+
+    # Acknowledging a batch and checking the empty queue cannot start a busy loop.
+    producer = AsyncMock()
+    producer.send.return_value = asyncio.get_running_loop().create_future()
+    producer.send.return_value.set_result(None)
+    assert await transport.publish_batch(chat, producer) == 1
+    assert await transport.publish_batch(chat, producer) == 0
+    assert not messages.is_set()
+
+    # Profile writes generate outbox rows via PostgreSQL triggers.
+    uid = uuid4()
+    async with identity.begin() as session:
+        session.add(AccountRow(id=uid, login="alice", created_at=datetime.now(UTC)))
+        await session.flush()
+        session.add(ProfileRow(account_id=uid, username="alice", display_name="Alice"))
+        await session.flush()
+        assert not profiles.is_set()
+    assert profiles.is_set()
+    profiles.clear()
+    async with identity.begin() as session:
+        await session.execute(update(ProfileRow).values(display_name="Ally"))
+    assert profiles.is_set() and not messages.is_set()
+    async with identity() as session:
+        kinds = list(await session.scalars(select(transport.Outbox.kind)))
+        assert kinds == ["profile.changed", "profile.changed"]
+
+
+async def test_publisher_reconciles_commits_without_local_hints(engine, monkeypatch):
+    producer = AsyncMock()
+    producer.send.return_value = asyncio.get_running_loop().create_future()
+    producer.send.return_value.set_result(None)
+    monkeypatch.setattr(transport, "AIOKafkaProducer", lambda **kwargs: producer)
+    monkeypatch.setenv("SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS", "unused")
+    checked = asyncio.Event()
+    published = asyncio.Event()
+    batch = transport.publish_batch
+
+    async def observe(database, broker):
+        count = await batch(database, broker)
+        if not count:
+            (published if producer.send.await_count else checked).set()
+        return count
+
+    monkeypatch.setattr(transport, "publish_batch", observe)
+    worker = asyncio.create_task(transport.publish(async_sessionmaker(engine)))
+    try:
+        async with asyncio.timeout(5):
+            await checked.wait()
+            async with async_sessionmaker(engine).begin() as other:
+                await transport.emit(other, "chat.events.v1", uuid4(), "user.changed", {})
+            await published.wait()
+    finally:
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+    producer.send.assert_awaited_once()
+    producer.stop.assert_awaited_once()

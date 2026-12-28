@@ -28,10 +28,11 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
+      - ./kafka-health.sh:/kafka-health.sh:ro
     healthcheck:
-      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
-      interval: 20s
-      timeout: 10s
+      test: ["CMD", "/bin/bash", "/kafka-health.sh"]
+      interval: 30s
+      timeout: 5s
       start_period: 30s
       retries: 5
 
@@ -76,9 +77,10 @@ services:
       - redis-data:/data
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
-      interval: 5s
+      start_period: 60s
+      interval: 30s
       timeout: 3s
-      retries: 10
+      retries: 3
 
   redisinsight:
     <<: *events
