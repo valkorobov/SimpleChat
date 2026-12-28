@@ -78,6 +78,9 @@ async def test_batch_waits_for_every_ack_before_deleting(engine: AsyncEngine) ->
     async with asyncio.timeout(5):
         publication = asyncio.create_task(publish_batch(db, DelayedBroker()))
         await sent.wait()
+        # The fast empty check must never let a second publisher bypass the lock.
+        assert await publish_batch(db, DelayedBroker()) == 0
+        assert len(acks) == 3
         acks[2].set_result(None)
         acks[0].set_result(None)
         async with db.begin() as session:

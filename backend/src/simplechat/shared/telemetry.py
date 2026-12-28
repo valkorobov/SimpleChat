@@ -7,19 +7,8 @@ from contextlib import contextmanager
 
 from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
-from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.logs import Logger, SeverityNumber
 from opentelemetry.metrics import Meter, NoOpMeterProvider
-from opentelemetry.sdk.logs import LoggerProvider
-from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.trace import Link, Span, SpanKind, StatusCode, Tracer
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from opentelemetry.util.types import Attributes
@@ -53,6 +42,14 @@ class Instruments:
         self.up = meter.create_gauge("simplechat.service.up")
         self.pending = meter.create_gauge("simplechat.outbox.pending")
         self.oldest = meter.create_gauge("simplechat.outbox.oldest", unit="s")
+        self.queue_checks = meter.create_counter("simplechat.queue.checks")
+        self.queue_wakes = meter.create_counter("simplechat.queue.wakes")
+        self.consumer_polls = meter.create_counter("simplechat.consumer.polls")
+        self.queue_wait = meter.create_histogram(
+            "simplechat.queue.wait",
+            unit="s",
+            explicit_bucket_boundaries_advisory=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60),
+        )
         self.push_ready = meter.create_gauge("simplechat.push.ready")
         self.push_oldest = meter.create_gauge("simplechat.push.oldest", unit="s")
         self.push_attempt = meter.create_histogram(
@@ -85,6 +82,18 @@ metrics = Instruments(NoOpMeterProvider().get_meter("simplechat"))
 
 @contextmanager
 def exporting(service: str) -> Iterator[None]:
+    from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+    from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
+
     # Each service has one process. Keep providers private and release all exporter threads.
     global tracer, metrics, _logger
     resource = Resource.create({"service.name": service, "service.namespace": "simplechat"})

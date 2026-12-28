@@ -2,13 +2,16 @@
 
 import asyncio
 import threading
+from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
+from simplechat.bootstrap import media as worker
+from simplechat.bootstrap import transport
 from simplechat.bootstrap.media import (
     COMMANDS,
     EVENTS,
@@ -22,6 +25,7 @@ from simplechat.media.infrastructure import processing
 from simplechat.media.infrastructure.jobs import run_one
 from simplechat.media.infrastructure.persistence.models import AssetRow, MediaJob
 from simplechat.media.infrastructure.storage import Storage
+from simplechat.shared import telemetry
 from simplechat.shared.runtime import SystemClock
 from tests.integration.test_media import picture
 
@@ -71,6 +75,132 @@ async def process(db: Database, media: Database, identifier: UUID) -> Event:
     await apply_once(media, "media", receive_command, cmd)
     await apply_once(media, "media", receive_command, cmd)
     return cmd
+
+
+@pytest.mark.parametrize("local", [True, False])
+async def test_worker_wakes_after_commit_during_an_empty_poll(cluster, monkeypatch, local):
+    database = cluster.database("media")
+    storage = MagicMock(spec=Storage)
+    wakes = MagicMock()
+    idle, committed, drained = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    payload = {"upload_id": str(uuid4()), "private": False, "incoming": True}
+    command = Event(uuid4(), COMMANDS, uuid4(), "media.delete", payload, SystemClock().now())
+
+    async def consume(group, topics, handle):
+        assert group == "media" and topics == [COMMANDS]
+        await idle.wait()
+        if local:
+            await handle(command)
+        else:
+            # A different replica commits. The local duplicate carries no signal.
+            await apply_once(database, "media", receive_command, command)
+        await handle(command)
+        committed.set()
+
+    async def poll(*args, on_idle):
+        async def pause(deadline):
+            if committed.is_set():
+                drained.set()
+            else:
+                # The command commits between the SELECT and the actual wait.
+                idle.set()
+                await committed.wait()
+            await on_idle(deadline)
+
+        return await run_one(*args, on_idle=pause)
+
+    monkeypatch.setattr(transport, "consume", consume)
+    monkeypatch.setattr(telemetry.metrics, "queue_wakes", wakes)
+    monkeypatch.setattr(worker, "run_one", poll)
+    monkeypatch.setattr(worker, "RECHECK_SECONDS", 60 if local else 0.05)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        task = tasks.create_task(worker.run_media(database, storage))
+        await drained.wait()
+        task.cancel()
+    wakes.add.assert_called_once_with(
+        1, {"queue": "media", "source": "signal" if local else "timer"}
+    )
+    storage.remove.assert_called_once_with(f"incoming/{payload['upload_id']}")
+    assert (await latest(database, EVENTS)).kind == "media.deleted"
+
+
+async def test_only_newly_ready_media_jobs_wake_after_commit(cluster, monkeypatch):
+    database = cluster.database("media")
+    ready = asyncio.Event()
+    payload = {"upload_id": str(uuid4()), "private": False, "incoming": True}
+    command = Event(uuid4(), COMMANDS, uuid4(), "media.delete", payload, SystemClock().now())
+    schedule = worker.schedule
+
+    def abort(session):
+        assert not ready.is_set()
+        raise RuntimeError("abort")
+
+    async def rollback(session, *args):
+        assert await schedule(session, *args)
+        event.listen(session.sync_session, "before_commit", abort)
+        return True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "schedule", rollback)
+        with pytest.raises(RuntimeError, match="abort"):
+            await worker._accept(database, ready, command)
+    assert not ready.is_set()
+    await worker._accept(database, ready, command)
+    assert ready.is_set()
+    ready.clear()
+    await worker._accept(database, ready, replace(command, event_id=uuid4()))
+    assert not ready.is_set()
+
+    assert await run_one(database, MagicMock(spec=Storage), _publish, SystemClock().now())
+    result = await latest(database, EVENTS)
+    # A fresh command for a finished deletion only republishes its result.
+    await worker._accept(database, ready, replace(command, event_id=uuid4()))
+    assert (await latest(database, EVENTS)).event_id != result.event_id
+    assert not ready.is_set()
+
+    private = replace(command, event_id=uuid4(), payload=payload | {"private": True})
+    await worker._accept(database, ready, private)
+    assert ready.is_set()
+    ready.clear()
+    async with database.begin() as session:
+        job = await session.get(MediaJob, command.key)
+        job.lease = uuid4()
+        job.available_at = SystemClock().now() + timedelta(minutes=15)
+    await worker._accept(database, ready, replace(private, event_id=uuid4()))
+    assert not ready.is_set()
+
+
+async def test_locked_job_is_skipped_when_finding_next_retry(cluster):
+    database = cluster.database("media")
+    engine = cluster.engines["media"].sync_engine
+    store = MagicMock(spec=Storage)
+    now = SystemClock().now()
+    due = now + timedelta(milliseconds=250)
+    key = uuid4()
+    async with database.begin() as session:
+        for id_, when in ((key, now), (uuid4(), due), (uuid4(), now + timedelta(minutes=15))):
+            session.add(
+                MediaJob(
+                    id=id_,
+                    kind="media.delete",
+                    payload={"upload_id": str(uuid4()), "private": False, "incoming": True},
+                    available_at=when,
+                )
+            )
+    idle = AsyncMock()
+    queries = MagicMock()
+    async with database.begin() as lock:
+        await lock.get(MediaJob, key, with_for_update=True)
+        event.listen(engine, "before_cursor_execute", queries)
+        try:
+            assert not await run_one(database, store, _publish, now, on_idle=idle)
+        finally:
+            event.remove(engine, "before_cursor_execute", queries)
+        queries.assert_called_once()
+        idle.assert_awaited_once_with(due)
+        assert await run_one(database, store, _publish, due)
+    assert await run_one(database, store, _publish, due)
+    assert store.remove.call_count == 2
 
 
 async def test_ready_cleanup_and_replay(

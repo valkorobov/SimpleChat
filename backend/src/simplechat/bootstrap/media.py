@@ -3,31 +3,42 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.bootstrap import transport
 from simplechat.bootstrap.forwarding import COPY_TTL
 from simplechat.bootstrap.transport import Database, Event, consume_once, emit
 from simplechat.media.infrastructure.jobs import Payload, run_one, schedule
 from simplechat.media.infrastructure.persistence.models import AssetRow
 from simplechat.media.infrastructure.storage import Storage
+from simplechat.shared import telemetry
 from simplechat.shared.runtime import SystemClock
 
 logger = logging.getLogger(__name__)
 COMMANDS = "media.commands.v1"
 EVENTS = "media.events.v1"
+GROUP = "media"
 TERMINAL = ("cancelled", "expired", "rejected")
+RECHECK_SECONDS = 2.0
 
 
 async def _publish(session: AsyncSession, asset: UUID, kind: str, payload: Payload) -> None:
     await emit(session, EVENTS, asset, kind, payload)
 
 
-async def receive_command(session: AsyncSession, event: Event) -> None:
-    await schedule(session, event.key, event.kind, event.payload, _publish)
+async def receive_command(session: AsyncSession, event: Event) -> bool:
+    return await schedule(session, event.key, event.kind, event.payload, _publish)
+
+
+async def _accept(database: Database, ready: asyncio.Event, event: Event) -> None:
+    # A new inbox marker may only replay an existing result to the outbox.
+    if await transport.apply_once(database, GROUP, receive_command, event):
+        ready.set()
 
 
 async def receive_result(session: AsyncSession, event: Event) -> None:
@@ -118,15 +129,29 @@ async def _cleanup(db: Database) -> None:
         await asyncio.sleep(10)
 
 
-async def _work(db: Database, storage: Storage) -> None:
+async def _work(db: Database, storage: Storage, ready: asyncio.Event) -> None:
+    async def idle(deadline: datetime | None) -> None:
+        # A retry can become due before the next cross-replica reconciliation.
+        delay = RECHECK_SECONDS
+        if deadline is not None:
+            delay = min(delay, (deadline - SystemClock().now()).total_seconds())
+        try:
+            async with asyncio.timeout(delay):
+                await ready.wait()
+            source = "signal"
+        except TimeoutError:
+            source = "timer"
+        telemetry.metrics.queue_wakes.add(1, {"queue": "media", "source": source})
+
     initialized = False
     while True:
         try:
             if not initialized:
                 await asyncio.to_thread(storage.init)
                 initialized = True
-            if not await run_one(db, storage, _publish, SystemClock().now()):
-                await asyncio.sleep(0.5)
+            # A command committed during the query must still wake the waiter.
+            ready.clear()
+            await run_one(db, storage, _publish, SystemClock().now(), on_idle=idle)
         except Exception as exc:
             logger.warning("Media jobs unavailable (%s), retrying", type(exc).__name__)
             await asyncio.sleep(5)
@@ -139,6 +164,7 @@ async def run_chat(database: Database) -> None:
 
 
 async def run_media(database: Database, storage: Storage) -> None:
+    ready = asyncio.Event()
     async with asyncio.TaskGroup() as group:
-        group.create_task(consume_once(database, "media", [COMMANDS], receive_command))
-        group.create_task(_work(database, storage))
+        group.create_task(transport.consume(GROUP, [COMMANDS], partial(_accept, database, ready)))
+        group.create_task(_work(database, storage, ready))

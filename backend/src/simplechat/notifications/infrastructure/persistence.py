@@ -185,10 +185,10 @@ async def schedule(
     membership_seq: int | None = None,
     event_id: int | None = None,
     allow_web: bool = False,
-) -> None:
+) -> set[Channel]:
     # No new installations or reassigned tokens may inherit earlier alerts.
     # The caller inserts the inbox marker in this same transaction.
-    await session.execute(
+    channels = await session.scalars(
         text("""
             INSERT INTO push_jobs(
                 device_id, message_id, membership_id, membership_seq, event_id, created_at
@@ -207,6 +207,7 @@ async def schedule(
               AND :created > now()-interval '24 hours'
             ORDER BY d.id FOR KEY SHARE OF d
             ON CONFLICT DO NOTHING
+            RETURNING (SELECT channel FROM push_devices WHERE id=push_jobs.device_id)
         """),
         dict(
             account=account_id,
@@ -218,6 +219,7 @@ async def schedule(
             allow_web=allow_web,
         ),
     )
+    return set(channels)
 
 
 class SqlPushStore:

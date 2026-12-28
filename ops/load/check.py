@@ -34,6 +34,10 @@ def violations(report):
     if failures * 200 >= sum(statuses.values()):
         yield "Доля ответов HTTP 5xx достигла 0,5%"
     timing = report["milliseconds"]
+    if report.get("idle_seconds"):
+        for key in ("after_idle.send", "after_idle.display"):
+            if timing.get(key, {}).get("n") != 1:
+                yield f"{key} — нет результата для первого сообщения после простоя"
     if report.get("presence") and (
         report["pongs"] < 280 or timing.get("presence", {}).get("n") != 300
     ):

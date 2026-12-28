@@ -44,6 +44,8 @@ class Load:
         self.metrics = defaultdict(list)
         self.sizes = defaultdict(list)
         self.accepted, self.visible = {}, {}
+        self.idle_seconds = 0
+        self.first_after_idle = None
         self.errors, self.statuses = Counter(), Counter()
         self.frames = self.retries = self.denied = 0
         self.closing = False
@@ -178,6 +180,9 @@ class Load:
         if key in self.accepted or result["client_message_id"] != body["client_message_id"]:
             self.errors["duplicate_ack"] += 1
         self.accepted[key] = (phase, start, body["text"])
+        if self.idle_seconds and phase == "steady" and seq == 0:
+            self.first_after_idle = key
+            self.metrics["after_idle.send"].append(self.metrics["steady.send"][-1])
         if retry:
             repeated = await self.api(
                 user, path, method="POST", payload=body, membership=self.members[i, user]
@@ -261,7 +266,8 @@ class Load:
                 }
                 jobs.create_task(self.writers[author].send(json.dumps(data)))
 
-    async def run(self, smoke):
+    async def run(self, smoke, *, idle_seconds=0):
+        self.idle_seconds = idle_seconds
         stagger = self.presence and not smoke
         for pos in range(0, 300, 20):
             if pos != 180:
@@ -272,6 +278,17 @@ class Load:
         await asyncio.gather(*(self.connect(i, True) for i in range(180, 200)))
         if len(self.tasks) != 300 or any(t.done() for t in self.tasks):
             raise RuntimeError("300 live sockets required")
+        if idle_seconds:
+            # Keep all sockets connected. Use the first scheduled group message
+            # as the probe so the workload and deduplication counts stay intact.
+            for _ in range(100):
+                if self.accepted.keys() <= self.visible.keys():
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                raise RuntimeError("Warmup delivery incomplete before idle window")
+            print(f"Pausing writes for {idle_seconds} seconds", flush=True)
+            await asyncio.sleep(idle_seconds)
         async with asyncio.TaskGroup() as jobs:
             if not smoke:
                 jobs.create_task(self.lost_signal())
@@ -323,7 +340,10 @@ class Load:
             if key not in self.visible or self.visible[key][1] != text:
                 self.errors["missing_display"] += 1
             else:
-                self.metrics[phase + ".display"].append(self.visible[key][0] - start)
+                elapsed = self.visible[key][0] - start
+                self.metrics[phase + ".display"].append(elapsed)
+                if key == self.first_after_idle:
+                    self.metrics["after_idle.display"].append(elapsed)
         count = await db.fetchval("SELECT count(*) FROM messages")
         if count != 100199 + len(self.accepted):
             self.errors["unexpected_row_count"] += 1
@@ -378,6 +398,18 @@ async def main():
         "--typing", action="store_true", help="Enable presence and typing for 50 pairs"
     )
     parser.add_argument("--presence", action="store_true")
+    parser.add_argument(
+        "--fetch-wait-ms",
+        type=int,
+        choices=(500, 1000, 2000),
+        help="Override Kafka fetch_max_wait_ms for this disposable stack",
+    )
+    parser.add_argument(
+        "--idle-seconds",
+        type=int,
+        default=0,
+        help="Pause writes after warmup and time the first steady-phase message",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--trace-ratio", type=float, help="Enable the OTLP pipeline and sample 0..1 of root traces"
@@ -385,7 +417,11 @@ async def main():
     options = parser.parse_args()
     if options.trace_ratio is not None and not 0 <= options.trace_ratio <= 1:
         parser.error("--trace-ratio must be between 0 and 1")
-    async with environment(options.trace_ratio, typing=options.typing) as (
+    if options.idle_seconds < 0:
+        parser.error("--idle-seconds must be non-negative")
+    async with environment(
+        options.trace_ratio, typing=options.typing, fetch_wait_ms=options.fetch_wait_ms
+    ) as (
         db,
         data,
         tls,
@@ -405,10 +441,12 @@ async def main():
                     if response.status_code != 401:
                         raise RuntimeError("Unexpected gateway response")
                     load.metrics["loopback_http"].append(clock() - started)
-                await load.run(options.smoke)
+                await load.run(options.smoke, idle_seconds=options.idle_seconds)
             finally:
                 await load.close()
             report = await load.report(db, options.smoke, stack)
+            report["fetch_wait_ms"] = options.fetch_wait_ms
+            report["idle_seconds"] = options.idle_seconds
             output = json.dumps(report, indent=2, ensure_ascii=False)
             options.output.write_text(output + "\n")
             print(output)

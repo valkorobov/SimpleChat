@@ -115,7 +115,9 @@ Identity, Chat, Realtime, Media, Notifications, Presence, File Delivery, Profile
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
-Следующий предложенный этап — [выделить Calls из Realtime](docs/calls-service-plan.md). Управление звонками и сигнализация перейдут в отдельный процесс. Основное соединение с чатами и доставка `call.changed` останутся в Realtime.
+Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). По [плану оптимизации](docs/resource-optimization-plan.md) осталось проверить результат на том же Pi и сопоставить с [первым замером](ops/load/REPORT.md#первый-замер-на-raspberry-pi-4b).
+
+Отдельно предложено [выделить Calls из Realtime](docs/calls-service-plan.md). Управление звонками и сигнализация перейдут в отдельный процесс. Основное соединение с чатами и доставка `call.changed` останутся в Realtime.
 
 | Компонент | Назначение |
 |---|---|

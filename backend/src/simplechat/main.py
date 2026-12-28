@@ -25,20 +25,13 @@ from simplechat.bootstrap import (
     realtime,
     transport,
 )
-from simplechat.bootstrap import media as media_process
-from simplechat.bootstrap import notifications as push
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
-from simplechat.bootstrap.maintenance import _purge, _purge_journal
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
-from simplechat.bootstrap.web_calls import WebInvitations
-from simplechat.conversations.api import http as conversations
-from simplechat.conversations.api.http import groups
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
 from simplechat.file_delivery import api as delivery
 from simplechat.file_delivery.application import Resolve
-from simplechat.identity.api import http as identity
 from simplechat.identity.api.http import approvals, recovery, security, sessions
 from simplechat.identity.application.use_cases import AccountService
 from simplechat.identity.application.use_cases.approvals import ApprovalService
@@ -47,18 +40,10 @@ from simplechat.identity.application.use_cases.recovery import RecoveryService
 from simplechat.identity.application.use_cases.security import SecurityService
 from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.domain.sessions import Session
-from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
-from simplechat.media.api import http as media
 from simplechat.media.application.use_cases import MediaService
-from simplechat.media.infrastructure.storage import Storage
-from simplechat.messaging.api import http as messaging
 from simplechat.messaging.application.use_cases import MessagingService
-from simplechat.notifications.api import http as notifications
 from simplechat.notifications.application.use_cases import NotificationService
-from simplechat.notifications.infrastructure.apns import APNs
-from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.shared.errors import AppError
-from simplechat.sync.infrastructure.calls import CallStore
 
 
 def create_service() -> FastAPI:
@@ -89,9 +74,22 @@ def create_app(config: Settings) -> FastAPI:
         else None
     )
     database = async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
-    storage = Storage.from_env() if service in {"chat", "media", "file-delivery"} else None
-    apns = APNs.from_env() if service == "notifications" else None
-    web_push = WebPush.from_env() if service == "notifications" else None
+    storage = None
+    if service in {"chat", "media", "file-delivery"}:
+        from simplechat.media.infrastructure.storage import Storage
+
+        storage = Storage.from_env()
+    apns = None
+    web_push = None
+    if service == "notifications":
+        from simplechat.bootstrap import notifications as push
+        from simplechat.bootstrap.web_calls import WebInvitations
+        from simplechat.notifications.api import http as notifications
+        from simplechat.notifications.infrastructure.apns import APNs
+        from simplechat.notifications.infrastructure.webpush import WebPush
+
+        apns = APNs.from_env()
+        web_push = WebPush.from_env()
     limits = RequestLimits(failure_threshold=config.failed_logins, social_limit=config.social_limit)
 
     @asynccontextmanager
@@ -129,9 +127,18 @@ def create_app(config: Settings) -> FastAPI:
                 if service in {"identity", "chat", "media"}:
                     workers.append(group.create_task(transport.publish(database)))
                 if service in {"identity", "chat"}:
+                    from simplechat.bootstrap.maintenance import _purge, _purge_journal
+
                     workers.append(group.create_task(_purge(database, service)))
                 if service == "identity":
+                    from simplechat.identity.infrastructure.persistence.security import (
+                        SqlSecurityStore,
+                    )
+
                     workers.append(group.create_task(_purge_journal(database, SqlSecurityStore)))
+                if service in {"chat", "media"}:
+                    from simplechat.bootstrap import media as media_process
+
                 if service == "chat":
                     workers.append(group.create_task(_purge_journal(database)))
                     workers.append(group.create_task(media_process.run_chat(database)))
@@ -261,6 +268,8 @@ def create_app(config: Settings) -> FastAPI:
     public = []
     internal = []
     if service == "identity":
+        from simplechat.identity.api import http as identity
+
         assert database is not None
         public.extend(
             [
@@ -290,6 +299,11 @@ def create_app(config: Settings) -> FastAPI:
             ]
         )
     elif service == "chat":
+        from simplechat.conversations.api import http as conversations
+        from simplechat.conversations.api.http import groups
+        from simplechat.media.api import http as media
+        from simplechat.messaging.api import http as messaging
+
         assert database is not None
         public.extend(
             [
@@ -328,6 +342,8 @@ def create_app(config: Settings) -> FastAPI:
         internal.append(push.voip_router(database, apns, config.push_key))
         public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
+        from simplechat.sync.infrastructure.calls import CallStore
+
         call_config = calls.CallConfig.load()
         socket_lifespan = realtime.install(
             app,

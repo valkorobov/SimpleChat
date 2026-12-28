@@ -1,56 +1,19 @@
 """One object graph per request, with one shared database transaction boundary."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from simplechat.bootstrap import notifications
-from simplechat.bootstrap.calls import CallConfig
-from simplechat.bootstrap.directory import Directory, RemoteSecurity
-from simplechat.bootstrap.forwarding import ForwardStore
-from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.bootstrap.settings import Settings
-from simplechat.conversations.application.use_cases import ConversationService
-from simplechat.conversations.application.use_cases.groups import GroupService
-from simplechat.conversations.infrastructure.integrations import (
-    PersonalChangesAdapter,
-    PreviewAdapter,
-    ProfileAdapter,
-    SecurityPreviewAdapter,
-)
-from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
-from simplechat.conversations.infrastructure.persistence.repository import SqlConversationRepository
-from simplechat.identity.application.use_cases import AccountService
-from simplechat.identity.application.use_cases.approvals import ApprovalService
-from simplechat.identity.application.use_cases.factors import FactorService
-from simplechat.identity.application.use_cases.recovery import RecoveryService
-from simplechat.identity.application.use_cases.security import SecurityService
-from simplechat.identity.application.use_cases.sessions import SessionService
-from simplechat.identity.domain.profile import ProfilePolicy
-from simplechat.identity.infrastructure.integrations import Argon2Passwords, InviteSecrets
-from simplechat.identity.infrastructure.integrations.factors import FactorCrypto
-from simplechat.identity.infrastructure.integrations.sessions import TokenSecrets
-from simplechat.identity.infrastructure.persistence.approvals import SqlApprovals
-from simplechat.identity.infrastructure.persistence.factors import SqlFactorStore
-from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
-from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
-from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
-from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
-from simplechat.media.application.use_cases import MediaService
-from simplechat.media.infrastructure.integrations import AccessAdapter
-from simplechat.media.infrastructure.persistence.repository import SqlMediaStore
-from simplechat.media.infrastructure.storage import Storage
-from simplechat.messaging.application.use_cases import MessagingService
-from simplechat.messaging.infrastructure.integrations import (
-    AttachmentAdapter,
-    ConversationAdapter,
-    JournalAdapter,
-)
-from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
-from simplechat.notifications.application.use_cases import NotificationService
-from simplechat.notifications.application.web import WebPolicy
-from simplechat.notifications.infrastructure.apns import APNs
-from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
+
+if TYPE_CHECKING:
+    from simplechat.media.infrastructure.storage import Storage
+    from simplechat.notifications.infrastructure.apns import APNs
+    from simplechat.notifications.infrastructure.webpush import WebPush
 
 
 class Services:
@@ -66,6 +29,11 @@ class Services:
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
         if service == "notifications":
+            from simplechat.bootstrap import notifications
+            from simplechat.bootstrap.calls import CallConfig
+            from simplechat.notifications.application.use_cases import NotificationService
+            from simplechat.notifications.application.web import WebPolicy
+
             push = notifications.store(session, settings.push_key)
             calls = CallConfig.load()
             self.notifications = NotificationService(
@@ -77,8 +45,30 @@ class Services:
             )
         if service not in {"identity", "chat"}:
             return
+        from simplechat.bootstrap.journal import ServiceJournal
+
         journal = ServiceJournal(session, service)
         if service == "identity":
+            from simplechat.identity.application.use_cases import AccountService
+            from simplechat.identity.application.use_cases.approvals import ApprovalService
+            from simplechat.identity.application.use_cases.factors import FactorService
+            from simplechat.identity.application.use_cases.recovery import RecoveryService
+            from simplechat.identity.application.use_cases.security import SecurityService
+            from simplechat.identity.application.use_cases.sessions import SessionService
+            from simplechat.identity.domain.profile import ProfilePolicy
+            from simplechat.identity.infrastructure.integrations import (
+                Argon2Passwords,
+                InviteSecrets,
+            )
+            from simplechat.identity.infrastructure.integrations.factors import FactorCrypto
+            from simplechat.identity.infrastructure.integrations.sessions import TokenSecrets
+            from simplechat.identity.infrastructure.persistence.approvals import SqlApprovals
+            from simplechat.identity.infrastructure.persistence.factors import SqlFactorStore
+            from simplechat.identity.infrastructure.persistence.recovery import SqlRecoveryStore
+            from simplechat.identity.infrastructure.persistence.repositories import SqlAccountStore
+            from simplechat.identity.infrastructure.persistence.security import SqlSecurityStore
+            from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
+
             self.security = SecurityService(
                 uow,
                 SqlSecurityStore(session, settings.failed_logins, settings.unusual_activity),
@@ -122,6 +112,31 @@ class Services:
             self.recovery = RecoveryService(self.factors, recovery)
         if service != "chat":
             return
+
+        from simplechat.bootstrap.directory import Directory, RemoteSecurity
+        from simplechat.bootstrap.forwarding import ForwardStore
+        from simplechat.conversations.application.use_cases import ConversationService
+        from simplechat.conversations.application.use_cases.groups import GroupService
+        from simplechat.conversations.infrastructure.integrations import (
+            PersonalChangesAdapter,
+            PreviewAdapter,
+            ProfileAdapter,
+            SecurityPreviewAdapter,
+        )
+        from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
+        from simplechat.conversations.infrastructure.persistence.repository import (
+            SqlConversationRepository,
+        )
+        from simplechat.media.application.use_cases import MediaService
+        from simplechat.media.infrastructure.integrations import AccessAdapter
+        from simplechat.media.infrastructure.persistence.repository import SqlMediaStore
+        from simplechat.messaging.application.use_cases import MessagingService
+        from simplechat.messaging.infrastructure.integrations import (
+            AttachmentAdapter,
+            ConversationAdapter,
+            JournalAdapter,
+        )
+        from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
 
         profiles = Directory(session)
         messages = SqlMessageStore(session)

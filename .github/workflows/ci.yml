@@ -74,6 +74,8 @@ jobs:
           python -m simplechat.bootstrap.databases
       - name: Verify the checked-in OpenAPI contract
         run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
+      - name: Test container resource measurements
+        run: python -m unittest discover -s ../ops/load -p test_idle.py
       - name: Run unit and PostgreSQL tests, including per-service ORM checks and legacy rollback
         id: pytest
         run: |

@@ -302,6 +302,29 @@ async def test_security_push_for_new_session_even_when_muted(
     }
 
 
+async def test_expired_last_attempt_does_not_hide_next_ready_job(api, users, database):
+    alice, boris = users
+    chat = await open_direct(api, alice, boris)
+    await put(api, boris)
+    await send_for_read(api, alice, chat)
+    async with database.begin() as db:
+        exhausted = await db.scalar(
+            text(
+                "UPDATE push_jobs SET attempts=5, available_at=now()-interval '1 minute' RETURNING id"
+            )
+        )
+    assert exhausted is not None
+    await send_for_read(api, alice, chat)
+    assert (await take(database)).job_id != exhausted
+    async with database() as db:
+        assert await db.scalar(
+            text(
+                "SELECT failed_at IS NOT NULL AND last_error='lease_expired' FROM push_jobs WHERE id=:id"
+            ),
+            {"id": exhausted},
+        )
+
+
 async def test_crash_reclaim_delayed_retry_and_inactive_token_cleanup(
     api: httpx.AsyncClient,
     users: tuple[Session, Session],

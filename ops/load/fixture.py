@@ -207,10 +207,12 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
 
 
 @asynccontextmanager
-async def environment(ratio, *, typing=False):
+async def environment(ratio, *, typing=False, fetch_wait_ms=None):
     stack = Stack(ratio)
     if typing:
         stack.env["SIMPLECHAT_TYPING"] = "1"
+    if fetch_wait_ms is not None:
+        stack.env["SIMPLECHAT_KAFKA_FETCH_WAIT_MS"] = str(fetch_wait_ms)
     print("Creating", stack.name, flush=True)
     try:
         extra = ["collector", "prometheus"] if ratio is not None else []

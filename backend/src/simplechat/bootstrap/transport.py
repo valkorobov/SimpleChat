@@ -6,8 +6,9 @@ import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from hmac import compare_digest
+from itertools import chain
 from typing import Any
 from uuid import UUID
 
@@ -264,10 +265,17 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
     # rows are locked. A crash after the broker ack can replay this batch.
     async with database.begin() as session:
         locked = await session.scalar(
-            text("SELECT pg_try_advisory_xact_lock(hashtextextended(current_user::text, 70156))")
+            text(
+                "SELECT CASE WHEN EXISTS (SELECT 1 FROM service_outbox WHERE owner=current_user) "
+                "THEN pg_try_advisory_xact_lock(hashtextextended(current_user::text, 70156)) END"
+            )
         )
         if not locked:
+            telemetry.metrics.queue_checks.add(
+                1, {"queue": "outbox", "result": "empty" if locked is None else "busy"}
+            )
             return 0
+        # Read a fresh snapshot after locking in case a previous publisher just committed.
         rows = (
             await session.scalars(
                 select(Outbox)
@@ -276,8 +284,15 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
                 .limit(100)
             )
         ).all()
+        telemetry.metrics.queue_checks.add(
+            1, {"queue": "outbox", "result": "claimed" if rows else "empty"}
+        )
         if not rows:
             return 0
+        # Record the oldest event in the batch, without per-message overhead.
+        telemetry.metrics.queue_wait.record(
+            max(0.0, (datetime.now(UTC) - rows[0].created_at).total_seconds()), {"queue": "outbox"}
+        )
         # Enqueue in outbox order so records for a key stay ordered. The producer
         # can now batch by partition. Delete nothing until every delivery succeeds.
         deliveries: list[asyncio.Future[Any]] = []
@@ -331,15 +346,24 @@ def _outbox_wakeup(database: Database) -> asyncio.Event:
     sessions = sessionmaker()
 
     # Both explicit inserts and trigger-generated events (e.g. media status
-    # updates) matter. Neither reads nor the publisher's DELETE wake it again.
+    # updates) matter. Inbox deduplication and Media leases have no outbox
+    # triggers. Any explicit emit in the same transaction still wakes us.
+    silent = {"service_inbox", "media_jobs"}
+
     @event.listens_for(sessions, "do_orm_execute")
     def statement(state: ORMExecuteState) -> None:
         if state.is_insert or state.is_update:
+            mapper = state.bind_mapper
+            if mapper is not None and getattr(mapper.class_, "__tablename__", None) in silent:
+                return
             state.session.info["outbox_pending"] = True
 
     @event.listens_for(sessions, "after_flush")
     def flushed(session: Session, _: UOWTransaction) -> None:
-        if session.new or session.dirty:
+        if any(
+            getattr(row, "__tablename__", None) not in silent
+            for row in chain(session.new, session.dirty)
+        ):
             session.info["outbox_pending"] = True
 
     @event.listens_for(sessions, "after_commit")
@@ -378,7 +402,10 @@ async def publish(database: Database) -> None:
                             async with asyncio.timeout(0.5):
                                 await ready.wait()
                         except TimeoutError:
-                            pass
+                            source = "timer"
+                        else:
+                            source = "signal"
+                        telemetry.metrics.queue_wakes.add(1, {"queue": "outbox", "source": source})
         except Exception as error:
             telemetry.failure("kafka.publish", error)
             logger.warning("Outbox publication failed (%s), retrying", type(error).__name__)
@@ -415,6 +442,13 @@ async def _deliver(
         await dead_letters.dispatch(message, accept, dlq)
 
 
+def _fetch_wait_ms() -> int:
+    value = os.getenv("SIMPLECHAT_KAFKA_FETCH_WAIT_MS", "500")
+    if value not in {"500", "1000", "2000"}:
+        raise ValueError("SIMPLECHAT_KAFKA_FETCH_WAIT_MS must be 500, 1000 or 2000")
+    return int(value)
+
+
 async def consume(
     group: str,
     topics: list[str],
@@ -422,6 +456,7 @@ async def consume(
     *,
     started: asyncio.Event | None = None,
 ) -> None:
+    fetch_wait = _fetch_wait_ms()
     delay = 1
     while True:
         try:
@@ -429,6 +464,8 @@ async def consume(
                 *topics,
                 bootstrap_servers=_brokers(),
                 group_id=group,
+                fetch_min_bytes=1,
+                fetch_max_wait_ms=fetch_wait,
                 enable_auto_commit=False,
                 auto_offset_reset="earliest",
                 isolation_level="read_committed",
@@ -441,6 +478,9 @@ async def consume(
                     started.set()
                 while True:
                     batches = await consumer.getmany(timeout_ms=1000, max_records=100)
+                    telemetry.metrics.consumer_polls.add(
+                        1, {"group": group, "result": "records" if batches else "empty"}
+                    )
                     for partition, records in batches.items():
                         if not records:
                             continue
@@ -457,10 +497,13 @@ async def consume(
             delay = min(delay * 2, 15)
 
 
-type Handler = Callable[[AsyncSession, Event], Awaitable[None]]
+type Handler[T = object] = Callable[[AsyncSession, Event], Awaitable[T]]
 
 
-async def apply_once(database: Database, group: str, handler: Handler, event: Event) -> None:
+async def apply_once[T](
+    database: Database, group: str, handler: Handler[T], event: Event
+) -> T | None:
+    """Expose the handler result only after the inbox and its changes have committed."""
     async with database.begin() as session:
         claimed = await session.scalar(
             insert(Inbox)
@@ -469,7 +512,8 @@ async def apply_once(database: Database, group: str, handler: Handler, event: Ev
             .returning(Inbox.event_id)
         )
         if claimed:
-            await handler(session, event)
+            return await handler(session, event)
+    return None
 
 
 async def consume_once(database: Database, group: str, topics: list[str], handler: Handler) -> None:

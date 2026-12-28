@@ -16,6 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.bootstrap import transport
 from simplechat.bootstrap.push_queries import (
     PAGE,
     MembershipCheck,
@@ -23,8 +24,9 @@ from simplechat.bootstrap.push_queries import (
     SecurityCheck,
     SessionCheck,
 )
-from simplechat.bootstrap.transport import Event, consume_once, post
+from simplechat.bootstrap.transport import Event, post
 from simplechat.notifications.application.delivery import (
+    Channel,
     Client,
     MembershipAlert,
     MessageAlert,
@@ -49,6 +51,7 @@ from simplechat.shared.errors import AppError
 logger = logging.getLogger(__name__)
 COMMANDS = "notification.commands.v1"
 IDENTITY = "identity.events.v1"
+GROUP = "notifications.v1"
 
 _message = TypeAdapter(MessageAlert)
 _membership = TypeAdapter(MembershipAlert)
@@ -174,7 +177,12 @@ def voip_router(database: Database, apns: APNs | None, key: bytes) -> APIRouter:
     return router
 
 
-async def handle(session: AsyncSession, event: Event, *, policy: WebPolicy = WebPolicy()) -> None:
+async def handle(
+    session: AsyncSession,
+    event: Event,
+    *,
+    policy: WebPolicy = WebPolicy(),
+) -> set[Channel]:
     """Run inside the consumer's inbox transaction. Never contact providers inline."""
     data = event.payload
     if event.topic == IDENTITY and event.kind == "session.revoked":
@@ -191,8 +199,9 @@ async def handle(session: AsyncSession, event: Event, *, policy: WebPolicy = Web
             )
         )
         await session.execute(delete(WebPushState).where(WebPushState.session_id == sid))
-    elif event.topic == COMMANDS and event.kind == "push.message":
-        await schedule(
+        return set()
+    if event.topic == COMMANDS and event.kind == "push.message":
+        return await schedule(
             session,
             event.key,
             event.created_at,
@@ -200,16 +209,16 @@ async def handle(session: AsyncSession, event: Event, *, policy: WebPolicy = Web
             membership_id=UUID(data["membership_id"]),
             allow_web=policy.allows(event.key, event.created_at),
         )
-    elif event.topic == COMMANDS and event.kind == "push.security":
-        await schedule(
+    if event.topic == COMMANDS and event.kind == "push.security":
+        return await schedule(
             session,
             event.key,
             event.created_at,
             event_id=int(data["security_event_id"]),
             allow_web=policy.allows(event.key, event.created_at),
         )
-    elif event.topic == COMMANDS and event.kind == "push.membership":
-        await schedule(
+    if event.topic == COMMANDS and event.kind == "push.membership":
+        return await schedule(
             session,
             event.key,
             event.created_at,
@@ -217,6 +226,18 @@ async def handle(session: AsyncSession, event: Event, *, policy: WebPolicy = Web
             membership_seq=int(data["membership_seq"]),
             allow_web=policy.allows(event.key, event.created_at),
         )
+    return set()
+
+
+async def _accept(
+    database: Database, policy: WebPolicy, ready: dict[Channel, asyncio.Event], event: Event
+) -> None:
+    # Keep hints local to this attempt. A rollback, duplicate inbox marker or
+    # event with no eligible devices must never wake a dispatcher.
+    queued = await transport.apply_once(database, GROUP, partial(handle, policy=policy), event)
+    for channel in queued or ():
+        if channel in ready:
+            ready[channel].set()
 
 
 async def prune(database: Database) -> None:
@@ -281,18 +302,19 @@ async def running(
     database: Database, apns: APNs | None, key: bytes, web: WebSender | None = None
 ) -> AsyncIterator[None]:
     policy = web.policy if web else WebPolicy()
+    ready: dict[Channel, asyncio.Event] = {"apns": asyncio.Event(), "web": asyncio.Event()}
     # One replica can be disabled or temporarily lack its VAPID key during a
     # rollout. Only cancel queued web jobs after *all* replicas have stopped.
     async with asyncio.TaskGroup() as group:
         consumer = group.create_task(
-            consume_once(
-                database, "notifications.v1", [COMMANDS, IDENTITY], partial(handle, policy=policy)
+            transport.consume(
+                GROUP, [COMMANDS, IDENTITY], partial(_accept, database, policy, ready)
             )
         )
         cleanup = group.create_task(_cleanup(database))
         workers = [
-            group.create_task(worker(database, sender, AESGCM(key), RemoteAccess()))
-            for sender in (apns, web)
+            group.create_task(worker(database, sender, AESGCM(key), RemoteAccess(), signal))
+            for sender, signal in ((apns, ready["apns"]), (web, ready["web"]))
             if sender is not None
         ]
         try:

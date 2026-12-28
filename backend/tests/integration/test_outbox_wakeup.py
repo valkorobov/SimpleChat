@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from simplechat.bootstrap import transport
@@ -27,6 +28,11 @@ async def test_only_local_committed_writes_wake_the_publisher(engine, identity_e
         async with session.begin():
             await session.execute(text("SELECT 1"))
             await session.execute(select(transport.Outbox))
+        assert not messages.is_set()
+        async with session.begin():
+            await session.execute(
+                insert(transport.Inbox).values(consumer="chat-media", event_id=uuid4())
+            )
         assert not messages.is_set()
         async with session.begin():
             async with session.begin_nested():

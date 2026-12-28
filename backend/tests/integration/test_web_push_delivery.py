@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 
 from simplechat.bootstrap import notifications, observability, replay
 from simplechat.bootstrap.transport import Event
+from simplechat.notifications.application.web import WebPolicy
 from simplechat.notifications.infrastructure.persistence import PushJob
 from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.notifications.infrastructure.worker import claim, deliver, worker
@@ -150,6 +151,52 @@ async def test_real_encrypted_message_membership_and_login(
         assert login["kind"] == "security" and login["login"] and login["event_id"] > 0
         assert "membership_id" not in login and "chat_id" not in login
         assert await claim(database, "web") is None
+
+
+async def test_only_newly_queued_channels_wake_after_commit(
+    app, api, users, database, service, monkeypatch
+):
+    alice, boris = users
+    async with browser(app, "private_boris") as tab:
+        await bind(tab, service.body)
+        await put(api, boris)
+        ready = {"apns": asyncio.Event(), "web": asyncio.Event()}
+        event = Event(
+            uuid4(),
+            notifications.COMMANDS,
+            UUID(account(boris)),
+            "push.security",
+            {"security_event_id": 42},
+            datetime.now(UTC),
+        )
+        handle = notifications.handle
+
+        async def rollback(*args, **kwargs):
+            assert await handle(*args, **kwargs) == {"apns", "web"}
+            assert not any(signal.is_set() for signal in ready.values())
+            raise RuntimeError("abort")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(notifications, "handle", rollback)
+            with pytest.raises(RuntimeError, match="abort"):
+                await notifications._accept(database, service.web.policy, ready, event)
+        await notifications._accept(
+            database,
+            service.web.policy,
+            ready,
+            replace(event, key=UUID(account(alice)), event_id=uuid4()),
+        )
+        assert not any(signal.is_set() for signal in ready.values())
+        await notifications._accept(database, WebPolicy(), ready, event)
+        assert ready["apns"].is_set() and not ready["web"].is_set()
+        ready["apns"].clear()
+        await notifications._accept(database, service.web.policy, ready, event)
+        assert not any(signal.is_set() for signal in ready.values())
+        # A distinct event but the same job. Only the Web row can still be inserted.
+        await notifications._accept(
+            database, service.web.policy, ready, replace(event, event_id=uuid4())
+        )
+        assert ready["web"].is_set() and not ready["apns"].is_set()
 
 
 async def test_web_failure_does_not_block_apns_or_pushkit(

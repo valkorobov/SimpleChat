@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from time import monotonic
 from uuid import UUID, uuid4
 
 import httpx
@@ -154,6 +155,7 @@ async def outages(stack, db, data, tls, endpoint, legacy):
                     ):
                         return
 
+        await stack.compose("stop", "notifications")
         async with socket() as ws:
             await stack.compose("stop", "kafka")
             first = await send()
@@ -164,8 +166,30 @@ async def outages(stack, db, data, tls, endpoint, legacy):
                 > 0,
                 "No pending event during Kafka outage",
             )
+            command = await db.fetchval(
+                """SELECT event_id FROM service_outbox
+                   WHERE topic='notification.commands.v1' AND kind='push.message'
+                     AND payload->>'message_id'=$1""",
+                first["message_id"],
+            )
+            require(command, "No pending push command during Kafka outage")
+            started = monotonic()
             await stack.compose("start", "--wait", "kafka")
             await wait_hint(ws, first)
+            print(f"Kafka restart to WSS hint: {monotonic() - started:.2f} s", flush=True)
+
+            async def applied():
+                return await stack.databases["notifications"].fetchval(
+                    """SELECT EXISTS(SELECT 1 FROM service_inbox
+                       WHERE consumer='notifications.v1' AND event_id=$1)""",
+                    command,
+                )
+
+            require(not await applied(), "Stopped consumer applied a new command")
+            started = monotonic()
+            await stack.compose("start", "notifications")
+            await until(applied)
+            print(f"Notifications restart to inbox: {monotonic() - started:.2f} s", flush=True)
             await stack.compose("stop", "redis")
             await asyncio.wait_for(ws.wait_closed(), timeout=25)
             require(ws.close_code == 1013, "Expected explicit resync")
@@ -403,8 +427,8 @@ asyncio.run(inspect())
     )
 
 
-async def main(legacy):
-    async with environment(1.0) as (db, data, tls, endpoint, stack):
+async def main(legacy, fetch_wait_ms):
+    async with environment(1.0, fetch_wait_ms=fetch_wait_ms) as (db, data, tls, endpoint, stack):
         await outages(stack, db, data, tls, endpoint, legacy)
         await alert(stack, initial=True)
         await poison(stack, db)
@@ -417,5 +441,7 @@ async def main(legacy):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fetch-wait-ms", type=int, choices=(500, 1000, 2000))
     parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
-    asyncio.run(main(parser.parse_args().legacy_realtime_image))
+    args = parser.parse_args()
+    asyncio.run(main(args.legacy_realtime_image, args.fetch_wait_ms))

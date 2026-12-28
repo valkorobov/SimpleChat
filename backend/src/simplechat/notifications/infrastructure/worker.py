@@ -54,31 +54,44 @@ class Lease:
 
 
 async def claim(database: Database, channel: Channel = "apns") -> Lease | None:
-    async with database.begin() as session:
-        job = await session.scalar(
-            select(PushJob)
-            .join(PushDevice)
-            .where(
-                PushDevice.channel == channel,
-                PushJob.failed_at.is_(None),
-                PushJob.available_at <= func.now(),
+    while True:
+        async with database.begin() as session:
+            job = await session.scalar(
+                select(PushJob)
+                .join(PushDevice)
+                .where(
+                    PushDevice.channel == channel,
+                    PushJob.failed_at.is_(None),
+                    PushJob.available_at <= func.now(),
+                )
+                .order_by(PushJob.available_at)
+                .with_for_update(of=PushJob, skip_locked=True)
+                .limit(1)
             )
-            .order_by(PushJob.available_at)
-            .with_for_update(of=PushJob, skip_locked=True)
-            .limit(1)
-        )
-        if job is None:
-            return None
-        now = SystemClock().now()
-        if job.attempts >= MAX_ATTEMPTS:
-            job.failed_at = now
-            job.lease = None
-            job.last_error = "lease_expired"
-            return None
-        job.lease = uuid4()
-        job.available_at = now + timedelta(seconds=60)
-        job.attempts += 1
-        return Lease(job.id, job.lease, job.device_id, job.attempts, job.traceparent, channel)
+            if job is None:
+                telemetry.metrics.queue_checks.add(1, {"queue": channel, "result": "empty"})
+                return None
+            now = SystemClock().now()
+            lease = None
+            if job.attempts >= MAX_ATTEMPTS:
+                job.failed_at = now
+                job.lease = None
+                job.last_error = "lease_expired"
+            else:
+                age = max(0.0, (now - job.available_at).total_seconds())
+                job.lease = uuid4()
+                job.available_at = now + timedelta(seconds=60)
+                job.attempts += 1
+                lease = Lease(
+                    job.id, job.lease, job.device_id, job.attempts, job.traceparent, channel
+                )
+
+        if lease is not None:
+            telemetry.metrics.queue_checks.add(1, {"queue": channel, "result": "claimed"})
+            telemetry.metrics.queue_wait.record(age, {"queue": channel})
+            return lease
+        # Commit this failure and look for another due job without an idle wait.
+        telemetry.metrics.queue_checks.add(1, {"queue": channel, "result": "exhausted"})
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -342,35 +355,63 @@ async def deliver(
 
 
 async def _run(
-    database: Database, sender: Sender | WebSender, key: AESGCM, access: PushAccess
+    database: Database,
+    sender: Sender | WebSender,
+    key: AESGCM,
+    access: PushAccess,
+    dispatch: asyncio.Lock,
+    ready: asyncio.Event,
 ) -> None:
     channel: Channel = "web" if isinstance(sender, WebSender) else "apns"
     while True:
-        try:
-            lease = await claim(database, channel)
-            if lease is not None:
-                with telemetry.span(
-                    "push.deliver",
-                    source=lease.traceparent,
-                    linked=True,
-                    attributes={"channel": channel},
-                ):
-                    await deliver(database, sender, key, lease, access)
+        # Only one free sender per channel polls or waits. A commit racing
+        # the query must remain visible until the wait, so clear before claim.
+        async with dispatch:
+            ready.clear()
+            try:
+                lease = await claim(database, channel)
+            except (SQLAlchemyError, OSError, TimeoutError):
+                logger.warning("Push queue unavailable for %s, retrying", channel)
+                await asyncio.sleep(1)
                 continue
+            if lease is None:
+                try:
+                    async with asyncio.timeout(1):
+                        await ready.wait()
+                    source = "signal"
+                except TimeoutError:
+                    # Include retries, interrupted leases and writes by other replicas.
+                    source = "timer"
+                telemetry.metrics.queue_wakes.add(1, {"queue": channel, "source": source})
+                continue
+
+        # No dispatcher lock or database connection during provider I/O.
+        try:
+            with telemetry.span(
+                "push.deliver",
+                source=lease.traceparent,
+                linked=True,
+                attributes={"channel": channel},
+            ):
+                await deliver(database, sender, key, lease, access)
         except (SQLAlchemyError, OSError, TimeoutError):
-            logger.warning("Push queue unavailable for %s, retrying", channel)
-        await asyncio.sleep(1)
+            logger.warning("Push delivery unavailable for %s, retrying", channel)
+            await asyncio.sleep(1)
 
 
 async def worker(
-    database: Database, sender: Sender | WebSender, key: AESGCM, access: PushAccess
+    database: Database,
+    sender: Sender | WebSender,
+    key: AESGCM,
+    access: PushAccess,
+    ready: asyncio.Event,
 ) -> None:
-    # Each provider has its own pool. A slow web endpoint never occupies an
-    # APNs slot, nor do we retain database connections during network I/O.
+    # Each provider has its own pool and independent dispatcher.
     concurrency = 2 if isinstance(sender, WebSender) else 4
+    dispatch = asyncio.Lock()
     try:
         async with asyncio.TaskGroup() as group:
             for _ in range(concurrency):
-                group.create_task(_run(database, sender, key, access))
+                group.create_task(_run(database, sender, key, access, dispatch, ready))
     finally:
         await sender.close()

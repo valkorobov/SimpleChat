@@ -8,9 +8,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, StrictBool
-from sqlalchemy import select
+from sqlalchemy import func, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from simplechat.shared import telemetry
 from simplechat.shared.runtime import SystemClock
@@ -40,8 +41,8 @@ class DeleteCommand(BaseModel):
 
 async def schedule(
     session: AsyncSession, asset: UUID, kind: str, payload: Payload, publish: Publish
-) -> None:
-    """Keep one job per asset, including a tombstone against late process commands."""
+) -> bool:
+    """Keep one job per asset and report whether it became ready for processing."""
     if kind == "media.process":
         args = ProcessCommand(id=asset, **payload).model_dump(mode="json", exclude={"id"})
     elif kind == "media.copy":
@@ -59,7 +60,7 @@ async def schedule(
         .returning(MediaJob.id)
     )
     if created:
-        return
+        return True
     job = await session.get(MediaJob, asset, with_for_update=True)
     assert job is not None
     if job.payload["upload_id"] != args["upload_id"]:
@@ -69,7 +70,7 @@ async def schedule(
         # attached object or resurrect a cancelled upload by decoding it again.
         if job.kind in ("media.ready", "media.rejected", "media.copied"):
             await publish(session, asset, job.kind, job.payload)
-        return
+        return False
     if job.kind in ("media.delete", "media.deleted"):
         # A later staging cleanup must retain the private-object tombstone,
         # including a pending retry set while a delete was already leased.
@@ -78,13 +79,18 @@ async def schedule(
             args[flag] |= job.payload[flag]
         if job.kind == "media.deleted" and args == job.payload:
             await publish(session, asset, job.kind, job.payload)
-            return
+            return False
+    changed = (job.kind, job.payload) != (kind, args)
     job.kind, job.payload = kind, args
     job.traceparent = telemetry.parent()
     # A running decoder might still write objects. Do not start deleting until
     # it has completed or its lease has expired.
-    if not job.lease:
-        job.available_at = now
+    if job.lease:
+        return False
+    if not changed and job.available_at is not None and job.available_at <= now:
+        return False
+    job.available_at = now
+    return True
 
 
 def _execute(storage: Storage, task: MediaJob) -> tuple[str, Payload]:
@@ -131,22 +137,52 @@ def _execute(storage: Storage, task: MediaJob) -> tuple[str, Payload]:
     }
 
 
-async def run_one(db: Database, storage: Storage, publish: Publish, now: datetime) -> bool:
+async def run_one(
+    db: Database,
+    storage: Storage,
+    publish: Publish,
+    now: datetime,
+    *,
+    on_idle: Callable[[datetime | None], Awaitable[None]] | None = None,
+) -> bool:
+    # One round trip even for an empty queue. Only a due job can be locked.
+    # A due row held by another worker must not cause an immediate retry.
+    due = (
+        select(MediaJob)
+        .where(MediaJob.available_at <= now)
+        .order_by(MediaJob.available_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+        .cte("due")
+    )
+    upcoming = (
+        select(func.min(MediaJob.available_at).label("deadline"))
+        .where(MediaJob.available_at > now)
+        .subquery()
+    )
     async with db.begin() as session:
-        task = await session.scalar(
-            select(MediaJob)
-            .where(MediaJob.available_at <= now)
-            .order_by(MediaJob.available_at)
-            .limit(1)
-            .with_for_update(skip_locked=True)
-        )
-        if task is None:
-            return False
-        task.lease = uuid4()
-        task.available_at = now + timedelta(minutes=15)
-        await session.flush()
-        session.expunge(task)
+        task, deadline = (
+            await session.execute(
+                select(aliased(MediaJob, due), upcoming.c.deadline).select_from(
+                    upcoming.outerjoin(due, true())
+                )
+            )
+        ).one()
+        if task is not None:
+            assert task.available_at is not None
+            age = (now - task.available_at).total_seconds()
+            task.lease = uuid4()
+            task.available_at = now + timedelta(minutes=15)
+            await session.flush()
+            session.expunge(task)
 
+    if task is None:
+        telemetry.metrics.queue_checks.add(1, {"queue": "media", "result": "empty"})
+        if on_idle is not None:
+            await on_idle(deadline)
+        return False
+    telemetry.metrics.queue_checks.add(1, {"queue": "media", "result": "claimed"})
+    telemetry.metrics.queue_wait.record(age, {"queue": "media"})
     with telemetry.span("media.job", source=task.traceparent, linked=True):
         return await _process(db, storage, publish, now, task)
 
