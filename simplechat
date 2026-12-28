@@ -76,6 +76,17 @@ verify_file_delivery() {
   fi
 }
 
+require_calls_drain() {
+  compose exec -T redis sh -ec '
+    test "$(redis-cli --raw EXISTS "simplechat_chat_changes:{calls}:drain")" = 1 || {
+      echo "Сначала запретите новые звонки через drain." >&2
+      exit 1
+    }
+    rooms=$(redis-cli --scan --pattern "simplechat_chat_changes:{calls}:room:*")
+    test -z "$rooms" || { echo "Дождитесь завершения активных звонков." >&2; exit 1; }
+  '
+}
+
 case "${1:-up}" in
   up)
     prepare_env
@@ -90,6 +101,30 @@ case "${1:-up}" in
     use_telemetry
     compose up -d --wait --build api
     ;;
+  calls-up)
+    use_telemetry
+    previous=$(compose ps -aq calls)
+    if [ -z "$previous" ]; then
+      echo 'Первое переключение на Calls требует согласованного обновления сервисов.' >&2
+      exit 1
+    fi
+    if [ "$(printf '%s\n' "$previous" | wc -l)" -ne 1 ]; then
+      echo 'Команда calls-up рассчитана на одну реплику Calls.' >&2
+      exit 1
+    fi
+    project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$previous")
+    require_calls_drain
+    compose build calls
+    expected=$(docker image inspect --format '{{.Id}}' "$project-calls:local")
+    require_calls_drain
+    compose up -d --wait --no-deps --no-build calls
+    actual=$(docker inspect --format '{{.Image}} {{.State.Health.Status}}' "$(compose ps -q calls)")
+    if [ "$actual" != "$expected healthy" ]; then
+      echo 'Не удалось подтвердить образ и готовность Calls.' >&2
+      exit 1
+    fi
+    echo 'Calls обновлён. Запрет новых звонков сохранён до снятия drain.'
+    ;;
   file-delivery-up)
     use_telemetry
     require_file_delivery
@@ -102,7 +137,7 @@ case "${1:-up}" in
     prepare_env
     ;;
   split-databases)
-    if [ -n "$(compose ps --status running -q web api identity chat realtime media notifications presence file-delivery profile inbox migrate dev)" ]; then
+    if [ -n "$(compose ps --status running -q web api identity chat realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
       echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
       exit 1
     fi
@@ -148,7 +183,7 @@ case "${1:-up}" in
     ;;
   observability-stop)
     export SIMPLECHAT_OTLP_ENDPOINT=""
-    running=$(compose ps --status running --services identity chat realtime media notifications presence file-delivery profile inbox)
+    running=$(compose ps --status running --services identity chat realtime calls media notifications presence file-delivery profile inbox)
     if [ -n "$running" ]; then
       # Only the selected Compose service names can occur here.
       compose up -d --wait --no-deps $running
@@ -208,7 +243,7 @@ case "${1:-up}" in
     compose --profile events --profile observability down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|file-delivery-up|prepare-env|split-databases|check-services [--media] [--traces]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

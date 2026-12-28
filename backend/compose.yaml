@@ -33,7 +33,7 @@ x-service: &service
   pull_policy: never
   networks: [default, events, telemetry]
   depends_on: *required
-  healthcheck:
+  healthcheck: &http-health
     # Keep startup probes frequent without launching a Python interpreter.
     test: ["CMD", "curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "2", "-o", "/dev/null", "http://127.0.0.1:8000/health"]
     start_period: 60s
@@ -185,6 +185,29 @@ services:
       SIMPLECHAT_SERVICE: realtime
       SIMPLECHAT_TYPING: ${SIMPLECHAT_TYPING:-0}
       SIMPLECHAT_TYPING_RPC_KEY: ${SIMPLECHAT_TYPING_RPC_KEY:-}
+      SIMPLECHAT_CALLS: ${SIMPLECHAT_CALLS:-}
+      SIMPLECHAT_CALLS_ACCOUNTS: ${SIMPLECHAT_CALLS_ACCOUNTS:-}
+      SIMPLECHAT_VIDEO_CALLS: ${SIMPLECHAT_VIDEO_CALLS:-}
+      SIMPLECHAT_VIDEO_CALLS_ACCOUNTS: ${SIMPLECHAT_VIDEO_CALLS_ACCOUNTS:-}
+      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_REALTIME_DLQ_KEY:-}
+      SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
+      SIMPLECHAT_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  calls:
+    build: .
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-calls:local
+    pull_policy: never
+    networks: [default, calls-redis, telemetry]
+    depends_on:
+      redis: {condition: service_healthy}
+    healthcheck: *http-health
+    environment:
+      <<: *http-env
+      SIMPLECHAT_SERVICE: calls
+      SIMPLECHAT_REDIS_URL: redis://redis:6379/0
       SIMPLECHAT_CALLS_CHAT_RPC_KEY: ${SIMPLECHAT_CALLS_CHAT_RPC_KEY:-}
       SIMPLECHAT_CALLS_IDENTITY_RPC_KEY: ${SIMPLECHAT_CALLS_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_VOIP_RPC_KEY: ${SIMPLECHAT_VOIP_RPC_KEY:-}
@@ -198,12 +221,6 @@ services:
       SIMPLECHAT_TURN_URLS: ${SIMPLECHAT_TURN_URLS:-}
       SIMPLECHAT_TURN_SECRET: ${SIMPLECHAT_TURN_SECRET:-}
       SIMPLECHAT_TURN_RELAY_ONLY: ${SIMPLECHAT_TURN_RELAY_ONLY:-}
-      SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_REALTIME_DLQ_KEY:-}
-      SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
-      SIMPLECHAT_REDIS_URL: redis://redis:6379/0
-    depends_on:
-      kafka-init: {condition: service_completed_successfully}
-      redis: {condition: service_healthy}
 
   presence:
     <<: *service
@@ -269,6 +286,7 @@ services:
       notifications: {condition: service_healthy}
       media: {condition: service_healthy}
       realtime: {condition: service_healthy}
+      calls: {condition: service_started, required: false}
       profile: {condition: service_started, required: false}
       presence: {condition: service_started, required: false}
       inbox: {condition: service_started, required: false}

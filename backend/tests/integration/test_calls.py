@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from pydantic import TypeAdapter
+from redis.exceptions import RedisError
 from sqlalchemy import text
 
 from simplechat.bootstrap.calls import Calls, router
@@ -20,6 +21,7 @@ from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
 from tests.integration import test_api, test_voip
 from tests.integration.test_api import auth, open_direct, send_for_read
+from tests.integration.test_groups import group, join
 from tests.socket_client import web_socket
 
 api = test_api.api
@@ -190,6 +192,18 @@ async def test_direct_and_blocks(api, users, admin):
     assert (await api.post("calls", headers=auth(a), json=dial(chat, endpoint))).status_code == 403
 
 
+async def test_group_and_saved_messages_cannot_be_called(api, users, monkeypatch):
+    monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
+    a, b = users
+    pair = await group(api, a)
+    await join(api, a, pair, b)
+    saved = (await api.post("chats/saved", headers=auth(a))).raise_for_status().json()
+    for chat in (pair, saved):
+        await send_for_read(api, a, chat)
+        result = await api.post("calls", headers=auth(a), json=dial(chat, str(uuid4())))
+        assert result.status_code == 403 and result.json()["code"] == "call_unavailable"
+
+
 async def test_two_tabs_racing_and_no_replay(api, users):
     a, b = users
     alice, one, two = [str(uuid4()) for _ in range(3)]
@@ -266,11 +280,51 @@ async def receive(queue):
 
 
 def replicas(app):
-    service = app.apps["realtime"].state
-    return (
-        CallStore(service.redis, service.runtime.channel),
-        CallStore(app.redis, service.runtime.channel),
-    )
+    owner = app.apps["calls"].state.calls.store
+    return owner, CallStore(app.redis, owner.channel)
+
+
+async def test_recover_after_second_publish_fails(app, api, users, monkeypatch):
+    a, b = users
+    chat = await open_direct(api, a, b)
+    await send_for_read(api, a, chat)
+    data = dial(chat, str(uuid4()))
+    owner, replica = replicas(app)
+    publish = owner.redis.publish
+    attempts = []
+
+    async def fail_second(channel, message):
+        if channel == owner.channel and message.startswith("call:"):
+            attempts.append(message.split("|", 1)[0])
+            if len(attempts) == 2:
+                raise RedisError("recipient notification lost")
+        return await publish(channel, message)
+
+    monkeypatch.setattr(owner.redis, "publish", fail_second)
+    failed = await api.post("calls", headers=auth(a), json=data)
+    assert failed.status_code == 503 and failed.json()["code"] == "realtime_unavailable"
+
+    # Lua committed both reservations before the recipient missed the hint.
+    room = await replica.current(UUID(b["profile"]["account_id"]))
+    assert room is not None
+    incoming = (await api.get("calls/current", headers=auth(b))).raise_for_status().json()["call"]
+    assert incoming["direction"] == "incoming" and incoming["state"] == "ringing"
+    assert incoming["call_id"] == str(room.id)
+    replay = (await api.post("calls", headers=auth(a), json=data)).raise_for_status().json()
+    assert replay["call"]["call_id"] == str(room.id) and replay["call"]["selected"]
+    assert attempts == [f"call:{user['profile']['account_id']}" for user in users]
+
+    keys = replica.keys(room)[:3]
+    for key in keys:
+        assert 0 < await replica.redis.ttl(key) <= 30
+        await replica.redis.pexpire(key, 1)
+    await asyncio.sleep(0.01)
+    assert await replica.redis.exists(*keys) == 0
+    assert (await api.get("calls/current", headers=auth(b))).json()["call"] is None
+    expired = await api.post("calls", headers=auth(a), json=data)
+    assert expired.status_code == 409 and expired.json()["code"] == "call_gone"
+    fresh = await api.post("calls", headers=auth(a), json=dial(chat, data["endpoint_id"]))
+    assert fresh.raise_for_status().json()["call"]["call_id"] != str(room.id)
 
 
 async def test_drain_closes_invitations_and_excludes_new_calls_across_replicas(app, api, users):
@@ -289,6 +343,23 @@ async def test_drain_closes_invitations_and_excludes_new_calls_across_replicas(a
         await owner.create(
             ringing.caller, ringing.recipient, ringing.chat, ringing.membership, uuid4()
         )
+
+
+async def test_exhausted_signal_pool_does_not_block_health_or_commands(app, monkeypatch):
+    runtime = app.apps["calls"].state.calls
+    store = runtime.store
+    monkeypatch.setattr(runtime.subscriptions.connection_pool, "max_connections", 1)
+    caller = Endpoint.bind(uuid4(), uuid4(), True, uuid4())
+    room, _ = await store.create(caller, uuid4(), uuid4(), uuid4(), uuid4())
+    async with store.listen(room):
+        with pytest.raises(RedisError):
+            async with store.listen(room):
+                pytest.fail("A second subscriber exceeded the connection limit")
+        assert (await runtime.health()).audio
+        assert await store.current(caller.account) == room
+    # Disconnect releases the only slot, including on an aborted subscription.
+    async with store.listen(room):
+        assert await store.current(caller.account) == room
 
 
 async def test_simultaneous_dials_and_expired_invitation(app):

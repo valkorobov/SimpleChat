@@ -39,6 +39,7 @@ groups:
           absent(simplechat_service_up{job="simplechat/chat"} == 1) or
           absent(simplechat_service_up{job="simplechat/media"} == 1) or
           absent(simplechat_service_up{job="simplechat/realtime"} == 1) or
+          absent(simplechat_service_up{job="simplechat/calls"} == 1) or
           absent(simplechat_service_up{job="simplechat/notifications"} == 1) or
           absent(simplechat_service_up{job="simplechat/file-delivery"} == 1) or
           absent(simplechat_service_up{job="simplechat/presence"} == 1) or

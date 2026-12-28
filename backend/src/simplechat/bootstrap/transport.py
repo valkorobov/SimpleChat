@@ -50,7 +50,7 @@ _SCOPED = {
     "/internal/voip/verify": ("notifications", "VOIP_RPC_KEY"),
     "/internal/voip/ring": ("notifications", "VOIP_RPC_KEY"),
     "/internal/web-push/ring": ("notifications", "WEB_CALL_RPC_KEY"),
-    "/internal/calls/web-push-claim": ("realtime", "WEB_CALL_RPC_KEY"),
+    "/internal/calls/web-push-claim": ("calls", "WEB_CALL_RPC_KEY"),
     "/internal/profiles/lookup": ("identity", "PROFILE_RPC_KEY"),
     "/internal/profiles/export": ("identity", "PROFILE_RPC_KEY"),
     "/internal/profiles/snapshot": ("identity", "CHAT_PROFILE_RPC_KEY"),
@@ -62,11 +62,13 @@ _SCOPED = {
     "/internal/presence/disconnect": ("presence", "HEARTBEAT_RPC_KEY"),
 }
 _CLIENTS = {
+    "calls": "CALLS_IDENTITY_RPC_KEY",
     "profile": "PROFILE_RPC_KEY",
     "inbox": "INBOX_IDENTITY_RPC_KEY",
     "presence": "PRESENCE_IDENTITY_RPC_KEY",
 }
 _SHARED = {
+    "/internal/push/session": ("CALLS_IDENTITY_RPC_KEY",),
     "/internal/resolve": (*_CLIENTS.values(), "FILES_IDENTITY_RPC_KEY"),
     "/internal/security-preview": ("INBOX_IDENTITY_RPC_KEY",),
     # Old Realtime may own presence during a rollback.

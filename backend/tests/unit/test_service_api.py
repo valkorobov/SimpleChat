@@ -57,6 +57,9 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
     assert route_owner("POST", "/internal/web-push/ring") is None
     assert route_owner("POST", "/internal/calls/web-push-claim") is None
     assert route_owner("GET", "/v1/events") == "realtime"
+    assert route_owner("GET", "/v1/calls/signal") == "calls"
+    assert route_owner("POST", "/v1/calls") == "calls"
+    assert route_owner("GET", "/v1/calls-other") is None
     assert route_owner("GET", "/.well-known/apple-app-site-association") == "identity"
     assert route_owner("GET", "/v1/profiles/by-username/avatar") == "profile"
     assert route_owner("GET", "/v1/profiles/abc/avatar") == "file-delivery"
@@ -125,8 +128,8 @@ def test_keys_are_required_only_by_their_owner(
         config = Settings.from_env(role)
         assert bool(config.refresh_key) == (role == "identity")
         assert bool(config.push_key) == (role == "notifications")
-        assert bool(config.redis_url) == (role in {"realtime", "presence"})
-        assert bool(config.database_url) == (role != "realtime")
+        assert bool(config.redis_url) == (role in {"realtime", "presence", "calls"})
+        assert bool(config.database_url) == (role not in {"realtime", "calls"})
 
 
 async def test_go_reader_identity_key_only_authorizes_session_resolution(
@@ -148,12 +151,38 @@ async def test_go_reader_identity_key_only_authorizes_session_resolution(
             assert response.status_code == status
 
 
+async def test_calls_can_only_resolve_and_check_sessions_on_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
+    monkeypatch.setenv("SIMPLECHAT_CALLS_IDENTITY_RPC_KEY", "b" * 64)
+    monkeypatch.setenv("SIMPLECHAT_FILES_IDENTITY_RPC_KEY", "c" * 64)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(CONFIG)), base_url="http://test"
+    ) as client:
+        for path, token, status in (
+            ("/internal/calls/live", "b", 200),  # Empty binding set is not live.
+            ("/internal/calls/live", "a", 403),
+            ("/internal/resolve", "b", 422),
+            ("/internal/push/session", "b", 422),
+            ("/internal/push/session", "a", 422),  # Notifications still has access.
+            ("/internal/push/session", "c", 403),
+            ("/internal/security-preview", "b", 403),
+            ("/internal/profiles", "b", 403),
+        ):
+            response = await client.post(path, json={}, headers={"X-Internal-Token": token * 64})
+            assert response.status_code == status, (path, token)
+
+
 @pytest.mark.parametrize(
     ("role", "path", "key"),
     [
         ("presence", "/internal/presence/renew", "HEARTBEAT_RPC_KEY"),
         ("notifications", "/internal/web-push/ring", "WEB_CALL_RPC_KEY"),
-        ("realtime", "/internal/calls/web-push-claim", "WEB_CALL_RPC_KEY"),
+        ("calls", "/internal/calls/web-push-claim", "WEB_CALL_RPC_KEY"),
+        ("chat", "/internal/calls/peers", "CALLS_CHAT_RPC_KEY"),
+        ("notifications", "/internal/voip/verify", "VOIP_RPC_KEY"),
+        ("notifications", "/internal/voip/ring", "VOIP_RPC_KEY"),
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
         ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),

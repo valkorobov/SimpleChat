@@ -301,6 +301,7 @@ def capture(archive):
                 "media",
                 "notifications",
                 "realtime",
+                "calls",
                 "presence",
                 "file-delivery",
                 "profile",

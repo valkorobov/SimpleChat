@@ -15,6 +15,7 @@ DATABASES = {
     "identity": "identity",
     "chat": "chat",
     "realtime": None,
+    "calls": None,
     "notifications": "notifications",
     "media": "media",
     "presence": "realtime",  # Retain the original visit table, migration history and grants.
@@ -69,7 +70,7 @@ class Settings:
             legacy_list=os.getenv("SIMPLECHAT_INBOX_OWNER") == "chat",
             legacy_files=os.getenv("SIMPLECHAT_FILES_OWNER") == "chat",
             redis_url=os.environ["SIMPLECHAT_REDIS_URL"]
-            if service in {"realtime", "presence"}
+            if service in {"realtime", "presence", "calls"}
             else "",
             push_key=bytes.fromhex(os.getenv("SIMPLECHAT_PUSH_KEY", ""))
             if service == "notifications"

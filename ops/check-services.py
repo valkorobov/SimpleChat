@@ -12,6 +12,8 @@ import secrets
 import subprocess
 import sys
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import httpx
@@ -113,6 +115,7 @@ async def check_trace(trace_id: str, forbidden: list[str]) -> None:
                 "identity",
                 "chat",
                 "realtime",
+                "calls",
                 "media",
                 "notifications",
                 "file-delivery",
@@ -121,7 +124,7 @@ async def check_trace(trace_id: str, forbidden: list[str]) -> None:
                 "profile",
             }
             if expected <= {row["metric"]["job"].removeprefix("simplechat/") for row in count}:
-                print("Grafana trace, TraceQL metrics, Loki correlation and nine services passed")
+                print("Grafana trace, TraceQL metrics, Loki correlation and ten services passed")
                 return
 
 
@@ -276,7 +279,65 @@ async def check_media(
     print("Signed upload, media processing and attachment download passed")
 
 
-async def main(codes: list[str], media: bool, traces: bool) -> None:
+@asynccontextmanager
+async def call_events(
+    api: httpx.AsyncClient, reader: Headers
+) -> AsyncIterator[websockets.ClientConnection]:
+    # Realtime can start before Calls. Only retry discovery, never a call command.
+    for attempt in range(6):
+        if attempt:
+            await asyncio.sleep(2)
+        ticket = (await api.post("sessions/ws-tickets", headers=reader)).raise_for_status().json()
+        async with websockets.connect(
+            "ws://api:8000/v1/events?calls=1", additional_headers=CLIENT, proxy=None
+        ) as events:
+            await events.send(json.dumps({"ticket": ticket["ticket"]}))
+            ready = json.loads(await events.recv())
+            if ready.get("type") != "ready":
+                raise RuntimeError("Missing Realtime ready frame")
+            if ready.get("calls") is True:
+                yield events
+                return
+    raise RuntimeError("Calls unavailable for the synthetic users after discovery")
+
+
+async def check_calls(
+    api: httpx.AsyncClient, sender: Headers, reader: Headers, chat_id: str
+) -> None:
+    """Run on a disposable pilot with synthetic users, without a media device."""
+    async with asyncio.timeout(30), call_events(api, reader) as events:
+        endpoint = str(uuid4())
+        create = {
+            "chat_id": chat_id,
+            "membership_id": sender["X-Membership-Id"],
+            "endpoint_id": endpoint,
+            "request_id": str(uuid4()),
+        }
+        response = await api.post("calls", json=create, headers=sender)
+        call = response.raise_for_status().json()["call"]
+        while json.loads(await events.recv())["type"] != "call.changed":
+            pass
+        snapshot = (await api.get("calls/current", headers=reader)).raise_for_status().json()
+        if snapshot["call"]["call_id"] != call["call_id"]:
+            raise RuntimeError("Call hint did not lead to the incoming call")
+        path = "calls/" + call["call_id"]
+        accept = {"endpoint_id": str(uuid4()), "request_id": str(uuid4())}
+        (await api.post(path + "/accept", headers=reader, json=accept)).raise_for_status()
+        ticket = await api.post(path + "/ticket", headers=sender, json={"endpoint_id": endpoint})
+        async with websockets.connect(
+            "ws://api:8000/v1/calls/signal", additional_headers=CLIENT, proxy=None
+        ) as signal:
+            await signal.send(json.dumps({"ticket": ticket.raise_for_status().json()["ticket"]}))
+            if json.loads(await signal.recv())["type"] != "ready":
+                raise RuntimeError("Calls rejected a valid ticket")
+            end = {"endpoint_id": endpoint, "request_id": str(uuid4())}
+            (await api.post(path + "/end", headers=sender, json=end)).raise_for_status()
+            if json.loads(await signal.recv())["type"] != "ended":
+                raise RuntimeError("Signal connection did not receive the end of the call")
+    print("Calls, Realtime hint, answer, signaling ticket and hangup passed")
+
+
+async def main(codes: list[str], media: bool, traces: bool, calls: bool) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
         for path in (
             "profiles",
@@ -284,6 +345,12 @@ async def main(codes: list[str], media: bool, traces: bool) -> None:
             "profiles/lookup",
             "inbox/snapshot",
             "files/resolve",
+            "calls/live",
+            "calls/peers",
+            "calls/web-push-claim",
+            "web-push/ring",
+            "voip/ring",
+            "voip/verify",
             "presence/connect",
             "presence/renew",
             "presence/disconnect",
@@ -310,6 +377,8 @@ async def main(codes: list[str], media: bool, traces: bool) -> None:
         chat = response.raise_for_status().json()
         sender["X-Membership-Id"] = chat["membership_id"]
         await check_messages(api, sender, reader, chat["chat_id"], traces)
+        if calls:
+            await check_calls(api, sender, reader, chat["chat_id"])
         if media:
             await check_media(api, sender, reader, chat["chat_id"], traces)
 
@@ -330,8 +399,9 @@ async def main(codes: list[str], media: bool, traces: bool) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", action="store_true", help="Also test MinIO and ClamAV")
+    parser.add_argument("--calls", action="store_true", help="Check an enabled call pilot")
     parser.add_argument(
         "--traces", action="store_true", help="Verify Grafana and all three signals"
     )
     options = parser.parse_args()
-    asyncio.run(main(demo_invites(), options.media, options.traces))
+    asyncio.run(main(demo_invites(), options.media, options.traces, options.calls))

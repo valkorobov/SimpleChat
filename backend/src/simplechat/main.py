@@ -24,6 +24,7 @@ from simplechat.bootstrap import (
     realtime,
     transport,
 )
+from simplechat.bootstrap.call_health import Availability, CallHealth
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
@@ -106,7 +107,9 @@ def create_app(config: Settings) -> FastAPI:
             if service in {"realtime", "presence"}:
                 await stack.enter_async_context(socket_lifespan)
             if service == "realtime":
-                stack.push_async_callback(call_service.close)
+                await stack.enter_async_context(availability.running())
+            if service == "calls":
+                await stack.enter_async_context(call_runtime.running())
             if database is None:
                 yield
                 return
@@ -153,7 +156,9 @@ def create_app(config: Settings) -> FastAPI:
     app = FastAPI(title="SimpleChat", version="0.1.0", lifespan=lifespan)
 
     @app.get("/health", include_in_schema=False)
-    async def health() -> dict[str, str]:
+    async def health() -> dict[str, str] | CallHealth:
+        if service == "calls":
+            return await call_runtime.health()
         if database is not None and service not in {"profile", "inbox"}:
             async with database() as session:
                 await session.execute(text("SELECT 1"))
@@ -341,23 +346,24 @@ def create_app(config: Settings) -> FastAPI:
         internal.append(push.voip_router(database, apns, config.push_key))
         public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
-        from simplechat.bootstrap import calls
-        from simplechat.calls.infrastructure.config import CallConfig
-        from simplechat.calls.infrastructure.redis import CallStore
+        from simplechat.calls.infrastructure.config import CallPilot
 
-        call_config = CallConfig.load()
+        availability = Availability(CallPilot.load())
         socket_lifespan = realtime.install(
             app,
             config.web_origin,
             config.redis_url,
-            calls=call_config.supports,
-            video=call_config.supports_video,
+            calls=availability.supports,
+            video=availability.supports_video,
         )
-        call_service = calls.Calls(
-            CallStore(app.state.redis, app.state.runtime.channel), call_config
-        )
-        public.append(calls.router(call_service, current, config.web_origin, passive))
-        internal.append(calls.web_push_router(call_service))
+    elif service == "calls":
+        from simplechat.bootstrap import calls
+        from simplechat.bootstrap.call_runtime import CallRuntime
+
+        call_runtime = CallRuntime(config.redis_url)
+        app.state.calls = call_runtime
+        public.append(calls.router(call_runtime.service, current, config.web_origin, passive))
+        internal.append(calls.web_push_router(call_runtime.service))
 
         @app.exception_handler(RedisError)
         async def redis_unavailable(request: Request, error: RedisError) -> JSONResponse:

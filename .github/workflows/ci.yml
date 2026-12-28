@@ -203,6 +203,19 @@ jobs:
           python3 ops/check-cutover.py
       - name: Run the browser scenarios over HTTPS
         run: ./simplechat e2e
+      - name: Exercise Calls and Realtime with the pilot enabled
+        env:
+          SIMPLECHAT_CALLS: '1'
+          SIMPLECHAT_VIDEO_CALLS: '1'
+          SIMPLECHAT_CALL_MEDIA_V2: '1'
+          SIMPLECHAT_E2E_CALLS: '1'
+          SIMPLECHAT_E2E_VIDEO_CALLS: '1'
+          SIMPLECHAT_E2E_CALL_MEDIA_V2: '1'
+        run: |
+          ./simplechat backend-up
+          ./simplechat check-services --calls
+          export SIMPLECHAT_E2E_CLI="$PWD/simplechat"
+          pnpm --dir client run test:e2e --browser=chromium calls.spec.ts
       - name: Stop the disposable stack
         if: always()
         run: docker compose -f backend/compose.yaml down --volumes --remove-orphans

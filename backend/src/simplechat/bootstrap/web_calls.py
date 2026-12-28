@@ -150,10 +150,10 @@ class WebInvitations:
             if not before:
                 return "disabled"
             detailed = before[0].web_mode == "full"
-            # Realtime owns the room, the presentation receipts and the
+            # Calls owns the room, the presentation receipts and the
             # cross-replica claim. A GET for a call is not a receipt.
             reply = await post(
-                "realtime",
+                "calls",
                 "/internal/calls/web-push-claim",
                 {
                     "account_id": invite.account_id,

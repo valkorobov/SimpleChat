@@ -17,7 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from starlette.responses import Response
 
 from simplechat import main
-from simplechat.bootstrap import dead_letters, presence, realtime, transport
+from simplechat.bootstrap import (
+    call_health,
+    call_runtime,
+    dead_letters,
+    presence,
+    realtime,
+    transport,
+)
 from simplechat.bootstrap.settings import DATABASES, ROLES, Settings
 from simplechat.media.infrastructure.storage import Storage
 from simplechat.presence.infrastructure.redis_presence import RedisPresence
@@ -180,6 +187,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             presence, "RedisSignals", lambda r, channel: RedisSignals(r, prefix + "channel")
         )
         patch.setattr(presence, "RedisPresence", lambda r, d: RedisPresence(r, d, prefix))
+        patch.setattr(call_runtime, "CHANNEL", prefix + "channel")
         patch.setattr(realtime, "RedisRuntime", lambda r: RedisRuntime(r, prefix + "channel"))
         client = await stack.enter_async_context(
             httpx.AsyncClient(
@@ -188,6 +196,18 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                 trust_env=False,
             )
         )
+
+        # Exercise the actual health contract without external DNS or a shared token.
+        @asynccontextmanager
+        async def available(monitor):
+            if monitor.pilot.enabled:
+                async with httpx.AsyncClient(
+                    base_url="http://calls:8000", transport=httpx.MockTransport(internal)
+                ) as probe:
+                    await monitor.refresh(probe)
+            yield
+
+        patch.setattr(call_health.Availability, "running", available)
         patch.setattr(transport, "_http", client)
         patch.setattr(transport, "_presence_http", client)
 

@@ -49,7 +49,7 @@ def request_for(cid, user, web):
 
 
 async def claim(data):
-    return await transport.post("realtime", CLAIM, data)
+    return await transport.post("calls", CLAIM, data)
 
 
 async def test_visible_web_session_only_and_passive_presentation(app, api, users, identity_engine):
@@ -266,7 +266,7 @@ async def test_stopped_replica_does_not_replay_pending_invites(app, api, users):
     assert await replacement.store.create(*request) == (room, False)
 
 
-@pytest.mark.parametrize("role,path", [("realtime", CLAIM), ("notifications", RING)])
+@pytest.mark.parametrize("role,path", [("calls", CLAIM), ("notifications", RING)])
 async def test_web_ring_internal_routes_have_dedicated_credentials(app, role, path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://chat.test"

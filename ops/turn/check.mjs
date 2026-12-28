@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(new URL('../../client/package.json', import.meta.url))
 const { chromium } = require('@playwright/test')
 const servers = JSON.parse(execFileSync('.venv/bin/python', ['-c', `
-from simplechat.bootstrap.calls import CallConfig
+from simplechat.calls.infrastructure.config import CallConfig
 import json
 config = CallConfig.load()
 print(json.dumps([[s.model_dump(exclude_none=True) for s in config.ice_servers()] for i in range(2)]))
