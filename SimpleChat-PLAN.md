@@ -117,7 +117,7 @@ Identity, Chat, Realtime, Media, Notifications, Presence, File Delivery, Profile
 
 Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). [После обновления с закрытой вкладкой](ops/load/REPORT.md#raspberry-pi-4b-с-закрытой-вкладкой) медиана CPU составила 31,18% одного ядра (−20,8% к исходной серии), число транзакций снизилось на 36,8%. [Цель по CPU](docs/resource-optimization-plan.md) достигнута.
 
-Отдельно предложено [выделить Calls из Realtime](docs/calls-service-plan.md). Управление звонками и сигнализация перейдут в отдельный процесс. Основное соединение с чатами и доставка `call.changed` останутся в Realtime.
+Следующий этап — [выделить Calls из Realtime](docs/calls-service-plan.md) в отдельный сервис на Python. Управление звонками и сигнализация перейдут в Calls. Основное соединение с чатами и доставка `call.changed` останутся в Realtime. Решение о Go примем после [сравнения нагрузки до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook).
 
 | Компонент | Назначение |
 |---|---|
