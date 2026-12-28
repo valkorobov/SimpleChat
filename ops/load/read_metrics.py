@@ -1,4 +1,4 @@
-"""Measure both file servers identically, without Python in the target image."""
+"""Measure File Delivery and Chat without adding Python to the Go image."""
 
 import asyncio
 import json
@@ -78,7 +78,7 @@ async def inspect(stack, *args):
 
 async def reader_metadata(stack):
     cid = await stack.compose("ps", "--status", "running", "-q", READER)
-    image, impl = (
+    image, _, impl = (
         await inspect(
             stack,
             "inspect",
@@ -88,10 +88,21 @@ async def reader_metadata(stack):
             '{{.Image}} {{index .Config.Labels "com.simplechat.file-delivery.impl"}}',
             cid,
         )
-    ).split()
-    if impl != stack.file_delivery_impl:
+    ).partition(" ")
+    if impl != "go":
         raise RuntimeError("Unexpected File Delivery implementation in benchmark")
-    arch = await inspect(stack, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image)
+    expected, arch = (
+        await inspect(
+            stack,
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}} {{.Os}}/{{.Architecture}}",
+            f"{stack.name}-file-delivery-go:local",
+        )
+    ).split()
+    if image != expected:
+        raise RuntimeError("Unexpected File Delivery image in benchmark")
     return {
         "implementation": impl,
         "image_id": image,

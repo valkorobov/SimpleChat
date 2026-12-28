@@ -39,6 +39,18 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
                 assert method not in combined.setdefault(path, {}), (method, path)
                 combined[path][method] = operation
                 assert route_owner(method.upper(), path) == role, (method, path)
+    # Only Go serves these GETs in normal operation. The rollback handlers must
+    # expose the same contract without changing the owner of the avatar writes.
+    fallback = create_app(replace(CONFIG, service="chat", legacy_files=True))
+    file_contract = _operations(fallback.openapi())
+    for path in (
+        "/v1/messages/{message_id}/attachment",
+        "/v1/chats/{chat_id}/avatar",
+        "/v1/profiles/{account_id}/avatar",
+    ):
+        assert route_owner("GET", path) == "file-delivery"
+        assert "get" not in combined.setdefault(path, {})
+        combined[path]["get"] = file_contract[path]["get"]
     assert combined == _operations(contract)
     assert set(combined["/v1/notifications/web"]) == {"get", "put", "delete"}
     assert set(combined["/v1/calls/{call_id}/presented"]) == {"post"}
@@ -82,7 +94,7 @@ async def test_private_endpoints_require_internal_credentials(
             assert (await client.post(path, json={}, headers=headers)).status_code == 403
 
 
-@pytest.mark.parametrize("role", ["all", "api", "", "unknown"])
+@pytest.mark.parametrize("role", ["all", "api", "", "unknown", "file-delivery"])
 def test_invalid_role_never_exposes_a_combined_api(role: str) -> None:
     with pytest.raises(ValueError, match="Invalid SIMPLECHAT_SERVICE"):
         replace(CONFIG, service=role)
@@ -114,7 +126,26 @@ def test_keys_are_required_only_by_their_owner(
         assert bool(config.refresh_key) == (role == "identity")
         assert bool(config.push_key) == (role == "notifications")
         assert bool(config.redis_url) == (role in {"realtime", "presence"})
-        assert bool(config.database_url) == (role not in {"realtime", "file-delivery"})
+        assert bool(config.database_url) == (role != "realtime")
+
+
+async def test_go_reader_identity_key_only_authorizes_session_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
+    monkeypatch.setenv("SIMPLECHAT_FILES_IDENTITY_RPC_KEY", "b" * 64)
+    monkeypatch.setenv("SIMPLECHAT_FILES_RPC_KEY", "c" * 64)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(CONFIG)), base_url="http://test"
+    ) as client:
+        # Invalid payloads reach request validation only for an authorized caller.
+        for path, token, status in (
+            ("/internal/resolve", "b", 422),
+            ("/internal/profiles", "b", 403),
+            ("/internal/resolve", "c", 403),
+        ):
+            response = await client.post(path, json={}, headers={"X-Internal-Token": token * 64})
+            assert response.status_code == status
 
 
 @pytest.mark.parametrize(

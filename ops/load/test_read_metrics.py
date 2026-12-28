@@ -33,15 +33,22 @@ class CPUCostTests(unittest.TestCase):
 
 
 class ObserverTests(unittest.IsolatedAsyncioTestCase):
-    async def test_unexpected_reader(self):
+    async def test_reader_must_match_project_image(self):
         stack = SimpleNamespace(
-            compose=AsyncMock(return_value="container"), file_delivery_impl="go"
+            compose=AsyncMock(return_value="container"), name="test", delivery_source="digest"
         )
-        with (
-            patch("read_metrics.inspect", return_value="image python"),
-            self.assertRaisesRegex(RuntimeError, "Unexpected File Delivery"),
-        ):
-            await metrics.reader_metadata(stack)
+        for actual in ("image python", "wrong go", "image"):
+            with (
+                patch("read_metrics.inspect", side_effect=[actual, "image linux/arm64"]),
+                self.assertRaisesRegex(RuntimeError, "Unexpected File Delivery"),
+            ):
+                await metrics.reader_metadata(stack)
+        with patch("read_metrics.inspect", side_effect=["image go", "image linux/arm64"]) as run:
+            metadata = await metrics.reader_metadata(stack)
+            self.assertEqual(run.await_args.args[-1], "test-file-delivery-go:local")
+            self.assertEqual(metadata["image_id"], "image")
+            self.assertEqual(metadata["implementation"], "go")
+            self.assertEqual(metadata["platform"], "linux/arm64")
 
     async def test_read_twice_and_handle_missing_pss(self):
         stack = SimpleNamespace(

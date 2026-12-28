@@ -1,7 +1,7 @@
 """Run inside Identity on a disposable Compose stack after ClamAV is ready.
 
-Creates two synthetic accounts and a private group. The same test exercises
-both File Delivery images via Caddy, without importing either implementation.
+Creates two synthetic accounts and a private group. Exercises the Go reader
+through the public Caddy routes with Web and iOS credentials.
 """
 
 import json

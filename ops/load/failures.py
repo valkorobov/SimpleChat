@@ -431,10 +431,8 @@ asyncio.run(inspect())
     )
 
 
-async def main(legacy, fetch_wait_ms, file_delivery_impl):
-    async with environment(
-        1.0, fetch_wait_ms=fetch_wait_ms, file_delivery_impl=file_delivery_impl
-    ) as (db, data, tls, endpoint, stack):
+async def main(legacy, fetch_wait_ms):
+    async with environment(1.0, fetch_wait_ms=fetch_wait_ms) as (db, data, tls, endpoint, stack):
         await outages(stack, db, data, tls, endpoint, legacy)
         await alert(stack, initial=True)
         await poison(stack, db)
@@ -448,7 +446,6 @@ async def main(legacy, fetch_wait_ms, file_delivery_impl):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch-wait-ms", type=int, choices=(500, 1000, 2000))
-    parser.add_argument("--file-delivery-impl", choices=("python", "go"), default="python")
     parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
     args = parser.parse_args()
-    asyncio.run(main(args.legacy_realtime_image, args.fetch_wait_ms, args.file_delivery_impl))
+    asyncio.run(main(args.legacy_realtime_image, args.fetch_wait_ms))

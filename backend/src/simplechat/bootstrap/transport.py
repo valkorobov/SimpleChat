@@ -64,11 +64,10 @@ _SCOPED = {
 _CLIENTS = {
     "profile": "PROFILE_RPC_KEY",
     "inbox": "INBOX_IDENTITY_RPC_KEY",
-    "file-delivery": "FILES_IDENTITY_RPC_KEY",
     "presence": "PRESENCE_IDENTITY_RPC_KEY",
 }
 _SHARED = {
-    "/internal/resolve": tuple(_CLIENTS.values()),
+    "/internal/resolve": (*_CLIENTS.values(), "FILES_IDENTITY_RPC_KEY"),
     "/internal/security-preview": ("INBOX_IDENTITY_RPC_KEY",),
     # Old Realtime may own presence during a rollback.
     "/internal/realtime/peers": ("PRESENCE_RPC_KEY",),
@@ -129,7 +128,6 @@ _READS = {
     "/internal/profiles/lookup",
     "/internal/profiles/export",
     "/internal/profiles/snapshot",
-    "/internal/files/resolve",
     "/internal/inbox/snapshot",
     "/internal/profiles",
     "/internal/security-preview",

@@ -2,9 +2,6 @@
 
 import argparse
 import json
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 from statistics import median
 
@@ -130,63 +127,13 @@ def comparison(reports, *, smoke=False):
             yield row("p95 скачивания, мс", phases, lambda x: x["milliseconds"]["download"]["p95"])
 
 
-def collect(directory, smoke, seconds):
-    """Keep raw reports even if a later phase fails. Each run owns a new project."""
-    reports = []
-    for pair in range(1, 2 if smoke else 4):
-        for impl in ROLES if pair % 2 else reversed(ROLES):
-            path = directory / f"{pair}-{impl}.json"
-            print(f"Пара {pair}, {impl}", flush=True)
-            with path.with_suffix(".log").open("w") as log:
-                subprocess.run(
-                    [
-                        sys.executable,
-                        str(Path(__file__).with_name("reads.py")),
-                        "--file-delivery-impl",
-                        impl,
-                        "--parallel",
-                        "3",
-                        "--idle-seconds",
-                        "5" if smoke else "90",
-                        "--seconds",
-                        str(seconds),
-                        "--list-samples",
-                        "2",
-                        "--output",
-                        str(path),
-                    ],
-                    stdout=log,
-                    check=True,
-                )
-            reports.append(path)
-    return reports
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reports", type=Path, nargs="*")
-    parser.add_argument("--run", action="store_true", help="Run the isolated benchmark first")
+    parser.add_argument("reports", type=Path, nargs="+")
     parser.add_argument("--smoke", action="store_true", help="Allow fewer than three pairs")
-    parser.add_argument(
-        "--seconds", type=int, help="Load phase length, 1–60 s (default 15, smoke 5)"
-    )
     options = parser.parse_args()
-    if options.run == bool(options.reports):
-        parser.error("Укажите --run или пути к отчётам")
-    if options.seconds is not None and (not options.run or not 1 <= options.seconds <= 60):
-        parser.error("--seconds от 1 до 60 допустим только с --run")
     try:
-        if options.run:
-            directory = Path(tempfile.mkdtemp(prefix="simplechat-delivery-"))
-            print(f"Каталог с результатами — {directory}", flush=True)
-            seconds = options.seconds or (5 if options.smoke else 15)
-            options.reports = collect(directory, options.smoke, seconds)
         runs = [json.loads(path.read_text()) for path in options.reports]
-        output = "\n".join(comparison(runs, smoke=options.smoke))
-        if options.run:
-            (directory / "summary.txt").write_text(output + "\n")
-        print(output)
-    except subprocess.CalledProcessError as error:
-        raise SystemExit(f"Прогон прерван, код {error.returncode}") from None
+        print("\n".join(comparison(runs, smoke=options.smoke)))
     except (OSError, KeyError, ValueError, TypeError, ZeroDivisionError) as error:
         parser.error(str(error))

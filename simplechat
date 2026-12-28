@@ -3,11 +3,6 @@ set -eu
 cd "$(dirname "$0")"
 
 compose() {
-  case "${SIMPLECHAT_FILE_DELIVERY_IMPL:-python}" in
-    python) ;;
-    go) set -- -f backend/file-delivery-go.compose.yaml "$@" ;;
-    *) echo 'SIMPLECHAT_FILE_DELIVERY_IMPL должен быть python или go' >&2; exit 2 ;;
-  esac
   if [ -n "${SIMPLECHAT_WEB_PUSH_KEYS_SOURCE:-}" ]; then
     set -- -f backend/webpush.compose.yaml "$@"
   fi
@@ -66,6 +61,21 @@ use_telemetry() {
   fi
 }
 
+require_file_delivery() {
+  if ! compose exec -T api sh -c 'test "$SIMPLECHAT_FILES_OWNER" = file-delivery'; then
+    echo 'Проверьте, что API запущен и выдачей управляет file-delivery.' >&2
+    exit 1
+  fi
+}
+
+verify_file_delivery() {
+  reader=$(compose ps -q file-delivery)
+  if [ -z "$reader" ] || [ "$(docker inspect --format '{{.Path}} {{.State.Health.Status}}' "$reader")" != "/usr/local/bin/file-delivery healthy" ]; then
+    echo 'Не удалось подтвердить запуск и готовность File Delivery на Go.' >&2
+    exit 1
+  fi
+}
+
 case "${1:-up}" in
   up)
     prepare_env
@@ -80,54 +90,12 @@ case "${1:-up}" in
     use_telemetry
     compose up -d --wait --build api
     ;;
-  file-delivery)
-    case "${2:-}" in
-      python|go) export SIMPLECHAT_FILE_DELIVERY_IMPL="$2" ;;
-      *) echo 'Использование: ./simplechat file-delivery python|go' >&2; exit 2 ;;
-    esac
+  file-delivery-up)
     use_telemetry
-    if ! compose exec -T api sh -c 'test "$SIMPLECHAT_FILES_OWNER" = file-delivery'; then
-      echo 'Проверьте, что API запущен и выдачей управляет file-delivery.' >&2
-      exit 1
-    fi
-    reader=$(compose ps -aq file-delivery)
-    if [ -z "$reader" ]; then
-      echo 'Сначала запустите стек через ./simplechat backend-up или ./simplechat up.' >&2
-      exit 1
-    fi
-    project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$reader")
-    current=$(docker inspect --format '{{index .Config.Labels "com.simplechat.file-delivery.impl"}}' "$reader")
-    rollback=$(docker inspect --format '{{with index .Config.Labels "com.simplechat.file-delivery.rollback"}}{{.}}{{end}}' "$reader")
-    saved="$project-file-delivery-python:rollback"
-    if [ "$2" = go ]; then
-      compose build file-delivery
-      target="$project-file-delivery-go:local"
-      if [ "$current" != go ]; then
-        rollback=$(docker inspect --format '{{.Image}}' "$reader")
-        docker image tag "$rollback" "$saved"
-      fi
-      export SIMPLECHAT_FILE_DELIVERY_ROLLBACK_ID="$rollback"
-    else
-      # Only reuse a snapshot saved for this particular Go deployment.
-      target="$project-backend:local"
-      if [ "$current" = go ] && [ -n "$rollback" ]; then
-        if [ "$(docker image inspect --format '{{.Id}}' "$saved")" != "$rollback" ]; then
-          echo 'Сохранённый образ Python отсутствует или изменился. Переключение отменено.' >&2
-          exit 1
-        fi
-        target="$saved"
-      fi
-      export SIMPLECHAT_FILE_DELIVERY_PYTHON_IMAGE="$target"
-    fi
-    expected=$(docker image inspect --format '{{.Id}}' "$target")
-    echo 'Пересоздаётся только File Delivery. Активные передачи могут прерваться.'
-    compose up -d --no-deps --no-build --force-recreate --wait file-delivery
-    reader=$(compose ps -q file-delivery)
-    actual=$(docker inspect --format '{{index .Config.Labels "com.simplechat.file-delivery.impl"}} {{.Image}} {{.State.Health.Status}}' "$reader")
-    if [ "$actual" != "$2 $expected healthy" ]; then
-      echo 'Не удалось подтвердить реализацию, образ и готовность File Delivery.' >&2
-      exit 1
-    fi
+    require_file_delivery
+    echo 'Обновляется только File Delivery. Активные передачи могут прерваться.'
+    compose up -d --no-deps --build --wait file-delivery
+    verify_file_delivery
     compose ps file-delivery
     ;;
   prepare-env)
@@ -148,6 +116,8 @@ case "${1:-up}" in
     compose exec -T identity python - "$@" < ops/check-services.py
     ;;
   check-file-delivery)
+    require_file_delivery
+    verify_file_delivery
     compose exec -T identity python - < ops/check-file-delivery.py
     ;;
   events)
@@ -238,7 +208,7 @@ case "${1:-up}" in
     compose --profile events --profile observability down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|file-delivery python|go|prepare-env|split-databases|check-services [--media] [--traces]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|file-delivery-up|prepare-env|split-databases|check-services [--media] [--traces]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

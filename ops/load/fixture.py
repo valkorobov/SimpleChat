@@ -34,10 +34,7 @@ def source_digest(paths):
 
 
 class Stack:
-    def __init__(self, ratio, *, file_delivery_impl="python"):
-        if file_delivery_impl not in {"python", "go"}:
-            raise ValueError("Invalid File Delivery implementation")
-        self.file_delivery_impl = file_delivery_impl
+    def __init__(self, ratio):
         self.name = "sc-load-" + secrets.token_hex(8)
         self.ratio = ratio
         self.env = {
@@ -98,10 +95,6 @@ class Stack:
             self.name,
             "-f",
             str(BACKEND / "compose.yaml"),
-        ]
-        if file_delivery_impl == "go":
-            self.command += ["-f", str(BACKEND / "file-delivery-go.compose.yaml")]
-        self.command += [
             "-f",
             str(HERE / "compose.yaml"),
             "-f",
@@ -110,15 +103,17 @@ class Stack:
             "observability",
         ]
         self.source = source_digest((BACKEND / "src").rglob("*.py"))
-        if file_delivery_impl == "go":
-            root = BACKEND / "file-delivery-go"
-            files = [root / name for name in ("go.mod", "go.sum", "Dockerfile")]
-            files.extend(root.rglob("*.go"))
-            files.append(BACKEND / "file-delivery-go.compose.yaml")
-        else:
-            files = [BACKEND / name for name in ("pyproject.toml", "uv.lock", "Dockerfile")]
-            files.extend((BACKEND / "src").rglob("*.py"))
-        self.delivery_source = source_digest(files)
+        root = BACKEND / "file-delivery-go"
+        self.delivery_source = source_digest(
+            [
+                BACKEND / "compose.yaml",
+                root / "go.mod",
+                root / "go.sum",
+                root / "Dockerfile",
+                root / ".dockerignore",
+                *root.rglob("*.go"),
+            ]
+        )
 
     async def compose(self, *args):
         process = await asyncio.to_thread(
@@ -227,8 +222,8 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
 
 
 @asynccontextmanager
-async def environment(ratio, *, typing=False, fetch_wait_ms=None, file_delivery_impl="python"):
-    stack = Stack(ratio, file_delivery_impl=file_delivery_impl)
+async def environment(ratio, *, typing=False, fetch_wait_ms=None):
+    stack = Stack(ratio)
     if typing:
         stack.env["SIMPLECHAT_TYPING"] = "1"
     if fetch_wait_ms is not None:

@@ -1,11 +1,10 @@
 """Synthetic reads.py reports, including reversed pair order and missing counters."""
 
+import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
-from compare_delivery import READER, collect, comparison, pair_runs
+from compare_delivery import READER, comparison, pair_runs
 
 
 def report(impl, index=0):
@@ -45,18 +44,14 @@ def report(impl, index=0):
 
 
 class ComparisonTests(unittest.TestCase):
-    def test_collection_order_and_duration(self):
-        with TemporaryDirectory() as root, patch("compare_delivery.subprocess.run") as run:
-            reports = collect(Path(root), False, 60)
-            self.assertEqual(
-                [path.stem for path in reports],
-                ["1-python", "1-go", "2-go", "2-python", "3-python", "3-go"],
-            )
-            for path, call in zip(reports, run.call_args_list, strict=True):
-                args = call.args[0]
-                self.assertEqual(args[args.index("--output") + 1], str(path))
-                self.assertEqual(args[args.index("--seconds") + 1], "60")
-                self.assertEqual(args[args.index("--idle-seconds") + 1], "90")
+    def test_archived_reports(self):
+        reports = [
+            json.loads(Path(__file__).with_name(f"file-delivery-{impl}-smoke.json").read_text())
+            for impl in ("python", "go")
+        ]
+        output = "\n".join(comparison(reports, smoke=True))
+        self.assertIn("Парных замеров — 1", output)
+        self.assertIn("100_mib", output)
 
     def test_pair_count_and_identity(self):
         pair = [report("python"), report("go")]
@@ -68,6 +63,7 @@ class ComparisonTests(unittest.TestCase):
     def test_mixed_conditions(self):
         for changed in (
             {"parallel_downloads": 4},
+            {"messages_per_second": 1},
             {"backend_sha256": "other"},
             {"host": {"machine": "x86_64"}},
             {"checks": {"s3_permissions": False}},

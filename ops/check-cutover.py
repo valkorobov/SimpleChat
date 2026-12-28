@@ -88,7 +88,7 @@ def read_objects():
         if key == f"done {count}":
             if sys.stdin.read():
                 raise RuntimeError("Unexpected trailing data")
-            print(f"File Delivery checked {count} objects")
+            print(f"File Delivery storage probe checked {count} objects")
             return
         prefix, asset, variant = key.split("/")
         if (
@@ -128,6 +128,7 @@ def verify():
             "sh",
             "-ec",
             (
+                "test -x /usr/local/bin/file-delivery && "
                 'test "$SIMPLECHAT_S3_ACCESS_KEY" = simplechat-delivery && '
                 'test "$SIMPLECHAT_S3_BUCKET" = simplechat-media && '
                 'test "$SIMPLECHAT_S3_ENDPOINT" = http://minio:9000'

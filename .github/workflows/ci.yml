@@ -197,21 +197,12 @@ jobs:
         run: ./simplechat check-media
       - name: Exercise Kafka, Redis and the split services through Caddy
         run: ./simplechat check-services --media
-      - name: Compare both readers against the same HTTP contract
+      - name: Verify the Go reader, HTTP contract and storage permissions
         run: |
-          ./simplechat check-file-delivery
-          ./simplechat file-delivery go
-          ./simplechat check-services --media
           ./simplechat check-file-delivery
           python3 ops/check-cutover.py
       - name: Run the browser scenarios over HTTPS
-        env:
-          SIMPLECHAT_FILE_DELIVERY_IMPL: go
         run: ./simplechat e2e
-      - name: Restore Python and verify access
-        run: |
-          ./simplechat file-delivery python
-          ./simplechat check-file-delivery
       - name: Stop the disposable stack
         if: always()
         run: docker compose -f backend/compose.yaml down --volumes --remove-orphans

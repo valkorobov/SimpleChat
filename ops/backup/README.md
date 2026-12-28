@@ -97,7 +97,7 @@ SIMPLECHAT_TEST_RESTORE=1 .venv/bin/pytest -q -s tests/integration/test_disaster
 ```sh
 simplechat_compose() { docker compose --project-directory backend -f backend/compose.yaml "$@"; }
 ./simplechat prepare-env
-simplechat_compose build migrate minio storage-init
+simplechat_compose build migrate minio storage-init file-delivery
 simplechat_compose stop web api
 # После завершения активных заданий и проверки очередей
 simplechat_compose stop identity chat realtime presence media notifications file-delivery profile inbox
@@ -113,7 +113,7 @@ backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
 | Общая база на ревизии 0018, разделение ещё не проводилось | `./simplechat split-databases` |
 | В реестре уже есть пять, шесть или семь владельцев | `simplechat_compose run --rm -T --no-deps migrate` |
 
-При обновлении с пяти баз оставшиеся в служебной базе старые таблицы не требуют повторного переноса. Проверьте совпадение исходных данных **до запуска писателей**. Затем запустите девять приложений при закрытом шлюзе. Задание `storage-init` подготовит отдельные права для загрузки и выдачи объектов. [Проверка чтения](../check-cutover.py) запускается на хосте. Она проверяет членство и историю под ролью Chat и через закрытый канал передаёт разрешённые ключи в File Delivery для чтения первого байта каждого объекта и превью.
+При обновлении с пяти баз оставшиеся в служебной базе старые таблицы не требуют повторного переноса. Проверьте совпадение исходных данных **до запуска писателей**. Затем запустите девять приложений при закрытом шлюзе. Задание `storage-init` подготовит отдельные права для загрузки и выдачи объектов. [Проверка чтения](../check-cutover.py) запускается на хосте. Она проверяет членство и историю под ролью Chat и через закрытый канал передаёт разрешённые ключи в [одноразовый контейнер проверки](../file-delivery-probe.compose.yaml). Он читает первый байт каждого объекта и превью с теми же правами MinIO, что и File Delivery. Для проверки самого Go-сервиса после открытия шлюза скачайте тестовое вложение через приложение.
 
 ```sh
 backend/.venv/bin/python ops/backup/cutover.py compare "$snapshot" --key "$key"

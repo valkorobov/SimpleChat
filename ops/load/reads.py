@@ -23,7 +23,6 @@ from run import Load, summary
 
 MIB = 1024**2
 SIZES = (10, 100)
-RATE = 20
 
 # Run in the disposable project's containers with their normal S3 credentials.
 OBJECTS = """
@@ -312,7 +311,7 @@ async def phase(snapshot, load, label, directory_ids, options, file=None):
     before, _ = await snapshot()
     begin = clock()
     async with host_window() as metrics, asyncio.TaskGroup() as jobs:
-        jobs.create_task(load.phase(label, RATE, options.seconds))
+        jobs.create_task(load.phase(label, options.messages_per_second, options.seconds))
         jobs.create_task(search_profiles(begin))
         for _ in range(downloads):
             jobs.create_task(stream_until(begin + options.seconds))
@@ -320,7 +319,10 @@ async def phase(snapshot, load, label, directory_ids, options, file=None):
     after, rss = await snapshot()
     downloaded_mib = len(elapsed) * (file[1] // MIB) if file else 0
     require(not load.errors, f"Text workload failed: {dict(load.errors)}")
-    require(len(load.accepted) - accepted == RATE * options.seconds, "Missing sends")
+    require(
+        len(load.accepted) - accepted == options.messages_per_second * options.seconds,
+        "Missing sends",
+    )
     return {
         "elapsed_seconds": round(duration, 3),
         "host_metrics": metrics,
@@ -375,13 +377,7 @@ async def file_rollback(stack, load, file, probe):
 
 async def measure(options):
     async with (
-        environment(None, file_delivery_impl=options.file_delivery_impl) as (
-            db,
-            data,
-            tls,
-            endpoint,
-            stack,
-        ),
+        environment(None) as (db, data, tls, endpoint, stack),
         httpx.AsyncClient(
             base_url="https://" + endpoint, verify=tls, timeout=30, trust_env=False
         ) as http,
@@ -432,7 +428,7 @@ async def measure(options):
                 "machine": platform.machine(),
             },
             "phase_seconds": options.seconds,
-            "messages_per_second": RATE,
+            "messages_per_second": options.messages_per_second,
             "searches_per_second": 4,
             "rss_sample_ms": 50,
             "phases": phases,
@@ -450,10 +446,15 @@ async def measure(options):
         }
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--file-delivery-impl", choices=("python", "go"), default="python")
+    parser.add_argument(
+        "--messages-per-second",
+        type=int,
+        default=20,
+        help="New text messages per second (default 20)",
+    )
     parser.add_argument("--parallel", type=int, choices=range(1, 9), default=3)
     # Each second uses four fresh search sessions, starting at index 20 of 300.
     parser.add_argument("--seconds", type=int, choices=range(1, 61), default=5)
@@ -462,11 +463,18 @@ def main():
     parser.add_argument(
         "--list-samples", type=int, default=40, help="Timed GETs per owner and case"
     )
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
+    if options.messages_per_second < 1:
+        parser.error("--messages-per-second must be positive")
     if options.idle_seconds < 0:
         parser.error("--idle-seconds must be non-negative")
     if not 1 <= options.list_samples <= 500:
         parser.error("--list-samples must be between 1 and 500")
+    return options
+
+
+def main():
+    options = parse_args()
     report = asyncio.run(measure(options))
     payload = json.dumps(report, indent=2)
     options.output.write_text(payload + "\n")

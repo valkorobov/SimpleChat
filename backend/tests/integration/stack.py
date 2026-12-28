@@ -124,6 +124,9 @@ class Gateway(FastAPI):
 
     async def __call__(self, scope, receive, send):
         owner = route_owner(scope.get("method", "GET"), scope["path"])
+        # This in-process gateway only hosts ASGI apps. Compose exercises the Go server.
+        if owner == "file-delivery":
+            owner = "chat"
         if owner is not None:
             scope["headers"] = [
                 (k, v) for k, v in scope["headers"] if k.lower() != b"x-internal-token"
@@ -206,7 +209,10 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         for owner in ROLES:
             if owner == "media" and not Storage.from_env():
                 continue
-            apps[owner] = main.create_app(cluster.config(owner))
+            config = cluster.config(owner)
+            if owner == "chat":
+                config = replace(config, legacy_files=True)
+            apps[owner] = main.create_app(config)
         for service in apps.values():
             await stack.enter_async_context(service.router.lifespan_context(service))
         async with asyncio.timeout(5):

@@ -66,7 +66,7 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует один образ для девяти приложений. [Фабрика](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для восьми приложений на Python и отдельный [образ Go для File Delivery](../backend/file-delivery-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
@@ -80,7 +80,7 @@
 | Media · `sc_media` | Сканирование, преобразование и физическое удаление объектов | Группа `media`, публичных операций нет |
 | Notifications · `sc_notifications` | Привязка устройств и задания APNs | `/v1/notifications/device`, группа `notifications.v1` |
 
-Шлюз [Caddy](../backend/Gateway.Caddyfile) доступен внутри Compose по адресу `api:8000`. Он удаляет заголовок `X-Internal-Token` и маршрутизирует только разрешённые публичные запросы. Для аватара чата `GET` идёт в File Delivery, а `PUT` — в Chat. Поиск пользователя `avatar` имеет приоритет над маской аватара. [Проверка владельцев](../backend/tests/unit/test_service_api.py) сопоставляет метод и путь. [Генератор](../backend/src/simplechat/openapi.py) собирает [общий контракт](../contracts/openapi.json) без внутренних маршрутов.
+Шлюз [Caddy](../backend/Gateway.Caddyfile) доступен внутри Compose по адресу `api:8000`. Он удаляет заголовок `X-Internal-Token` и маршрутизирует только разрешённые публичные запросы. Для аватара чата `GET` идёт в File Delivery, а `PUT` — в Chat. Поиск пользователя `avatar` имеет приоритет над маской аватара. [Проверка владельцев](../backend/tests/unit/test_service_api.py) сопоставляет метод и путь. [Генератор](../backend/src/simplechat/openapi.py) собирает [общий контракт](../contracts/openapi.json) без внутренних маршрутов. Описание трёх операций чтения для Go берётся из резервных маршрутов Chat. [Проверка через Caddy](../ops/check-file-delivery.py) выполняется с настоящим Go-сервисом.
 
 ### Почему здесь разные способы связи
 

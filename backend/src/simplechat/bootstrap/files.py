@@ -1,18 +1,16 @@
-"""Chat resolves a resource for one request. Only File Delivery reads the bytes."""
+"""Chat authorizes reads for Go File Delivery and the local rollback route."""
 
 from collections.abc import Callable
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict
 
-from simplechat.bootstrap.transport import post
 from simplechat.file_delivery.application import File, Resolve, Target
 from simplechat.media.application.use_cases import MediaService
 from simplechat.shared.errors import AppError
 
 PATH = "/internal/files/resolve"
-_file = TypeAdapter(File)
 
 
 class RequestFile(BaseModel):
@@ -47,15 +45,3 @@ def chat_router(get_media: Callable[..., object]) -> APIRouter:
         return await local_resolver(media)(data.actor, data.target, data.identifier, data.preview)
 
     return router
-
-
-async def remote_resolver() -> Resolve:
-    return remote
-
-
-async def remote(actor: UUID, target: Target, identifier: UUID, preview: bool) -> File:
-    request = RequestFile(actor=actor, target=target, identifier=identifier, preview=preview)
-    try:
-        return _file.validate_python(await post("chat", PATH, request.model_dump(mode="json")))
-    except ValidationError:
-        raise AppError("chat_unavailable", 503) from None

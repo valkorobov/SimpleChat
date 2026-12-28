@@ -30,8 +30,6 @@ from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
-from simplechat.file_delivery import api as delivery
-from simplechat.file_delivery.application import Resolve
 from simplechat.identity.api.http import approvals, recovery, security, sessions
 from simplechat.identity.application.use_cases import AccountService
 from simplechat.identity.application.use_cases.approvals import ApprovalService
@@ -75,7 +73,7 @@ def create_app(config: Settings) -> FastAPI:
     )
     database = async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
     storage = None
-    if service in {"chat", "media", "file-delivery"}:
+    if service in {"chat", "media"}:
         from simplechat.media.infrastructure.storage import Storage
 
         storage = Storage.from_env()
@@ -260,11 +258,6 @@ def create_app(config: Settings) -> FastAPI:
         limits.check_account(request.scope["path"], session.account_id)
         return session.account_id
 
-    viewer = sessions.make_viewer(resolver, config.web_origin)
-
-    async def local_files(media_service: MediaService = Depends(get_media)) -> Resolve:
-        return files.local_resolver(media_service)
-
     public = []
     internal = []
     if service == "identity":
@@ -317,6 +310,13 @@ def create_app(config: Settings) -> FastAPI:
             ]
         )
         if config.legacy_files:
+            from simplechat.file_delivery import api as delivery
+            from simplechat.file_delivery.application import Resolve
+
+            async def local_files(media_service: MediaService = Depends(get_media)) -> Resolve:
+                return files.local_resolver(media_service)
+
+            viewer = sessions.make_viewer(resolver, config.web_origin)
             public.append(delivery.make_router(storage, local_files, actor, viewer))
         internal.extend(
             [
@@ -327,8 +327,6 @@ def create_app(config: Settings) -> FastAPI:
                 inbox.chat_router(graph),
             ]
         )
-    elif service == "file-delivery":
-        public.append(delivery.make_router(storage, files.remote_resolver, actor, viewer))
     elif service == "profile":
         assert database is not None
         public.append(profile.router(database, actor))

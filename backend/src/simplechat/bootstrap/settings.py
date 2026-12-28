@@ -10,7 +10,7 @@ def database_url() -> str:
     return url
 
 
-# Application roles, database bindings and consumer groups are independent.
+# Python application roles only. File Delivery has its own Go entry point.
 DATABASES = {
     "identity": "identity",
     "chat": "chat",
@@ -18,7 +18,6 @@ DATABASES = {
     "notifications": "notifications",
     "media": "media",
     "presence": "realtime",  # Retain the original visit table, migration history and grants.
-    "file-delivery": None,
     "profile": "profile",
     "inbox": "inbox",
 }

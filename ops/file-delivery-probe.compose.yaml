@@ -1,5 +1,5 @@
-# Explicitly invoked, short-lived reader. Use the existing Python image even
-# when the running HTTP server is Go. Neither RPC nor uploader keys are needed.
+# Short-lived storage probe using the Python tools in the backend image.
+# It never serves HTTP and needs neither RPC nor uploader keys.
 services:
   file-delivery-probe:
     profiles: [probe]
