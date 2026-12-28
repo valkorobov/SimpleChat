@@ -1,79 +1,37 @@
-"""Cross-replica reservations. Only short-lived control state is kept in Redis."""
+"""Call reservations and private signaling, coordinated atomically in Redis."""
 
 import hashlib
 import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel
+from opentelemetry.trace import SpanKind
+from pydantic import TypeAdapter
 from redis.asyncio import Redis
 
+from simplechat.calls.domain import LEASE, RING, Endpoint, Media, Room, Side
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
-from simplechat.sync.domain import CallChange
-from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
-RING = 30
-LEASE = 25
-type Side = Literal["caller", "callee"]
-type Media = Literal["audio", "video"]
+_rooms = TypeAdapter(Room)
 
 
-class Endpoint(BaseModel):
-    account: UUID
-    session: UUID
-    client: Literal["web", "ios"]
-    binding: str
-
-    @classmethod
-    def bind(cls, account: UUID, session: UUID, web: bool, endpoint: UUID) -> "Endpoint":
-        return cls(
-            account=account,
-            session=session,
-            client="web" if web else "ios",
-            binding=hashlib.sha256(endpoint.bytes).hexdigest(),
-        )
-
-
-class Room(BaseModel):
-    id: UUID
-    chat: UUID
-    membership: UUID
-    caller: Endpoint
-    recipient: UUID
-    callee: Endpoint | None = None
-    expires_at: datetime
-    started: datetime
-    accepted: datetime | None = None
-    caller_video: bool = False
-    requested_media: Media = "audio"
-    video_enabled: bool = False
-    answered_media: Media = "audio"
-
-    def serialized(self) -> str:
-        # _CHANGE and _SIGNAL compare the entire JSON byte for byte. Preserve
-        # legacy reservations (including their nulls) on a rolling upgrade.
-        if not self.caller_video:
-            return self.model_dump_json(
-                exclude={"caller_video", "requested_media", "video_enabled", "answered_media"}
-            )
-        return self.model_dump_json()
-
-    def side(self, account: UUID) -> Side:
-        if account == self.caller.account:
-            return "caller"
-        if account == self.recipient:
-            return "callee"
-        raise AppError("call_gone", 409)
-
-    def selected(self, endpoint: Endpoint) -> bool:
-        return endpoint == self.caller or endpoint == self.callee
+def serialized(room: Room) -> str:
+    # _CHANGE and _SIGNAL compare the entire JSON byte for byte. Audio-only
+    # rooms predate the video fields and include explicit nulls.
+    exclude = (
+        None
+        if room.caller_video
+        else {"caller_video", "requested_media", "video_enabled", "answered_media"}
+    )
+    return _rooms.dump_json(room, exclude=exclude).decode()
 
 
 # Room and the two busy markers always expire together. Replaying a create after
-# hangup must not ring again. Quotas are shared by all Realtime processes.
+# hangup must not ring again. Quotas are shared by all Calls processes.
 _CREATE = """
 local prior = redis.call('GET', KEYS[4])
 if prior then return prior end
@@ -210,11 +168,12 @@ return gen
 @dataclass
 class CallStore:
     redis: Redis
-    runtime: RedisRuntime
+    channel: str
+    subscriptions: Redis | None = None
 
     @property
     def prefix(self) -> str:
-        return self.runtime.channel + ":{calls}:"
+        return self.channel + ":{calls}:"
 
     @property
     def drain_key(self) -> str:
@@ -235,12 +194,48 @@ class CallStore:
 
     async def get(self, cid: UUID) -> Room | None:
         raw = await self.redis.get(f"{self.prefix}room:{cid}")
-        return Room.model_validate_json(raw) if raw else None
+        return _rooms.validate_json(raw) if raw else None
 
     async def notify(self, room: Room, event: str) -> None:
         telemetry.metrics.calls.add(1, {"event": event})
         for uid in (room.caller.account, room.recipient):
-            await self.runtime.publish(CallChange(uid))
+            with telemetry.span("redis.publish", SpanKind.PRODUCER):
+                payload = f"call:{uid}"
+                parent = telemetry.parent()
+                await self.redis.publish(self.channel, f"{payload}|{parent}" if parent else payload)
+
+    async def draining(self) -> bool:
+        return bool(await self.redis.exists(self.drain_key))
+
+    async def ttl(self, room: Room) -> int:
+        return int(await self.redis.ttl(self.keys(room)[0]))
+
+    @asynccontextmanager
+    async def listen(self, room: Room) -> AsyncIterator[AsyncIterator[str]]:
+        # Subscribe before joining, so the first frame cannot race the subscription.
+        client = self.subscriptions if self.subscriptions is not None else self.redis
+        async with client.pubsub() as bus:
+            await bus.subscribe(self.keys(room)[3])
+            ack = await bus.get_message(timeout=2)
+            if not ack or ack["type"] != "subscribe":
+                raise TimeoutError
+
+            async def messages() -> AsyncIterator[str]:
+                while True:
+                    message = await bus.get_message(timeout=5)
+                    if message is None:
+                        await bus.ping()
+                        message = await bus.get_message(timeout=3)
+                        if not message:
+                            raise TimeoutError
+                    if message["type"] == "pong":
+                        continue
+                    if message["type"] != "message":
+                        # Resubscribe implies a possible gap. Force a new negotiation.
+                        raise TimeoutError
+                    yield message["data"]
+
+            yield messages()
 
     async def create(
         self,
@@ -275,7 +270,7 @@ class CallStore:
             f"{self.prefix}limit:{endpoint.account}",
             self.drain_key,
             str(room.id),
-            room.serialized(),
+            serialized(room),
             RING,
         )
         if cid == "draining":
@@ -304,9 +299,9 @@ class CallStore:
             5,
             *self.keys(room),
             self.drain_key,
-            room.serialized(),
+            serialized(room),
             str(room.id),
-            replacement.serialized() if replacement else "",
+            serialized(replacement) if replacement else "",
             LEASE,
         )
         if changed:
@@ -321,23 +316,9 @@ class CallStore:
         callee_video: bool = False,
         answer_video: bool = False,
     ) -> Room:
-        if room.recipient != endpoint.account:
-            raise AppError("call_unavailable", 403)
-        if room.callee is None:
-            now = datetime.now(UTC)
-            enabled = room.caller_video and callee_video
-            with_video = enabled and answer_video and room.requested_media == "video"
-            updated = room.model_copy(
-                update={
-                    "callee": endpoint,
-                    "accepted": now,
-                    "expires_at": now + timedelta(seconds=LEASE),
-                    "video_enabled": enabled,
-                    "answered_media": "video" if with_video else "audio",
-                }
-            )
-            if await self.change(room, updated, "accepted"):
-                return updated
+        updated = room.answered(endpoint, datetime.now(UTC), callee_video, answer_video)
+        if updated is not room and await self.change(room, updated, "accepted"):
+            return updated
         latest = await self.get(room.id)
         if not latest or latest.callee != endpoint:
             raise AppError("call_gone", 409)
@@ -363,7 +344,7 @@ class CallStore:
             _WEB_PRESENTED,
             5,
             *self._web_keys(room),
-            room.serialized(),
+            serialized(room),
             int(room.expires_at.timestamp() * 1000),
             str(sid),
             str(room.id),
@@ -383,7 +364,7 @@ class CallStore:
             6,
             *self._web_keys(room),
             f"{self.prefix}web-ring:{room.id}:{binding}",
-            room.serialized(),
+            serialized(room),
             int(room.expires_at.timestamp() * 1000),
             str(sid),
             str(room.id),
@@ -430,7 +411,7 @@ class CallStore:
                 _SIGNAL,
                 4,
                 *self.keys(room),
-                room.serialized(),
+                serialized(room),
                 action,
                 side,
                 "callee" if side == "caller" else "caller",

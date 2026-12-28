@@ -12,9 +12,10 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError, model_validator
 from redis.exceptions import RedisError
 
+from simplechat.calls.application.ports import Signaling
+from simplechat.calls.domain import Room, Side
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
-from simplechat.sync.infrastructure.calls import CallStore, Room, Side
 
 PING_INTERVAL = 8
 CONSENT_TIMEOUT = 20
@@ -175,7 +176,7 @@ class Incoming(RootModel[WireFrame]):
 @dataclass
 class SignalConnection:
     socket: WebSocket
-    store: CallStore
+    store: Signaling
     check: Callable[[Room], Awaitable[object]]
     supports_media_v2: Callable[[Room], bool]
 
@@ -223,14 +224,7 @@ class SignalConnection:
 
     async def run(self, room: Room, side: Side) -> None:
         sid = uuid4().hex
-        key = self.store.keys(room)[3]
-        async with self.store.redis.pubsub() as bus:
-            await bus.subscribe(key)
-            ack = await bus.get_message(timeout=2)
-            if not ack or ack["type"] != "subscribe":
-                raise TimeoutError
-            # Subscribe before joining, so neither the start frame nor the
-            # first offer can be lost when the two channels race each other.
+        async with self.store.listen(room) as messages:
             joined = await self.store.signal(
                 room, side, sid, "join", media_v2=self.use_media_v2(room)
             )
@@ -243,19 +237,8 @@ class SignalConnection:
                     await frames.put(("client", await self.read(65536)))
 
             async def outgoing() -> None:
-                while True:
-                    message = await bus.get_message(timeout=5)
-                    if message is None:
-                        await bus.ping()
-                        message = await bus.get_message(timeout=3)
-                        if not message:
-                            raise TimeoutError
-                    if message["type"] == "pong":
-                        continue
-                    if message["type"] != "message":
-                        # Resubscribe implies a possible gap. Force a new negotiation.
-                        raise TimeoutError
-                    await frames.put(("server", message["data"]))
+                async for message in messages:
+                    await frames.put(("server", message))
 
             tasks = [
                 asyncio.create_task(incoming()),

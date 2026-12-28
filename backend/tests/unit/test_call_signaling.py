@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from simplechat.sync.infrastructure.signaling import Incoming, MediaSession, MediaStateV2
+from simplechat.calls.api.signaling import Incoming, MediaSession, MediaStateV2
 
 examples = json.loads(
     (Path(__file__).resolve().parents[3] / "contracts" / "call-media-v2.json").read_text()

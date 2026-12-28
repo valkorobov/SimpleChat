@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
 from simplechat.bootstrap import (
-    calls,
     dead_letters,
     directory,
     files,
@@ -261,6 +260,7 @@ def create_app(config: Settings) -> FastAPI:
     public = []
     internal = []
     if service == "identity":
+        from simplechat.bootstrap import call_queries
         from simplechat.identity.api import http as identity
 
         assert database is not None
@@ -287,11 +287,12 @@ def create_app(config: Settings) -> FastAPI:
                 directory.router(graph),
                 profile.identity_router(graph),
                 realtime.identity_router(graph),
-                calls.identity_router(database),
+                call_queries.identity_router(database),
                 push_queries.identity_router(database),
             ]
         )
     elif service == "chat":
+        from simplechat.bootstrap import call_queries
         from simplechat.conversations.api import http as conversations
         from simplechat.conversations.api.http import groups
         from simplechat.media.api import http as media
@@ -321,7 +322,7 @@ def create_app(config: Settings) -> FastAPI:
         internal.extend(
             [
                 realtime.chat_router(graph),
-                calls.chat_router(database),
+                call_queries.chat_router(database),
                 push_queries.chat_router(database),
                 files.chat_router(get_media),
                 inbox.chat_router(graph),
@@ -340,9 +341,11 @@ def create_app(config: Settings) -> FastAPI:
         internal.append(push.voip_router(database, apns, config.push_key))
         public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
-        from simplechat.sync.infrastructure.calls import CallStore
+        from simplechat.bootstrap import calls
+        from simplechat.calls.infrastructure.config import CallConfig
+        from simplechat.calls.infrastructure.redis import CallStore
 
-        call_config = calls.CallConfig.load()
+        call_config = CallConfig.load()
         socket_lifespan = realtime.install(
             app,
             config.web_origin,
@@ -350,7 +353,9 @@ def create_app(config: Settings) -> FastAPI:
             calls=call_config.supports,
             video=call_config.supports_video,
         )
-        call_service = calls.Calls(CallStore(app.state.redis, app.state.runtime), call_config)
+        call_service = calls.Calls(
+            CallStore(app.state.redis, app.state.runtime.channel), call_config
+        )
         public.append(calls.router(call_service, current, config.web_origin, passive))
         internal.append(calls.web_push_router(call_service))
 

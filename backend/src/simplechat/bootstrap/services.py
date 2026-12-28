@@ -30,12 +30,12 @@ class Services:
         ids, clock = RandomIds(), SystemClock()
         if service == "notifications":
             from simplechat.bootstrap import notifications
-            from simplechat.bootstrap.calls import CallConfig
+            from simplechat.calls.infrastructure.config import CallPilot
             from simplechat.notifications.application.use_cases import NotificationService
             from simplechat.notifications.application.web import WebPolicy
 
             push = notifications.store(session, settings.push_key)
-            calls = CallConfig.load()
+            calls = CallPilot.load()
             self.notifications = NotificationService(
                 uow,
                 push,

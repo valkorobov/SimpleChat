@@ -11,8 +11,10 @@ import pytest
 from sqlalchemy import text
 
 from simplechat.bootstrap import transport
-from simplechat.bootstrap.calls import CallConfig, Calls, WebPushClaim
-from simplechat.sync.infrastructure.calls import Endpoint
+from simplechat.bootstrap.calls import Calls
+from simplechat.calls.api.models import WebPushClaim
+from simplechat.calls.domain import Endpoint
+from simplechat.calls.infrastructure.config import CallConfig
 from tests.integration import test_calls
 from tests.integration.test_api import auth, open_direct, send_for_read
 from tests.integration.test_calls import VIDEO, dial, place, replicas

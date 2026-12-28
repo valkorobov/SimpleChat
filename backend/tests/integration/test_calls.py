@@ -8,14 +8,16 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
+from pydantic import TypeAdapter
 from sqlalchemy import text
 
-from simplechat.bootstrap.calls import CallConfig, Calls, router
+from simplechat.bootstrap.calls import Calls, router
+from simplechat.calls.api import signaling
+from simplechat.calls.domain import Endpoint, Room
+from simplechat.calls.infrastructure.config import CallConfig
+from simplechat.calls.infrastructure.redis import CallStore
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
-from simplechat.sync.infrastructure import signaling
-from simplechat.sync.infrastructure.calls import CallStore, Endpoint
-from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration import test_api, test_voip
 from tests.integration.test_api import auth, open_direct, send_for_read
 from tests.socket_client import web_socket
@@ -266,8 +268,8 @@ async def receive(queue):
 def replicas(app):
     service = app.apps["realtime"].state
     return (
-        CallStore(service.redis, service.runtime),
-        CallStore(app.redis, RedisRuntime(app.redis, service.runtime.channel)),
+        CallStore(service.redis, service.runtime.channel),
+        CallStore(app.redis, service.runtime.channel),
     )
 
 
@@ -330,12 +332,12 @@ async def test_rejoining_both_endpoints_renews_a_nearly_expired_lease(app):
         "started",
         "accepted",
     }
-    assert await a.redis.get(key) == ringing.model_dump_json(include=legacy)
+    assert await a.redis.get(key) == TypeAdapter(Room).dump_json(ringing, include=legacy).decode()
     # An upgraded replica must accept and renew an existing audio reservation
     # without changing its layout or negotiating video with an older client.
     room = await b.accept(await b.get(ringing.id), right, callee_video=True, answer_video=True)
     assert not room.video_enabled and room.answered_media == "audio"
-    assert await b.redis.get(key) == room.model_dump_json(include=legacy)
+    assert await b.redis.get(key) == TypeAdapter(Room).dump_json(room, include=legacy).decode()
     assert await a.signal(room, "caller", "one", "join") == 0
     assert await b.signal(room, "callee", "two", "join") == 1
     await a.signal(room, "caller", "one", "leave")

@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from simplechat.bootstrap.calls import CallConfig
+from simplechat.calls.infrastructure.config import CallConfig
 
 
 @pytest.fixture(autouse=True)
@@ -82,3 +82,17 @@ def test_invalid_config_disables_only_calls(
     monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
     monkeypatch.setenv("SIMPLECHAT_" + key, value)
     assert CallConfig.load() == CallConfig()
+
+
+def test_shared_pilot_needs_no_turn_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    from simplechat.calls.infrastructure.config import CallPilot
+
+    account = uuid4()
+    monkeypatch.setenv("SIMPLECHAT_CALLS", "1")
+    monkeypatch.setenv("SIMPLECHAT_CALLS_ACCOUNTS", str(account))
+    monkeypatch.setenv("SIMPLECHAT_WEB_CALL_PUSH", "1")
+    monkeypatch.setenv("SIMPLECHAT_TURN_RELAY_ONLY", "1")
+    pilot = CallPilot.load()
+    assert pilot.supports(account) and not pilot.supports(uuid4())
+    assert pilot.web_call_push
+    assert not CallConfig.load().enabled
