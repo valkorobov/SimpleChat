@@ -189,8 +189,42 @@ async def check_messages(
     print("Registration, direct chat, send/retry, WebSocket, delta and read receipt passed")
 
 
+async def check_download_trace(file: httpx.Response, forbidden: list[str]) -> None:
+    trace_id = file.headers.get("x-trace-id")
+    if not trace_id:
+        raise RuntimeError("Missing File Delivery trace ID")
+    expected = {
+        ("file-delivery", "GET /v1/messages/{message_id}/attachment"),
+        ("identity", "POST /internal/resolve"),
+        ("chat", "POST /internal/files/resolve"),
+    }
+    async with httpx.AsyncClient(trust_env=False) as grafana, asyncio.timeout(60):
+        while True:
+            await asyncio.sleep(2)
+            trace = await grafana.get(
+                f"http://grafana:3000/api/datasources/proxy/uid/tempo/api/traces/{trace_id}",
+                headers={"Accept": "application/json"},
+            )
+            if trace.status_code == 404:
+                continue
+            trace.raise_for_status()
+            if any(value in trace.text for value in forbidden):
+                raise RuntimeError("Sensitive data in File Delivery trace")
+            observed = {
+                (attr["value"]["stringValue"], span["name"])
+                for batch in trace.json()["batches"]
+                for attr in batch["resource"]["attributes"]
+                if attr["key"] == "service.name"
+                for scope in batch["scopeSpans"]
+                for span in scope["spans"]
+            }
+            if expected <= observed:
+                print("File Delivery, Identity and Chat share one download trace")
+                return
+
+
 async def check_media(
-    api: httpx.AsyncClient, sender: Headers, reader: Headers, chat_id: str
+    api: httpx.AsyncClient, sender: Headers, reader: Headers, chat_id: str, traces: bool
 ) -> None:
     data = b"SimpleChat media smoke test " + uuid4().hex.encode()
     request = {
@@ -227,6 +261,18 @@ async def check_media(
     file = await api.get(f"messages/{message['message_id']}/attachment", headers=reader)
     if file.raise_for_status().content != data:
         raise RuntimeError("Attachment differs from uploaded file")
+    if traces:
+        await check_download_trace(
+            file,
+            [
+                reader["Authorization"].split()[1],
+                reader["X-Session-Id"],
+                message["message_id"],
+                grant["asset_id"],
+                chat_id,
+                request["name"],
+            ],
+        )
     print("Signed upload, media processing and attachment download passed")
 
 
@@ -265,7 +311,7 @@ async def main(codes: list[str], media: bool, traces: bool) -> None:
         sender["X-Membership-Id"] = chat["membership_id"]
         await check_messages(api, sender, reader, chat["chat_id"], traces)
         if media:
-            await check_media(api, sender, reader, chat["chat_id"])
+            await check_media(api, sender, reader, chat["chat_id"], traces)
 
         # Unbinding requires a live iOS session but never calls the APNs provider.
         (await api.delete("notifications/device", headers=reader)).raise_for_status()

@@ -1,0 +1,449 @@
+{
+  "finished_utc": "2026-12-28T09:33:27.021516+00:00",
+  "backend_sha256": "c4f2b45be70787e8173c58985c693d74c8e310e7b30132308e98fd1aede0d4e5",
+  "file_delivery": {
+    "implementation": "python",
+    "image_id": "sha256:55e5beaa25d58d1fdf1921abec2dce406b951041d0d98d3e5c0fbe081be30fd8",
+    "platform": "linux/arm64",
+    "source_sha256": "0c5c427b954a042412b6bf623f642392b0c81fd372f51791fe53dd8d93f16ed5"
+  },
+  "list_comparison_ms": {
+    "list_200": {
+      "inbox_before": {
+        "n": 2,
+        "p50": 24.69,
+        "p95": 24.78,
+        "p99": 24.78,
+        "p100": 24.78
+      },
+      "chat": {
+        "n": 2,
+        "p50": 25.52,
+        "p95": 34.42,
+        "p99": 34.42,
+        "p100": 34.42
+      },
+      "inbox_after": {
+        "n": 2,
+        "p50": 23.53,
+        "p95": 24.77,
+        "p99": 24.77,
+        "p100": 24.77
+      },
+      "inbox_combined": {
+        "n": 4,
+        "p50": 24.69,
+        "p95": 24.78,
+        "p99": 24.78,
+        "p100": 24.78
+      },
+      "inbox_minus_chat_ms": {
+        "p50": -0.83,
+        "p95": -9.64
+      }
+    },
+    "backlog_100000": {
+      "inbox_before": {
+        "n": 2,
+        "p50": 11.17,
+        "p95": 12.18,
+        "p99": 12.18,
+        "p100": 12.18
+      },
+      "chat": {
+        "n": 2,
+        "p50": 16.2,
+        "p95": 16.7,
+        "p99": 16.7,
+        "p100": 16.7
+      },
+      "inbox_after": {
+        "n": 2,
+        "p50": 10.87,
+        "p95": 11.15,
+        "p99": 11.15,
+        "p100": 11.15
+      },
+      "inbox_combined": {
+        "n": 4,
+        "p50": 11.15,
+        "p95": 12.18,
+        "p99": 12.18,
+        "p100": 12.18
+      },
+      "inbox_minus_chat_ms": {
+        "p50": -5.05,
+        "p95": -4.52
+      }
+    }
+  },
+  "parallel_downloads": 3,
+  "idle_seconds": 5,
+  "host": {
+    "system": "Darwin",
+    "release": "27.3.0",
+    "logical_cpus": 18,
+    "machine": "arm64"
+  },
+  "phase_seconds": 15,
+  "messages_per_second": 20,
+  "searches_per_second": 4,
+  "rss_sample_ms": 50,
+  "phases": {
+    "idle": {
+      "seconds": 5.002,
+      "host_metrics": {
+        "mem_available_min_bytes": null,
+        "temperature_max_mC": null,
+        "pswpin_pages": null,
+        "pswpout_pages": null
+      },
+      "cpu": {
+        "seconds": {
+          "api": 0.000642,
+          "chat": 0.029968,
+          "db": 0.031025,
+          "file-delivery": 0.005266,
+          "identity": 0.018067,
+          "inbox": 0.005762,
+          "kafka": 0.22617,
+          "media": 0.033276,
+          "minio": 0.012477,
+          "notifications": 0.013097,
+          "presence": 0.006294,
+          "profile": 0.032588,
+          "realtime": 0.013868,
+          "redis": 0.019127,
+          "web": 0.000149
+        },
+        "stack_seconds": 0.447776,
+        "seconds_per_gib": {
+          "file-delivery": null,
+          "stack": null
+        }
+      },
+      "rss": {
+        "chat": {
+          "start_mib": 145.96,
+          "peak_mib": 145.96,
+          "samples": 99,
+          "pss_start_mib": 121.32,
+          "pss_end_mib": 121.31
+        },
+        "file-delivery": {
+          "start_mib": 126.5,
+          "peak_mib": 126.5,
+          "samples": 99,
+          "pss_start_mib": 104.61,
+          "pss_end_mib": 104.61
+        }
+      }
+    },
+    "baseline": {
+      "elapsed_seconds": 15.001,
+      "host_metrics": {
+        "mem_available_min_bytes": null,
+        "temperature_max_mC": null,
+        "pswpin_pages": null,
+        "pswpout_pages": null
+      },
+      "downloaded_mib": 0,
+      "verified_downloads": 0,
+      "download_mib_per_second": 0.0,
+      "cpu": {
+        "seconds": {
+          "api": 0.148891,
+          "chat": 2.770375,
+          "db": 1.324486,
+          "file-delivery": 0.019534,
+          "identity": 0.742955,
+          "inbox": 0.173256,
+          "kafka": 1.936882,
+          "media": 0.065286,
+          "minio": 0.00201,
+          "notifications": 2.24177,
+          "presence": 0.020245,
+          "profile": 0.159574,
+          "realtime": 0.221285,
+          "redis": 0.029883,
+          "web": 0.164591
+        },
+        "stack_seconds": 10.021023,
+        "seconds_per_gib": {
+          "file-delivery": null,
+          "stack": null
+        }
+      },
+      "rss": {
+        "chat": {
+          "start_mib": 145.96,
+          "peak_mib": 147.12,
+          "samples": 297,
+          "pss_start_mib": 121.31,
+          "pss_end_mib": 122.46
+        },
+        "file-delivery": {
+          "start_mib": 126.5,
+          "peak_mib": 126.5,
+          "samples": 298,
+          "pss_start_mib": 104.61,
+          "pss_end_mib": 104.61
+        }
+      },
+      "milliseconds": {
+        "first_byte": {
+          "n": 0
+        },
+        "download": {
+          "n": 0
+        },
+        "search": {
+          "n": 60,
+          "p50": 9.99,
+          "p95": 11.96,
+          "p99": 18.43,
+          "p100": 18.43
+        },
+        "send": {
+          "n": 300,
+          "p50": 12.1,
+          "p95": 20.53,
+          "p99": 30.26,
+          "p100": 46.83
+        },
+        "list": {
+          "n": 15,
+          "p50": 35.88,
+          "p95": 61.5,
+          "p99": 61.5,
+          "p100": 61.5
+        },
+        "history": {
+          "n": 15,
+          "p50": 13.98,
+          "p95": 22.02,
+          "p99": 22.02,
+          "p100": 22.02
+        }
+      }
+    },
+    "10_mib": {
+      "elapsed_seconds": 15.057,
+      "host_metrics": {
+        "mem_available_min_bytes": null,
+        "temperature_max_mC": null,
+        "pswpin_pages": null,
+        "pswpout_pages": null
+      },
+      "downloaded_mib": 3920,
+      "verified_downloads": 392,
+      "download_mib_per_second": 260.351,
+      "cpu": {
+        "seconds": {
+          "api": 3.163742,
+          "chat": 5.515823,
+          "db": 3.234309,
+          "file-delivery": 8.953869,
+          "identity": 1.953527,
+          "inbox": 0.169064,
+          "kafka": 1.543669,
+          "media": 0.075306,
+          "minio": 2.228305,
+          "notifications": 4.72748,
+          "presence": 0.011533,
+          "profile": 0.229378,
+          "realtime": 0.29593,
+          "redis": 0.048742,
+          "web": 4.603153
+        },
+        "stack_seconds": 36.75383,
+        "seconds_per_gib": {
+          "file-delivery": 2.339,
+          "stack": 9.601
+        }
+      },
+      "rss": {
+        "chat": {
+          "start_mib": 147.11,
+          "peak_mib": 148.07,
+          "samples": 301,
+          "pss_start_mib": 122.46,
+          "pss_end_mib": 123.42
+        },
+        "file-delivery": {
+          "start_mib": 126.5,
+          "peak_mib": 128.62,
+          "samples": 301,
+          "pss_start_mib": 104.61,
+          "pss_end_mib": 106.72
+        }
+      },
+      "milliseconds": {
+        "first_byte": {
+          "n": 392,
+          "p50": 16.8,
+          "p95": 24.83,
+          "p99": 35.58,
+          "p100": 38.98
+        },
+        "download": {
+          "n": 392,
+          "p50": 113.6,
+          "p95": 135.55,
+          "p99": 152.59,
+          "p100": 162.61
+        },
+        "search": {
+          "n": 60,
+          "p50": 13.64,
+          "p95": 17.6,
+          "p99": 20.01,
+          "p100": 20.01
+        },
+        "send": {
+          "n": 300,
+          "p50": 18.7,
+          "p95": 28.36,
+          "p99": 37.77,
+          "p100": 59.01
+        },
+        "list": {
+          "n": 15,
+          "p50": 53.42,
+          "p95": 65.92,
+          "p99": 65.92,
+          "p100": 65.92
+        },
+        "history": {
+          "n": 15,
+          "p50": 20.97,
+          "p95": 26.31,
+          "p99": 26.31,
+          "p100": 26.31
+        }
+      }
+    },
+    "100_mib": {
+      "elapsed_seconds": 15.82,
+      "host_metrics": {
+        "mem_available_min_bytes": null,
+        "temperature_max_mC": null,
+        "pswpin_pages": null,
+        "pswpout_pages": null
+      },
+      "downloaded_mib": 4200,
+      "verified_downloads": 42,
+      "download_mib_per_second": 265.489,
+      "cpu": {
+        "seconds": {
+          "api": 2.931775,
+          "chat": 4.503876,
+          "db": 2.827039,
+          "file-delivery": 9.328578,
+          "identity": 1.177867,
+          "inbox": 0.190929,
+          "kafka": 1.51249,
+          "media": 0.094338,
+          "minio": 1.848004,
+          "notifications": 4.608706,
+          "presence": 0.026359,
+          "profile": 0.219804,
+          "realtime": 0.31293,
+          "redis": 0.039355,
+          "web": 3.787034
+        },
+        "stack_seconds": 33.409084,
+        "seconds_per_gib": {
+          "file-delivery": 2.2744,
+          "stack": 8.1455
+        }
+      },
+      "rss": {
+        "chat": {
+          "start_mib": 148.07,
+          "peak_mib": 148.09,
+          "samples": 316,
+          "pss_start_mib": 123.42,
+          "pss_end_mib": 123.43
+        },
+        "file-delivery": {
+          "start_mib": 128.62,
+          "peak_mib": 129.98,
+          "samples": 316,
+          "pss_start_mib": 106.72,
+          "pss_end_mib": 108.08
+        }
+      },
+      "milliseconds": {
+        "first_byte": {
+          "n": 42,
+          "p50": 17.53,
+          "p95": 28.43,
+          "p99": 62.37,
+          "p100": 62.37
+        },
+        "download": {
+          "n": 42,
+          "p50": 1121.83,
+          "p95": 1197.75,
+          "p99": 1199.52,
+          "p100": 1199.52
+        },
+        "search": {
+          "n": 60,
+          "p50": 13.51,
+          "p95": 16.81,
+          "p99": 21.07,
+          "p100": 21.07
+        },
+        "send": {
+          "n": 300,
+          "p50": 18.52,
+          "p95": 26.01,
+          "p99": 40.62,
+          "p100": 106.44
+        },
+        "list": {
+          "n": 15,
+          "p50": 52.23,
+          "p95": 72.54,
+          "p99": 72.54,
+          "p100": 72.54
+        },
+        "history": {
+          "n": 15,
+          "p50": 20.84,
+          "p95": 23.14,
+          "p99": 23.14,
+          "p100": 23.14
+        }
+      }
+    }
+  },
+  "peak_rss_delta_100_minus_10_mib": {
+    "chat": 0.02,
+    "file-delivery": 1.36
+  },
+  "checks": {
+    "same_lists": true,
+    "s3_permissions": true,
+    "file_rollback_and_grant_removal": true,
+    "s3_outage_and_recovery": true,
+    "nonmember_denied": true,
+    "avatar_lookup_route": true,
+    "below_full_payload_growth": true
+  },
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 1.15,
+    "inbox": 9813
+  }
+}

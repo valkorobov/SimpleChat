@@ -14,6 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  delivery:
+    name: Go File Delivery
+    runs-on: ubuntu-24.04
+    container: golang:1.27.1-bookworm
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend/file-delivery-go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check formatting, modules and tests
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go vet ./...
+          go test -race ./...
+      - name: Build Linux binaries
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -o "/tmp/file-delivery-$arch" ./cmd/file-delivery
+          done
+
   backend:
     name: Python, PostgreSQL and API contract
     runs-on: ubuntu-24.04
@@ -75,7 +99,7 @@ jobs:
       - name: Verify the checked-in OpenAPI contract
         run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
       - name: Test container resource measurements
-        run: python -m unittest discover -s ../ops/load -p test_idle.py
+        run: python -m unittest discover -s ../ops/load -p 'test_*.py'
       - name: Run unit and PostgreSQL tests, including per-service ORM checks and legacy rollback
         id: pytest
         run: |
@@ -130,6 +154,9 @@ jobs:
     name: Compose, MinIO, ClamAV, Chromium and WebKit
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      SIMPLECHAT_VOICE_MESSAGES: '1'
+      SIMPLECHAT_E2E_VOICE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,8 +197,21 @@ jobs:
         run: ./simplechat check-media
       - name: Exercise Kafka, Redis and the split services through Caddy
         run: ./simplechat check-services --media
+      - name: Compare both readers against the same HTTP contract
+        run: |
+          ./simplechat check-file-delivery
+          ./simplechat file-delivery go
+          ./simplechat check-services --media
+          ./simplechat check-file-delivery
+          python3 ops/check-cutover.py
       - name: Run the browser scenarios over HTTPS
+        env:
+          SIMPLECHAT_FILE_DELIVERY_IMPL: go
         run: ./simplechat e2e
+      - name: Restore Python and verify access
+        run: |
+          ./simplechat file-delivery python
+          ./simplechat check-file-delivery
       - name: Stop the disposable stack
         if: always()
         run: docker compose -f backend/compose.yaml down --volumes --remove-orphans

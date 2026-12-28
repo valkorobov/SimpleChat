@@ -1,7 +1,7 @@
 """Verify existing history and files without issuing user credentials.
 
-Run on the host. A private pipe carries the authorized object keys from Chat
-to File Delivery. Neither process needs the other service's credentials.
+Run on the host. A private pipe carries authorized object keys from Chat
+to a one-off probe with the same MinIO reader credentials as File Delivery.
 """
 
 import asyncio
@@ -114,7 +114,28 @@ def verify():
         str(backend),
         "-f",
         str(backend / "compose.yaml"),
+        "-f",
+        str(script.parent / "file-delivery-probe.compose.yaml"),
     ]
+    # Check the live service uses the same restricted identity as the probe.
+    # Never fetch secrets via inspect or include them on a command line.
+    subprocess.run(
+        [
+            *compose,
+            "exec",
+            "-T",
+            "file-delivery",
+            "sh",
+            "-ec",
+            (
+                'test "$SIMPLECHAT_S3_ACCESS_KEY" = simplechat-delivery && '
+                'test "$SIMPLECHAT_S3_BUCKET" = simplechat-media && '
+                'test "$SIMPLECHAT_S3_ENDPOINT" = http://minio:9000'
+            ),
+        ],
+        stdin=subprocess.DEVNULL,
+        check=True,
+    )
     run = ["python", "-c", script.read_text()]
     with subprocess.Popen(
         [*compose, "exec", "-T", "chat", *run, "chat"],
@@ -124,7 +145,16 @@ def verify():
         assert chat.stdout
         with chat.stdout:
             delivery = subprocess.run(
-                [*compose, "exec", "-T", "file-delivery", *run, "file-delivery"],
+                [
+                    *compose,
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "-T",
+                    "file-delivery-probe",
+                    *run,
+                    "file-delivery",
+                ],
                 stdin=chat.stdout,
                 check=False,
             )

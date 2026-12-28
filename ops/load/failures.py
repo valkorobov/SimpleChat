@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 import websockets
 from fixture import HERE, environment
+from reads import READER, download, seed_files
 
 
 def require(ok, reason):
@@ -254,25 +255,28 @@ async def outages(stack, db, data, tls, endpoint, legacy):
             await verify_writer()
             print("Visit ownership returned to legacy Realtime and back to Presence", flush=True)
 
+        files, _ = await seed_files(db, stack, api, data, sizes=(1,))
+        attachment = files[1]
         async with socket() as ws:
-            message = await send()
-            await wait_hint(ws, message)
-            attachment = "/v1/messages/" + message["message_id"] + "/attachment"
             for service, route in (
                 ("profile", "/v1/me"),
-                ("file-delivery", attachment),
+                (READER, attachment[0]),
                 ("inbox", "/v1/chats"),
             ):
-                # A text message legitimately has no attachment. A 404 from its
-                # owner is observably different from the unavailable process.
-                expected = 404 if service == "file-delivery" else 200
-                require((await api.get(route, headers=reader)).status_code == expected, service)
+                require((await api.get(route, headers=reader)).status_code == 200, service)
                 async with stopped(stack, service):
                     unavailable = await api.get(route, headers=reader)
                     require(unavailable.status_code in {502, 503}, f"Fault not visible: {service}")
                     message = await send()
                     await wait_hint(ws, message)
-                require((await api.get(route, headers=reader)).status_code == expected, service)
+                    if service == READER:
+                        inbox = await read("/v1/chats")
+                        history = await read(path + "/messages?limit=10")
+                        require(inbox["items"] and history["items"], "Reads interrupted by outage")
+                if service == READER:
+                    await download(api, reader, attachment)
+                else:
+                    require((await api.get(route, headers=reader)).status_code == 200, service)
         print("Profile, File Delivery and Inbox outages preserved message delivery", flush=True)
 
         inbox = await read("/v1/chats")
@@ -427,8 +431,10 @@ asyncio.run(inspect())
     )
 
 
-async def main(legacy, fetch_wait_ms):
-    async with environment(1.0, fetch_wait_ms=fetch_wait_ms) as (db, data, tls, endpoint, stack):
+async def main(legacy, fetch_wait_ms, file_delivery_impl):
+    async with environment(
+        1.0, fetch_wait_ms=fetch_wait_ms, file_delivery_impl=file_delivery_impl
+    ) as (db, data, tls, endpoint, stack):
         await outages(stack, db, data, tls, endpoint, legacy)
         await alert(stack, initial=True)
         await poison(stack, db)
@@ -442,6 +448,7 @@ async def main(legacy, fetch_wait_ms):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch-wait-ms", type=int, choices=(500, 1000, 2000))
+    parser.add_argument("--file-delivery-impl", choices=("python", "go"), default="python")
     parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
     args = parser.parse_args()
-    asyncio.run(main(args.legacy_realtime_image, args.fetch_wait_ms))
+    asyncio.run(main(args.legacy_realtime_image, args.fetch_wait_ms, args.file_delivery_impl))

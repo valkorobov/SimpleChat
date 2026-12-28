@@ -8,18 +8,20 @@ import argparse
 import asyncio
 import hashlib
 import json
-from contextlib import AsyncExitStack, asynccontextmanager
+import os
+import platform
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter as clock
 from uuid import uuid4
 
 import httpx
-from fixture import BACKEND, environment
+from fixture import environment
+from read_metrics import READER, cpu_metrics, host_window, idle_phase, observers, reader_metadata
 from run import Load, summary
 
 MIB = 1024**2
-READER = "file-delivery"
 SIZES = (10, 100)
 RATE = 20
 
@@ -50,8 +52,9 @@ if role == "media":
     for name in ("source", "content", "preview"):
         store.put(prefix + name, b"probe", mime)
     hashes = []
-    for asset, size in zip(ids, (10, 100), strict=True):
-        data = bytes(range(256)) * (4096 * size)
+    for item in ids:
+        asset, size = item.split(":")
+        data = bytes(range(256)) * (4096 * int(size))
         store.put("objects/" + asset + "/content", data, mime)
         hashes.append(hashlib.sha256(data).hexdigest())
     print(json.dumps(hashes))
@@ -79,83 +82,41 @@ else:
         raise RuntimeError("Unknown role")
 """
 
-# PID 1 is uvicorn. Sample that process only, excluding this probe and container caches.
-SAMPLE = """
-import json, select, sys
-from pathlib import Path
-def rss():
-    for line in Path("/proc/1/status").read_text().splitlines():
-        if line.startswith("VmRSS:"):
-            return int(line.split()[1])
-    raise RuntimeError("RSS unavailable")
-start = peak = rss()
-n = 1
-print("ready", flush=True)
-while not select.select([sys.stdin], [], [], 0.05)[0]:
-    peak = max(peak, rss())
-    n += 1
-print(json.dumps({"start_mib":round(start/1024, 2), "peak_mib":round(peak/1024, 2), "samples":n}))
-"""
-
 
 def require(ok, reason):
     if not ok:
         raise RuntimeError(reason)
 
 
-@asynccontextmanager
-async def memory(stack, role):
-    # Use a pipe to stop the sampler exactly when the phase completes.
-    process = await asyncio.create_subprocess_exec(
-        *stack.command,
-        "exec",
-        "-T",
-        role,
-        "python",
-        "-u",
-        "-c",
-        SAMPLE,
-        cwd=BACKEND,
-        env=stack.env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    result = {}
-    try:
-        async with asyncio.timeout(15):
-            require(
-                (await process.stdout.readline()).strip() == b"ready",
-                "RSS probe unavailable",
-            )
-        yield result
-        async with asyncio.timeout(15):
-            output, _ = await process.communicate(b"stop\n")
-        require(process.returncode == 0, "RSS read failed")
-        result.update(json.loads(output))
-        require(result["samples"] > 1, "Insufficient RSS samples")
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-
-
 async def objects(stack, role, probe, *ids):
-    return await stack.compose(
-        "exec", "-T", role, "python", "-c", OBJECTS, role, probe, *ids
-    )
+    if role == READER:
+        await stack.compose(
+            "exec",
+            "-T",
+            role,
+            "sh",
+            "-ec",
+            'test "$SIMPLECHAT_S3_ACCESS_KEY" = simplechat-delivery && '
+            'test "$SIMPLECHAT_S3_BUCKET" = simplechat-media && '
+            'test "$SIMPLECHAT_S3_ENDPOINT" = http://minio:9000',
+        )
+        command = ["run", "--rm", "--no-deps", "-T", "file-delivery-probe"]
+    else:
+        command = ["exec", "-T", role]
+    return await stack.compose(*command, "python", "-c", OBJECTS, role, probe, *ids)
 
 
-async def seed_files(db, stack, http, data):
+async def seed_files(db, stack, http, data, *, sizes=SIZES):
     headers, chats, _, members = data
     probe = str(uuid4())
-    assets = [uuid4() for _ in SIZES]
-
-    hashes = json.loads(await objects(stack, "media", probe, *map(str, assets)))
+    assets = [(uuid4(), size) for size in sizes]
+    hashes = json.loads(
+        await objects(stack, "media", probe, *(f"{uid}:{size}" for uid, size in assets))
+    )
     await objects(stack, "chat", probe)
     await objects(stack, READER, probe)
     files = {}
-    for asset, size, digest in zip(assets, SIZES, hashes, strict=True):
+    for (asset, size), digest in zip(assets, hashes, strict=True):
         # Only the synthetic fixture has these fresh memberships. Binding the ready
         # asset, issuing seq, journaling and authorizing the reader all use the API.
         await db.execute(
@@ -205,9 +166,7 @@ async def download(http, reader, file):
         "GET", path, headers=reader | {"Accept-Encoding": "identity"}
     ) as response:
         require(response.status_code == 200, f"File status {response.status_code}")
-        require(
-            response.headers.get("content-length") == str(size), "Incorrect file length"
-        )
+        require(response.headers.get("content-length") == str(size), "Incorrect file length")
         require(
             response.headers.get("content-type") == "application/octet-stream",
             "Incorrect MIME",
@@ -221,9 +180,7 @@ async def download(http, reader, file):
                 first = clock() - start
             digest.update(part)
             received += len(part)
-    require(
-        received == size and digest.hexdigest() == checksum, "Downloaded bytes differ"
-    )
+    require(received == size and digest.hexdigest() == checksum, "Downloaded bytes differ")
     return first, clock() - start
 
 
@@ -235,19 +192,16 @@ async def directory(stack, http, headers):
     if await profiles.fetchval(count) != 1000:
         await stack.compose("restart", "--no-deps", "profile")
         async with asyncio.timeout(60):
-            while await profiles.fetchval(count) != 1000:
+            while await profiles.fetchval(count) != 1000:  # noqa: ASYNC110 - another process writes
                 await asyncio.sleep(0.5)
     response = await http.get("/v1/profiles/by-username/avatar", headers=headers[0])
     require(
-        response.status_code == 404
-        and response.json().get("code") == "profile_not_found",
+        response.status_code == 404 and response.json().get("code") == "profile_not_found",
         "Profile lookup was confused with the avatar route",
     )
     return {
         r["username"]: str(r["account_id"])
-        for r in await profiles.fetch(
-            "SELECT account_id, username FROM public_profiles"
-        )
+        for r in await profiles.fetch("SELECT account_id, username FROM public_profiles")
     }
 
 
@@ -258,9 +212,7 @@ async def via_chat(stack, owner, service):
     async def recreate():
         if service == READER:
             await stack.compose("run", "--rm", "--no-deps", "-T", "storage-init")
-        await stack.compose(
-            "up", "-d", "--wait", "--no-deps", "--force-recreate", "chat", "api"
-        )
+        await stack.compose("up", "-d", "--wait", "--no-deps", "--force-recreate", "chat", "api")
 
     try:
         stack.env[owner] = "chat"
@@ -322,14 +274,13 @@ async def compare_lists(stack, http, headers, samples):
             **result,
             "inbox_combined": combined,
             "inbox_minus_chat_ms": {
-                key: round(combined[key] - result["chat"][key], 2)
-                for key in ("p50", "p95")
+                key: round(combined[key] - result["chat"][key], 2) for key in ("p50", "p95")
             },
         }
     return report
 
 
-async def phase(stack, load, label, directory_ids, options, file=None):
+async def phase(snapshot, load, label, directory_ids, options, file=None):
     elapsed, first, search = [], [], []
     downloads = options.parallel if file else 0
     accepted = len(load.accepted)
@@ -358,23 +309,25 @@ async def phase(stack, load, label, directory_ids, options, file=None):
                 "Incorrect public profile",
             )
 
-    async with AsyncExitStack() as monitors:
-        rss = {
-            role: await monitors.enter_async_context(memory(stack, role))
-            for role in ("chat", READER)
-        }
-        begin = clock()
-        async with asyncio.TaskGroup() as jobs:
-            jobs.create_task(load.phase(label, RATE, options.seconds))
-            jobs.create_task(search_profiles(begin))
-            for _ in range(downloads):
-                jobs.create_task(stream_until(begin + options.seconds))
-        duration = clock() - begin
+    before, _ = await snapshot()
+    begin = clock()
+    async with host_window() as metrics, asyncio.TaskGroup() as jobs:
+        jobs.create_task(load.phase(label, RATE, options.seconds))
+        jobs.create_task(search_profiles(begin))
+        for _ in range(downloads):
+            jobs.create_task(stream_until(begin + options.seconds))
+    duration = clock() - begin
+    after, rss = await snapshot()
+    downloaded_mib = len(elapsed) * (file[1] // MIB) if file else 0
     require(not load.errors, f"Text workload failed: {dict(load.errors)}")
     require(len(load.accepted) - accepted == RATE * options.seconds, "Missing sends")
     return {
         "elapsed_seconds": round(duration, 3),
-        "downloaded_mib": len(first) * (file[1] // MIB) if file else 0,
+        "host_metrics": metrics,
+        "downloaded_mib": downloaded_mib,
+        "verified_downloads": len(elapsed),
+        "download_mib_per_second": round(downloaded_mib / duration, 3),
+        "cpu": cpu_metrics(before, after, downloaded_mib),
         "rss": rss,
         "milliseconds": {
             "first_byte": summary(first),
@@ -394,15 +347,12 @@ async def outage(stack, load, file):
     try:
         response = await load.http.get(file[0], headers=load.headers[201], timeout=90)
         require(
-            response.status_code == 503
-            and response.json().get("code") == "storage_unavailable",
+            response.status_code == 503 and response.json().get("code") == "storage_unavailable",
             "Missing S3 did not produce the expected error",
         )
         before = len(load.accepted)
         await load.send("outage", 1, 1, clock())
-        require(
-            len(load.accepted) == before + 1, "Text failed while S3 was unavailable"
-        )
+        require(len(load.accepted) == before + 1, "Text failed while S3 was unavailable")
         await load.samples("outage", 1)
         require(not load.errors, "History or list unavailable during S3 outage")
     finally:
@@ -425,15 +375,23 @@ async def file_rollback(stack, load, file, probe):
 
 async def measure(options):
     async with (
-        environment(None) as (db, data, tls, endpoint, stack),
+        environment(None, file_delivery_impl=options.file_delivery_impl) as (
+            db,
+            data,
+            tls,
+            endpoint,
+            stack,
+        ),
         httpx.AsyncClient(
             base_url="https://" + endpoint, verify=tls, timeout=30, trust_env=False
         ) as http,
     ):
+        reader = await reader_metadata(stack)
         lists = await compare_lists(stack, http, data[0], options.list_samples)
         if options.lists_only:
             return {
                 "backend_sha256": stack.source,
+                "file_delivery": reader,
                 "finished_utc": datetime.now(UTC).isoformat(),
                 "list_comparison_ms": lists,
                 "checks": {"same_lists": True},
@@ -443,26 +401,36 @@ async def measure(options):
         load = Load(http, data, tls, endpoint)
         await load.samples("warmup", 1)
         await download(http, load.headers[201], files[10])
-        phases = {"baseline": await phase(stack, load, "baseline", profiles, options)}
-        for size, file in files.items():
-            label = f"{size}_mib"
-            phases[label] = await phase(stack, load, label, profiles, options, file)
+        async with observers(stack) as snapshot:
+            phases = {}
+            if options.idle_seconds:
+                phases["idle"] = await idle_phase(snapshot, options.idle_seconds)
+            phases["baseline"] = await phase(snapshot, load, "baseline", profiles, options)
+            for size, file in files.items():
+                label = f"{size}_mib"
+                phases[label] = await phase(snapshot, load, label, profiles, options, file)
         await outage(stack, load, files[10])
         await file_rollback(stack, load, files[10], probe)
         async with asyncio.timeout(120):
             queues = await stack.drain()
         small, large = phases["10_mib"], phases["100_mib"]
         growth = {
-            role: round(
-                large["rss"][role]["peak_mib"] - small["rss"][role]["peak_mib"], 2
-            )
+            role: round(large["rss"][role]["peak_mib"] - small["rss"][role]["peak_mib"], 2)
             for role in ("chat", READER)
         }
         return {
             "finished_utc": datetime.now(UTC).isoformat(),
             "backend_sha256": stack.source,
+            "file_delivery": reader,
             "list_comparison_ms": lists,
             "parallel_downloads": options.parallel,
+            "idle_seconds": options.idle_seconds,
+            "host": {
+                "system": platform.system(),
+                "release": platform.release(),
+                "logical_cpus": os.cpu_count(),
+                "machine": platform.machine(),
+            },
             "phase_seconds": options.seconds,
             "messages_per_second": RATE,
             "searches_per_second": 4,
@@ -476,8 +444,7 @@ async def measure(options):
                 "s3_outage_and_recovery": True,
                 "nonmember_denied": True,
                 "avatar_lookup_route": True,
-                "below_full_payload_growth": max(growth.values())
-                < options.parallel * 90,
+                "below_full_payload_growth": max(growth.values()) < options.parallel * 90,
             },
             "queues": queues,
         }
@@ -486,15 +453,18 @@ async def measure(options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--file-delivery-impl", choices=("python", "go"), default="python")
     parser.add_argument("--parallel", type=int, choices=range(1, 9), default=3)
-    parser.add_argument("--seconds", type=int, choices=range(1, 16), default=5)
-    parser.add_argument(
-        "--lists-only", action="store_true", help="Only compare Inbox and Chat"
-    )
+    # Each second uses four fresh search sessions, starting at index 20 of 300.
+    parser.add_argument("--seconds", type=int, choices=range(1, 61), default=5)
+    parser.add_argument("--idle-seconds", type=int, default=0, help="Idle window after warmup")
+    parser.add_argument("--lists-only", action="store_true", help="Only compare Inbox and Chat")
     parser.add_argument(
         "--list-samples", type=int, default=40, help="Timed GETs per owner and case"
     )
     options = parser.parse_args()
+    if options.idle_seconds < 0:
+        parser.error("--idle-seconds must be non-negative")
     if not 1 <= options.list_samples <= 500:
         parser.error("--list-samples must be between 1 and 500")
     report = asyncio.run(measure(options))

@@ -126,6 +126,10 @@ services:
 
   file-delivery:
     <<: *service
+    image: ${SIMPLECHAT_FILE_DELIVERY_PYTHON_IMAGE:-${COMPOSE_PROJECT_NAME:-simplechat}-backend:local}
+    labels:
+      com.simplechat.file-delivery.impl: python
+    stop_grace_period: 35s
     environment:
       <<: [*env, *objects]
       SIMPLECHAT_SERVICE: file-delivery

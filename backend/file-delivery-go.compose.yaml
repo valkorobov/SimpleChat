@@ -1,0 +1,10 @@
+# Override the existing reader only. The gateway and storage policies do not change.
+services:
+  file-delivery:
+    build: ./file-delivery-go
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-file-delivery-go:local
+    labels:
+      com.simplechat.file-delivery.impl: go
+      com.simplechat.file-delivery.rollback: ${SIMPLECHAT_FILE_DELIVERY_ROLLBACK_ID:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "-T", "2", "http://127.0.0.1:8000/health"]

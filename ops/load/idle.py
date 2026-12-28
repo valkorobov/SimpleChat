@@ -193,7 +193,7 @@ def db_delta(first, last):
     return {"wal_bytes": changes.pop("wal_bytes", None), "transactions": changes}
 
 
-def host():
+def host_memory():
     data = {}
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -206,6 +206,11 @@ def host():
         data["temperature_mC"] = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text())
     except (OSError, ValueError):
         pass
+    return data
+
+
+def host():
+    data = host_memory()
     state = read_command("vcgencmd", "get_throttled")
     if state and state.startswith("throttled=0x"):
         data["pi_throttled_flags"] = int(state.split("=")[1], 16)

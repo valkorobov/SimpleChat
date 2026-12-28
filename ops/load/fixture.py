@@ -26,8 +26,18 @@ GROUPS = {
 }
 
 
+def source_digest(paths):
+    source = hashlib.sha256()
+    for path in sorted(paths):
+        source.update(path.relative_to(BACKEND).as_posix().encode() + b"\x00" + path.read_bytes())
+    return source.hexdigest()
+
+
 class Stack:
-    def __init__(self, ratio):
+    def __init__(self, ratio, *, file_delivery_impl="python"):
+        if file_delivery_impl not in {"python", "go"}:
+            raise ValueError("Invalid File Delivery implementation")
+        self.file_delivery_impl = file_delivery_impl
         self.name = "sc-load-" + secrets.token_hex(8)
         self.ratio = ratio
         self.env = {
@@ -88,17 +98,27 @@ class Stack:
             self.name,
             "-f",
             str(BACKEND / "compose.yaml"),
+        ]
+        if file_delivery_impl == "go":
+            self.command += ["-f", str(BACKEND / "file-delivery-go.compose.yaml")]
+        self.command += [
             "-f",
             str(HERE / "compose.yaml"),
+            "-f",
+            str(HERE.parent / "file-delivery-probe.compose.yaml"),
             "--profile",
             "observability",
         ]
-        source = hashlib.sha256()
-        for path in sorted((BACKEND / "src").rglob("*.py")):
-            source.update(
-                path.relative_to(BACKEND).as_posix().encode() + b"\x00" + path.read_bytes()
-            )
-        self.source = source.hexdigest()
+        self.source = source_digest((BACKEND / "src").rglob("*.py"))
+        if file_delivery_impl == "go":
+            root = BACKEND / "file-delivery-go"
+            files = [root / name for name in ("go.mod", "go.sum", "Dockerfile")]
+            files.extend(root.rglob("*.go"))
+            files.append(BACKEND / "file-delivery-go.compose.yaml")
+        else:
+            files = [BACKEND / name for name in ("pyproject.toml", "uv.lock", "Dockerfile")]
+            files.extend((BACKEND / "src").rglob("*.py"))
+        self.delivery_source = source_digest(files)
 
     async def compose(self, *args):
         process = await asyncio.to_thread(
@@ -207,8 +227,8 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
 
 
 @asynccontextmanager
-async def environment(ratio, *, typing=False, fetch_wait_ms=None):
-    stack = Stack(ratio)
+async def environment(ratio, *, typing=False, fetch_wait_ms=None, file_delivery_impl="python"):
+    stack = Stack(ratio, file_delivery_impl=file_delivery_impl)
     if typing:
         stack.env["SIMPLECHAT_TYPING"] = "1"
     if fetch_wait_ms is not None:

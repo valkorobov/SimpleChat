@@ -1,0 +1,131 @@
+"""Exercise the actual CPU and memory probes against synthetic procfs files."""
+
+import asyncio
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import read_metrics as metrics
+from read_metrics import READER
+
+
+class CPUCostTests(unittest.TestCase):
+    def test_seconds_and_normalization(self):
+        before = {READER: 10, "db": 5}
+        after = {READER: 125_010, "db": 250_005}
+        report = metrics.cpu_metrics(before, after, 256)
+        self.assertEqual(report["seconds"], {READER: 0.125, "db": 0.25})
+        self.assertEqual(report["stack_seconds"], 0.375)
+        self.assertEqual(report["seconds_per_gib"], {READER: 0.5, "stack": 1.5})
+        self.assertEqual(
+            metrics.cpu_metrics(before, after, 0)["seconds_per_gib"],
+            {READER: None, "stack": None},
+        )
+
+    def test_never_report_partial_or_reset_counters(self):
+        before = {READER: 10, "db": 5}
+        for after in ({READER: 50}, {READER: 50, "db": 0}):
+            with self.assertRaises(RuntimeError):
+                metrics.cpu_metrics(before, after, 10)
+
+
+class ObserverTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_reader(self):
+        stack = SimpleNamespace(
+            compose=AsyncMock(return_value="container"), file_delivery_impl="go"
+        )
+        with (
+            patch("read_metrics.inspect", return_value="image python"),
+            self.assertRaisesRegex(RuntimeError, "Unexpected File Delivery"),
+        ):
+            await metrics.reader_metadata(stack)
+
+    async def test_read_twice_and_handle_missing_pss(self):
+        stack = SimpleNamespace(
+            compose=AsyncMock(return_value="chat abc\nfile-delivery def\ndb ghi"),
+            name="test",
+        )
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            (directory / "group").write_text("0::/\n")
+            cpu = directory / "cpu.stat"
+            status = directory / "status"
+            pss = directory / "smaps_rollup"
+            cpu.write_text("usage_usec 56\nuser_usec 5\n")
+            status.write_text("VmRSS: 5120 kB\n")
+            pss.write_text("Pss_Anon: 128 kB\nPss: 4096 kB\n")
+
+            async def local_probe(_, *args, **kwargs):
+                if args[0] == "exec":
+                    self.assertEqual(args[3], "sh")
+                    code = args[-1].replace("/proc/self/cgroup", "group")
+                    command = ["sh", "-ec", code.replace("/sys/fs/cgroup/", "")]
+                else:
+                    self.assertIn("--network=none", args)
+                    self.assertIn("--read-only", args)
+                    self.assertIn("--cap-drop=ALL", args)
+                    command = [
+                        sys.executable,
+                        "-u",
+                        "-c",
+                        args[-1].replace("/proc/1", "."),
+                    ]
+                return await asyncio.create_subprocess_exec(
+                    *command, cwd=root, stdout=asyncio.subprocess.PIPE, **kwargs
+                )
+
+            with patch("read_metrics.docker", local_probe):
+                async with metrics.observers(stack) as sample:
+                    first, _ = await sample()
+                    cpu.write_text("usage_usec 120\nuser_usec 20\n")
+                    status.write_text("VmRSS: 8192 kB\n")
+                    pss.write_text("Pss: 7168 kB\n")
+                    last, memory = await sample()
+                    for role in ("chat", READER):
+                        self.assertEqual(memory[role]["start_mib"], 5)
+                        self.assertEqual(memory[role]["peak_mib"], 8)
+                        self.assertEqual(memory[role]["pss_start_mib"], 4)
+                        self.assertEqual(memory[role]["pss_end_mib"], 7)
+                        self.assertGreaterEqual(memory[role]["samples"], 2)
+                    self.assertEqual(first, dict.fromkeys(("chat", READER, "db"), 56))
+                    self.assertEqual(last, dict.fromkeys(first, 120))
+                    pss.write_text("")
+                    await sample()
+                    _, memory = await sample()
+                    self.assertIsNone(memory[READER]["pss_start_mib"])
+                    self.assertIsNone(memory[READER]["pss_end_mib"])
+
+
+class HostWindowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_minimum_and_changed_swap_counters(self):
+        with (
+            patch(
+                "read_metrics.swap_pages",
+                side_effect=[{"pswpin": 30, "pswpout": 45}, {"pswpin": 4, "pswpout": 52}],
+            ),
+            patch(
+                "read_metrics.host_memory",
+                side_effect=[
+                    {"MemAvailable": 128, "temperature_mC": 37120},
+                    {"MemAvailable": 64, "temperature_mC": 36000},
+                ],
+            ),
+        ):
+            async with metrics.host_window() as result:
+                await asyncio.sleep(0)
+        self.assertEqual(result["mem_available_min_bytes"], 64)
+        self.assertEqual(result["temperature_max_mC"], 37120)
+        self.assertIsNone(result["pswpin_pages"])
+        self.assertEqual(result["pswpout_pages"], 7)
+
+    async def test_no_linux_host_metrics(self):
+        with (
+            patch("read_metrics.swap_pages", return_value={}),
+            patch("read_metrics.host_memory", return_value={}),
+        ):
+            async with metrics.host_window() as result:
+                pass
+        self.assertTrue(all(v is None for v in result.values()))
