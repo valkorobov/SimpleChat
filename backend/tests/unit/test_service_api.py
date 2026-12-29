@@ -109,6 +109,13 @@ def test_entry_point_requires_an_explicit_role(monkeypatch: pytest.MonkeyPatch) 
         create_service()
 
 
+def test_invalid_snapshot_mode_rejected_by_inbox_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT", "v2-typo")
+    with pytest.raises(ValueError, match="SIMPLECHAT_INBOX_SNAPSHOT"):
+        create_app(replace(CONFIG, service="inbox"))
+    create_app(replace(CONFIG, service="chat"))
+
+
 @pytest.mark.parametrize(
     ("owner", "key"),
     [("identity", "SIMPLECHAT_REFRESH_KEY"), ("notifications", "SIMPLECHAT_PUSH_KEY")],
@@ -190,6 +197,7 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
         ("notifications", "/internal/voip/ring", "VOIP_RPC_KEY"),
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
+        ("chat", "/internal/inbox/snapshot-v2", "INBOX_RPC_KEY"),
         ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),
         ("identity", "/internal/profiles/snapshot", "CHAT_PROFILE_RPC_KEY"),
     ],

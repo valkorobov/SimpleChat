@@ -3,7 +3,10 @@
 import io
 import json
 import unittest
-from contextlib import redirect_stderr
+from contextlib import asynccontextmanager, redirect_stderr
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -13,6 +16,52 @@ from run import Load
 
 
 class ReadsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_phase_saves_an_invalid_partial_report(self):
+        @asynccontextmanager
+        async def environment(ratio, *, inbox_mode):
+            self.assertEqual(inbox_mode, "v1")
+            yield (
+                None,
+                ([{}] * 300, [], [], {}),
+                True,
+                "localhost",
+                SimpleNamespace(source="fixture"),
+            )
+
+        @asynccontextmanager
+        async def observers(stack):
+            yield None
+
+        async def interrupted(snapshot, load, label, directory_ids, options, file, *, measured):
+            load.operations["list"][503] += 1
+            load.errors["expected_200_got_503"] += 1
+            measured.update(milliseconds={"send": {"n": 0}})
+            raise RuntimeError("HTTP 503")
+
+        with (
+            TemporaryDirectory() as folder,
+            patch("reads.environment", environment),
+            patch("reads.observers", observers),
+            patch("reads.reader_metadata", return_value={}),
+            patch("reads.compare_lists", return_value={}),
+            patch("reads.seed_files", return_value=({10: None}, None)),
+            patch("reads.directory", return_value={}),
+            patch("reads.download", return_value=None),
+            patch.object(Load, "samples", return_value=None),
+            patch("reads.phase", interrupted),
+        ):
+            output = Path(folder) / "failed.json"
+            options = reads.parse_args(["--output", str(output), "--seconds", "15"])
+            with self.assertRaises(RuntimeError):
+                await reads.measure(options)
+            report = json.loads(output.read_text())
+            self.assertFalse(report["checks"]["complete"])
+            self.assertEqual(report["interrupted_phase"], "baseline")
+            self.assertEqual(report["scheduled"], 300)
+            self.assertEqual(report["accepted"], 0)
+            self.assertEqual(report["operations_since_warmup"]["list"], {"503": 1})
+            self.assertEqual(report["phases"]["baseline"]["milliseconds"]["send"]["n"], 0)
+
     def test_default_and_invalid_text_rate(self):
         args = ["--output", "report.json"]
         options = reads.parse_args(args)

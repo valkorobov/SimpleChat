@@ -26,6 +26,23 @@ GROUPS = {
 }
 
 
+def add_inbox_mode(parser):
+    parser.add_argument(
+        "--inbox-mode",
+        choices=("v1", "v2", "v2-preview"),
+        default="v1",
+        help="Select the private snapshot protocol in the disposable Inbox container",
+    )
+
+
+async def verify_inbox_mode(stack, mode):
+    actual = await stack.compose(
+        "exec", "-T", "inbox", "sh", "-ec", 'echo "${SIMPLECHAT_INBOX_SNAPSHOT:-v1}"'
+    )
+    if actual != mode:
+        raise RuntimeError("The test Inbox container did not use the requested snapshot mode")
+
+
 def source_digest(paths, backend=BACKEND):
     source = hashlib.sha256()
     for path in sorted(paths):
@@ -200,7 +217,7 @@ class Stack:
             "python",
             "-c",
             """
-import httpx, json, math
+import httpx, json, math, sys
 queries = {
     'outbox': 'max(max_over_time(simplechat_outbox_pending[1h]))',
     'oldest_seconds': 'max(max_over_time(simplechat_outbox_oldest_seconds[1h]))',
@@ -210,7 +227,7 @@ queries = {
     'profile_lag': 'max_over_time((sum(kafka_consumer_group_lag_ratio{group="profile.directory.v1"}))[1h:10s])',
 }
 for name, route in [('presence_renew', '/internal/presence/renew'),
-                    ('inbox_snapshot', '/internal/inbox/snapshot')]:
+                    ('inbox_snapshot', sys.argv[1])]:
     buckets = 'simplechat_http_duration_seconds_bucket{http_route="' + route + '"}'
     queries[name + '_p95_seconds'] = (
         'max_over_time((histogram_quantile(0.95,sum by (le)(rate(' + buckets + '[1m]))))[1h:10s])'
@@ -223,6 +240,9 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
         peaks[key] = value if math.isfinite(value) else None
     print(json.dumps(peaks))
 """,
+            "/internal/inbox/snapshot"
+            if self.env.get("SIMPLECHAT_INBOX_SNAPSHOT", "v1") == "v1"
+            else "/internal/inbox/snapshot-v2",
         )
         return json.loads(values)
 
@@ -236,8 +256,14 @@ async def environment(
     calls=False,
     backend=BACKEND,
     group_calls=False,
+    inbox_mode=None,
+    inbox_diagnostics=False,
 ):
     stack = Stack(ratio, backend=backend)
+    if inbox_mode:
+        stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
+    if inbox_diagnostics:
+        stack.command += ["-f", str(HERE / "inbox-diagnostics.yaml")]
     if group_calls:
         stack.command += ["-f", str(stack.backend / "livekit.compose.yaml")]
         stack.env.update(
@@ -266,6 +292,8 @@ async def environment(
         if group_calls:
             extra.append("livekit")
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
+        if inbox_mode:
+            await verify_inbox_mode(stack, inbox_mode)
         certificate = await stack.compose(
             "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
         )

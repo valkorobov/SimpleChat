@@ -17,6 +17,7 @@ from simplechat.bootstrap import (
     directory,
     files,
     inbox,
+    inbox_metrics,
     observability,
     presence,
     profile,
@@ -97,6 +98,8 @@ def create_app(config: Settings) -> FastAPI:
         async with AsyncExitStack() as stack:
             if engine is not None:
                 stack.push_async_callback(engine.dispose)
+                if inbox_metrics.enabled:
+                    await stack.enter_async_context(inbox_metrics.running(engine))
             if observe:
                 await stack.enter_async_context(observability.running(engine, database, service))
             if service != "media":
@@ -118,7 +121,7 @@ def create_app(config: Settings) -> FastAPI:
             if service == "profile":
                 await stack.enter_async_context(profile.running(database))
             if service == "inbox":
-                await stack.enter_async_context(inbox.running(database))
+                await stack.enter_async_context(inbox.running(database, preview_cache))
             if service == "notifications":
                 await stack.enter_async_context(
                     push.running(database, apns, config.push_key, web_push)
@@ -342,8 +345,14 @@ def create_app(config: Settings) -> FastAPI:
         assert database is not None
         public.append(profile.router(database, actor))
     elif service == "inbox":
+        from simplechat.inbox.infrastructure.integrations import PreviewCache
+
         assert database is not None
-        public.append(inbox.router(database, actor))
+        mode = os.getenv("SIMPLECHAT_INBOX_SNAPSHOT", "v1")
+        if mode not in {"v1", "v2", "v2-preview"}:
+            raise ValueError("Invalid SIMPLECHAT_INBOX_SNAPSHOT")
+        preview_cache = PreviewCache() if mode == "v2-preview" else None
+        public.append(inbox.router(database, actor, mode != "v1", preview_cache))
     elif service == "notifications":
         assert database is not None
         call_activities = CallActivities(database, apns, config.push_key)
@@ -394,4 +403,6 @@ def create_app(config: Settings) -> FastAPI:
         )
     if observe:
         app.add_middleware(observability.HttpTelemetry)
+    if inbox_metrics.enabled:
+        app.add_middleware(inbox_metrics.ListTiming)
     return app

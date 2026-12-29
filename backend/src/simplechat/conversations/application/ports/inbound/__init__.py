@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Literal, NamedTuple, Protocol
 from uuid import UUID
 
-from simplechat.conversations.domain import ReadSpan, Role
+from simplechat.conversations.domain import DirectEntry, ReadSpan, Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +83,62 @@ class ChatItem:
         return self.pinned_at is not None, self.pinned_at or stamp, self.chat_id
 
 
+class SnapshotEntry(NamedTuple):
+    """Fixed v2 column order. All metadata is required, even for a warm preview."""
+
+    chat_id: UUID
+    membership_id: UUID
+    peer_id: UUID | None
+    created_at: datetime
+    last_event_seq: int
+    last_read_seq: int
+    title: str | None
+    description: str | None
+    members_count: int
+    role: Role
+    pinned_at: datetime | None
+    archived: bool
+    hidden: bool
+    muted: bool
+    blocked_by_me: bool
+    blocked_by_peer: bool
+    read_receipts: tuple[ReadSpan, ...]
+    saved: bool
+
+
+def chat_item(
+    entry: DirectEntry | SnapshotEntry,
+    peer: Peer | None,
+    avatar_id: UUID | None,
+    last_message: LastMessage | None,
+    unread_count: int,
+) -> ChatItem:
+    """Build the same public card after Chat or Inbox resolves the optional fields."""
+    return ChatItem(
+        chat_id=entry.chat_id,
+        membership_id=entry.membership_id,
+        peer=peer,
+        saved=entry.saved,
+        title="Избранное" if entry.saved else peer.display_name if peer else entry.title or "",
+        description=entry.description,
+        members_count=entry.members_count,
+        role=entry.role,
+        pinned_at=entry.pinned_at,
+        archived=entry.archived,
+        hidden=entry.hidden,
+        muted=entry.muted,
+        blocked_by_me=entry.blocked_by_me,
+        blocked=entry.blocked_by_me or entry.blocked_by_peer,
+        created_at=entry.created_at,
+        last_event_seq=entry.last_event_seq,
+        last_read_seq=entry.last_read_seq,
+        read_receipts=entry.read_receipts,
+        avatar_id=avatar_id,
+        last_message=last_message,
+        unread_count=0 if entry.saved else unread_count,
+    )
+
+
 SystemEventKind = Literal[
     "approval_requested",
     "approval_granted",
@@ -132,6 +188,25 @@ class ChatSnapshot:
     items: list[ChatItem]
     own_avatar_id: UUID | None
     reuse: tuple[UUID, ...]
+
+
+class SnapshotRow(NamedTuple):
+    """A null count authorizes reuse. A null preview means the chat is empty."""
+
+    entry: SnapshotEntry
+    peer: Peer | None
+    avatar_id: UUID | None
+    unread_count: int | None
+    last_message: LastMessage | None | Literal["reuse"]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatSnapshotV2:
+    version: Literal[2]
+    account_id: UUID
+    total: int
+    items: list[SnapshotRow]
+    own_avatar_id: UUID | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,6 +14,7 @@ services:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:${LOAD_DB_PASSWORD}@db/simplechat
   identity: *startup
   chat: *startup
+  inbox: *startup
   notifications: *startup
   realtime: *startup
   api: *startup

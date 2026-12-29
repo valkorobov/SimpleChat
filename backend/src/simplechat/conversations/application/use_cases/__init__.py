@@ -1,5 +1,6 @@
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from uuid import UUID
 
@@ -8,8 +9,12 @@ from simplechat.conversations.application.ports.inbound import (
     ChatItem,
     ChatList,
     ChatSnapshot,
+    ChatSnapshotV2,
     Peer,
     ReadState,
+    SnapshotEntry,
+    SnapshotRow,
+    chat_item,
 )
 from simplechat.conversations.application.ports.outbound import (
     Avatars,
@@ -26,6 +31,28 @@ from simplechat.shared.ports import Clock, Ids, UnitOfWork
 
 
 @dataclass(slots=True)
+class _SnapshotFields:
+    avatars: dict[UUID, UUID]
+    peers: dict[UUID, Peer]
+    previews: dict[UUID, ChatPreview]
+    reuse_counts: set[UUID]
+    reuse_previews: set[UUID]
+
+    def current(self, entry: DirectEntry | SnapshotEntry) -> tuple[Peer | None, ChatPreview | None]:
+        peer = self.peers.get(entry.peer_id) if entry.peer_id else None
+        if entry.peer_id and peer is None:
+            # A partial response would look like revoked access to the client.
+            raise AppError("profile_unavailable", 503)
+        preview = self.previews.get(entry.chat_id)
+        if preview and not peer and not entry.saved:
+            preview = replace(
+                preview,
+                message=replace(preview.message, author=self.peers.get(preview.message.sender_id)),
+            )
+        return peer, preview
+
+
+@dataclass(slots=True)
 class ConversationService:
     uow: UnitOfWork
     repository: ConversationRepository
@@ -37,6 +64,7 @@ class ConversationService:
     system: SystemPreviewReader | None = None
     media: Avatars | None = None
     prepare_profiles: Callable[[set[UUID]], Awaitable[None]] | None = None
+    inbox_stage: Callable[[str], AbstractContextManager[object]] = nullcontext
 
     async def open_saved(self, account_id: UUID) -> tuple[ChatItem, bool]:
         async with self.uow.transaction(snapshot=False):
@@ -92,13 +120,14 @@ class ConversationService:
         snapshot.items.sort(key=lambda item: item.sort_key, reverse=True)
         return ChatList(snapshot.items, system, snapshot.own_avatar_id)
 
-    async def snapshot(
-        self, account_id: UUID, known: dict[UUID, tuple[UUID, int, int]]
-    ) -> ChatSnapshot:
-        """Only skip counts, never infer visibility or card contents from supplied versions."""
-        async with self.uow.transaction(snapshot=True):
-            entries = await self.repository.entries(account_id)
-            total = len(entries)
+    async def _snapshot_fields(
+        self,
+        account_id: UUID,
+        entries: Sequence[DirectEntry | SnapshotEntry],
+        known: dict[UUID, tuple[UUID, int, int]],
+        cached_previews: set[UUID],
+    ) -> _SnapshotFields:
+        with self.inbox_stage("avatars"):
             ids = {e.peer_id for e in entries if e.peer_id is not None}
             avatars = (
                 await self.media.avatars(
@@ -108,50 +137,86 @@ class ConversationService:
                 if self.media
                 else {}
             )
-            if not entries:
-                return ChatSnapshot(account_id, 0, [], avatars.get(account_id), ())
-            reuse = []
+        reuse_counts: set[UUID] = set()
+        reuse_previews: set[UUID] = set()
+        with self.inbox_stage("previews"):
             misses: dict[UUID, int] = {}
             hits: dict[UUID, int] = {}
             for entry in entries:
+                mid = entry.membership_id
                 version = (entry.chat_id, entry.last_event_seq, entry.last_read_seq)
-                if known.get(entry.membership_id) == version:
-                    hits[entry.chat_id] = entry.last_read_seq
-                    reuse.append(entry.membership_id)
-                else:
+                if known.get(mid) != version:
                     misses[entry.chat_id] = entry.last_read_seq
+                    continue
+                reuse_counts.add(mid)
+                # The last group author must come from the current snapshot,
+                # never from a caller-supplied profile or sender identifier.
+                if (entry.peer_id or entry.saved) and mid in cached_previews:
+                    reuse_previews.add(mid)
+                else:
+                    hits[entry.chat_id] = entry.last_read_seq
             previews = await self.previews.previews(account_id, misses) if misses else {}
             if hits:
                 previews.update(
                     await self.previews.previews(account_id, hits, include_unread=False)
                 )
+        with self.inbox_stage("profiles"):
             ids.update(
                 previews[e.chat_id].message.sender_id
                 for e in entries
                 if not e.saved and e.peer_id is None and e.chat_id in previews
             )
-            peers = await self.profiles.profiles(ids)
-            items = []
-            for entry in entries:
-                peer = peers.get(entry.peer_id) if entry.peer_id else None
-                if entry.peer_id and peer is None:
-                    # A partial response would look like revoked access to the client.
-                    raise AppError("profile_unavailable", 503)
-                preview = previews.get(entry.chat_id)
-                if preview and not peer and not entry.saved:
-                    preview = replace(
-                        preview,
-                        message=replace(
-                            preview.message, author=peers.get(preview.message.sender_id)
-                        ),
+            peers = await self.profiles.profiles(ids) if entries else {}
+        return _SnapshotFields(avatars, peers, previews, reuse_counts, reuse_previews)
+
+    async def snapshot(
+        self, account_id: UUID, known: dict[UUID, tuple[UUID, int, int]]
+    ) -> ChatSnapshot:
+        """Only skip counts, never infer visibility or card contents from supplied versions."""
+        async with self.uow.transaction(snapshot=True):
+            with self.inbox_stage("entries"):
+                entries = await self.repository.entries(account_id)
+            fields = await self._snapshot_fields(account_id, entries, known, set())
+            with self.inbox_stage("items"):
+                items = []
+                for entry in entries:
+                    peer, preview = fields.current(entry)
+                    items.append(
+                        replace(
+                            _item(entry, peer, preview),
+                            avatar_id=fields.avatars.get(entry.peer_id or entry.chat_id),
+                        )
                     )
-                items.append(
-                    replace(
-                        _item(entry, peer, preview),
-                        avatar_id=avatars.get(entry.peer_id or entry.chat_id),
-                    )
+                reuse = tuple(
+                    e.membership_id for e in entries if e.membership_id in fields.reuse_counts
                 )
-        return ChatSnapshot(account_id, total, items, avatars.get(account_id), tuple(reuse))
+        return ChatSnapshot(account_id, len(entries), items, fields.avatars.get(account_id), reuse)
+
+    async def snapshot_v2(
+        self, account_id: UUID, known: dict[UUID, tuple[UUID, int, int]], previews: set[UUID]
+    ) -> ChatSnapshotV2:
+        """Return every current membership. Only counts and raw previews can be reused."""
+        async with self.uow.transaction(snapshot=True):
+            with self.inbox_stage("entries"):
+                entries = await self.repository.snapshot_entries(account_id)
+            fields = await self._snapshot_fields(account_id, entries, known, previews)
+            with self.inbox_stage("items"):
+                items = []
+                for entry in entries:
+                    peer, preview = fields.current(entry)
+                    mid = entry.membership_id
+                    count = preview.unread_count if preview and not entry.saved else 0
+                    message = preview.message if preview else None
+                    items.append(
+                        SnapshotRow(
+                            entry=entry,
+                            peer=peer,
+                            avatar_id=fields.avatars.get(entry.peer_id or entry.chat_id),
+                            unread_count=None if mid in fields.reuse_counts else count,
+                            last_message="reuse" if mid in fields.reuse_previews else message,
+                        )
+                    )
+        return ChatSnapshotV2(2, account_id, len(entries), items, fields.avatars.get(account_id))
 
     async def mark_read(
         self, account_id: UUID, chat_id: UUID, membership_id: UUID, last_read_seq: int
@@ -216,25 +281,10 @@ class ConversationService:
 
 
 def _item(entry: DirectEntry, peer: Peer | None, preview: ChatPreview | None) -> ChatItem:
-    return ChatItem(
-        chat_id=entry.chat_id,
-        membership_id=entry.membership_id,
-        peer=peer,
-        saved=entry.saved,
-        title="Избранное" if entry.saved else peer.display_name if peer else entry.title or "",
-        description=entry.description,
-        members_count=entry.members_count,
-        role=entry.role,
-        pinned_at=entry.pinned_at,
-        archived=entry.archived,
-        hidden=entry.hidden,
-        muted=entry.muted,
-        blocked_by_me=entry.blocked_by_me,
-        blocked=entry.blocked_by_me or entry.blocked_by_peer,
-        created_at=entry.created_at,
-        last_event_seq=entry.last_event_seq,
-        last_read_seq=entry.last_read_seq,
-        read_receipts=entry.read_receipts,
-        last_message=preview.message if preview else None,
-        unread_count=preview.unread_count if preview and not entry.saved else 0,
+    return chat_item(
+        entry,
+        peer,
+        None,
+        preview.message if preview else None,
+        preview.unread_count if preview else 0,
     )

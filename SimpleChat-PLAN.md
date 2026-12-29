@@ -115,6 +115,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
+В [пилоте Inbox](docs/inbox-optimization-plan.md) реализованы компактный снимок Chat и повторное использование подтверждённых превью. По умолчанию работает v1. [Замеры](ops/load/REPORT.md#пилот-inbox) показали отдельную проблему отправки на Raspberry Pi 4B, где 503 возникают даже без чтения списка.
+
 Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). [После обновления с закрытой вкладкой](ops/load/REPORT.md#raspberry-pi-4b-с-закрытой-вкладкой) медиана CPU составила 31,18% одного ядра (−20,8% к исходной серии), число транзакций снизилось на 36,8%. [Цель по CPU](docs/resource-optimization-plan.md) достигнута.
 
 [Calls выделен в отдельный сервис на Python](docs/calls-service-plan.md). Он управляет звонками и сигнализацией WebRTC. Основное соединение с чатами и доставка `call.changed` остались в Realtime. [Замеры до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook) служат основанием для решения о Go.

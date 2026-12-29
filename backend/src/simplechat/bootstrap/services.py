@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simplechat.bootstrap import inbox_metrics
 from simplechat.bootstrap.settings import Settings
 from simplechat.shared.database import SqlUnitOfWork
 from simplechat.shared.runtime import RandomIds, SystemClock
@@ -150,6 +151,7 @@ class Services:
             ids,
             system=SecurityPreviewAdapter(RemoteSecurity()),
             prepare_profiles=profiles.prepare,
+            inbox_stage=inbox_metrics.stage,
         )
         self.media = MediaService(
             uow,

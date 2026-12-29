@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from simplechat.conversations.application.ports.inbound import Access
+from simplechat.conversations.application.ports.inbound import Access, SnapshotEntry
 from simplechat.conversations.domain import DirectEntry, DirectPair, ReadSpan
 from simplechat.conversations.infrastructure.persistence.models import (
     BlockRow,
@@ -56,10 +56,14 @@ def _entries(
         select(
             ChatRow,
             MembershipRow,
-            peer_id,
-            count,
-            exists().where(BlockRow.blocker_id == account_id, BlockRow.blocked_id == peer_id),
-            exists().where(BlockRow.blocker_id == peer_id, BlockRow.blocked_id == account_id),
+            peer_id.label("peer_id"),
+            count.label("members_count"),
+            exists()
+            .where(BlockRow.blocker_id == account_id, BlockRow.blocked_id == peer_id)
+            .label("blocked_by_me"),
+            exists()
+            .where(BlockRow.blocker_id == peer_id, BlockRow.blocked_id == account_id)
+            .label("blocked_by_peer"),
             ReadReceiptRow,
         )
         .select_from(ChatRow)
@@ -74,6 +78,26 @@ def _entries(
             ChatRow.closed_at.is_(None),
             or_(ChatRow.saved_owner_id.is_(None), ChatRow.saved_owner_id == account_id),
         )
+    )
+
+
+def _visible_entries(
+    account_id: UUID,
+) -> Select[tuple[ChatRow, MembershipRow, UUID, int, bool, bool, ReadReceiptRow]]:
+    # In a direct chat the first event is the first message. Merely looking
+    # up a profile must not make an empty chat appear for the recipient.
+    return _entries(account_id).where(
+        or_(MembershipRow.opened_at.is_not(None), ChatRow.last_event_seq > 0)
+    )
+
+
+def _spans(spans: list[Range[int]] | None) -> tuple[ReadSpan, ...]:
+    if not spans:
+        return ()
+    return tuple(
+        ReadSpan(span.lower, span.upper)
+        for span in spans
+        if span.lower is not None and span.upper is not None
     )
 
 
@@ -103,13 +127,7 @@ def _entry(
         member.muted,
         mine,
         theirs,
-        tuple(
-            ReadSpan(span.lower, span.upper)
-            for span in receipts.spans
-            if span.lower is not None and span.upper is not None
-        )
-        if receipts
-        else (),
+        _spans(receipts.spans) if receipts else (),
         saved=chat.kind == "saved",
     )
 
@@ -211,12 +229,38 @@ class SqlConversationRepository:
         return _entry(*row._tuple())
 
     async def entries(self, account_id: UUID) -> list[DirectEntry]:
-        # In a direct chat the first event is the first message. Merely looking
-        # up a profile must not make an empty chat appear for the recipient.
-        query = _entries(account_id).where(
-            or_(MembershipRow.opened_at.is_not(None), ChatRow.last_event_seq > 0)
+        rows = await self.session.execute(_visible_entries(account_id))
+        return [_entry(*row._tuple()) for row in rows]
+
+    async def snapshot_entries(self, account_id: UUID) -> list[SnapshotEntry]:
+        # Keep the visibility predicates, both block checks and the membership
+        # count shared with v1. Select scalars to avoid materializing ORM objects.
+        statement = _visible_entries(account_id)
+        fields = statement.selected_columns
+        query = statement.with_only_columns(
+            ChatRow.id.label("chat_id"),
+            MembershipRow.id.label("membership_id"),
+            fields.peer_id,
+            ChatRow.created_at,
+            ChatRow.last_event_seq,
+            MembershipRow.last_read_seq,
+            ChatRow.title,
+            ChatRow.description,
+            fields.members_count,
+            MembershipRow.role,
+            MembershipRow.pinned_at,
+            MembershipRow.archived,
+            MembershipRow.hidden,
+            MembershipRow.muted,
+            fields.blocked_by_me,
+            fields.blocked_by_peer,
+            ReadReceiptRow.spans.label("read_receipts"),
+            (ChatRow.kind == "saved").label("saved"),
         )
-        return [_entry(*row._tuple()) for row in await self.session.execute(query)]
+        return [
+            SnapshotEntry._make((*columns, _spans(spans), saved))
+            for *columns, spans, saved in await self.session.execute(query)
+        ]
 
     async def access(self, account_id: UUID, chat_id: UUID, *, lock: bool) -> Access | None:
         # Re-read membership *after* obtaining the chat lock: a joined FOR UPDATE

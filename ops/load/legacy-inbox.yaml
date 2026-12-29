@@ -1,0 +1,8 @@
+# failures.py recreates ONE service at a time with --no-deps.
+services:
+  inbox:
+    image: ${LOAD_LEGACY_INBOX:?use failures.py --legacy-inbox-image}
+    pull_policy: never
+  chat:
+    image: ${LOAD_LEGACY_INBOX:?use failures.py --legacy-inbox-image}
+    pull_policy: never

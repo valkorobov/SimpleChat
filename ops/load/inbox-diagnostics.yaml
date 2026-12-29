@@ -1,0 +1,11 @@
+# Only for inbox.py --diagnostics. Leave the backend image and normal entry point intact.
+x-measured: &measured
+  environment:
+    SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
+  volumes:
+    - ../ops/load/inbox_probe.py:/tmp/inbox_probe.py:ro
+  command: ["python", "/tmp/inbox_probe.py"]
+
+services:
+  chat: *measured
+  inbox: *measured

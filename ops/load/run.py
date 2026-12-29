@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import websockets
-from fixture import environment
+from fixture import add_inbox_mode, environment
 
 
 def summary(values, scale=1000):
@@ -48,22 +48,40 @@ class Load:
         self.idle_seconds = 0
         self.first_after_idle = None
         self.errors, self.statuses = Counter(), Counter()
+        self.operations = defaultdict(Counter)
         self.frames = self.retries = self.denied = 0
         self.closing = False
+        self.step = "loopback_http"
+        self.rows = None
 
     async def api(
-        self, user, path, *, payload=None, method="GET", expected=200, label=None, membership=None
+        self,
+        user,
+        path,
+        *,
+        payload=None,
+        method="GET",
+        expected=200,
+        label=None,
+        membership=None,
+        operation=None,
     ):
         headers = self.headers[user]
         if membership:
             headers = headers | {"X-Membership-Id": str(membership)}
         begin = clock()
+        if operation is None:
+            operation = (
+                label.rsplit(".", 1)[-1] if label else "denied" if expected == 404 else "other"
+            )
         try:
             response = await self.http.request(method, "/v1" + path, headers=headers, json=payload)
         except httpx.HTTPError as error:
             self.errors[type(error).__name__] += 1
+            self.operations[operation][type(error).__name__] += 1
             return None
         self.statuses[response.status_code] += 1
+        self.operations[operation][response.status_code] += 1
         if response.status_code != expected:
             self.errors[f"expected_{expected}_got_{response.status_code}"] += 1
             return None
@@ -78,7 +96,7 @@ class Load:
         if stagger:
             # Spread the initial connections over most of a heartbeat interval.
             await asyncio.sleep(0.025 * (1 + user % 20))
-        ticket = await self.api(user, "/sessions/ws-tickets", method="POST")
+        ticket = await self.api(user, "/sessions/ws-tickets", method="POST", operation="ticket")
         if not ticket:
             raise RuntimeError("ticket unavailable")
         params = [
@@ -118,7 +136,9 @@ class Load:
         self.tasks.append(asyncio.create_task(self.watch(ws, user)))
 
     def events(self, user, i, after):
-        return self.api(user, f"/chats/{self.chats[i]}/events?after={after}&limit=100")
+        return self.api(
+            user, f"/chats/{self.chats[i]}/events?after={after}&limit=100", operation="events"
+        )
 
     async def watch(self, ws, user):
         cursor = 100000 if user < 200 else 0
@@ -196,7 +216,12 @@ class Load:
             self.metrics["after_idle.send"].append(self.metrics["steady.send"][-1])
         if retry:
             repeated = await self.api(
-                user, path, method="POST", payload=body, membership=self.members[i, user]
+                user,
+                path,
+                method="POST",
+                payload=body,
+                membership=self.members[i, user],
+                operation="retry",
             )
             if repeated and repeated["message_id"] == key:
                 self.retries += 1
@@ -220,7 +245,8 @@ class Load:
                 else:
                     self.errors["access_check"] += 1
 
-    async def phase(self, phase, rate, duration):
+    async def phase(self, phase, rate, duration, *, private_only=False):
+        self.step = phase
         print(phase, rate, "msg/s for", duration, "seconds", flush=True)
         begin = clock()
         private = 0
@@ -228,7 +254,7 @@ class Load:
             for seq in range(rate * duration):
                 deadline = begin + seq / rate
                 await asyncio.sleep(max(0, deadline - clock()))
-                if phase == "warmup" or seq % 20 == 0:
+                if phase == "warmup" or (not private_only and seq % 20 == 0):
                     i = 0
                 else:
                     i = private % 50 + 1
@@ -285,6 +311,7 @@ class Load:
             await self.phase("burst", 60, 3 if smoke else 60)
 
     async def run(self, smoke, *, idle_seconds=0):
+        self.step = "connect"
         self.idle_seconds = idle_seconds
         stagger = self.presence and not smoke
         for pos in range(0, 300, 20):
@@ -293,10 +320,12 @@ class Load:
                     *(self.connect(i, stagger=stagger) for i in range(pos, pos + 20))
                 )
         await self.phase("warmup", 20, 5)
+        self.step = "catchup"
         await asyncio.gather(*(self.connect(i, True) for i in range(180, 200)))
         if len(self.tasks) != 300 or any(t.done() for t in self.tasks):
             raise RuntimeError("300 live sockets required")
         if idle_seconds:
+            self.step = "idle"
             # Keep all sockets connected. Use the first scheduled group message
             # as the probe so the workload and deduplication counts stay intact.
             for _ in range(100):
@@ -308,6 +337,7 @@ class Load:
             print(f"Pausing writes for {idle_seconds} seconds", flush=True)
             await asyncio.sleep(idle_seconds)
         await self.workload(smoke)
+        self.step = "delivery"
         if self.typing:
             await self.indicate(False)
         # Keep the clients reading after the last scheduled write. This time is
@@ -318,6 +348,7 @@ class Load:
             await asyncio.sleep(0.1)
 
         if self.presence:
+            self.step = "presence"
             # The first 280 sockets have been connected for at least 13 seconds.
             if any(not self.pulses[i] for i in range(300) if not 180 <= i < 200):
                 self.errors["missing_heartbeat"] += 1
@@ -341,6 +372,7 @@ class Load:
         await asyncio.gather(*self.tasks)
 
     async def report(self, db, smoke, stack):
+        self.step = "database"
         stored = await db.fetch(
             """
           SELECT id,text FROM messages WHERE id=ANY($1::uuid[])
@@ -348,33 +380,23 @@ class Load:
             [UUID(k) for k in self.accepted],
         )
         messages = {str(r["id"]): r["text"] for r in stored}
-        for key, (phase, start, text) in self.accepted.items():
+        for key, (_, _, text) in self.accepted.items():
             if messages.get(key) != text:
                 self.errors["missing_acknowledged"] += 1
             if key not in self.visible or self.visible[key][1] != text:
                 self.errors["missing_display"] += 1
-            else:
-                elapsed = self.visible[key][0] - start
-                self.metrics[phase + ".display"].append(elapsed)
-                if key == self.first_after_idle:
-                    self.metrics["after_idle.display"].append(elapsed)
-        count = await db.fetchval("SELECT count(*) FROM messages")
-        if count != 100199 + len(self.accepted):
+        self.rows = await db.fetchval("SELECT count(*) FROM messages")
+        if self.rows != 100199 + len(self.accepted):
             self.errors["unexpected_row_count"] += 1
         if len(self.accepted) != (380 if smoke else 21700):
             self.errors["incomplete_workload"] += 1
+        self.step = "drain"
         async with asyncio.timeout(240):
             queues = await stack.drain()
+        self.step = "metadata"
         return {
-            "architecture": "compose",
             "queues": queues,
             "sampled_peaks": await stack.peaks(),
-            "trace_ratio": stack.ratio,
-            "finished_utc": datetime.now(UTC).isoformat(),
-            "smoke": smoke,
-            "backend_sha256": stack.source,
-            "python": sys.version.split()[0],
-            "os": platform.platform(),
             "postgres": await db.fetchval("SHOW server_version"),
             "revision": {
                 name: await conn.fetchval("SELECT max(version) FROM simplechat_schema")
@@ -386,6 +408,26 @@ class Load:
                     for conn in stack.databases.values()
                 ]
             ),
+            **self.aggregate(smoke, stack),
+        }
+
+    def aggregate(self, smoke, stack):
+        """Only local counters and timings, even if the stack stopped responding."""
+        metrics = dict(self.metrics)
+        for key, (phase, start, text) in self.accepted.items():
+            if key in self.visible and self.visible[key][1] == text:
+                elapsed = self.visible[key][0] - start
+                metrics.setdefault(phase + ".display", []).append(elapsed)
+                if key == self.first_after_idle:
+                    metrics["after_idle.display"] = [elapsed]
+        return {
+            "architecture": "compose",
+            "trace_ratio": stack.ratio,
+            "finished_utc": datetime.now(UTC).isoformat(),
+            "smoke": smoke,
+            "backend_sha256": stack.source,
+            "python": sys.version.split()[0],
+            "os": platform.platform(),
             "wss": len(self.sockets),
             "presence": self.presence,
             "typing": self.typing,
@@ -397,16 +439,60 @@ class Load:
             "retries": self.retries,
             "accepted": len(self.accepted),
             "delivered": len(self.visible),
-            "rows": count,
+            "planned": 380 if smoke else 21700,
+            "scheduled": sum(
+                len(values) for key, values in metrics.items() if key.endswith(".schedule")
+            ),
+            # check.py expects a numeric count. -1 can never pass the row-count check.
+            "rows": self.rows if self.rows is not None else -1,
             "http": dict(self.statuses),
+            "operations": dict(self.operations),
             "errors": dict(self.errors),
             "response_bytes": {label: summary(values, 1) for label, values in self.sizes.items()},
-            "milliseconds": {label: summary(values) for label, values in self.metrics.items()},
+            "milliseconds": {label: summary(values) for label, values in metrics.items()},
         }
+
+
+async def execute(load, options, db, stack):
+    report = None
+    try:
+        try:
+            for _ in range(30):
+                started = clock()
+                response = await load.http.get(
+                    "/v1/sessions/current", headers={"X-SimpleChat-Client": "ios"}
+                )
+                if response.status_code != 401:
+                    raise RuntimeError("Unexpected gateway response")
+                load.metrics["loopback_http"].append(clock() - started)
+            await load.run(options.smoke, idle_seconds=options.idle_seconds)
+            load.step = "close"
+        finally:
+            await load.close()
+        report = await load.report(db, options.smoke, stack)
+    finally:
+        # Preserve evidence before teardown. Never serialize exception messages,
+        # request headers, response bodies, session IDs or chat identifiers.
+        complete = report is not None
+        if not complete:
+            load.errors["interrupted"] += 1
+            report = load.aggregate(options.smoke, stack)
+            report["interrupted_phase"] = load.step
+            report["exception_type"] = type(sys.exception()).__name__
+        report["complete"] = complete
+        report["fetch_wait_ms"] = options.fetch_wait_ms
+        report["inbox_mode"] = options.inbox_mode
+        report["idle_seconds"] = options.idle_seconds
+        output = json.dumps(report, indent=2, ensure_ascii=False)
+        options.output.write_text(output + "\n")
+    print(output)
+    if report["errors"]:
+        raise SystemExit(1)
 
 
 async def main():
     parser = argparse.ArgumentParser()
+    add_inbox_mode(parser)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument(
         "--typing", action="store_true", help="Enable presence and typing for 50 pairs"
@@ -434,7 +520,10 @@ async def main():
     if options.idle_seconds < 0:
         parser.error("--idle-seconds must be non-negative")
     async with environment(
-        options.trace_ratio, typing=options.typing, fetch_wait_ms=options.fetch_wait_ms
+        options.trace_ratio,
+        typing=options.typing,
+        fetch_wait_ms=options.fetch_wait_ms,
+        inbox_mode=options.inbox_mode,
     ) as (
         db,
         data,
@@ -446,26 +535,7 @@ async def main():
             base_url="https://" + endpoint, verify=tls, trust_env=False, timeout=10
         ) as http:
             load = Load(http, data, tls, endpoint, options.presence, typing=options.typing)
-            try:
-                for _ in range(30):
-                    started = clock()
-                    response = await http.get(
-                        "/v1/sessions/current", headers={"X-SimpleChat-Client": "ios"}
-                    )
-                    if response.status_code != 401:
-                        raise RuntimeError("Unexpected gateway response")
-                    load.metrics["loopback_http"].append(clock() - started)
-                await load.run(options.smoke, idle_seconds=options.idle_seconds)
-            finally:
-                await load.close()
-            report = await load.report(db, options.smoke, stack)
-            report["fetch_wait_ms"] = options.fetch_wait_ms
-            report["idle_seconds"] = options.idle_seconds
-            output = json.dumps(report, indent=2, ensure_ascii=False)
-            options.output.write_text(output + "\n")
-            print(output)
-            if report["errors"]:
-                raise SystemExit(1)
+            await execute(load, options, db, stack)
 
 
 if __name__ == "__main__":

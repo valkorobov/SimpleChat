@@ -7,6 +7,7 @@ from simplechat.conversations.application.ports.inbound import (
     Access,
     LastMessage,
     Peer,
+    SnapshotEntry,
     SystemPreview,
 )
 from simplechat.conversations.domain import DirectEntry, DirectPair, ReadSpan
@@ -28,6 +29,8 @@ class ConversationRepository(Protocol):
     ) -> DirectEntry: ...
 
     async def entries(self, account_id: UUID) -> list[DirectEntry]: ...
+
+    async def snapshot_entries(self, account_id: UUID) -> list[SnapshotEntry]: ...
 
     async def access(self, account_id: UUID, chat_id: UUID, *, lock: bool) -> Access | None: ...
 

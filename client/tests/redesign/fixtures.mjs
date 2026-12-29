@@ -225,6 +225,7 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
   let measuring = false
   let jsonBytes = 0
   function cacheControl(action) {
+    const list = 'GET /chats?include_saved=true'
     const history = calls.filter(call => /^GET \/chats\/[^/]+\/(events|messages)\b/.test(call))
     const singleDelta = (chat, after) => history.length === 1 &&
       history[0] === 'GET /chats/' + id(chat) + '/events?after=' + after
@@ -241,11 +242,11 @@ export function createFixture(tls, list = false, threadTests = false, mediaTests
       case 'session-only':
         return calls.length > 0 && calls.every(c => c === 'POST /sessions/refresh')
       case 'list-only':
-        return calls.includes('GET /chats') && calls.every(c => [
-          'POST /sessions/refresh', 'POST /sessions/ws-tickets', 'GET /chats',
+        return calls.includes(list) && calls.every(c => [
+          'POST /sessions/refresh', 'POST /sessions/ws-tickets', list,
         ].includes(c))
       case 'unchanged':
-        return calls.includes('GET /chats') && history.length === 0
+        return calls.includes(list) && history.length === 0
       case 'pending':
         return singleDelta(200, 88) && !calls.some(c => c.endsWith('/read') || c.includes('/attachment'))
       case 'delta':

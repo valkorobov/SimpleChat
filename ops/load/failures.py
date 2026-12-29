@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import websockets
-from fixture import HERE, environment
+from fixture import HERE, add_inbox_mode, environment, verify_inbox_mode
 from reads import READER, download, seed_files
 
 
@@ -35,10 +35,80 @@ async def stopped(stack, *services):
         await stack.compose("start", "--wait", *services)
 
 
+async def recreate_peer(stack, service):
+    await stack.compose("up", "-d", "--wait", "--no-deps", "--force-recreate", service)
+
+
+@asynccontextmanager
+async def legacy_peer(stack, service, image):
+    """Run just one side of the private API from a local pre-v2 image."""
+    current = await stack.compose("images", "--quiet", service)
+    original = stack.command
+    try:
+        stack.command = [*original, "-f", str(HERE / "legacy-inbox.yaml")]
+        stack.env["LOAD_LEGACY_INBOX"] = image
+        await recreate_peer(stack, service)
+        actual = await stack.compose("images", "--quiet", service)
+        require(current and actual and current != actual, f"Expected an older {service} image")
+        yield
+    finally:
+        stack.command = original
+        stack.env.pop("LOAD_LEGACY_INBOX", None)
+        await recreate_peer(stack, service)
+        require(await stack.compose("images", "--quiet", service) == current, "Image not restored")
+
+
+async def verify_inbox_protocols(stack, api, reader, expected, legacy_image):
+    key = "SIMPLECHAT_INBOX_SNAPSHOT"
+    requested = stack.env[key]
+    saved = "/v1/chats?include_saved=true"
+    with_saved = (await api.get(saved, headers=reader)).raise_for_status().json()
+
+    async def compare():
+        # First read after restarting Inbox uses cold memory, the second is warm.
+        for route, baseline in (("/v1/chats", expected), (saved, with_saved)):
+            result = await api.get(route, headers=reader)
+            require(
+                result.status_code == 200 and result.json() == baseline,
+                f"List changed during snapshot rollout ({stack.env[key]}, {route})",
+            )
+
+    async def switch(mode):
+        stack.env[key] = mode
+        await recreate_peer(stack, "inbox")
+        await verify_inbox_mode(stack, mode)
+
+    try:
+        if legacy_image:
+            stack.env[key] = "v1"
+            async with legacy_peer(stack, "inbox", legacy_image):
+                await compare()
+            await verify_inbox_mode(stack, "v1")
+        elif requested != "v1":
+            await switch("v1")
+        await compare()
+        for mode in ("v2", "v2-preview", "v2", "v1"):
+            await switch(mode)
+            await compare()
+        if legacy_image:
+            # Only downgrade Chat after Inbox has gone back to the original protocol.
+            async with legacy_peer(stack, "chat", legacy_image):
+                await compare()
+            await compare()
+            print("Old Inbox with new Chat and new Inbox with old Chat passed", flush=True)
+    finally:
+        if stack.env[key] != requested:
+            await switch(requested)
+    await compare()
+    print("Inbox v1, v2, v2-preview and reverse rollout passed", flush=True)
+
+
 async def verify_rollback(stack, api, reader, profile, inbox):
     """Prove that the legacy handlers serve the same data with both new owners off."""
     overrides = {"SIMPLECHAT_PROFILE_OWNER": "identity", "SIMPLECHAT_INBOX_OWNER": "chat"}
     original = {key: stack.env.get(key) for key in overrides}
+    cache = stack.databases["inbox"]
+    account = UUID(profile["account_id"])
 
     async def recreate():
         await stack.compose(
@@ -58,6 +128,7 @@ async def verify_rollback(stack, api, reader, profile, inbox):
         stack.env.update(overrides)
         await recreate()
         async with stopped(stack, "profile", "inbox"):
+            await cache.execute("DELETE FROM inbox_counts WHERE account_id=$1", account)
             await compare()
     finally:
         for key, value in original.items():
@@ -67,6 +138,11 @@ async def verify_rollback(stack, api, reader, profile, inbox):
                 stack.env[key] = value
         await recreate()
     await compare()
+    require(
+        await cache.fetchval("SELECT count(*) FROM inbox_counts WHERE account_id=$1", account)
+        == len(inbox["items"]),
+        "Inbox did not refill the cold counters after owner rollback",
+    )
     print("Profile and Inbox rollback and return to new owners passed", flush=True)
 
 
@@ -89,7 +165,7 @@ async def legacy_writer(stack, image):
         await stack.compose("up", "--wait", "-d", "--no-deps", "--force-recreate", "realtime")
 
 
-async def outages(stack, db, data, tls, endpoint, legacy):
+async def outages(stack, db, data, tls, endpoint, legacy, legacy_inbox):
     headers, chats, _, members = data
     path = "/v1/chats/" + chats[1]
     sender = headers[200] | {"X-Membership-Id": str(members[1, 200])}
@@ -300,6 +376,7 @@ async def outages(stack, db, data, tls, endpoint, legacy):
             require(denied.status_code == 503, "Inbox returned data without Chat authorization")
         require(await read("/v1/chats") == inbox, "Inbox changed after restarting Chat")
         print("Projection timeouts and fail-closed Chat access passed", flush=True)
+        await verify_inbox_protocols(stack, api, reader, inbox, legacy_inbox)
         await verify_rollback(stack, api, reader, profile, inbox)
 
 
@@ -431,9 +508,15 @@ asyncio.run(inspect())
     )
 
 
-async def main(legacy, fetch_wait_ms):
-    async with environment(1.0, fetch_wait_ms=fetch_wait_ms) as (db, data, tls, endpoint, stack):
-        await outages(stack, db, data, tls, endpoint, legacy)
+async def main(legacy, fetch_wait_ms, inbox_mode, legacy_inbox):
+    async with environment(1.0, fetch_wait_ms=fetch_wait_ms, inbox_mode=inbox_mode) as (
+        db,
+        data,
+        tls,
+        endpoint,
+        stack,
+    ):
+        await outages(stack, db, data, tls, endpoint, legacy, legacy_inbox)
         await alert(stack, initial=True)
         await poison(stack, db)
         await alert(stack)
@@ -445,7 +528,13 @@ async def main(legacy, fetch_wait_ms):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    add_inbox_mode(parser)
     parser.add_argument("--fetch-wait-ms", type=int, choices=(500, 1000, 2000))
     parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
+    parser.add_argument("--legacy-inbox-image", help="Local pre-snapshot-v2 backend image")
     args = parser.parse_args()
-    asyncio.run(main(args.legacy_realtime_image, args.fetch_wait_ms))
+    asyncio.run(
+        main(
+            args.legacy_realtime_image, args.fetch_wait_ms, args.inbox_mode, args.legacy_inbox_image
+        )
+    )

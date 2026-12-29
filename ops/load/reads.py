@@ -17,7 +17,7 @@ from time import perf_counter as clock
 from uuid import uuid4
 
 import httpx
-from fixture import environment
+from fixture import add_inbox_mode, environment
 from read_metrics import READER, cpu_metrics, host_window, idle_phase, observers, reader_metadata
 from run import Load, summary
 
@@ -279,8 +279,8 @@ async def compare_lists(stack, http, headers, samples):
     return report
 
 
-async def phase(snapshot, load, label, directory_ids, options, file=None):
-    elapsed, first, search = [], [], []
+async def phase(snapshot, load, label, directory_ids, options, file=None, *, measured=None):
+    elapsed, first = [], []
     downloads = options.parallel if file else 0
     accepted = len(load.accepted)
 
@@ -296,17 +296,15 @@ async def phase(snapshot, load, label, directory_ids, options, file=None):
         for i in range(4 * options.seconds):
             await asyncio.sleep(max(0, begin + i / 4 - clock()))
             name = f"load{i:04}"
-            start = clock()
-            result = await load.http.get(
-                "/v1/profiles/by-username/@" + name.upper(),
-                headers=load.headers[20 + i],
+            row = await load.api(
+                20 + i, "/profiles/by-username/@" + name.upper(), label=label + ".search"
             )
-            row = result.raise_for_status().json()
-            search.append(clock() - start)
-            require(
-                row["username"] == name and row["account_id"] == directory_ids[name],
-                "Incorrect public profile",
-            )
+            if (
+                not isinstance(row, dict)
+                or row.get("username") != name
+                or row.get("account_id") != directory_ids[name]
+            ):
+                load.errors["wrong_profile"] += 1
 
     before, _ = await snapshot()
     begin = clock()
@@ -318,12 +316,7 @@ async def phase(snapshot, load, label, directory_ids, options, file=None):
     duration = clock() - begin
     after, rss = await snapshot()
     downloaded_mib = len(elapsed) * (file[1] // MIB) if file else 0
-    require(not load.errors, f"Text workload failed: {dict(load.errors)}")
-    require(
-        len(load.accepted) - accepted == options.messages_per_second * options.seconds,
-        "Missing sends",
-    )
-    return {
+    result = {
         "elapsed_seconds": round(duration, 3),
         "host_metrics": metrics,
         "downloaded_mib": downloaded_mib,
@@ -334,13 +327,20 @@ async def phase(snapshot, load, label, directory_ids, options, file=None):
         "milliseconds": {
             "first_byte": summary(first),
             "download": summary(elapsed),
-            "search": summary(search),
             **{
                 name: summary(load.metrics[label + "." + name])
-                for name in ("send", "list", "history")
+                for name in ("send", "list", "history", "search")
             },
         },
     }
+    if measured is not None:
+        measured.update(result)
+    require(not load.errors, f"Text workload failed: {dict(load.errors)}")
+    require(
+        len(load.accepted) - accepted == options.messages_per_second * options.seconds,
+        "Missing sends",
+    )
+    return result
 
 
 async def outage(stack, load, file):
@@ -377,7 +377,7 @@ async def file_rollback(stack, load, file, probe):
 
 async def measure(options):
     async with (
-        environment(None) as (db, data, tls, endpoint, stack),
+        environment(None, inbox_mode=options.inbox_mode) as (db, data, tls, endpoint, stack),
         httpx.AsyncClient(
             base_url="https://" + endpoint, verify=tls, timeout=30, trust_env=False
         ) as http,
@@ -387,6 +387,7 @@ async def measure(options):
         if options.lists_only:
             return {
                 "backend_sha256": stack.source,
+                "inbox_mode": options.inbox_mode,
                 "file_delivery": reader,
                 "finished_utc": datetime.now(UTC).isoformat(),
                 "list_comparison_ms": lists,
@@ -401,10 +402,34 @@ async def measure(options):
             phases = {}
             if options.idle_seconds:
                 phases["idle"] = await idle_phase(snapshot, options.idle_seconds)
-            phases["baseline"] = await phase(snapshot, load, "baseline", profiles, options)
-            for size, file in files.items():
-                label = f"{size}_mib"
-                phases[label] = await phase(snapshot, load, label, profiles, options, file)
+            for label, file in [
+                ("baseline", None),
+                *((f"{size}_mib", f) for size, f in files.items()),
+            ]:
+                phases[label] = {}
+                accepted = len(load.accepted)
+                try:
+                    await phase(
+                        snapshot, load, label, profiles, options, file, measured=phases[label]
+                    )
+                except (Exception, asyncio.CancelledError):
+                    # Preserve the incomplete run for diagnostics. Never turn it
+                    # into a valid File Delivery comparison or log request bodies.
+                    partial = {
+                        "backend_sha256": stack.source,
+                        "inbox_mode": options.inbox_mode,
+                        "file_delivery": reader,
+                        "finished_utc": datetime.now(UTC).isoformat(),
+                        "checks": {"complete": False},
+                        "interrupted_phase": label,
+                        "scheduled": options.messages_per_second * options.seconds,
+                        "accepted": len(load.accepted) - accepted,
+                        "operations_since_warmup": load.operations,
+                        "errors": load.errors,
+                        "phases": phases,
+                    }
+                    options.output.write_text(json.dumps(partial, indent=2) + "\n")
+                    raise
         await outage(stack, load, files[10])
         await file_rollback(stack, load, files[10], probe)
         async with asyncio.timeout(120):
@@ -417,6 +442,7 @@ async def measure(options):
         return {
             "finished_utc": datetime.now(UTC).isoformat(),
             "backend_sha256": stack.source,
+            "inbox_mode": options.inbox_mode,
             "file_delivery": reader,
             "list_comparison_ms": lists,
             "parallel_downloads": options.parallel,
@@ -448,6 +474,7 @@ async def measure(options):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    add_inbox_mode(parser)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--messages-per-second",

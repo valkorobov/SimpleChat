@@ -20,7 +20,7 @@ if (process.argv.includes('--cache')) {
   // Keep clock and lifecycle code intact. Pause only the synthetic ninth
   // message in the second chat after INSERT, while SQLite is in a transaction.
   replaceOnce('storage/types.ts', 'CACHE_TTL = 24 * 60 * 60 * 1000', 'CACHE_TTL = 30_000')
-  const insert = 'history.snapshot_seq, checked, JSON.stringify(history, historyFields))'
+  const insert = 'history.snapshot_seq, checked, JSON.stringify({ ...history, forward_headers: true }, historyFields))'
   replaceOnce('storage/repository.ts', insert, `${insert}
       if (chat.chat_id.endsWith('0201') && history.snapshot_seq === '9') {
         await fetch('https://localhost:18443/fixture/cache/uncommitted', { method: 'POST' })
@@ -37,7 +37,7 @@ if (process.argv.includes('--alerts')) {
   // Only for initial permission setup on a disposable simulator. Do not
   // register a token or replace the notification handler under test.
   const guard = "if (!isDevice) { setStatus('unavailable'); return }"
-  replaceOnce('features/notifications/index.tsx', guard, `if (!isDevice) {
+  replaceOnce('features/notifications/useRegistration.ts', guard, `if (!isDevice) {
       void Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: false, allowBadge: false } })
       setStatus('unavailable')
       return

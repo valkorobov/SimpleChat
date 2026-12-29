@@ -30,7 +30,7 @@ from sqlalchemy.orm import (
     sessionmaker,
 )
 
-from simplechat.bootstrap import dead_letters
+from simplechat.bootstrap import dead_letters, inbox_metrics
 from simplechat.shared import telemetry
 from simplechat.shared.database import Base, DeferredOperation
 from simplechat.shared.errors import AppError
@@ -62,6 +62,7 @@ _SCOPED = {
     "/internal/profiles/snapshot": ("identity", "CHAT_PROFILE_RPC_KEY"),
     "/internal/files/resolve": ("chat", "FILES_RPC_KEY"),
     "/internal/inbox/snapshot": ("chat", "INBOX_RPC_KEY"),
+    "/internal/inbox/snapshot-v2": ("chat", "INBOX_RPC_KEY"),
     "/internal/realtime/peers": ("chat", "PRESENCE_RPC_KEY"),
     "/internal/presence/connect": ("presence", "HEARTBEAT_RPC_KEY"),
     "/internal/presence/renew": ("presence", "HEARTBEAT_RPC_KEY"),
@@ -137,6 +138,7 @@ _READS = {
     "/internal/profiles/export",
     "/internal/profiles/snapshot",
     "/internal/inbox/snapshot",
+    "/internal/inbox/snapshot-v2",
     "/internal/profiles",
     "/internal/security-preview",
     "/internal/realtime/active",
@@ -175,9 +177,14 @@ async def post(service: str, path: str, body: dict[str, Any]) -> Any:
                         headers = telemetry.headers()
                         if scoped is not None:
                             headers["X-Internal-Token"] = _token(scoped[1])
-                        response = await client.post(
-                            url + path, json=jsonable_encoder(body), headers=headers
-                        )
+                        if inbox_metrics.enabled:
+                            response = await inbox_metrics.request(
+                                client, url, path, body, headers, attempt
+                            )
+                        else:
+                            response = await client.post(
+                                url + path, json=jsonable_encoder(body), headers=headers
+                            )
                         current.set_attribute("http.response.status_code", response.status_code)
                         if response.status_code >= 500:
                             current.set_status(StatusCode.ERROR)
