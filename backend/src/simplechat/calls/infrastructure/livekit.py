@@ -25,6 +25,7 @@ class GroupPolicy:
     guests: bool = False
     screen: bool = False
     invites: bool = False
+    call_activities: bool = False
     limit: int = 8
     maximum: int = 4
     accounts: frozenset[UUID] = frozenset()
@@ -93,6 +94,7 @@ class GroupPolicy:
                 guests=flag("GUESTS"),
                 screen=flag("SCREEN"),
                 invites=flag("INVITES"),
+                call_activities=env("CALL_ACTIVITIES") == "1",
                 limit=limit,
                 maximum=maximum,
                 accounts=ids("ACCOUNTS"),

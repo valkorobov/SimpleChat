@@ -39,7 +39,12 @@ TABLES = {
         "invite_grants",
         "invite_audit",
     ],
-    "notifications": [*LEGACY_TABLES["notifications"], "voip_devices", "web_push_state"],
+    "notifications": [
+        *LEGACY_TABLES["notifications"],
+        "voip_devices",
+        "web_push_state",
+        "call_activities",
+    ],
     "profile": ["public_profiles"],
     "inbox": ["inbox_counts"],
 }

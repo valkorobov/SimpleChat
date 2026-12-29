@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ChevronRight, Crown, Lock, LockOpen, Maximize2, Mic, MicOff, MonitorOff, MoreHorizontal,
   PhoneOff, PictureInPicture2, Pin, SwitchCamera, UserMinus, UserRound, Users, Video, VideoOff, X } from 'lucide-react-native'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { Grant, Person, Room, RoomConfig } from '../../api/groupCalls'
@@ -133,8 +133,20 @@ export function Stage({ meeting, room, config, grant, mic, camera, protectedView
   const [tab, select] = useState<'call' | 'people' | 'leave'>('call')
   const { top } = useSafeAreaInsets()
   const { width } = useWindowDimensions()
-  const media = useRoomMedia({ ...grant, mic, camera })
-  const { close, fail, setMini } = meeting
+  const { close, fail, setMini, binding, route, reconcile } = meeting
+  const media = useRoomMedia({ ...grant, mic, camera, binding,
+    startedAt: room.started_at ? Date.parse(room.started_at) / 1000 : Date.now() / 1000 }, room)
+  useEffect(() => {
+    if (!route || route.binding !== binding) return
+    setMini(false)
+    select(route.action === 'leave' ? 'leave' : 'call')
+    if (route.action !== 'people') return
+    let active = true
+    void reconcile(room.id).then(value => {
+      if (active && value?.host) select('people')
+    }).catch(() => { if (active) fail('Не удалось проверить запросы на вход.') })
+    return () => { active = false }
+  }, [route, binding, room.id, reconcile, setMini, fail])
   const screen = useScreen({ room, meeting, media, protectedView, onSharing })
   const speaker = room.participants.find(person => media.participants.some(track =>
     !track.local && track.speaking && track.identity === person.id))
@@ -215,11 +227,13 @@ export function Stage({ meeting, room, config, grant, mic, camera, protectedView
       {room.host && <EndRoom meeting={meeting} />}
     </>}
     {tab === 'leave' && <>
-      <Note>Если в звонке не останется ведущего, он завершится через две минуты.
-        {room.chat_id ? ' Управление может взять администратор группы.' : ' Можно заранее передать управление.'}</Note>
+      {room.host && <Note>Если в звонке не останется ведущего, он завершится через две минуты.
+        {room.chat_id ? ' Управление может взять администратор группы.' : ' Можно заранее передать управление.'}</Note>}
       <Action label="Выйти" onPress={close} />
-      <Action label="Открыть участников" secondary onPress={() => select('people')} />
-      <EndRoom meeting={meeting} />
+      {room.host && <>
+        <Action label="Открыть участников" secondary onPress={() => select('people')} />
+        <EndRoom meeting={meeting} />
+      </>}
     </>}
   </Frame>
 }

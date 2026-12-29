@@ -69,5 +69,5 @@ class CallRuntime:
                 if worker:
                     worker.cancel()
                     await asyncio.gather(worker, return_exceptions=True)
-                await self.groups.sfu.close()
+                await self.groups.close()
                 await self.service.close()

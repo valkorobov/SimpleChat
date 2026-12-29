@@ -49,11 +49,15 @@ test('screen admission follows the current list of approved viewers', async ({ b
     const hidden = { subscribed: false, decoded: false }
     await expect.poll(() => watching(first, host)).toEqual(active)
     expect(await watching(second, host)).toEqual(hidden)
-    await presenter.evaluate(id => window.media!.setSharing(true, [id]), viewerB)
+    await presenter.evaluate(id => window.media!.updateViewers([id]), viewerB)
     await expect.poll(() => watching(second, host)).toEqual(active)
     await expect.poll(() => watching(first, host)).toEqual(hidden)
     await presenter.evaluate(() => window.media!.setSharing(false))
+    // A delayed roster snapshot after a stop must never open the picker again.
+    await presenter.evaluate(id => window.media!.updateViewers([id]), viewerA)
+    expect(await presenter.evaluate(() => window.media!.sharing)).toBe(false)
     await expect.poll(() => watching(second, host)).toEqual(hidden)
+    expect(await watching(first, host)).toEqual(hidden)
     for (const page of pages) expect(await page.evaluate(() => window.media?.mic)).toBe(true)
   } finally { await Promise.all(pages.map(page => page.close())) }
 })

@@ -63,6 +63,9 @@ BEGIN
     IF to_regclass('public.web_push_state') IS NOT NULL THEN
         TRUNCATE public.web_push_state;
     END IF;
+    IF to_regclass('public.call_activities') IS NOT NULL THEN
+        TRUNCATE public.call_activities;
+    END IF;
 END
 $devices$;
 -- @identity

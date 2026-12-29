@@ -82,6 +82,7 @@ def create_app(config: Settings) -> FastAPI:
     if service == "notifications":
         from simplechat.bootstrap import group_push
         from simplechat.bootstrap import notifications as push
+        from simplechat.bootstrap.call_activities import CallActivities
         from simplechat.bootstrap.web_calls import WebInvitations
         from simplechat.notifications.api import http as notifications
         from simplechat.notifications.infrastructure.apns import APNs
@@ -123,6 +124,7 @@ def create_app(config: Settings) -> FastAPI:
                     push.running(database, apns, config.push_key, web_push)
                 )
                 stack.push_async_callback(web_invitations.close)
+                stack.push_async_callback(call_activities.close)
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
@@ -344,6 +346,9 @@ def create_app(config: Settings) -> FastAPI:
         public.append(inbox.router(database, actor))
     elif service == "notifications":
         assert database is not None
+        call_activities = CallActivities(database, apns, config.push_key)
+        public.append(call_activities.public(passive))
+        internal.append(call_activities.router)
         web_invitations = WebInvitations(database, web_push, config.push_key)
         internal.append(web_invitations.router)
         internal.append(

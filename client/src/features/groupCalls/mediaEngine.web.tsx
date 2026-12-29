@@ -331,6 +331,7 @@ export function openMedia(start: RoomMediaOptions, publish: Publish): Engine {
 
   return {
     close, setMic, setCamera, setSharing,
+    updateViewers: viewers => sharing ? setSharing(true, viewers) : Promise.resolve(),
     async switchCamera() {
       const local = connected().localParticipant
       const track = [...local.videoTrackPublications.values()].find(p => p.source === 'camera')?.videoTrack

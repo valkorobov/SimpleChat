@@ -88,6 +88,7 @@ def table_fingerprints(db, owners, *, split, complete=True):
                 optional = name in {
                     "voip_devices",
                     "web_push_state",
+                    "call_activities",
                     "username_claims",
                     "username_history",
                     "invite_policy",

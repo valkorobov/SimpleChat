@@ -89,7 +89,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     <Invitations.Provider value={{ clicks, notice }}>
       <ChatContext.Provider value={guarded}>
         <CallBar />
-        <GroupProvider personal={!!state.call} protectedView={protectedView}>{children}</GroupProvider>
+        <GroupProvider personal={!!state.call} minimizePersonal={minimize} protectedView={protectedView}>{children}</GroupProvider>
       </ChatContext.Provider>
     </Invitations.Provider>
   </Context.Provider>

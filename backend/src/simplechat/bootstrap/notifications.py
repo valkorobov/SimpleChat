@@ -37,6 +37,7 @@ from simplechat.notifications.application.web import WebPolicy
 from simplechat.notifications.infrastructure import voip
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import (
+    CallActivity,
     PushDevice,
     PushJob,
     SqlPushStore,
@@ -199,6 +200,7 @@ async def handle(
             )
         )
         await session.execute(delete(WebPushState).where(WebPushState.session_id == sid))
+        await session.execute(delete(CallActivity).where(CallActivity.session_id == sid))
         return set()
     if event.topic == COMMANDS and event.kind == "push.message":
         return await schedule(
@@ -242,8 +244,11 @@ async def _accept(
 
 async def prune(database: Database) -> None:
     async with database.begin() as db:
+        expired_activities = delete(CallActivity).where(CallActivity.expires_at <= func.now())
         await db.execute(
-            delete(PushJob).where(PushJob.created_at <= func.now() - timedelta(hours=24))
+            delete(PushJob)
+            .where(PushJob.created_at <= func.now() - timedelta(hours=24))
+            .add_cte(expired_activities.cte())
         )
     # Expiry through inactivity does not necessarily generate a revocation.
     await _prune_sessions(database, "ios")

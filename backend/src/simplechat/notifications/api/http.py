@@ -1,6 +1,7 @@
 import base64
 from collections.abc import Callable
 from typing import Annotated, Literal
+from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, Header, Request
@@ -54,6 +55,15 @@ class DeviceRegistration(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     token: str = Field(pattern=r"^(?:[a-fA-F0-9]{2}){16,256}$", repr=False)
     preview: FullPreview | HiddenPreview | None = Field(default=None, discriminator="mode")
+
+
+class CallActivityRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    room_id: UUID
+    endpoint_id: UUID
+    seat_id: UUID
+    version: int = Field(strict=True, gt=0, le=9_007_199_254_740_991)
+    token: str = Field(strict=True, pattern=r"^(?:[a-fA-F0-9]{2}){16,256}$", repr=False)
 
 
 class VoIPRegistration(BaseModel):

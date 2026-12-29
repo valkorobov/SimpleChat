@@ -236,6 +236,12 @@ async def test_restore_with_live_revocations(
             INSERT INTO web_push_state(session_id, revision)
             SELECT session_id, gen_random_uuid()::text FROM device
         """)
+        await db.exec_driver_sql("""
+            INSERT INTO call_activities
+            SELECT gen_random_uuid(),account_id,session_id,gen_random_uuid(),
+                   gen_random_uuid(),gen_random_uuid(),1,digest,ciphertext,NULL,now()+interval '2 minutes'
+            FROM push_devices WHERE channel = 'web'
+        """)
     inbox_id = uuid4()
     job_id = uuid4()
     async with cluster.engines["media"].begin() as db:
@@ -293,7 +299,13 @@ async def test_restore_with_live_revocations(
                 )
             ).scalar()
         async with recovered.engines["notifications"].connect() as db:
-            for table in ["push_jobs", "push_devices", "voip_devices", "web_push_state"]:
+            for table in [
+                "push_jobs",
+                "push_devices",
+                "voip_devices",
+                "web_push_state",
+                "call_activities",
+            ]:
                 assert (await db.exec_driver_sql(f"SELECT count(*) FROM {table}")).scalar() == 0
         async with recovered.engines["chat"].connect() as db:
             assert not (

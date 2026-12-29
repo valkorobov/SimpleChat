@@ -121,6 +121,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [Групповые звонки и вход по ссылке](docs/group-calls.md) реализованы за отдельным переключателем. Личные вызовы сохраняют P2P и TURN. Перед расширением [пилота](docs/group-calls-plan.md) требуются проверка на физическом iPhone, приёмка внешней сети и выбор лимита по замерам на целевом сервере.
 
+В сборке 9 реализован [пилот Live Activities для звонков на iOS](docs/ios-call-live-activities-plan.md). Управление встречей с экрана блокировки и через Dynamic Island, остановка личного показа и ожидание допуска включаются отдельно. Перед выпуском остаются проверки CallKit, реальных APNs и энергопотребления на iPhone.
+
 | Компонент | Назначение |
 |---|---|
 | FastAPI и Pydantic | HTTP API, WebSocket, валидация входных данных, OpenAPI |

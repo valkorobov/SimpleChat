@@ -5,6 +5,8 @@ import type { Chat } from '../../api/chat'
 import { hostedRoom, roomConfig, type Room, type RoomConfig } from '../../api/groupCalls'
 import { credentials } from '../../platform/credentials'
 import { roomLinks } from '../../platform/roomPath'
+import { callActivities, readAdmission } from '../../platform/callActivities'
+import { activityKind, type ActivityRoute } from '../../platform/callActivityPath'
 import { Avatar } from '../../ui/Avatar'
 import { Action, AppText, Loading, Notice } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
@@ -13,11 +15,14 @@ import { useChats } from '../chatContext'
 import { GroupContext, type Entry } from './context'
 import { Duration, Frame } from './Frame'
 import { Meeting } from './Meeting'
+import { ActivitySettings, retireAdmission, useActivitySettings } from './activities'
 
-export function GroupProvider({ children, personal, protectedView }: {
-  children: ReactNode; personal: boolean; protectedView: boolean
+export function GroupProvider({ children, personal, minimizePersonal, protectedView }: {
+  children: ReactNode; personal: boolean; minimizePersonal: (mini: boolean) => void; protectedView: boolean
 }) {
   const { session, roomRevision, show, dialog, chat, leaveVoice } = useChats()
+  const settings = useActivitySettings(session.session_id, session.profile.account_id)
+  const [route, navigate] = useState<ActivityRoute>()
   const [config, configure] = useState<RoomConfig>()
   const [entry, select] = useState<Entry>()
   const [busy, setBusy] = useState(false)
@@ -67,6 +72,34 @@ export function GroupProvider({ children, personal, protectedView }: {
 
   useEffect(() => {
     if (!intent) return
+    if ('binding' in intent) {
+      if (!callActivities || settings.error) { roomLinks.set(); return }
+      if (!settings.values) return
+      let cancelled = false
+      const current = intent
+      const { binding } = current
+      async function follow() {
+        const card = await callActivities?.current()
+        if (cancelled || !card || card.binding !== binding || card.kind !== activityKind(current)) return
+        if (card.kind === 'personal') {
+          if (personal) { show(null); minimizePersonal(false) }
+          return
+        }
+        if (personal) return
+        if (card.kind === 'admission' && !entry) {
+          const resume = await readAdmission(settings.owner, binding)
+          if (cancelled) return
+          if (!resume) { retireAdmission(binding, settings.owner.session); return }
+          open({ id: resume.id, resume })
+        } else if (!entry) return
+        else show(null)
+        navigate(current)
+      }
+      void follow().catch(() => {}).finally(() => {
+        if (!cancelled && roomLinks.current() === intent) roomLinks.set()
+      })
+      return () => { cancelled = true }
+    }
     roomLinks.set()
     if (entry || busy || personal) {
       alert('Сначала завершите текущий звонок.')
@@ -75,7 +108,7 @@ export function GroupProvider({ children, personal, protectedView }: {
     if ('id' in intent) open({ id: intent.id })
     else if (intent.origin === credentials.origin()) open({ link: intent })
     else alert('Ссылка относится к другому серверу SimpleChat.')
-  }, [intent, entry, busy, personal, open])
+  }, [intent, entry, busy, personal, open, settings.owner, settings.values, settings.error, minimizePersonal, show])
   useEffect(() => {
     if (!problem) return
     const timer = setTimeout(() => alert(''), 5000)
@@ -92,6 +125,7 @@ export function GroupProvider({ children, personal, protectedView }: {
     return () => clearTimeout(t)
   }, [scheduled])
   const close = useCallback(() => {
+    navigate(undefined)
     select(undefined)
     setReady(false)
     setBusy(false)
@@ -102,15 +136,15 @@ export function GroupProvider({ children, personal, protectedView }: {
   const value = useMemo(() => ({
     config: enabled && !personal ? config : undefined, busy, sharing, open, refresh,
   }), [enabled, personal, config, busy, sharing, open, refresh])
-  return <GroupContext.Provider value={value}>
+  return <ActivitySettings.Provider value={settings}><GroupContext.Provider value={value}>
     {!!problem && <Notice text={problem} />}
     {entry && ready && (config?.enabled && (!personal || busy)
-      ? <Meeting entry={entry} config={config} actor={{ session: session.session_id }} revision={roomRevision}
+      ? <Meeting entry={entry} config={config} actor={{ session: session.session_id }} revision={roomRevision} route={route}
         onActive={setBusy} onSharing={setSharing} onClose={close} protectedView={protectedView} />
       : <Frame title="Групповой звонок" close={close}>{checking ? <Loading text="Проверяем доступ…" />
         : <Notice text={personal ? 'Сначала завершите текущий звонок.' : 'Групповые звонки недоступны.'} />}</Frame>)}
     {children}
-  </GroupContext.Provider>
+  </GroupContext.Provider></ActivitySettings.Provider>
 }
 
 export function RoomPanel({ chat }: { chat: Chat }) {

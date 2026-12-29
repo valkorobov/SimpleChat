@@ -12,7 +12,7 @@ export function linkAddress(link: RoomLink, guest = false) {
   return link.origin + (guest ? '/guest-call/' : '/call/') + link.code
 }
 
-type Intent = RoomLink | { id: string }
+type Intent = RoomLink | { id: string } | import('./callActivityPath').ActivityRoute
 let pending: Intent | undefined
 const listeners = new Set<() => void>()
 export const roomLinks = {

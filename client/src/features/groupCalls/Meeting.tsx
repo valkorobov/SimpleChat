@@ -1,6 +1,7 @@
 import { Check, Link2, Mic, MicOff, Phone, Video, VideoOff } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
-import { AppState, View } from 'react-native'
+import { Alert, AppState, Platform, View } from 'react-native'
+import type { ActivityRoute } from '../../platform/callActivityPath'
 import type { Chat } from '../../api/chat'
 import type { Actor, Audience, RoomConfig, Room } from '../../api/groupCalls'
 import { CheckRow } from '../../ui/CheckRow'
@@ -90,7 +91,9 @@ function Lobby({ room, meeting, config, mic, camera, setMic, setCamera }: {
           {camera ? '. Видео видно только вам до входа.' : ''}
         </AppText>
       </View>
-      <Action label={label} disabled={full || (room.locked && !room.host)} busy={meeting.busy}
+      {meeting.confirmAdmission && <Note>{meeting.fresh ? 'Вход разрешён. Подтвердите подключение.'
+        : 'Проверяем разрешение на вход…'}</Note>}
+      <Action label={label} disabled={full || (room.locked && !room.host) || (meeting.confirmAdmission && !meeting.fresh)} busy={meeting.busy}
         onPress={() => void meeting.act(canStart ? 'start' : 'join')} />
     </>}
     {room.host && <>
@@ -102,17 +105,33 @@ function Lobby({ room, meeting, config, mic, camera, setMic, setCamera }: {
 
 type Props = {
   actor: Actor; entry: Entry; config: RoomConfig; revision: number; onClose: () => void
+  route?: ActivityRoute
   onActive?: (active: boolean) => void; onSharing?: (sharing: boolean) => void; protectedView?: boolean
 }
 
 export function Meeting({ config, onActive, onSharing, protectedView, ...props }: Props) {
-  const state = useMeeting(props)
+  const state = useMeeting({ ...props, activities: config.call_activities })
   const { checking, room, ended, error, close, grant } = state
   const [mic, setMic] = useState(false)
   const [camera, setCamera] = useState(false)
+  const { route, admission, fresh } = state
+  const [handled, mark] = useState<ActivityRoute>()
+  useEffect(() => {
+    if (!route || route.binding !== admission || handled === route || grant || !room || !fresh) return
+    mark(route)
+    if (route.action === 'withdraw' && room.status === 'waiting') {
+      Alert.alert('Отозвать запрос на вход?', undefined, [
+        { text: 'Продолжить ожидание', style: 'cancel' },
+        { text: 'Отозвать', style: 'destructive', onPress: close },
+      ])
+    }
+  }, [route, admission, handled, room, fresh, grant, close])
   useEffect(() => {
     const listener = AppState.addEventListener('change', status => {
-      if (status !== 'active') setCamera(false)
+      if (status !== 'active') {
+        setCamera(false)
+        if (Platform.OS === 'ios') setMic(false)
+      }
     })
     return () => listener.remove()
   }, [])

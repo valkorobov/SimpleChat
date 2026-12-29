@@ -1102,6 +1102,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notifications/call-activities/{binding_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Register Call Activity */
+        put: operations["register_call_activity_v1_notifications_call_activities__binding_id__put"];
+        post?: never;
+        /** Remove Call Activity */
+        delete: operations["remove_call_activity_v1_notifications_call_activities__binding_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notifications/device": {
         parameters: {
             query?: never;
@@ -1846,6 +1864,28 @@ export interface components {
             endpoint: string;
             keys: components["schemas"]["WebSubscriptionKeys"];
         };
+        /** CallActivityRegistration */
+        CallActivityRegistration: {
+            /**
+             * Endpoint Id
+             * Format: uuid
+             */
+            endpoint_id: string;
+            /**
+             * Room Id
+             * Format: uuid
+             */
+            room_id: string;
+            /**
+             * Seat Id
+             * Format: uuid
+             */
+            seat_id: string;
+            /** Token */
+            token: string;
+            /** Version */
+            version: number;
+        };
         /** CallCommand */
         CallCommand: {
             /**
@@ -2286,6 +2326,8 @@ export interface components {
             enabled?: boolean | null;
             /** Endpoint Id */
             endpoint_id?: string | null;
+            /** Expected Approved Seat Id */
+            expected_approved_seat_id?: string | null;
             /** Request Id */
             request_id?: string | null;
             /** Revision */
@@ -2305,6 +2347,8 @@ export interface components {
         };
         /** GroupOptions */
         GroupOptions: {
+            /** Call Activities */
+            call_activities?: boolean;
             /** Enabled */
             enabled: boolean;
             /** External */
@@ -2367,6 +2411,8 @@ export interface components {
         /** GroupView */
         GroupView: {
             access: components["schemas"]["Access"];
+            /** Admission Expires At */
+            admission_expires_at?: string | null;
             /** Approval */
             approval: boolean;
             /** Chat Id */
@@ -6406,6 +6452,74 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MessageResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_call_activity_v1_notifications_call_activities__binding_id__put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallActivityRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_call_activity_v1_notifications_call_activities__binding_id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

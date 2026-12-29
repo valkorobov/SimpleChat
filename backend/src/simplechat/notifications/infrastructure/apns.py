@@ -4,6 +4,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -82,7 +83,7 @@ class APNs:
         await self.transport.aclose()
 
     async def send(self, job_id: UUID, token: str, payload: dict[str, object]) -> Outcome:
-        return await self._send(job_id, token, payload, voip=False)
+        return await self._send(job_id, token, payload, "alert")
 
     async def send_voip(
         self, delivery_id: UUID, token: str, call_id: UUID, expires_at: str, video: bool = False
@@ -91,21 +92,57 @@ class APNs:
         payload: dict[str, object] = {"aps": {}, "call_id": str(call_id), "expires_at": expires_at}
         if video:
             payload["requested_media"] = "video"
-        return await self._send(delivery_id, token, payload, voip=True)
+        return await self._send(delivery_id, token, payload, "voip")
+
+    async def send_admission(
+        self, delivery_id: UUID, token: str, approved_until: int | None, *, alert: bool
+    ) -> Outcome:
+        # A token belongs to a locally started waiting activity. No user names,
+        # meeting identifiers, deep links, or push-to-start credentials.
+        now = int(time.time())
+        deadline = max(approved_until or 0, now)
+        approved = deadline > now
+        aps: dict[str, object] = {
+            "timestamp": now,
+            "event": "update" if approved else "end",
+            "content-state": {
+                "status": "approved" if approved else "ended",
+                "expiresAt": deadline,
+            },
+            "stale-date": deadline,
+        }
+        if approved and alert:
+            aps["alert"] = {"title": "SimpleChat", "body": "Вход в звонок разрешён"}
+        elif not approved:
+            aps["dismissal-date"] = now - 1
+        return await self._send(
+            delivery_id,
+            token,
+            {"aps": aps},
+            "liveactivity",
+            expiration=deadline if approved else 0,
+        )
 
     async def _send(
-        self, job_id: UUID, token: str, payload: dict[str, object], *, voip: bool
+        self,
+        job_id: UUID,
+        token: str,
+        payload: dict[str, object],
+        kind: Literal["alert", "voip", "liveactivity"],
+        *,
+        expiration: int = 0,
     ) -> Outcome:
+        suffix = {"alert": "", "voip": ".voip", "liveactivity": ".push-type.liveactivity"}[kind]
         request = httpx.Request(
             "POST",
             f"https://{self.host}/3/device/{token}",
             headers={
                 "authorization": f"bearer {self._jwt()}",
                 "apns-id": str(job_id),
-                "apns-topic": self.topic + ".voip" if voip else self.topic,
-                "apns-push-type": "voip" if voip else "alert",
+                "apns-topic": self.topic + suffix,
+                "apns-push-type": kind,
                 "apns-priority": "10",
-                "apns-expiration": "0",
+                "apns-expiration": str(expiration),
             },
             json=payload,
             extensions={"timeout": httpx.Timeout(8).as_dict()},

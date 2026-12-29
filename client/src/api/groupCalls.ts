@@ -51,9 +51,10 @@ export function guestPass(code: string, name: string, signal: AbortSignal) {
     method: 'POST', body: { code, name }, signal, omitCookies: true,
   })
 }
-export function command(actor: Actor, id: string, endpoint: string, action: RoomCommand, params: Params, signal?: AbortSignal) {
+export function command(actor: Actor, id: string, endpoint: string, action: RoomCommand, params: Params,
+  signal?: AbortSignal, requestId?: string) {
   const path = prefix + '/' + encodeURIComponent(id) + '/' + action
-  const body: Schema['GroupCommand'] = { ...params, endpoint_id: endpoint, request_id: action === 'snapshot' ? undefined : randomUUID() }
+  const body: Schema['GroupCommand'] = { ...params, endpoint_id: endpoint, request_id: action === 'snapshot' ? undefined : requestId ?? randomUUID() }
   const options = { method: 'POST' as const, body, signal }
   const send = () => 'session' in actor
     ? api.request<Outcome>(path, { ...options, sessionId: actor.session, activity: action !== 'snapshot' })

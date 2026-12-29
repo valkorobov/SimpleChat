@@ -16,6 +16,8 @@ export type RoomMediaOptions = {
   token: string
   mic: boolean
   camera: boolean
+  binding?: string
+  startedAt?: number
   onDisconnect?: () => void
 }
 
@@ -26,6 +28,7 @@ export type MediaState = {
   mic: boolean
   camera: boolean
   sharing: boolean
+  screenStop?: number
   canShare: boolean
   canPiP: boolean
   audioBlocked: boolean
@@ -36,6 +39,7 @@ export type MediaCommands = {
   setCamera(on: boolean): Promise<void>
   switchCamera(): Promise<void>
   setSharing(on: boolean, viewers?: string[]): Promise<void>
+  updateViewers(viewers: string[]): Promise<void>
   acceptScreen(identity: string, on: boolean): Promise<void>
   enterPiP(identity: string): Promise<void>
   playAudio(): Promise<void>
@@ -44,7 +48,7 @@ export type MediaCommands = {
 export type RoomMedia = MediaState & MediaCommands
 export type VideoProps = { identity: string; screen?: boolean; style?: StyleProp<ViewStyle> }
 export type PreviewProps = { style?: StyleProp<ViewStyle>; onError?: (error: string) => void }
-export type Engine = MediaCommands & { close(): void }
+export type Engine = MediaCommands & { close(): void; queue?(count: number): void }
 export type Publish = (state: Partial<MediaState>) => void
 
 export const idleMedia: MediaState = {

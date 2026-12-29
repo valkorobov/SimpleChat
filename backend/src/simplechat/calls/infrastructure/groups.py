@@ -102,7 +102,9 @@ class Rooms:
         rows = await self.db.mget([self.rooms + str(uid) for uid in rooms])
         return [codec.validate_json(raw) for raw in rows if raw]
 
-    async def save(self, room: Meeting, before: str, admission: bool = False) -> bool:
+    async def save(
+        self, room: Meeting, before: str, admission: bool = False, *, deadline: float | None = None
+    ) -> bool:
         old = codec.validate_json(before)
         uid = str(room.id)
         key = self.rooms + uid
@@ -140,6 +142,9 @@ class Rooms:
                 transfer = previous_index != index
                 if transfer and (current not in (None, uid) or await tx.get(previous_index) != uid):
                     raise AppError("room_busy", 409)
+                # Authorization, SFU health and WATCH reads may outlive an approval.
+                if deadline is not None and time() >= deadline:
+                    raise AppError("room_conflict", 409)
                 room.revision += 1
                 tx.multi()  # type: ignore[no-untyped-call]
                 if remove:

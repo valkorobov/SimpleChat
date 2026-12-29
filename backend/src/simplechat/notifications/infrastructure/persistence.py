@@ -81,6 +81,21 @@ class PushDevice(Base):
     )
 
 
+class CallActivity(Base):
+    __tablename__ = "call_activities"
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    account_id: Mapped[UUID]
+    session_id: Mapped[UUID] = mapped_column(index=True)
+    room_id: Mapped[UUID]
+    endpoint_id: Mapped[UUID]
+    seat_id: Mapped[UUID] = mapped_column(unique=True)
+    version: Mapped[int] = mapped_column(BigInteger)
+    digest: Mapped[bytes] = mapped_column(unique=True)
+    ciphertext: Mapped[bytes]
+    approved_version: Mapped[int | None] = mapped_column(BigInteger)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class WebPushState(Base):
     __tablename__ = "web_push_state"
     session_id: Mapped[UUID] = mapped_column(primary_key=True)

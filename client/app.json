@@ -8,7 +8,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "dev.simplechat.mobile",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "supportsTablet": true,
       "infoPlist": {
         "SimpleChatCallsAccessGroup": "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)",

@@ -234,6 +234,15 @@ async def test_web_push_upgrade_preserves_legacy_fingerprint_without_call_consen
             raw = (await conn.get_raw_connection()).driver_connection
             with monkeypatch.context() as patch:
                 patch.setattr(databases, "SCHEMAS", tmp_path)
+                patch.setitem(
+                    databases.TABLES,
+                    "notifications",
+                    [
+                        *databases.LEGACY_TABLES["notifications"],
+                        "voip_devices",
+                        "web_push_state",
+                    ],
+                )
                 await databases._schema(raw, "notifications", False)
             await raw.execute("""
                 INSERT INTO push_devices
@@ -251,6 +260,7 @@ async def test_web_push_upgrade_preserves_legacy_fingerprint_without_call_consen
             await databases._schema(raw, "notifications", True)
             assert [await raw.fetch(query) for query in queries] == before
             assert await raw.fetchval("SELECT web_call_since FROM push_devices") is None
+            assert await raw.fetchval("SELECT count(*) FROM call_activities") == 0
             await raw.execute("UPDATE push_devices SET web_call_since=clock_timestamp()")
             assert await raw.fetch(queries[0]) != before[0]
     finally:
@@ -286,11 +296,20 @@ async def test_notification_reconciliation_before_and_after_web_push(
                     """)
                 if path.name.startswith("0005_"):
                     await raw.execute("UPDATE push_devices SET web_call_since=clock_timestamp()")
+                if path.name.startswith("0006_"):
+                    await raw.execute("""
+                        INSERT INTO call_activities
+                        SELECT gen_random_uuid(),account_id,session_id,gen_random_uuid(),
+                               gen_random_uuid(),gen_random_uuid(),1,digest,ciphertext,NULL,now()
+                        FROM push_devices;
+                    """)
                 await raw.execute(cleanup)
                 assert await raw.fetchval("SELECT count(*) FROM push_devices") == 0
                 assert await raw.fetchval("SELECT count(*) FROM push_jobs") == 0
                 if has_web:
                     assert await raw.fetchval("SELECT count(*) FROM web_push_state") == 0
+                if path.name.startswith("0006_"):
+                    assert await raw.fetchval("SELECT count(*) FROM call_activities") == 0
     finally:
         await engine.dispose()
 

@@ -2,6 +2,7 @@ import AVFoundation
 import CallKit
 import Network
 import PushKit
+import SimpleChatCallActivities
 import UIKit
 import WebRTC
 
@@ -24,6 +25,7 @@ private final class VoiceCall {
   var reportedVideo = false
   let path = NWPathMonitor()
   var picture: CallPiP?
+  var screenActivity: (request: String, card: CallActivity)?
   weak var remoteView: UIView?
   var canPip: Bool {
     CallPiP.available && video.source != .screen && video.remoteSource == .camera
@@ -364,6 +366,18 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
       video?.stopScreen(error)
     }
     guard video.beginPicker(screen) else { return }
+    // Choosing another app may immediately background SimpleChat. Request the
+    // projection while foregrounded and only after consent and a second tap.
+    MainActor.assumeIsolated {
+      let card = CallActivity(personal: true, startedAt: Date().timeIntervalSince1970) {
+        [weak self, weak call] action in
+        guard action == .stopScreen, let self, let call, self.active === call,
+          call.video.screenRequest == id, call.video.sending else { return }
+        call.video.stopScreen()
+      }
+      call.screenActivity = (id, card)
+      card.observe(phase: "picking", participants: 2, mic: false, micAvailable: false, sharing: false)
+    }
     screen.start { [weak self, weak call, weak screen] ready in
       guard let screen else { return }
       guard let self, let call, self.active === call, call.video.screenRequest == id else { return screen.stop() }
@@ -394,6 +408,17 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
 
   fileprivate func videoChanged(_ call: VoiceCall) {
     guard active === call else { return }
+    if let activity = call.screenActivity {
+      MainActor.assumeIsolated {
+        if call.video.screenRequest != activity.request {
+          activity.card.end()
+          call.screenActivity = nil
+        } else if call.video.sending {
+          activity.card.observe(phase: call.video.quality.paused ? "paused" : "connected",
+            participants: 2, mic: false, micAvailable: false, sharing: true)
+        }
+      }
+    }
     if !call.canPip {
       call.picture?.stop()
       call.remoteView = nil
@@ -526,6 +551,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
         return self.videoChanged(call)
       case .connected:
         if call.connectedAt == nil {
+          MainActor.assumeIsolated { CallActivity.personalCall(true) }
           call.connectedAt = Date().timeIntervalSince1970 * 1000
           if call.caller || call.quiet {
             self.provider.reportOutgoingCall(with: call.id, connectedAt: Date())
@@ -611,6 +637,10 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
   private func finish(_ call: VoiceCall, _ reason: CXCallEndedReason, notify: Bool, report: Bool = true) {
     guard active === call else { return }
     active = nil
+    MainActor.assumeIsolated {
+      call.screenActivity?.card.end()
+      CallActivity.personalCall(false)
+    }
     call.path.cancel()
     call.picture?.stop()
     completeCamera(false)

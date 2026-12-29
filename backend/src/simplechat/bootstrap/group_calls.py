@@ -91,6 +91,9 @@ def view(room: Meeting, actor: Principal, info: AccessRecord, endpoint: UUID | N
         count=len(roster),
         host=host,
         self_id=seat.id if seat else None,
+        admission_expires_at=datetime.fromtimestamp(room.admission_deadline(seat), UTC)
+        if seat and not inside
+        else None,
         status=seat.state if seat else "outside",
         participants=[person(p) for p in roster] if inside or host or info.membership else [],
         waiting=[person(p) for p in room.seats.values() if p.state == "waiting"] if host else [],
@@ -108,6 +111,43 @@ class GroupCalls:
         self.store = store
         self.sfu = sfu
         self.config = sfu.config
+        self.activities: set[asyncio.Task[None]] = set()
+
+    def admission_changes(self, room: Meeting, old: Meeting) -> None:
+        # A seat id identifies one request, including through token rotation.
+        # No polling, event for a raw revision, or fan-out to chat membership.
+        if not self.config.call_activities:
+            return
+        changed = []
+        for key, seat in old.seats.items():
+            if not seat.account or seat.state == "connected":
+                continue
+            current = room.seats.get(key)
+            if room.ended or not current or current.id != seat.id or current.state != seat.state:
+                changed.append(seat.id)
+        if not changed:
+            return
+        if len(self.activities) >= 8:
+            telemetry.metrics.calls.add(1, {"event": "activity_busy"})
+            return
+
+        async def send() -> None:
+            try:
+                await transport.post(
+                    "notifications", "/internal/calls/activity-changed", {"seats": changed}
+                )
+            except Exception as error:
+                telemetry.failure("calls.activity_changed", error)
+
+        task = asyncio.create_task(send())
+        self.activities.add(task)
+        task.add_done_callback(self.activities.discard)
+
+    async def close(self) -> None:
+        for task in self.activities:
+            task.cancel()
+        await asyncio.gather(*self.activities, return_exceptions=True)
+        await self.sfu.close()
 
     def enabled(self) -> None:
         if not self.config.enabled:
@@ -308,10 +348,30 @@ class GroupCalls:
             me = room.seats.get(actor.key)
             own = me and me.endpoint == cmd.endpoint_id and me.session == actor.session
             key = f"{actor.key}/{cmd.request_id}"
-            fingerprint = digest(action + cmd.model_dump_json())
+            expected = cmd.expected_approved_seat_id
+            # Keep replay fingerprints compatible with commands saved before this field.
+            fingerprint = digest(
+                action
+                + cmd.model_dump_json(
+                    exclude={"expected_approved_seat_id"} if expected is None else None
+                )
+            )
             replay = cmd.request_id and key in room.commands
             if replay and room.commands[key] != fingerprint:
                 raise AppError("room_conflict", 409)
+            deadline = None
+            if expected is not None:
+                # Check in every CAS attempt. An expired tap can't create another
+                # application, even if a valid invitation still grants access.
+                if (
+                    action != "join"
+                    or not me
+                    or not own
+                    or me.id != expected
+                    or me.state != ("connected" if replay else "approved")
+                ):
+                    raise AppError("room_conflict", 409)
+                deadline = me.expires if replay else room.admission_deadline(me)
             code = None
             rtc = None
             invitation = None
@@ -375,7 +435,10 @@ class GroupCalls:
                     room.commands.pop(next(iter(room.commands)))
                 room.commands[key] = fingerprint
             if not await self.store.save(
-                room, before, action in {"join", "start", "approve", "invite", "link"}
+                room,
+                before,
+                action in {"join", "start", "approve", "invite", "link"},
+                deadline=deadline,
             ):
                 continue
             await self.changed(room, codec.validate_json(before))
@@ -407,6 +470,7 @@ class GroupCalls:
             participant.update_profile(record)
 
     async def changed(self, room: Meeting, old: Meeting) -> None:
+        self.admission_changes(room, old)
         # A committed revocation must still invalidate the UI on an SFU outage.
         started = monotonic()
         try:

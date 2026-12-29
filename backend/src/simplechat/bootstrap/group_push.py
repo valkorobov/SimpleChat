@@ -13,6 +13,8 @@ from sqlalchemy import select
 from simplechat.bootstrap import transport
 from simplechat.bootstrap.group_calls import GroupCalls, rights
 from simplechat.bootstrap.notifications import RemoteAccess
+from simplechat.calls.api.group_models import GroupCommand
+from simplechat.calls.domain.groups import Principal
 from simplechat.notifications.infrastructure.apns import APNs
 from simplechat.notifications.infrastructure.persistence import (
     PushDevice,
@@ -32,8 +34,43 @@ class Invite(BaseModel):
     job_id: UUID
 
 
+class ActivityCheck(BaseModel):
+    account_id: UUID
+    session_id: UUID
+    room_id: UUID
+    endpoint_id: UUID
+    seat_id: UUID
+
+
 def verifier(groups: GroupCalls) -> APIRouter:
     api = APIRouter()
+
+    @api.post("/internal/calls/activity-verify")
+    async def verify_activity(body: ActivityCheck) -> dict[str, object] | None:
+        if not groups.config.call_activities:
+            return None
+        # Use the same authorization and effective expiry as a lobby refresh.
+        try:
+            outcome = await groups.execute(
+                body.room_id,
+                Principal(body.account_id, body.session_id),
+                "snapshot",
+                GroupCommand(endpoint_id=body.endpoint_id),
+            )
+        except AppError as error:
+            if error.status in (403, 404):
+                return None
+            raise
+        room = outcome.room
+        if (
+            not room
+            or room.self_id != body.seat_id
+            or room.status not in {"approved", "waiting"}
+            or not room.admission_expires_at
+            or room.admission_expires_at.timestamp() <= time()
+        ):
+            return None
+        return {"status": room.status, "expires_at": room.admission_expires_at}
 
     @api.post("/internal/calls/group-verify")
     async def verify(invite: Invite) -> bool:

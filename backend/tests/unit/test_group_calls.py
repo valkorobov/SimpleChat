@@ -17,6 +17,7 @@ from simplechat.calls.domain.groups import (
     RESERVE,
     WAIT,
     AccessRecord,
+    Invitation,
     Meeting,
     Principal,
     digest,
@@ -108,6 +109,29 @@ def test_lobby_size_expiry_and_rejection(meeting):
         room.join(people[0], info, uuid4(), room.link, room.created)
     room.expire(room.created + WAIT)
     assert list(room.seats) == [host.key] and not room.declined
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_admission_is_private_and_never_extends_access(meeting, linked):
+    room, host = meeting
+    room.approval = True
+    actor = Principal(uuid4(), uuid4())
+    endpoint = uuid4()
+    access = AccessRecord("Visitor")
+    deadline = int(room.created) + 10
+    if linked:
+        room.link_until = deadline
+    else:
+        room.invited[actor.key] = Invitation(host.account, None, deadline)
+    seat = room.join(actor, access, endpoint, room.link if linked else "", room.created)
+    for state in ("waiting", "approved"):
+        if state == "approved":
+            room.moderate("approve", seat.id, None, room.created)
+        snapshot = view(room, actor, access, endpoint)
+        assert snapshot.status == state and snapshot.admission_expires_at.timestamp() == deadline
+        assert view(room, actor, access, uuid4()).admission_expires_at is None
+        other = Principal(actor.account, uuid4())
+        assert view(room, other, access, endpoint).admission_expires_at is None
 
 
 def test_screen_requires_consent_and_revokes_on_exit(meeting):

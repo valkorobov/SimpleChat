@@ -11,6 +11,9 @@ import { layout, space } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
 import { useChats } from '../chatContext'
 import { CallSettings } from '../calls'
+import { ActivitySettings, personalPilot } from '../groupCalls/activities'
+import { GroupContext } from '../groupCalls/context'
+import { callActivities } from '../../platform/callActivities'
 import { Label, Note, Option, Section } from '../groups/controls'
 import { SettingsGroup } from '../settings/Group'
 import { useRegistration } from './useRegistration'
@@ -107,6 +110,29 @@ export function NotificationSettings() {
         </View>
       </SettingsGroup>}
     <CallSettings />
+    <CallActivitySettings />
     <Note>Уведомления отдельного чата можно выключить в его настройках. Оповещения о входе в аккаунт останутся включены.</Note>
   </View>
+}
+
+function CallActivitySettings() {
+  const settings = useContext(ActivitySettings)
+  const rooms = useContext(GroupContext)
+  const { colors } = useTheme()
+  if (!callActivities || !settings) return null
+  const { available, values, busy, change, error } = settings
+  const options = [
+    { key: 'group', label: 'Звонки на экране блокировки', show: true },
+    { key: 'admission', label: 'Ожидание допуска в звонок', show: rooms?.config?.call_activities || values?.admission },
+    { key: 'personal', label: 'Показ экрана в личном звонке', show: personalPilot },
+  ] as const
+  return <SettingsGroup note={error ? 'Не удалось прочитать или сохранить настройки звонков.'
+    : values && !available ? 'Разрешите Live Activities для SimpleChat в настройках iOS.'
+    : 'В групповых звонках и встречах по ссылке видны длительность, число участников и состояние микрофона. Имена скрыты.'}>
+    {options.map(row => row.show && <View key={row.key} style={[layout.row, { paddingHorizontal: space.md, paddingVertical: space.sm }]}>
+      <AppText style={{ flex: 1 }}>{row.label}</AppText>
+      <Switch accessibilityLabel={row.label} value={!!values?.[row.key]} disabled={!values || busy}
+        onValueChange={on => void change(row.key, on)} trackColor={{ true: colors.accent }} />
+    </View>)}
+  </SettingsGroup>
 }

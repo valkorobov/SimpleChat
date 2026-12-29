@@ -126,6 +126,7 @@ def public(groups: GroupCalls, current: Callable[..., object], web_origin: str) 
             screen=cfg.screen,
             external=cfg.external,
             invites=cfg.invites,
+            call_activities=cfg.call_activities,
             limit=cfg.limit,
         )
 

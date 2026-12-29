@@ -4,6 +4,7 @@ import Combine
 import ExpoModulesCore
 import LiveKit
 import LiveKitWebRTC
+import SimpleChatCallActivities
 #if canImport(ScreenCaptureKit)
 import ScreenCaptureKit
 #endif
@@ -191,6 +192,16 @@ private final class Session: NSObject {
   private var wasConnected = false
   private var wasSharing = false
   private var screenRequested = false
+  private var startingScreen = false
+  private var stoppingScreen = false
+  private var screenStop = 0
+  private var interruptedAudio = false
+  private var micPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+  private var needsMicUI = false
+  private var micGeneration = 0
+  private var micRequested = false
+  private var initialDevices = true
+  private(set) var activity: CallActivity?
   private var watching = Set<String>()
   private var viewers = Set<String>()
   private var knownPeers = Set<String>()
@@ -209,7 +220,7 @@ private final class Session: NSObject {
     return false
   }
 
-  init(generation: Int, emit: @escaping ([String: Any]) -> Void) {
+  init(generation: Int, binding: String, startedAt: Double, emit: @escaping ([String: Any]) -> Void) {
     self.generation = generation
     self.emit = emit
     // Keep the TURN-only exercise local to disposable simulator builds.
@@ -227,13 +238,20 @@ private final class Session: NSObject {
     room = Room(connectOptions: ConnectOptions(autoSubscribe: false, iceTransportPolicy: relay ? .relay : .all),
       roomOptions: options)
     super.init()
+    if UUID(uuidString: binding) != nil {
+      activity = CallActivity(id: binding, startedAt: startedAt) { [weak self] action in
+        await self?.control(action)
+      }
+    }
   }
 
   func join(url: String, token: String, mic: Bool, camera: Bool) async throws {
+    initialDevices = UIApplication.shared.applicationState == .active
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
     center.addObserver(self, selector: #selector(locked), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
     center.addObserver(self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
+    center.addObserver(self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification, object: nil)
     observation = room.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
       self?.refresh()
     }
@@ -241,11 +259,11 @@ private final class Session: NSObject {
       try await room.connect(url: url, token: token)
       guard active else { return await room.disconnect() }
       refresh()
-      if mic {
-        do { try await microphone(true) }
+      if mic && initialDevices && UIApplication.shared.applicationState == .active {
+        do { try await microphone(true, initial: true) }
         catch { message("Не удалось включить микрофон.") }
       }
-      if camera && active && UIApplication.shared.applicationState == .active {
+      if camera && initialDevices && active && UIApplication.shared.applicationState == .active {
         do { try await setCamera(true) }
         catch { message("Не удалось включить камеру.") }
       }
@@ -262,6 +280,7 @@ private final class Session: NSObject {
 
   func leave() async {
     if active { Self.current = nil }
+    activity?.end()
     observation?.cancel()
     NotificationCenter.default.removeObserver(self)
     stopPiP()
@@ -295,6 +314,7 @@ private final class Session: NSObject {
       Task { await leave() }
       return
     case .reconnecting:
+      activity?.observe(phase: "reconnecting", participants: 0, mic: false, micAvailable: false, sharing: false)
       subscriptions.removeAll()
       watching.removeAll()
       if screenRequested { Task { try? await screen(false, viewers: []) } }
@@ -303,11 +323,13 @@ private final class Session: NSObject {
     default: return
     }
     if wasSharing && !local.isScreenShareEnabled() {
+      screenStop += 1
       screenRequested = false
       viewers.removeAll()
     }
     wasSharing = local.isScreenShareEnabled()
     let others = room.remoteParticipants.values
+    updateActivity()
     let roster = Set(others.map(\.key))
     let departed = knownPeers.subtracting(roster)
     viewers.subtract(departed)
@@ -335,14 +357,63 @@ private final class Session: NSObject {
     emit(["generation": generation, "state": "connected",
       "participants": [snapshot(local)] + others.map(snapshot),
       "mic": local.isMicrophoneEnabled(), "camera": local.isCameraEnabled(), "sharing": wasSharing,
+      "screenStop": screenStop,
       "canShare": canShare, "canPiP": AVPictureInPictureController.isPictureInPictureSupported()])
   }
 
-  func microphone(_ enabled: Bool) async throws {
-    let permitted = enabled ? await AVCaptureDevice.requestAccess(for: .audio) : true
-    guard permitted, active
-      else { throw GroupMediaError.unavailable }
+  private var canEnableMic: Bool { !interruptedAudio && micPermission }
+
+  @objc private func activated() {
+    micPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    updateActivity()
+  }
+
+  private func updateActivity() {
+    guard active, room.connectionState == .connected else { return }
+    let mic = local.isMicrophoneEnabled()
+    activity?.observe(phase: "connected", participants: room.remoteParticipants.count + 1,
+      mic: mic, micAvailable: mic || (canEnableMic && !needsMicUI), sharing: local.isScreenShareEnabled())
+  }
+
+  private func control(_ action: CallActivityControl) async {
+    guard active, room.connectionState == .connected else { return }
+    switch action {
+    case .microphone(let enabled):
+      guard local.isMicrophoneEnabled() != enabled, !enabled || (canEnableMic && !needsMicUI) else { return }
+      do { try await microphone(enabled, fromCard: true) }
+      catch {
+        needsMicUI = true
+        updateActivity()
+        message("Проверьте доступ к микрофону в приложении.")
+      }
+    case .stopScreen:
+      guard local.isScreenShareEnabled() else { return }
+      do { try await screen(false, viewers: []) }
+      catch { message("Остановите трансляцию в системном меню.") }
+    }
+  }
+
+  func microphone(_ enabled: Bool, fromCard: Bool = false, initial: Bool = false) async throws {
+    micGeneration += 1
+    let operation = micGeneration
+    if enabled {
+      if fromCard {
+        micPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+      } else {
+        guard UIApplication.shared.applicationState == .active else { throw GroupMediaError.unavailable }
+        micPermission = await AVCaptureDevice.requestAccess(for: .audio)
+        guard UIApplication.shared.applicationState == .active, !initial || initialDevices
+          else { throw GroupMediaError.unavailable }
+      }
+    }
+    guard operation == micGeneration, active, !enabled || canEnableMic else { throw GroupMediaError.unavailable }
+    micRequested = enabled
     try await local.setMicrophone(enabled: enabled)
+    if enabled && (!active || interruptedAudio || (initial && !initialDevices) ||
+      (operation != micGeneration && !micRequested)) {
+      _ = try? await local.setMicrophone(enabled: false)
+    }
+    if !fromCard { needsMicUI = false }
     refresh()
   }
 
@@ -397,22 +468,43 @@ private final class Session: NSObject {
     }
   }
 
-  func screen(_ enabled: Bool, viewers: [String]) async throws {
-    if !enabled {
-      screenRequested = false
-      self.viewers.removeAll()
-      try await local.setScreenShare(enabled: false)
-      try await restrictTracks()
-      refresh()
-      return
-    }
-    guard canShare, !viewers.isEmpty, UIApplication.shared.applicationState == .active
-      else { throw GroupMediaError.unavailable }
+  // Audience changes may arrive after an intent stopped the capture. They
+  // can only narrow/extend the allow-list, never open a new picker.
+  func updateViewers(_ viewers: [String]) async throws {
+    guard screenRequested, active, !viewers.isEmpty else { return }
     self.viewers = Set(viewers)
     try await restrictTracks()
-    guard !screenRequested, active else { return }
+  }
+
+  func screen(_ enabled: Bool, viewers: [String]) async throws {
+    if !enabled {
+      guard !stoppingScreen else { return }
+      stoppingScreen = true
+      defer {
+        stoppingScreen = false
+        refresh()
+      }
+      screenRequested = false
+      self.viewers.removeAll()
+      do { try await local.setScreenShare(enabled: false) }
+      catch {
+        // A signaling failure must not keep the display capturer running.
+        try? await local.publication(.screenShareVideo)?.track?.stop()
+        try? await restrictTracks()
+        throw error
+      }
+      try await restrictTracks()
+      return
+    }
+    guard canShare, !viewers.isEmpty, !stoppingScreen, !startingScreen, !screenRequested,
+      !local.isScreenShareEnabled(), UIApplication.shared.applicationState == .active
+      else { throw GroupMediaError.unavailable }
+    startingScreen = true
+    defer { startingScreen = false }
     screenRequested = true
     do {
+      try await updateViewers(viewers)
+      guard screenRequested, active else { return }
       if local.isCameraEnabled() { try await setCamera(false) }
       guard screenRequested, active else { throw GroupMediaError.unavailable }
       try await local.set(source: .screenShareVideo, enabled: true, captureOptions: GroupVideoQuality.screen())
@@ -432,6 +524,7 @@ private final class Session: NSObject {
   }
 
   @objc private func background() {
+    initialDevices = false
     Task { try? await setCamera(false) }
   }
   @objc private func locked() {
@@ -440,7 +533,9 @@ private final class Session: NSObject {
     if screenRequested { Task { try? await screen(false, viewers: []) } }
   }
   @objc private func interrupted(_ note: Notification) {
-    guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
+    interruptedAudio = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+    updateActivity()
+    guard interruptedAudio else { return }
     locked()
     Task { try? await microphone(false) }
   }
@@ -504,8 +599,12 @@ public final class GroupCallsModule: Module {
       Prop("preview") { (view, enabled: Bool) in view.preview = enabled }
     }
 
-    AsyncFunction("open") { [weak self] (id: Int, url: String, token: String, mic: Bool, camera: Bool) async throws in
-      try await self?.start(id, url: url, token: token, mic: mic, camera: camera)
+    AsyncFunction("open") { [weak self] (id: Int, url: String, token: String, mic: Bool,
+        camera: Bool, binding: String, startedAt: Double) async throws in
+      try await self?.start(id, url: url, token: token, mic: mic, camera: camera, binding: binding, startedAt: startedAt)
+    }
+    Function("queue") { (id: Int, waiting: Int) in
+      Task { @MainActor in (try? Session.session(id))?.activity?.queue(waiting) }
     }
     Function("close") { [weak self] (id: Int) in
       Task { @MainActor [weak self] in
@@ -526,6 +625,9 @@ public final class GroupCallsModule: Module {
     AsyncFunction("screen") { (id: Int, enabled: Bool, viewers: [String]) async throws in
       try await Session.session(id).screen(enabled, viewers: viewers)
     }
+    AsyncFunction("updateViewers") { (id: Int, viewers: [String]) async throws in
+      try await Session.session(id).updateViewers(viewers)
+    }
     AsyncFunction("watch") { (id: Int, identity: String, enabled: Bool) async throws in
       try await Session.session(id).watch(identity, enabled: enabled)
     }
@@ -540,12 +642,15 @@ public final class GroupCallsModule: Module {
     }
   }
 
-  @MainActor private func start(_ id: Int, url: String, token: String, mic: Bool, camera: Bool) async throws {
+  @MainActor private func start(_ id: Int, url: String, token: String, mic: Bool, camera: Bool,
+      binding: String, startedAt: Double) async throws {
     guard id > retiredThrough, id > pending else { return }
     pending = id
     if let active = Session.current { await active.leave() }
     guard id > retiredThrough, id == pending else { return }
-    let session = Session(generation: id) { [weak self] event in self?.sendEvent("snapshot", event) }
+    let session = Session(generation: id, binding: binding, startedAt: startedAt) { [weak self] event in
+      self?.sendEvent("snapshot", event)
+    }
     owned = session
     Session.current = session
     try await session.join(url: url, token: token, mic: mic, camera: camera)

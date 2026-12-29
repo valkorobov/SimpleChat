@@ -236,6 +236,46 @@
         "title": "BrowserSubscription",
         "type": "object"
       },
+      "CallActivityRegistration": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint_id": {
+            "format": "uuid",
+            "title": "Endpoint Id",
+            "type": "string"
+          },
+          "room_id": {
+            "format": "uuid",
+            "title": "Room Id",
+            "type": "string"
+          },
+          "seat_id": {
+            "format": "uuid",
+            "title": "Seat Id",
+            "type": "string"
+          },
+          "token": {
+            "pattern": "^(?:[a-fA-F0-9]{2}){16,256}$",
+            "title": "Token",
+            "type": "string"
+          },
+          "version": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9007199254740991.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "room_id",
+          "endpoint_id",
+          "seat_id",
+          "version",
+          "token"
+        ],
+        "title": "CallActivityRegistration",
+        "type": "object"
+      },
       "CallCommand": {
         "additionalProperties": false,
         "properties": {
@@ -1405,6 +1445,18 @@
             ],
             "title": "Endpoint Id"
           },
+          "expected_approved_seat_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Approved Seat Id"
+          },
           "request_id": {
             "anyOf": [
               {
@@ -1479,6 +1531,10 @@
       },
       "GroupOptions": {
         "properties": {
+          "call_activities": {
+            "title": "Call Activities",
+            "type": "boolean"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -1646,6 +1702,18 @@
         "properties": {
           "access": {
             "$ref": "#/components/schemas/Access"
+          },
+          "admission_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Expires At"
           },
           "approval": {
             "title": "Approval",
@@ -11374,6 +11442,146 @@
         "summary": "Put Reaction",
         "tags": [
           "messaging"
+        ]
+      }
+    },
+    "/v1/notifications/call-activities/{binding_id}": {
+      "delete": {
+        "operationId": "remove_call_activity_v1_notifications_call_activities__binding_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Binding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Call Activity",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "put": {
+        "operationId": "register_call_activity_v1_notifications_call_activities__binding_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Binding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallActivityRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Call Activity",
+        "tags": [
+          "notifications"
         ]
       }
     },

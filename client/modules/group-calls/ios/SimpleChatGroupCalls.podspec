@@ -11,5 +11,6 @@ Pod::Spec.new do |s|
   s.source_files = '*.swift'
   s.frameworks = 'AVFoundation', 'AVKit', 'UIKit'
   s.dependency 'ExpoModulesCore'
+  s.dependency 'SimpleChatCallActivities'
   s.dependency 'LiveKitClient-XCFramework', '2.21.0'
 end

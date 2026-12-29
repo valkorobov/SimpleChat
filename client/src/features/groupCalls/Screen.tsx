@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto'
 import { Monitor, MonitorOff } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
@@ -15,7 +16,7 @@ type Props = {
 
 export function useScreen({ meeting, room, media, protectedView, onSharing }: Props) {
   const { screen_id: source, self_id: self, viewers } = room
-  const { setSharing, sharing, acceptScreen, state } = media
+  const { setSharing, sharing, acceptScreen, state, updateViewers, screenStop = 0 } = media
   const { act, fail } = meeting
   const presenting = !!source && source === self
   const [approved, setApproved] = useState<string>()
@@ -23,6 +24,9 @@ export function useScreen({ meeting, room, media, protectedView, onSharing }: Pr
     ? source : undefined
   const roster = viewers.slice().sort().join(',')
   const hadScreen = useRef(false)
+  const lastStop = useRef(0)
+  const [stopping, setStopping] = useState<string>()
+  const attempted = useRef<Room | null>(null)
   const [choosing, choose] = useState(false)
   const requested = useRef(false)
 
@@ -40,13 +44,20 @@ export function useScreen({ meeting, room, media, protectedView, onSharing }: Pr
 
   useEffect(() => {
     if (state !== 'reconnecting' || !source) return
-    if (presenting) void act('screen', { enabled: false })
-    else if (requested.current) void act('watch', { enabled: false })
+    if (!presenting && requested.current) void act('watch', { enabled: false })
   }, [state, source, presenting, act])
 
   useEffect(() => {
+    const stopped = screenStop > lastStop.current
+    lastStop.current = screenStop
+    if (!presenting) {
+      attempted.current = null
+      setStopping(undefined)
+    }
     if (!sharing) {
-      if (hadScreen.current && presenting) void act('screen', { enabled: false })
+      if (presenting && (hadScreen.current || stopped || state === 'reconnecting')) {
+        setStopping(id => id ?? randomUUID())
+      }
       hadScreen.current = false
       return
     }
@@ -56,14 +67,22 @@ export function useScreen({ meeting, room, media, protectedView, onSharing }: Pr
       return
     }
     // Changing the allow-list should never require a second capture prompt.
-    void setSharing(true, roster.split(',')).catch(() => {
+    void updateViewers(roster.split(',')).catch(() => {
       void setSharing(false).catch(() => {})
       fail('Не удалось обновить список зрителей. Показ остановлен.')
     })
-  }, [presenting, roster, sharing, protectedView, state, setSharing, act, fail])
+  }, [presenting, roster, sharing, protectedView, state, setSharing, updateViewers, screenStop, fail])
+
+  // Native capture can stop while JS is suspended or another room command
+  // is in flight. Retry with the same id only after a fresh server snapshot.
+  useEffect(() => {
+    if (!stopping || !presenting || meeting.busy || attempted.current === room) return
+    attempted.current = room
+    void act('screen', { enabled: false }, stopping)
+  }, [stopping, presenting, meeting.busy, room, act])
 
   async function begin() {
-    if (!presenting || !viewers.length || protectedView || choosing) return
+    if (!presenting || !viewers.length || protectedView || choosing || stopping) return
     choose(true)
     try { await setSharing(true, viewers) }
     catch { fail('Не удалось начать показ. Проверьте разрешение на захват экрана.') }
@@ -78,7 +97,7 @@ export function useScreen({ meeting, room, media, protectedView, onSharing }: Pr
     if (sharing) await setSharing(false).catch(() => fail('Остановите показ в системном меню.'))
     else await act('screen', { enabled: false })
   }
-  return { presenting, watching, begin, choosing, watch, stop }
+  return { presenting, watching, begin, choosing, stopping, watch, stop }
 }
 
 export function ScreenActions({ meeting, room, media, screen, protectedView }: Props & { screen: ReturnType<typeof useScreen> }) {
@@ -88,6 +107,7 @@ export function ScreenActions({ meeting, room, media, screen, protectedView }: P
     ? <Action label="Предложить показ экрана" icon={Monitor} secondary disabled={busy}
       onPress={() => void act('screen', { enabled: true })} /> : null
   const author = room.participants.find(person => person.id === source)
+  if (screen.stopping) return <Note>Завершаем показ экрана…</Note>
   if (!screen.presenting) {
     const requested = !!screen.watching || (!!self && room.requests.includes(self))
     return <View style={{ gap: space.sm }}>

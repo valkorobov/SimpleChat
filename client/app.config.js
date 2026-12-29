@@ -21,6 +21,7 @@ module.exports = ({ config }) => {
       },
     },
     plugins: [...config.plugins, ['expo-sqlite', { ios: { useSQLCipher: true } }],
-      ['expo-notifications', { mode }], './plugins/withNotificationService', './plugins/withLiveKit'],
+      ['expo-notifications', { mode }], './plugins/withNotificationService', './plugins/withCallActivities',
+      './plugins/withLiveKit'],
   }
 }

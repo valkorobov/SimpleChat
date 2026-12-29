@@ -47,6 +47,7 @@ ADDITIONAL_TABLES = {
     "notifications": {
         "0003_voip_devices.sql": {"voip_devices"},
         "0004_web_push.sql": {"web_push_state"},
+        "0006_call_activities.sql": {"call_activities"},
     },
 }
 

@@ -160,6 +160,14 @@ class Meeting:
     def connected(self) -> list[Seat]:
         return [s for s in self.seats.values() if s.state == "connected"]
 
+    def admission_deadline(self, seat: Seat) -> float:
+        # A decision doesn't extend the invitation or the link that granted access.
+        if seat.link:
+            return min(seat.expires, self.link_until)
+        if not seat.membership and (invite := self.invited.get(seat.key)):
+            return min(seat.expires, invite.expires)
+        return seat.expires
+
     def cancel_pending(self, links_only: bool = False) -> None:
         for key, seat in list(self.seats.items()):
             if seat.state != "connected" and (not links_only or seat.link):

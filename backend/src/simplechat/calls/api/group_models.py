@@ -39,6 +39,7 @@ class GroupOptions(BaseModel):
     screen: bool
     invites: bool
     limit: int
+    call_activities: bool = Field(default_factory=lambda: False)
 
 
 class Strict(BaseModel):
@@ -90,6 +91,7 @@ class GroupCommand(Strict):
     enabled: bool | None = None
     request_id: UUID | None = None
     revision: int | None = None
+    expected_approved_seat_id: UUID | None = None
 
 
 class GroupPerson(BaseModel):
@@ -108,6 +110,7 @@ class GroupView(GroupPreview):
     count: int
     host: bool
     self_id: UUID | None
+    admission_expires_at: datetime | None = None
     status: Literal["outside", "waiting", "approved", "connected", "rejected"]
     participants: list[GroupPerson]
     waiting: list[GroupPerson]
