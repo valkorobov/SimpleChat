@@ -53,6 +53,12 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
   const typing = new TypingTracker();
   const presence = new PresenceTracker(signal => getPresence(sessionId, signal));
   let callRevision = 0;
+  let roomRevision = 0;
+  const roomsChanged = (enabled = true) => {
+    if (!enabled && !roomRevision) return;
+    roomRevision = enabled ? roomRevision + 1 : 0;
+    render();
+  };
   let videoCalls = false;
   const callsChanged = (enabled = true) => {
     const next = enabled ? callRevision + 1 : 0;
@@ -352,6 +358,21 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     if (!transfer || transfer.state === 'sent') return;
     transfers.set(id, { ...transfer, state, error });
     render();
+  }
+
+  // Sharing a call link is an explicit send. Preserve any draft in the destination.
+  function sendRoomLink(target: Chat, text: string) {
+    if (!foreground || !online() || !member(target) || target.hidden || target.blocked) return false;
+    const item = queue.enqueue({ id: randomUUID(), text, chatId: target.chat_id,
+      membershipId: target.membership_id }, ready(target));
+    if (!item) return false;
+    if (item.status === 'sending') void transmit(target, item);
+    else {
+      manual.add(item.id);
+      reload();
+    }
+    render();
+    return true;
   }
 
   function forward(source: Chat, row: Message, target: Chat) {
@@ -870,14 +891,16 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
         if (!change) reload();
         else if (change === 'presence.changed') presence.refresh();
         else if (change === 'call.changed') callsChanged();
+        else if (change === 'room.changed') roomsChanged();
         else if (change === 'user.changed') {
           refreshPersonal(true);
           requestRefresh(false);
         } else changed(change.chatId, change.lastEventSeq);
-      }, (ready, supportsPresence, supportsCalls, supportsVideo) => {
+      }, (ready, supportsPresence, supportsCalls, supportsVideo, supportsRooms) => {
         presence.connected(ready && supportsPresence);
         if (ready) {
           videoCalls = supportsVideo;
+          roomsChanged(supportsRooms);
           callsChanged(supportsCalls);
         }
         if (connected && !ready) reload();
@@ -1207,6 +1230,8 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     },
     start, listKey, historyKey, reload, open, actions, checkPush, presence, typing, checkedAt, ready, preview, canTrackRead, online,
     get callRevision() { return callRevision; },
+    get roomRevision() { return roomRevision; },
+    sendRoomLink,
     get videoCalls() { return videoCalls; },
     select(id?: string) {
       if (selected === id) return;
@@ -1270,6 +1295,7 @@ export function useChat(session: Session, selectedId?: string) {
     voiceEnabled: list.data?.capabilities?.voice_messages === true,
     chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,
+    roomRevision: sync.roomRevision, sendRoomLink: sync.sendRoomLink,
     reconnecting: !!boot && (!sync.online() || (list.error instanceof ApiError && list.error.status === 0)),
     online: sync.online(), inviteAttempt,
     reloadChats: sync.reload, checkPush: sync.checkPush, incoming,

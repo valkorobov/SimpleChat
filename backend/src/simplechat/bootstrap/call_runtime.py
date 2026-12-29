@@ -12,7 +12,10 @@ from redis.exceptions import RedisError
 
 from simplechat.bootstrap.call_health import CallHealth
 from simplechat.bootstrap.calls import Calls
+from simplechat.bootstrap.group_calls import GroupCalls
 from simplechat.calls.infrastructure.config import CallConfig
+from simplechat.calls.infrastructure.groups import Rooms
+from simplechat.calls.infrastructure.livekit import GroupPolicy, LiveKit
 from simplechat.calls.infrastructure.redis import CallStore
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
@@ -38,6 +41,7 @@ class CallRuntime:
         self.subscriptions = _pool(redis_url, 512)
         self.store = CallStore(self.commands, CHANNEL, subscriptions=self.subscriptions)
         self.service = Calls(self.store, CallConfig.load())
+        self.groups = GroupCalls(Rooms(self.commands, CHANNEL), LiveKit(GroupPolicy.load()))
 
     async def health(self) -> CallHealth:
         try:
@@ -58,7 +62,12 @@ class CallRuntime:
         elif config.enabled and os.getenv("SIMPLECHAT_VIDEO_CALLS") == "1" and not config.video:
             telemetry.metrics.calls.add(1, {"event": "invalid_video_configuration"})
         async with self.commands, self.subscriptions:
+            worker = asyncio.create_task(self.groups.run()) if self.groups.config.enabled else None
             try:
                 yield
             finally:
+                if worker:
+                    worker.cancel()
+                    await asyncio.gather(worker, return_exceptions=True)
+                await self.groups.sfu.close()
                 await self.service.close()

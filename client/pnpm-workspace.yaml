@@ -1,3 +1,7 @@
 nodeLinker: hoisted
 
 storeDir: .pnpm-store
+
+# The benchmark uses esbuild's platform package. No postinstall download.
+allowBuilds:
+  esbuild: false

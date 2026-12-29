@@ -8,6 +8,7 @@ import { getChats } from '../../api/chat'
 import { api } from '../../api/transport'
 import { credentials, server } from '../../platform/credentials'
 import { registrationLinks } from '../../platform/invitePath'
+import { roomLinks, type RoomLink } from '../../platform/roomPath'
 import { cacheOwner } from '../../platform/nativeSession'
 import { cache } from '../../storage/cache'
 import { drafts } from '../../storage/drafts'
@@ -16,6 +17,7 @@ import { Center, ListRow, Loading } from '../../ui/controls'
 import { ru } from '../../ui/strings'
 import { useTheme } from '../../ui/theme'
 import { Access } from '../Access'
+import { GuestEntry } from '../groupCalls/GuestEntry'
 import { Local } from './Local'
 import { Live } from './Live'
 import { MediaOwner } from './MediaOwner'
@@ -44,6 +46,12 @@ export function Gate({ children }: { children: ReactNode }) {
   const [gate] = useState(createGate)
   const state = useSyncExternalStore(gate.subscribe, gate.snapshot)
   const link = useSyncExternalStore(registrationLinks.subscribe, registrationLinks.current)
+  const intent = useSyncExternalStore(roomLinks.subscribe, roomLinks.current)
+  const [authenticate, setAuthenticate] = useState<RoomLink>()
+  const room = intent && 'code' in intent && intent !== authenticate && intent
+  useEffect(() => {
+    if (!intent || state.kind === 'live') setAuthenticate(undefined)
+  }, [intent, state.kind])
   useEffect(() => {
     if (link && (state.kind === 'live' || state.kind === 'local')) registrationLinks.set()
   }, [link, state.kind])
@@ -112,6 +120,8 @@ export function Gate({ children }: { children: ReactNode }) {
           ? <Live.Provider key={owner.sessionId} value={state.kind === 'live' ? state.boot : undefined}>
             <Local.Provider value={local}>{children}</Local.Provider>
           </Live.Provider>
+          : state.kind === 'login' && room ? <GuestEntry key={room.code} link={room}
+            login={() => setAuthenticate(room)} cancel={() => roomLinks.set()} />
           : state.kind === 'login' ? <Access key={link?.id} link={link} dismissLink={() => registrationLinks.set()} />
           : expired || state.kind === 'error' ? <View style={{ flex: 1 }} testID={expired ? 'cache-expired' : undefined}>
             <Center icon={WifiOff} text={expired ? 'Подключитесь к интернету, чтобы проверить доступ' : ru[state.error]}

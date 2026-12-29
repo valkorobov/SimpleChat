@@ -66,6 +66,11 @@ class Instruments:
         self.typing = meter.create_counter("simplechat.typing")
         self.typing_check = meter.create_histogram("simplechat.typing.check", unit="s")
         self.calls = meter.create_counter("simplechat.calls")
+        self.group_room = meter.create_gauge("simplechat.group.rooms")
+        self.group_participants = meter.create_gauge("simplechat.group.participants")
+        self.group_admissions = meter.create_counter("simplechat.group.admissions")
+        self.group_reconcile = meter.create_counter("simplechat.group.reconcile")
+        self.group_revoke = meter.create_histogram("simplechat.group.revoke", unit="s")
         self.web_invites = meter.create_counter("simplechat.call.web.invites")
         self.web_invite_delay = meter.create_histogram(
             "simplechat.call.web.acceptance",

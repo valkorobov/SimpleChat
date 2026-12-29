@@ -6,7 +6,8 @@
 https://localhost:8443 {
 	tls internal
 	encode gzip
-	header /invite/* {
+	@private_links path /invite/* /call/* /guest-call/*
+	header @private_links {
 		Referrer-Policy no-referrer
 		Cache-Control no-store
 	}

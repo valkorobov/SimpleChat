@@ -2,7 +2,20 @@
 set -eu
 cd "$(dirname "$0")"
 
+# Read only the optional overlay switch, without evaluating .env as shell.
+if [ -z "${SIMPLECHAT_GROUP_CALLS+x}" ] && [ -f backend/.env ] &&
+   grep -q 'SIMPLECHAT_GROUP_CALLS' backend/.env; then
+  SIMPLECHAT_GROUP_CALLS=$(node -e '
+    const config = require("node:util").parseEnv(require("node:fs").readFileSync("backend/.env", "utf8"));
+    console.log(config.SIMPLECHAT_GROUP_CALLS === "1" ? "1" : "0");
+  ')
+  export SIMPLECHAT_GROUP_CALLS
+fi
+
 compose() {
+  if [ "${SIMPLECHAT_GROUP_CALLS:-0}" = 1 ]; then
+    set -- -f backend/livekit.compose.yaml "$@"
+  fi
   if [ -n "${SIMPLECHAT_WEB_PUSH_KEYS_SOURCE:-}" ]; then
     set -- -f backend/webpush.compose.yaml "$@"
   fi
@@ -26,6 +39,7 @@ for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHA
                       "INBOX_RPC_KEY", "FILES_RPC_KEY", "PROFILE_RPC_KEY", "CHAT_PROFILE_RPC_KEY",
                       "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY", "TYPING_RPC_KEY", "CALLS_CHAT_RPC_KEY",
                       "CALLS_IDENTITY_RPC_KEY", "VOIP_RPC_KEY", "WEB_CALL_RPC_KEY", "S3_READER_KEY",
+                      "LIVEKIT_KEY", "LIVEKIT_SECRET", "SFU_SECRET",
                       "S3_UPLOAD_KEY", "INBOX_IDENTITY_RPC_KEY", "FILES_IDENTITY_RPC_KEY",
                       "PRESENCE_IDENTITY_RPC_KEY",
                       "CHAT_DLQ_KEY", "NOTIFICATIONS_DLQ_KEY", "REALTIME_DLQ_KEY", "MEDIA_DLQ_KEY"]) {
@@ -84,7 +98,21 @@ require_calls_drain() {
     }
     rooms=$(redis-cli --scan --pattern "simplechat_chat_changes:{calls}:room:*")
     test -z "$rooms" || { echo "Дождитесь завершения активных звонков." >&2; exit 1; }
+    active=$(redis-cli --scan --pattern "simplechat_chat_changes:{calls}:group:busy:*")
+    test -z "$active" || { echo "Дождитесь выхода участников групповых звонков." >&2; exit 1; }
   '
+  enabled=$(docker inspect --format '{{range .Config.Env}}{{if eq . "SIMPLECHAT_GROUP_CALLS=1"}}1{{end}}{{end}}' "$previous")
+  if [ "$enabled" = 1 ]; then
+    compose exec -T calls python -m simplechat.bootstrap.check_calls_drain
+  fi
+}
+
+start_stack() {
+  if [ "${SIMPLECHAT_GROUP_CALLS:-0}" = 1 ]; then
+    compose up -d --wait --build "$1" livekit
+  else
+    compose up -d --wait --build "$1"
+  fi
 }
 
 case "${1:-up}" in
@@ -93,13 +121,13 @@ case "${1:-up}" in
     use_telemetry
     frontend install --frozen-lockfile
     frontend run build:web
-    compose up -d --wait --build web
+    start_stack web
     printf '%s\n' "SimpleChat — https://localhost:${SIMPLECHAT_WEB_PORT:-8443}" 'Для двух тестовых приглашений выполните ./simplechat invites'
     ;;
   backend-up)
     prepare_env
     use_telemetry
-    compose up -d --wait --build api
+    start_stack api
     ;;
   calls-up)
     use_telemetry

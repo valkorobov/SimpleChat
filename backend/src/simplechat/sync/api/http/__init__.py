@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Callable
 from contextlib import aclosing, suppress
 from time import time
@@ -45,7 +46,7 @@ class TypingFrame(BaseModel):
     active: bool
 
 
-_inbound: TypeAdapter[PongFrame | TypingFrame] = TypeAdapter(PongFrame | TypingFrame)
+_inbound: TypeAdapter[PongFrame | TypingFrame] = TypeAdapter(PongFrame | TypingFrame)  # type: ignore[arg-type]
 
 
 async def _send(
@@ -59,11 +60,14 @@ async def _send(
     typing: TypingConnection | None,
     lock: asyncio.Lock,
 ) -> None:
+    rooms = socket.query_params.get("rooms") == "1" and os.getenv("SIMPLECHAT_GROUP_CALLS") == "1"
     async with aclosing(watch.stream(ticket, web, heartbeat, calls, video, typing)) as stream:
         async for change in stream:
             async with asyncio.timeout(5), lock:
                 if change is None or change == "calls" or change == "video":
                     ready: dict[str, object] = {"v": 1, "type": "ready"}
+                    if rooms:
+                        ready["group_calls"] = True
                     if change is not None:
                         ready["calls"] = True
                     if change == "video":
@@ -77,9 +81,13 @@ async def _send(
                         typing.ready.set()
                 elif change == "ping":
                     await socket.send_json({"v": 1, "type": "ping"})
+                elif isinstance(change, CallChange) and change.group and not rooms:
+                    continue
                 else:
                     with telemetry.span("websocket.send", linked=True):
-                        if isinstance(change, CallChange):
+                        if isinstance(change, CallChange) and change.group:
+                            await socket.send_json({"v": 1, "type": "room.changed"})
+                        elif isinstance(change, CallChange):
                             await socket.send_json({"v": 1, "type": "call.changed"})
                         elif isinstance(change, PresenceChange):
                             await socket.send_json({"v": 1, "type": "presence.changed"})

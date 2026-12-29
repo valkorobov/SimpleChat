@@ -1,0 +1,316 @@
+{
+  "architecture": "compose",
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 48.79,
+    "inbox": 22952
+  },
+  "sampled_peaks": null,
+  "trace_ratio": null,
+  "finished_utc": "2026-12-29T14:32:19.379433+00:00",
+  "smoke": true,
+  "backend_sha256": "102d20f38de7593f471319156c60e5e09c2189e6ed45d5ca8793467054928cdb",
+  "python": "3.13.15",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "postgres": "18.7",
+  "revision": {
+    "identity": "0004_service_invites.sql",
+    "chat": "0007_saved_messages.sql",
+    "media": "0001_initial.sql",
+    "notifications": "0005_web_push_events.sql",
+    "realtime": "0001_initial.sql",
+    "profile": "0002_username_ownership.sql",
+    "inbox": "0001_initial.sql"
+  },
+  "database_bytes": 132759353,
+  "wss": 300,
+  "presence": false,
+  "typing": false,
+  "typing_pairs": 0,
+  "typing_received": 0,
+  "pongs": 0,
+  "frames": 19734,
+  "denied": 6,
+  "retries": 13,
+  "accepted": 380,
+  "delivered": 380,
+  "rows": 100579,
+  "http": {
+    "200": 575,
+    "201": 380,
+    "404": 6
+  },
+  "errors": {},
+  "response_bytes": {
+    "warmup.history": {
+      "n": 5,
+      "p50": 26989,
+      "p95": 27159,
+      "p99": 27159,
+      "p100": 27159
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 156456,
+      "p95": 156456,
+      "p99": 156456,
+      "p100": 156456
+    },
+    "steady.history": {
+      "n": 5,
+      "p50": 26955,
+      "p95": 26956,
+      "p99": 26956,
+      "p100": 26956
+    },
+    "steady.list": {
+      "n": 5,
+      "p50": 156675,
+      "p95": 156676,
+      "p99": 156676,
+      "p100": 156676
+    },
+    "burst.history": {
+      "n": 3,
+      "p50": 26951,
+      "p95": 26955,
+      "p99": 26955,
+      "p100": 26955
+    },
+    "burst.list": {
+      "n": 3,
+      "p50": 156675,
+      "p95": 156676,
+      "p99": 156676,
+      "p100": 156676
+    }
+  },
+  "milliseconds": {
+    "warmup.schedule": {
+      "n": 100,
+      "p50": 0.62,
+      "p95": 2.49,
+      "p99": 13.02,
+      "p100": 17.56
+    },
+    "warmup.history": {
+      "n": 5,
+      "p50": 40.63,
+      "p95": 45.65,
+      "p99": 45.65,
+      "p100": 45.65
+    },
+    "warmup.send": {
+      "n": 100,
+      "p50": 30.32,
+      "p95": 101.2,
+      "p99": 131.23,
+      "p100": 143.63
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 91.19,
+      "p95": 277.57,
+      "p99": 277.57,
+      "p100": 277.57
+    },
+    "warmup.elapsed": {
+      "n": 1,
+      "p50": 5000.39,
+      "p95": 5000.39,
+      "p99": 5000.39,
+      "p100": 5000.39
+    },
+    "catchup_100": {
+      "n": 20,
+      "p50": 151.12,
+      "p95": 211.43,
+      "p99": 222.51,
+      "p100": 222.51
+    },
+    "steady.schedule": {
+      "n": 100,
+      "p50": 0.76,
+      "p95": 2.24,
+      "p99": 5.04,
+      "p100": 5.37
+    },
+    "steady.history": {
+      "n": 5,
+      "p50": 36.29,
+      "p95": 45.04,
+      "p99": 45.04,
+      "p100": 45.04
+    },
+    "steady.send": {
+      "n": 100,
+      "p50": 31.36,
+      "p95": 50.77,
+      "p99": 55.08,
+      "p100": 58.2
+    },
+    "steady.list": {
+      "n": 5,
+      "p50": 77.79,
+      "p95": 111.16,
+      "p99": 111.16,
+      "p100": 111.16
+    },
+    "steady.elapsed": {
+      "n": 1,
+      "p50": 5001.14,
+      "p95": 5001.14,
+      "p99": 5001.14,
+      "p100": 5001.14
+    },
+    "burst.schedule": {
+      "n": 180,
+      "p50": 0.7,
+      "p95": 1.53,
+      "p99": 2.89,
+      "p100": 3.13
+    },
+    "burst.history": {
+      "n": 3,
+      "p50": 319.3,
+      "p95": 559.8,
+      "p99": 559.8,
+      "p100": 559.8
+    },
+    "burst.send": {
+      "n": 180,
+      "p50": 466.45,
+      "p95": 773.08,
+      "p99": 918.88,
+      "p100": 1085.0
+    },
+    "burst.list": {
+      "n": 3,
+      "p50": 333.98,
+      "p95": 535.44,
+      "p99": 535.44,
+      "p100": 535.44
+    },
+    "burst.elapsed": {
+      "n": 1,
+      "p50": 3408.03,
+      "p95": 3408.03,
+      "p99": 3408.03,
+      "p100": 3408.03
+    },
+    "warmup.display": {
+      "n": 100,
+      "p50": 87.82,
+      "p95": 217.96,
+      "p99": 295.46,
+      "p100": 298.55
+    },
+    "steady.display": {
+      "n": 100,
+      "p50": 82.27,
+      "p95": 120.05,
+      "p99": 135.4,
+      "p100": 136.9
+    },
+    "burst.display": {
+      "n": 180,
+      "p50": 2570.03,
+      "p95": 7913.42,
+      "p99": 9470.45,
+      "p100": 9509.74
+    }
+  },
+  "group_call": {
+    "clients": 3,
+    "cameras": 3,
+    "seconds": 26.12,
+    "measurements": [
+      {
+        "before": {
+          "audio": 2,
+          "video": 2,
+          "bytesReceived": 14955,
+          "bytesSent": 116597,
+          "packetsLost": 0,
+          "framesDecoded": 15,
+          "framesDropped": 0,
+          "maxJitterMs": 1,
+          "rttMs": 1
+        },
+        "after": {
+          "audio": 2,
+          "video": 2,
+          "bytesReceived": 1355717,
+          "bytesSent": 1507572,
+          "packetsLost": 90,
+          "framesDecoded": 942,
+          "framesDropped": 93,
+          "maxJitterMs": 16,
+          "rttMs": 4
+        },
+        "firstAudioMs": 516.8000000119209,
+        "firstVideoMs": 904.6000000238419
+      },
+      {
+        "before": {
+          "audio": 2,
+          "video": 2,
+          "bytesReceived": 3775,
+          "bytesSent": 43106,
+          "packetsLost": 0,
+          "framesDecoded": 4,
+          "framesDropped": 0,
+          "maxJitterMs": 1,
+          "rttMs": 1
+        },
+        "after": {
+          "audio": 2,
+          "video": 2,
+          "bytesReceived": 1376712,
+          "bytesSent": 1252939,
+          "packetsLost": 66,
+          "framesDecoded": 938,
+          "framesDropped": 105,
+          "maxJitterMs": 19,
+          "rttMs": 4
+        },
+        "firstAudioMs": 539.6999999880791,
+        "firstVideoMs": 775.6999999880791
+      },
+      {
+        "before": {
+          "audio": 2,
+          "video": 2,
+          "bytesReceived": 4349,
+          "bytesSent": 26539,
+          "packetsLost": 0,
+          "framesDecoded": 2,
+          "framesDropped": 0,
+          "maxJitterMs": 1,
+          "rttMs": 1
+        },
+        "after": {
+          "audio": 2,
+          "video": 2,
+          "bytesReceived": 1371735,
+          "bytesSent": 1262393,
+          "packetsLost": 79,
+          "framesDecoded": 932,
+          "framesDropped": 103,
+          "maxJitterMs": 29,
+          "rttMs": 5
+        },
+        "firstAudioMs": 539.8000000119209,
+        "firstVideoMs": 696.1000000238419
+      }
+    ]
+  }
+}

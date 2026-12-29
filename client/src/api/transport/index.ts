@@ -9,7 +9,7 @@ export const api = new Transport(credentials, randomUUID);
 
 export function watchEvents(
   onChange: (change?: Change) => void,
-  onStatus?: (connected: boolean, presence: boolean, calls: boolean, video: boolean) => void,
+  onStatus?: (connected: boolean, presence: boolean, calls: boolean, video: boolean, rooms: boolean) => void,
   typing?: TypingChannel,
 ) {
   return connect(api, onChange, onStatus, true, typing);

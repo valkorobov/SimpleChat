@@ -51,7 +51,7 @@ test('selected origin survives relaunch, token rotation and logout, including so
     url: string
     constructor(url: string) { this.url = url }
   })
-  assert.equal(next.api.openSocket().url, 'wss://two.test:9443/v1/events?presence=1&calls=1&video=1&typing=1')
+  assert.equal(next.api.openSocket().url, 'wss://two.test:9443/v1/events?presence=1&calls=1&video=1&typing=1&rooms=1')
   await next.api.logout()
   assert.ok(requests.every(req => new URL(req.url).origin === custom))
   assert.deepEqual(JSON.parse((await store.load())!), { origin: custom })

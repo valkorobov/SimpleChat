@@ -37,6 +37,16 @@ jobs:
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -o "/tmp/file-delivery-$arch" ./cmd/file-delivery
           done
+      - name: Check and cross-compile the LiveKit admission gateway
+        working-directory: ops/livekit
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go vet ./...
+          go test -race ./...
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -o "/tmp/group-gateway-$arch" .
+          done
 
   backend:
     name: Python, PostgreSQL and API contract
@@ -216,6 +226,19 @@ jobs:
           ./simplechat check-services --calls
           export SIMPLECHAT_E2E_CLI="$PWD/simplechat"
           pnpm --dir client run test:e2e --browser=chromium calls.spec.ts
+      - name: Exercise group calls, guest links, screen consent and the Web Push lobby
+        env:
+          SIMPLECHAT_GROUP_CALLS: '1'
+          SIMPLECHAT_GROUP_VIDEO: '1'
+          SIMPLECHAT_GROUP_GUESTS: '1'
+          SIMPLECHAT_GROUP_SCREEN: '1'
+          SIMPLECHAT_GROUP_INVITES: '1'
+          SIMPLECHAT_E2E_GROUP_CALLS: '1'
+        run: |
+          ./simplechat backend-up
+          export SIMPLECHAT_E2E_CLI="$PWD/simplechat"
+          pnpm --dir client run test:e2e --browser=chromium groupCalls.spec.ts groupScreen.spec.ts
+          pnpm --dir client run test:e2e --browser=chromium webPush.spec.ts --grep 'Групповой звонок доступен'
       - name: Stop the disposable stack
         if: always()
         run: docker compose -f backend/compose.yaml down --volumes --remove-orphans

@@ -14,6 +14,8 @@ import { layout, space } from '../../ui/metrics'
 import { SymbolIcon } from '../../ui/platform'
 import { DarkSurface, useTheme } from '../../ui/theme'
 import { ChatContext, useChats, type ChatDialog } from '../chatContext'
+import { GroupProvider } from '../groupCalls'
+import { GroupContext, useRoomLauncher } from '../groupCalls/context'
 import { Label, Note, Option, Section } from '../groups/controls'
 import { browserCalls, browserVideoSupported } from './browser'
 import { callInvitations, type CallNotice } from './invitation'
@@ -87,18 +89,23 @@ export function CallProvider({ children }: { children: ReactNode }) {
     <Invitations.Provider value={{ clicks, notice }}>
       <ChatContext.Provider value={guarded}>
         <CallBar />
-        {children}
+        <GroupProvider personal={!!state.call} protectedView={protectedView}>{children}</GroupProvider>
       </ChatContext.Provider>
     </Invitations.Provider>
   </Context.Provider>
 }
 
 export function useCallInProgress() {
-  return !!useContext(Context)?.call
+  const room = useContext(GroupContext)
+  return !!useContext(Context)?.call || !!room?.busy
 }
 
 export function useDial(chat?: Chat) {
   const controller = useContext(Context)
+  const room = useContext(GroupContext)
+  const launch = useRoomLauncher(chat)
+  if (room?.busy) return
+  if (chat?.kind === 'group' && launch) return { audio: launch, video: undefined }
   if (!controller || controller.call || !chat || !callable(chat)) return
   return {
     audio: () => controller.actions.dial(chat),
@@ -109,7 +116,8 @@ export function useDial(chat?: Chat) {
 // Native tabs can keep a previously visited settings screen mounted and
 // show it before the router has reported the transition back to React.
 export function useSharingScreen() {
-  return useContext(Context)?.call?.source === 'screen'
+  const room = useContext(GroupContext)
+  return useContext(Context)?.call?.source === 'screen' || !!room?.sharing
 }
 
 const phases = {

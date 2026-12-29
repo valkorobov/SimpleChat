@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { MessageCircle, Search, UserPlus, Users } from 'lucide-react-native'
+import { MessageCircle, Phone, Search, UserPlus, Users } from 'lucide-react-native'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Keyboard, Platform, View, useWindowDimensions } from 'react-native'
 import { findProfile, type Chat, type Profile } from '../../api/chat'
@@ -15,6 +15,7 @@ import { useChats } from '../chatContext'
 import { Note, Option } from '../groups/controls'
 import { groupError, groups } from '../groups/strings'
 import { SavedEntry } from './SavedEntry'
+import { useRoomLauncher } from '../groupCalls/context'
 
 function usePublicProfile(sessionId: string, id?: string) {
   return useQuery({
@@ -126,11 +127,13 @@ export function Lookup({ select, inviteTo, initialName = '', link = false }: {
   }
   // Never redirect a handle link to its previous owner's new name.
   const stale = peer && details.data && details.data.username !== peer.username
+  const createCall = useRoomLauncher()
   const person = stale ? undefined : details.data ?? peer
   return <View style={{ gap: 16 }}>
     {!link && <>
       {!inviteTo && <SavedEntry />}
       {!inviteTo && <Option label={groups.createGroup} icon={Users} symbol="person.2" onPress={() => show('createGroup')} />}
+      {!inviteTo && createCall && <Option label="Создать звонок" icon={Phone} symbol="phone" onPress={createCall} />}
       <AppText tone="secondary">{ru.searchInfo}</AppText>
       <Field icon={Search} symbol="magnifyingglass" invalid={!!error} autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search"
         placeholder={ru.username} accessibilityLabel={ru.search} label={Platform.OS === 'web' ? ru.search : undefined}

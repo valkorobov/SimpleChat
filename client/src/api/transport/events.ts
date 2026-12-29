@@ -2,14 +2,14 @@ import type { Transport } from './http';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-export type Change = 'user.changed' | 'presence.changed' | 'call.changed' | { chatId: string; lastEventSeq: string };
+export type Change = 'user.changed' | 'presence.changed' | 'call.changed' | 'room.changed' | { chatId: string; lastEventSeq: string };
 export type TypingWriter = (chat: string, membership: string, active: boolean) => void;
 export type TypingSignal = { chatId: string; source: string; active: boolean };
 export type TypingChannel = {
   connected(writer?: TypingWriter): void;
   receive(signal: TypingSignal): void;
 };
-type Ready = { typing?: true; presence: boolean; calls: boolean; video: boolean };
+type Ready = { typing?: true; rooms?: true; presence: boolean; calls: boolean; video: boolean };
 
 export function decodeEvent(data: unknown): Ready | TypingSignal | 'ignore' | 'resync' | 'ping' | Change {
   if (typeof data !== 'string' || data.length > 4096
@@ -19,7 +19,8 @@ export function decodeEvent(data: unknown): Ready | TypingSignal | 'ignore' | 'r
     if (event?.v !== 1) return 'resync';
     if (event.type === 'ready') {
       const calls = event.calls === true;
-      return { ...(event.typing === true && { typing: true }), presence: event.presence === true, calls, video: calls && event.video === true };
+      return { ...(event.typing === true && { typing: true }), ...(event.group_calls === true && { rooms: true }),
+        presence: event.presence === true, calls, video: calls && event.video === true };
     }
     if (event.type === 'typing') {
       if (typeof event.chat_id !== 'string' || !uuid.test(event.chat_id) ||
@@ -30,6 +31,7 @@ export function decodeEvent(data: unknown): Ready | TypingSignal | 'ignore' | 'r
     if (event.type === 'ping') return 'ping';
     if (event.type === 'presence.changed') return 'presence.changed';
     if (event.type === 'call.changed') return 'call.changed';
+    if (event.type === 'room.changed') return 'room.changed';
     if (event.type === 'user.changed') return 'user.changed';
     if (event.type === 'chat.changed' && typeof event.chat_id === 'string'
       && uuid.test(event.chat_id) && typeof event.last_event_seq === 'string'
@@ -46,7 +48,7 @@ export function decodeEvent(data: unknown): Ready | TypingSignal | 'ignore' | 'r
 export function connect(
   api: Transport,
   onChange: (change?: Change) => void,
-  onStatus?: (connected: boolean, presence: boolean, calls: boolean, video: boolean) => void,
+  onStatus?: (connected: boolean, presence: boolean, calls: boolean, video: boolean, rooms: boolean) => void,
   presence = true,
   typing?: TypingChannel,
 ): () => void {
@@ -63,7 +65,7 @@ export function connect(
     clearTimeout(timer);
     socket = undefined;
     typing?.connected();
-    onStatus?.(false, false, false, false);
+    onStatus?.(false, false, false, false, false);
     timer = setTimeout(start, Math.min(30000, delay * (1 + Math.random() / 4)));
     delay = Math.min(30000, delay * 2);
   }
@@ -106,7 +108,7 @@ export function connect(
           });
           if (ready.presence) expectPing();
           delay = 1000;
-          onStatus?.(true, ready.presence, ready.calls, ready.video);
+          onStatus?.(true, ready.presence, ready.calls, ready.video, !!ready.rooms);
           onChange();
         } else if (event === 'ignore') {
           return;
@@ -119,7 +121,7 @@ export function connect(
           catch { reconnect(); }
         } else if (event === 'resync') {
           onChange();
-        } else if (ready && (event !== 'call.changed' || ready.calls)) {
+        } else if (ready && (event !== 'call.changed' || ready.calls) && (event !== 'room.changed' || ready.rooms)) {
           onChange(event);
         }
       };

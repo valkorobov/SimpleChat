@@ -80,6 +80,7 @@ def create_app(config: Settings) -> FastAPI:
     apns = None
     web_push = None
     if service == "notifications":
+        from simplechat.bootstrap import group_push
         from simplechat.bootstrap import notifications as push
         from simplechat.bootstrap.web_calls import WebInvitations
         from simplechat.notifications.api import http as notifications
@@ -176,7 +177,9 @@ def create_app(config: Settings) -> FastAPI:
         return {
             "webcredentials": {"apps": apps},
             "applinks": {
-                "details": [{"appID": app, "paths": ["/@*", "/invite/*"]} for app in apps]
+                "details": [
+                    {"appID": app, "paths": ["/@*", "/invite/*", "/call/*"]} for app in apps
+                ]
             },
         }
 
@@ -343,6 +346,9 @@ def create_app(config: Settings) -> FastAPI:
         assert database is not None
         web_invitations = WebInvitations(database, web_push, config.push_key)
         internal.append(web_invitations.router)
+        internal.append(
+            group_push.router(database, web_push, apns, config.push_key, web_invitations.pending)
+        )
         internal.append(push.voip_router(database, apns, config.push_key))
         public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
@@ -357,11 +363,14 @@ def create_app(config: Settings) -> FastAPI:
             video=availability.supports_video,
         )
     elif service == "calls":
-        from simplechat.bootstrap import calls
+        from simplechat.bootstrap import calls, group_api, group_push
         from simplechat.bootstrap.call_runtime import CallRuntime
 
         call_runtime = CallRuntime(config.redis_url)
         app.state.calls = call_runtime
+        public.append(group_api.public(call_runtime.groups, current, config.web_origin))
+        app.include_router(group_api.private(call_runtime.groups))
+        internal.append(group_push.verifier(call_runtime.groups))
         public.append(calls.router(call_runtime.service, current, config.web_origin, passive))
         internal.append(calls.web_push_router(call_runtime.service))
 

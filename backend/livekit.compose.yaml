@@ -1,0 +1,48 @@
+# Optional overlay. Use with compose.yaml only after supplying dedicated credentials.
+x-livekit: &livekit
+  SIMPLECHAT_LIVEKIT_KEY: ${SIMPLECHAT_LIVEKIT_KEY:?Set the LiveKit API key}
+  SIMPLECHAT_LIVEKIT_SECRET: ${SIMPLECHAT_LIVEKIT_SECRET:?Set the LiveKit signing secret}
+  SIMPLECHAT_SFU_SECRET: ${SIMPLECHAT_SFU_SECRET:?Set a separate admission service secret}
+
+services:
+  calls:
+    networks: [sfu]
+    environment:
+      <<: *livekit
+      SIMPLECHAT_GROUP_CALLS: ${SIMPLECHAT_GROUP_CALLS:-0}
+      SIMPLECHAT_LIVEKIT_URL: ${SIMPLECHAT_LIVEKIT_URL:-ws://127.0.0.1:17880}
+      SIMPLECHAT_LIVEKIT_INTERNAL: http://livekit:7880
+      SIMPLECHAT_SFU_GATEWAY: http://sfu-gateway:8080
+
+  livekit:
+    build: ../ops/livekit
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-gateway:local
+    pull_policy: never
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      sfu:
+        aliases: [sfu-gateway]
+    environment:
+      <<: *livekit
+      SIMPLECHAT_WEB_ORIGIN: ${SIMPLECHAT_WEB_ORIGIN:-https://localhost:${SIMPLECHAT_WEB_PORT:-8443}}
+      SIMPLECHAT_SFU_NODE_IP: ${SIMPLECHAT_SFU_NODE_IP:-127.0.0.1}
+      SIMPLECHAT_SFU_TCP_PORT: ${SIMPLECHAT_SFU_TCP_PORT:-17881}
+      SIMPLECHAT_SFU_UDP_PORT: ${SIMPLECHAT_SFU_UDP_PORT:-17882}
+      SIMPLECHAT_SFU_TURN: ${SIMPLECHAT_SFU_TURN:-0}
+      SIMPLECHAT_SFU_TURN_PORT: ${SIMPLECHAT_SFU_TURN_PORT:-17883}
+    ports:
+      - "127.0.0.1:${SIMPLECHAT_SFU_PORT:-17880}:8080"
+      - "${SIMPLECHAT_SFU_BIND:-127.0.0.1}:${SIMPLECHAT_SFU_TCP_PORT:-17881}:${SIMPLECHAT_SFU_TCP_PORT:-17881}/tcp"
+      - "${SIMPLECHAT_SFU_BIND:-127.0.0.1}:${SIMPLECHAT_SFU_UDP_PORT:-17882}:${SIMPLECHAT_SFU_UDP_PORT:-17882}/udp"
+      - "${SIMPLECHAT_SFU_BIND:-127.0.0.1}:${SIMPLECHAT_SFU_TURN_PORT:-17883}:${SIMPLECHAT_SFU_TURN_PORT:-17883}/udp"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "-T", "2", "http://127.0.0.1:8080/health"]
+      start_period: 15s
+      start_interval: 1s
+      interval: 30s
+      timeout: 3s
+      retries: 3
+networks:
+  sfu: {}

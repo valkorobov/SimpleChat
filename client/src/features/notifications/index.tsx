@@ -4,7 +4,8 @@ import { Bell, RefreshCw, Settings } from 'lucide-react-native'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Linking, Switch, View } from 'react-native'
 import { getSecurityEvent } from '../../api/security'
-import { decodePush } from '../../sync/push'
+import { decodePush, decodeRoomPush } from '../../sync/push'
+import { roomLinks } from '../../platform/roomPath'
 import { AppText } from '../../ui/controls'
 import { layout, space } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
@@ -39,13 +40,17 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       latest = request.identifier
       Notifications.clearLastNotificationResponse()
       const { trigger } = request
-      const hint = decodePush(trigger && 'payload' in trigger && trigger.type === 'push' ? trigger.payload : null)
+      const payload = trigger && 'payload' in trigger && trigger.type === 'push' ? trigger.payload : null
+      const hint = decodeRoomPush(payload) ?? decodePush(payload)
       if (!hint) return
       pending?.abort()
       pending = new AbortController()
       const { signal } = pending
       try {
-        if (hint.kind === 'security') {
+        if (hint.kind === 'room') {
+          show(null)
+          roomLinks.set({ id: hint.id })
+        } else if (hint.kind === 'security') {
           const event = await getSecurityEvent(id, hint.eventId, signal)
           if (!signal.aborted && event.id === hint.eventId) show({ eventId: event.id })
         } else if (await checkPush(hint, signal) && !signal.aborted) {

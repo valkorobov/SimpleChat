@@ -119,6 +119,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [Calls выделен в отдельный сервис на Python](docs/calls-service-plan.md). Он управляет звонками и сигнализацией WebRTC. Основное соединение с чатами и доставка `call.changed` остались в Realtime. [Замеры до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook) служат основанием для решения о Go.
 
+[Групповые звонки и вход по ссылке](docs/group-calls.md) реализованы за отдельным переключателем. Личные вызовы сохраняют P2P и TURN. Перед расширением [пилота](docs/group-calls-plan.md) требуются проверка на физическом iPhone, приёмка внешней сети и выбор лимита по замерам на целевом сервере.
+
 | Компонент | Назначение |
 |---|---|
 | FastAPI и Pydantic | HTTP API, WebSocket, валидация входных данных, OpenAPI |

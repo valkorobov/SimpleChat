@@ -228,8 +228,32 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
 
 
 @asynccontextmanager
-async def environment(ratio, *, typing=False, fetch_wait_ms=None, calls=False, backend=BACKEND):
+async def environment(
+    ratio,
+    *,
+    typing=False,
+    fetch_wait_ms=None,
+    calls=False,
+    backend=BACKEND,
+    group_calls=False,
+):
     stack = Stack(ratio, backend=backend)
+    if group_calls:
+        stack.command += ["-f", str(stack.backend / "livekit.compose.yaml")]
+        stack.env.update(
+            SIMPLECHAT_GROUP_CALLS="1",
+            SIMPLECHAT_GROUP_VIDEO="1",
+            SIMPLECHAT_WEB_PORT="19884",
+            SIMPLECHAT_WEB_ORIGIN="https://localhost:19884",
+            SIMPLECHAT_LIVEKIT_KEY=secrets.token_hex(12),
+            SIMPLECHAT_LIVEKIT_SECRET=secrets.token_hex(32),
+            SIMPLECHAT_SFU_SECRET=secrets.token_hex(32),
+            SIMPLECHAT_SFU_PORT="19880",
+            SIMPLECHAT_SFU_TCP_PORT="19881",
+            SIMPLECHAT_SFU_UDP_PORT="19882",
+            SIMPLECHAT_SFU_TURN_PORT="19883",
+            SIMPLECHAT_LIVEKIT_URL="ws://127.0.0.1:19880",
+        )
     if calls:
         stack.env["SIMPLECHAT_CALLS"] = "1"
     if typing:
@@ -239,6 +263,8 @@ async def environment(ratio, *, typing=False, fetch_wait_ms=None, calls=False, b
     print("Creating", stack.name, flush=True)
     try:
         extra = ["collector", "prometheus"] if ratio is not None else []
+        if group_calls:
+            extra.append("livekit")
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
         certificate = await stack.compose(
             "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"

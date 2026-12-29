@@ -46,6 +46,10 @@ _presence_http: httpx.AsyncClient | None = None
 _SCOPED = {
     "/internal/realtime/typing-peer": ("chat", "TYPING_RPC_KEY"),
     "/internal/calls/peers": ("chat", "CALLS_CHAT_RPC_KEY"),
+    "/internal/calls/group-rights": ("chat", "CALLS_CHAT_RPC_KEY"),
+    "/internal/calls/group-live": ("identity", "CALLS_IDENTITY_RPC_KEY"),
+    "/internal/calls/group-invite": ("notifications", "WEB_CALL_RPC_KEY"),
+    "/internal/calls/group-verify": ("calls", "WEB_CALL_RPC_KEY"),
     "/internal/calls/live": ("identity", "CALLS_IDENTITY_RPC_KEY"),
     "/internal/voip/verify": ("notifications", "VOIP_RPC_KEY"),
     "/internal/voip/ring": ("notifications", "VOIP_RPC_KEY"),

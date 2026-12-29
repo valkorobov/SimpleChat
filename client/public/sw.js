@@ -43,6 +43,9 @@ function target(data, owner) {
       owner.binding !== data.binding_id) return
   const { kind, binding_id, event_id, chat_id, membership_id } = data
   if (owner.events?.[kind] === false) return
+  if (kind === 'room' && uuid(data.room_id) && owner.events?.message !== false) {
+    return { kind, room_id: data.room_id, binding_id }
+  }
   if (kind === 'incoming_call') {
     const { call_id, expires_at, revision } = data
     // On a late click the page can explain that the call has ended. A
@@ -76,10 +79,11 @@ async function notify(event) {
     (payload.requested_media === 'audio' || payload.requested_media === 'video') &&
     Date.parse(payload.expires_at) > Date.now())
   const data = valid && active ? target(payload, state) : undefined
-  const detailed = data && state.mode === 'full' && !state.pending && state.revision === payload.revision &&
+  const detailed = data && data.kind !== 'room' && state.mode === 'full' && !state.pending && state.revision === payload.revision &&
     typeof payload.title === 'string' && payload.title && typeof payload.body === 'string' && payload.body
   const neutral = data?.kind === 'incoming_call' ? payload.requested_media === 'video'
     ? 'Входящий видеозвонок' : 'Входящий аудиозвонок'
+    : data?.kind === 'room' ? 'Приглашение в групповой звонок'
     : data?.kind === 'security' ? payload.login ? 'Новый вход в SimpleChat' : 'Событие безопасности'
     : data?.kind === 'membership' ? 'Состав группы изменился' : 'Новое сообщение'
   const title = detailed ? payload.title : data ? 'SimpleChat' : 'Уведомление SimpleChat'

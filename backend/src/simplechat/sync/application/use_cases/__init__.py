@@ -55,7 +55,7 @@ class WatchChanges:
                             if heartbeat and change.account_id == grant.account_id:
                                 yield change
                         elif isinstance(change, CallChange):
-                            if enabled and change.account_id == grant.account_id:
+                            if (enabled or change.group) and change.account_id == grant.account_id:
                                 yield change
                         elif isinstance(change, UserChange):
                             if change.account_id == grant.account_id:

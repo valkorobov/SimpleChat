@@ -27,6 +27,7 @@ class PresenceChange:
 @dataclass(frozen=True, slots=True)
 class CallChange:
     account_id: UUID
+    group: bool = False
 
 
 type Change = ChatChange | UserChange | PresenceChange | CallChange

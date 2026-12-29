@@ -227,6 +227,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/calls/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_v1_calls_rooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/rooms/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Options */
+        get: operations["options_v1_calls_rooms_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/rooms/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Room */
+        get: operations["current_room_v1_calls_rooms_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/rooms/guest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Guest Access */
+        post: operations["guest_access_v1_calls_rooms_guest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/rooms/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect Link */
+        post: operations["inspect_link_v1_calls_rooms_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/rooms/{room_id}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Command */
+        post: operations["command_v1_calls_rooms__room_id___action__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/calls/{call_id}": {
         parameters: {
             query?: never;
@@ -1656,6 +1758,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        Access: "members" | "accounts" | "guests";
         /** Approval */
         Approval: {
             /**
@@ -1913,6 +2017,7 @@ export interface components {
             /** Unread Count */
             unread_count: number;
         };
+        Code: string;
         /** ConfirmIdentity */
         ConfirmIdentity: {
             proof: components["schemas"]["Proof"];
@@ -1967,6 +2072,26 @@ export interface components {
             request_id: string;
             /** @default audio */
             requested_media: components["schemas"]["Media"];
+        };
+        /** CreateMeeting */
+        CreateMeeting: {
+            access: components["schemas"]["Access"];
+            /**
+             * Approval
+             * @default true
+             */
+            approval: boolean;
+            /** Chat Id */
+            chat_id?: string | null;
+            /** @default audio */
+            media: components["schemas"]["Media"];
+            /** Membership Id */
+            membership_id?: string | null;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
         };
         /** CurrentSession */
         CurrentSession: {
@@ -2151,6 +2276,148 @@ export interface components {
             description?: string | null;
             /** Title */
             title: string;
+        };
+        /** GroupCommand */
+        GroupCommand: {
+            /** Account Id */
+            account_id?: string | null;
+            code?: components["schemas"]["Code"] | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Endpoint Id */
+            endpoint_id?: string | null;
+            /** Request Id */
+            request_id?: string | null;
+            /** Revision */
+            revision?: number | null;
+            /** Target */
+            target?: string | null;
+        };
+        /** GroupGuest */
+        GroupGuest: {
+            code: components["schemas"]["Code"];
+            /** Name */
+            name: string;
+        };
+        /** GroupLink */
+        GroupLink: {
+            code: components["schemas"]["Code"];
+        };
+        /** GroupOptions */
+        GroupOptions: {
+            /** Enabled */
+            enabled: boolean;
+            /** External */
+            external: boolean;
+            /** Guests */
+            guests: boolean;
+            /** Invites */
+            invites: boolean;
+            /** Limit */
+            limit: number;
+            /** Screen */
+            screen: boolean;
+            /** Video */
+            video: boolean;
+        };
+        /** GroupPerson */
+        GroupPerson: {
+            /** Guest */
+            guest: boolean;
+            /** Host */
+            host: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** GroupPreview */
+        GroupPreview: {
+            access: components["schemas"]["Access"];
+            /** Approval */
+            approval: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            media: components["schemas"]["Media"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "active";
+        };
+        /** GroupResult */
+        GroupResult: {
+            code?: components["schemas"]["Code"] | null;
+            room: components["schemas"]["GroupView"] | null;
+            rtc?: components["schemas"]["GroupTicket"] | null;
+        };
+        /** GroupTicket */
+        GroupTicket: {
+            /** Token */
+            token: string;
+            /** Url */
+            url: string;
+        };
+        /** GroupView */
+        GroupView: {
+            access: components["schemas"]["Access"];
+            /** Approval */
+            approval: boolean;
+            /** Chat Id */
+            chat_id: string | null;
+            /** Count */
+            count: number;
+            /** Has Link */
+            has_link: boolean;
+            /** Host */
+            host: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Limit */
+            limit: number;
+            /** Locked */
+            locked: boolean;
+            media: components["schemas"]["Media"];
+            /** Participants */
+            participants: components["schemas"]["GroupPerson"][];
+            /** Requests */
+            requests: string[];
+            /** Revision */
+            revision: number;
+            /** Screen Id */
+            screen_id: string | null;
+            /** Self Id */
+            self_id: string | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "active";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "outside" | "waiting" | "approved" | "connected" | "rejected";
+            /** Viewers */
+            viewers: string[];
+            /** Waiting */
+            waiting: components["schemas"]["GroupPerson"][];
+        };
+        /** GuestKey */
+        GuestKey: {
+            /** Guest Token */
+            guest_token: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3995,6 +4262,206 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CallSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_v1_calls_rooms_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMeeting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    options_v1_calls_rooms_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupOptions"];
+                };
+            };
+        };
+    };
+    current_room_v1_calls_rooms_current_get: {
+        parameters: {
+            query?: {
+                chat_id?: string | null;
+            };
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    guest_access_v1_calls_rooms_guest_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupGuest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestKey"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_link_v1_calls_rooms_preview_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    command_v1_calls_rooms__room_id___action__post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Room-Guest"?: string | null;
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                room_id: string;
+                action: "snapshot" | "start" | "join" | "leave" | "end" | "approve" | "reject" | "kick" | "mute" | "transfer" | "lock" | "link" | "revoke" | "invite" | "screen" | "watch" | "allow";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupCommand"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupResult"];
                 };
             };
             /** @description Validation Error */

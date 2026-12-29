@@ -7,6 +7,8 @@ CHANNEL = "simplechat_chat_changes"
 
 def encode(change: Change) -> str:
     if isinstance(change, CallChange):
+        if change.group:
+            return f"room:{change.account_id}"
         return f"call:{change.account_id}"
     if isinstance(change, PresenceChange):
         return f"presence:{change.account_id}"
@@ -17,6 +19,8 @@ def encode(change: Change) -> str:
 
 def decode(payload: str) -> Change:
     key, _, value = payload.partition(":")
+    if key == "room":
+        return CallChange(UUID(value), group=True)
     if key == "call":
         return CallChange(UUID(value))
     if key == "presence":

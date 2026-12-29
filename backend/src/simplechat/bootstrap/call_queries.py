@@ -8,12 +8,53 @@ from sqlalchemy import text
 
 from simplechat.bootstrap import transport
 from simplechat.calls.domain import Participants
+from simplechat.calls.domain.groups import AccessRecord
 from simplechat.shared.errors import AppError
 
 
 def chat_router(database: transport.Database) -> APIRouter:
     router = APIRouter()
     result_type = TypeAdapter(Participants)
+
+    @router.post("/internal/calls/group-rights")
+    async def rights(
+        organizer: UUID = Body(),
+        accounts: list[UUID] = Body(max_length=64),
+        chat: UUID | None = Body(None),
+        audience: bool = Body(False),
+    ) -> dict[UUID, AccessRecord]:
+        async with database() as db:
+            if chat and not await db.scalar(
+                text("SELECT 1 FROM chats WHERE id=:id AND kind='group' AND closed_at IS NULL"),
+                {"id": chat},
+            ):
+                raise AppError("room_unavailable", 404)
+            rows = await db.execute(
+                text("""
+                SELECT p.account_id,p.display_name,m.id,m.role,
+                       CASE WHEN m.id IS NOT NULL THEN m.muted OR m.hidden
+                       ELSE NOT EXISTS (
+                           SELECT 1 FROM direct_chats d
+                           JOIN memberships recipient ON recipient.chat_id=d.chat_id
+                                 AND recipient.account_id=p.account_id
+                           JOIN chats c ON c.id=d.chat_id
+                           WHERE d.first_account_id=LEAST(CAST(:host AS uuid),p.account_id)
+                             AND d.second_account_id=GREATEST(CAST(:host AS uuid),p.account_id)
+                             AND NOT recipient.muted AND NOT recipient.hidden AND c.last_event_seq>0
+                       ) END AS muted,
+                       EXISTS (SELECT 1 FROM user_blocks b WHERE
+                         (b.blocker_id=p.account_id AND b.blocked_id=:host)
+                         OR (b.blocker_id=:host AND b.blocked_id=p.account_id)) AS blocked
+                FROM chat_profiles p
+                LEFT JOIN memberships m ON m.account_id=p.account_id AND m.chat_id=CAST(:chat AS uuid)
+                WHERE p.account_id=ANY(CAST(:ids AS uuid[])) OR (:audience AND m.id IS NOT NULL)
+            """),
+                {"host": organizer, "chat": chat, "ids": accounts, "audience": audience},
+            )
+            return {
+                r.account_id: AccessRecord(r.display_name, r.id, r.role, r.blocked, bool(r.muted))
+                for r in rows
+            }
 
     @router.post("/internal/calls/peers")
     async def participants(
@@ -52,6 +93,20 @@ def chat_router(database: transport.Database) -> APIRouter:
 
 def identity_router(database: transport.Database) -> APIRouter:
     router = APIRouter()
+
+    @router.post("/internal/calls/group-live")
+    async def group_live(bindings: dict[UUID, UUID]) -> list[UUID]:
+        if not 1 <= len(bindings) <= 32:
+            return []
+        async with database() as db:
+            rows = await db.execute(
+                text("""
+                SELECT id,account_id FROM sessions WHERE id=ANY(CAST(:ids AS uuid[]))
+                AND revoked_at IS NULL AND last_user_activity_at>now()-interval '2160 hours'
+            """),
+                {"ids": list(bindings)},
+            )
+            return [row.id for row in rows if bindings[row.id] == row.account_id]
 
     @router.post("/internal/calls/live")
     async def live(bindings: dict[UUID, UUID]) -> bool:

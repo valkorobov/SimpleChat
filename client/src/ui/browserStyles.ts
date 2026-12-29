@@ -80,6 +80,7 @@ export function browserStyles(c: Palette) {
     .sc-dialog[data-popup="true"] { width: 324px; box-shadow: 0 0 0 1px ${c.divider}, 0 8px 36px rgba(0, 0, 0, .22) }
     .sc-dialog[data-popup="true"]::backdrop { background: transparent }
     .sc-dialog:has([data-sc="reactions"]) { width: 410px }
+    .sc-dialog:has([data-sc="room-stage"]) { width: 940px }
     .sc-dialog > div { min-height: 0; max-height: inherit }
     .sc-dialog [data-sc="dialog-header"] { flex-shrink: 0 }
     .sc-dialog [data-sc="reactions"] { justify-content: center }

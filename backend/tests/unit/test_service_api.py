@@ -78,7 +78,7 @@ async def test_profile_and_invitation_links_share_the_passkey_domain() -> None:
         response = await client.get("/.well-known/apple-app-site-association")
         assert response.raise_for_status().json() == {
             "webcredentials": {"apps": [app_id]},
-            "applinks": {"details": [{"appID": app_id, "paths": ["/@*", "/invite/*"]}]},
+            "applinks": {"details": [{"appID": app_id, "paths": ["/@*", "/invite/*", "/call/*"]}]},
         }
 
 
@@ -163,6 +163,8 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
         for path, token, status in (
             ("/internal/calls/live", "b", 200),  # Empty binding set is not live.
             ("/internal/calls/live", "a", 403),
+            ("/internal/calls/group-live", "b", 200),
+            ("/internal/calls/group-live", "a", 403),
             ("/internal/resolve", "b", 422),
             ("/internal/push/session", "b", 422),
             ("/internal/push/session", "a", 422),  # Notifications still has access.
@@ -181,6 +183,9 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
         ("notifications", "/internal/web-push/ring", "WEB_CALL_RPC_KEY"),
         ("calls", "/internal/calls/web-push-claim", "WEB_CALL_RPC_KEY"),
         ("chat", "/internal/calls/peers", "CALLS_CHAT_RPC_KEY"),
+        ("chat", "/internal/calls/group-rights", "CALLS_CHAT_RPC_KEY"),
+        ("notifications", "/internal/calls/group-invite", "WEB_CALL_RPC_KEY"),
+        ("calls", "/internal/calls/group-verify", "WEB_CALL_RPC_KEY"),
         ("notifications", "/internal/voip/verify", "VOIP_RPC_KEY"),
         ("notifications", "/internal/voip/ring", "VOIP_RPC_KEY"),
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),

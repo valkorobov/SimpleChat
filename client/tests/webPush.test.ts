@@ -146,6 +146,19 @@ test('the worker checks local consent on every delivery, including delayed full 
   assert.equal((await sw.push({ ...security, login: false })).options.body, 'Событие безопасности')
 })
 
+test('room invitations are scoped to message consent and never retain the link, name or media grants', async () => {
+  const sw = worker(first)
+  const room_id = crypto.randomUUID()
+  const data = { ...message, kind: 'room', room_id, code: 'secret', token: 'secret' }
+  const notification = await sw.push(data)
+  assert.deepEqual({ ...notification.options.data }, { binding_id: message.binding_id, kind: 'room', room_id })
+  await sw.click(notification.options.data)
+  sw.entries.set('owner', { ...first, events: { ...events, message: false } })
+  await sw.claim()
+  assert.equal(sw.replies.some(r => r.type === 'push.open'), false)
+  assert.equal((await sw.push(data)).options.data, null)
+})
+
 test('only an opted-in browser receives a live call hint and only one window can claim it', async () => {
   const owner = { ...first, events: { ...events, incoming_call: true } }
   const sw = worker(owner, true)

@@ -1,0 +1,14 @@
+# Test-only replacement for Calls. Never layer this on a running application.
+services:
+  calls:
+    image: node:24-alpine
+    command: ["node", "/probe.mjs"]
+    volumes:
+      - ../ops/livekit/probe/calls.mjs:/probe.mjs:ro
+    ports:
+      - "127.0.0.1:${SIMPLECHAT_SFU_PROBE_PORT:-17887}:8000"
+    environment:
+      SIMPLECHAT_WEB_ORIGIN: http://127.0.0.1:${SIMPLECHAT_SFU_PROBE_PORT:-17887}
+  livekit:
+    environment:
+      SIMPLECHAT_WEB_ORIGIN: http://127.0.0.1:${SIMPLECHAT_SFU_PROBE_PORT:-17887}

@@ -36,7 +36,7 @@ _CREATE = """
 local prior = redis.call('GET', KEYS[4])
 if prior then return prior end
 if redis.call('EXISTS', KEYS[6]) > 0 then return 'draining' end
-if redis.call('EXISTS', KEYS[2], KEYS[3]) > 0 then return 'busy' end
+if redis.call('EXISTS', KEYS[2], KEYS[3], KEYS[7], KEYS[8]) > 0 then return 'busy' end
 local count = redis.call('INCR', KEYS[5])
 if count == 1 then redis.call('EXPIRE', KEYS[5], 60) end
 if count > 10 then return 'limited' end
@@ -264,11 +264,13 @@ class CallStore:
         )
         cid = await self.redis.eval(
             _CREATE,
-            6,
+            8,
             *self.keys(room)[:3],
             f"{self.prefix}request:{endpoint.account}:{request}",
             f"{self.prefix}limit:{endpoint.account}",
             self.drain_key,
+            f"{self.prefix}group:busy:{endpoint.account}",
+            f"{self.prefix}group:busy:{recipient}",
             str(room.id),
             serialized(room),
             RING,

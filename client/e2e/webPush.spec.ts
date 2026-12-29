@@ -1,6 +1,6 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import { expect, test, type BrowserContext, type Page, type Route, type Worker } from '@playwright/test'
-import { button, createGroup, register } from './chat'
+import { button, createGroup, invite, join, register } from './chat'
 import { invitePair } from './invites'
 import type { WebEvents } from '../src/api/webPush'
 
@@ -123,6 +123,81 @@ function click(worker: Worker, notification: NotificationView) {
     await done
   }, notification)
 }
+
+test('Групповой звонок доступен из панели, Web Push открывает только актуальный просмотр', async ({
+  page, context, browser, browserName, baseURL,
+}) => {
+  test.skip(process.env.SIMPLECHAT_E2E_GROUP_CALLS !== '1' || browserName !== 'chromium', 'Нужны LiveKit и Service Worker')
+  test.setTimeout(120000)
+  const { id, status } = await install(context)
+  const [a, b] = invitePair('GPA', 'GPB')
+  const [c] = invitePair('GPC', 'GPD')
+  const suffix = randomBytes(5).toString('hex')
+  const account = 'peer_' + suffix
+  const other = 'friend_' + suffix
+  const host = await browser.newPage({ baseURL, ignoreHTTPSErrors: true })
+  const peer = await browser.newPage({ baseURL, ignoreHTTPSErrors: true, viewport: { width: 390, height: 750 } })
+  try {
+    await Promise.all([register(host, a, 'owner_' + suffix, 'Алиса'), register(page, b, account, 'Борис'),
+      register(peer, c, other, 'Лена')])
+    await settings(page)
+    await button(page, 'Включить уведомления').click()
+    await expect(button(page, 'Отключить уведомления')).toBeVisible()
+    const worker = context.serviceWorkers().find(entry => entry.url().endsWith('/sw.js'))!
+    await page.goto('/chats')
+    const url = await createGroup(host, 'Друзья')
+    for (const [member, username] of [[page, account], [peer, other]] as const) {
+      await invite(host, username)
+      await join(member, url, 'Друзья')
+      await host.bringToFront()
+      await button(host, 'Закрыть').click()
+      await expect(host.getByRole('dialog')).toHaveCount(0)
+    }
+    await button(host, 'Позвонить').click()
+    await button(host, 'Начать голосовой звонок').click()
+    const [started] = await Promise.all([
+      host.waitForResponse(res => new URL(res.url()).pathname.endsWith('/start') && res.request().method() === 'POST'),
+      button(host, 'Начать звонок').click(),
+    ])
+    expect(started.ok()).toBe(true)
+    const { room } = await started.json()
+    expect(room.chat_id).toBe(new URL(url).pathname.split('/').at(-1))
+    expect(room.access).toBe('members')
+    for (const member of [peer, page]) {
+      await member.bringToFront()
+      await expect(member.getByText('Идёт звонок')).toBeVisible()
+      await button(member, 'Присоединиться').click()
+      const preview = member.getByRole('dialog', { name: 'Групповой звонок' })
+      await expect(preview.getByRole('button', { name: 'Запросить вход' })).toHaveCount(0)
+      await preview.getByRole('button', { name: 'Присоединиться' }).click()
+      await expect(member.getByTestId('room-gallery')).toBeVisible()
+    }
+    for (const member of [host, peer, page]) {
+      await expect(member.getByTestId('room-gallery').getByRole('button', { name: /^Закрепить / })).toHaveCount(3)
+    }
+    const lobby = page.getByRole('dialog', { name: 'Групповой звонок' })
+    const [left] = await Promise.all([
+      page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/leave')),
+      button(page, 'Выйти из звонка').click(),
+    ])
+    expect(left.ok()).toBe(true)
+    const notification = await push(worker, {
+      v: 1, job_id: randomUUID(), binding_id: id, kind: 'room', room_id: room.id, revision: status.revision,
+    })
+    expect(notification.body).toBe('Приглашение в групповой звонок')
+    await click(worker, notification)
+    await expect(lobby.getByRole('button', { name: 'Присоединиться' })).toBeVisible()
+    await expect(page.getByTestId('room-gallery')).toHaveCount(0)
+    await lobby.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await button(host, 'Участники и приглашения').click()
+    await button(host, 'Завершить для всех').click()
+    await button(host, 'Завершить для всех').click()
+    await expect(page.getByText('Идёт звонок')).toHaveCount(0)
+    await click(worker, notification)
+    await expect(lobby.getByText('Звонок недоступен.')).toBeVisible()
+    await expect(page.getByTestId('room-gallery')).toHaveCount(0)
+  } finally { await Promise.all([host.close(), peer.close()]) }
+})
 
 test('Новая сессия проверяет доступность Web Push без автоматической подписки', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Нужны браузерные Push API')

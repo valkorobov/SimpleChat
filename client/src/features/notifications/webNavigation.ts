@@ -3,7 +3,8 @@ import { getSecurityEvent } from '../../api/security'
 import { api } from '../../api/transport'
 import { webStatus } from '../../api/webPush'
 import { pushState } from '../../platform/browserPush'
-import { decodeCallPush, decodePush } from '../../sync/push'
+import { decodeCallPush, decodePush, decodeRoomPush } from '../../sync/push'
+import { roomLinks } from '../../platform/roomPath'
 import { useCallInvitations } from '../calls'
 import { useChats, useSelectChat } from '../chatContext'
 
@@ -44,14 +45,14 @@ export function useWebNavigation(session: string, refresh: () => void) {
       pending?.abort()
       pending = new AbortController()
       const { signal } = pending
-      const hint = decodeCallPush(data.hint) ?? decodePush(data.hint)
+      const hint = decodeRoomPush(data.hint) ?? decodeCallPush(data.hint) ?? decodePush(data.hint)
       if (!hint) return
       const current = () => !signal.aborted && Date.now() < data.expires && api.current()?.session_id === session
       const valid = async () => current() && await pushState(owner =>
         owner?.session === session && !owner.suspended && !owner.manual && owner.pending !== 'off' &&
         owner.binding === data.hint.binding_id && (hint.kind === 'incoming_call'
           ? !owner.pending && owner.events?.incoming_call === true && owner.callsAvailable === true && owner.revision === hint.revision
-          : owner.events?.[hint.kind] !== false)) && current()
+          : owner.events?.[hint.kind === 'room' ? 'message' : hint.kind] !== false)) && current()
       if (!await valid()) return
       if (hint.kind === 'incoming_call') {
         return invitations.open({
@@ -67,7 +68,13 @@ export function useWebNavigation(session: string, refresh: () => void) {
       if ((await api.restore())?.session_id !== session || !current()) return
       const status = await webStatus(session, signal)
       if (!current() || !status.binding || status.binding.binding_id !== data.hint.binding_id ||
-          status.binding.events?.[hint.kind] === false) return
+          status.binding.events?.[hint.kind === 'room' ? 'message' : hint.kind] === false) return
+      if (hint.kind === 'room') {
+        if (!await valid()) return
+        actions.current.show(null)
+        roomLinks.set({ id: hint.id })
+        return
+      }
       if (hint.kind === 'security') {
         const entry = await getSecurityEvent(session, hint.eventId, signal)
         if (entry.id === hint.eventId && await valid()) actions.current.show({ eventId: hint.eventId })

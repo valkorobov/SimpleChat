@@ -20,6 +20,12 @@ type Hint = ChatHint | { kind: 'security'; eventId: number }
 const uuid = (id: unknown): id is string => typeof id === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
 
+export function decodeRoomPush(value: unknown) {
+  if (!value || typeof value !== 'object') return null
+  const { kind, room_id } = value as Record<string, unknown>
+  return kind === 'room' && uuid(room_id) ? { kind, id: room_id } as const : null
+}
+
 // Web only. A late click can still explain why the invitation is gone.
 // Only the server snapshot may supply a name or the available answers.
 export function decodeCallPush(value: unknown) {

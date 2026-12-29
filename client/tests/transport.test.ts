@@ -421,12 +421,13 @@ test('a socket authenticates with a fresh ticket after disconnection and stops o
   const first = sockets[0];
   first.onopen?.(new Event('open'));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ping"}' }));
-  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ready","presence":true,"calls":true}' }));
+  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ready","presence":true,"calls":true,"group_calls":true}' }));
+  first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"room.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"call.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"user.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"presence.changed"}' }));
   first.onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"ping"}' }));
-  assert.deepEqual(updates, [undefined, 'call.changed', 'user.changed', 'presence.changed']);
+  assert.deepEqual(updates, [undefined, 'room.changed', 'call.changed', 'user.changed', 'presence.changed']);
   // A silent half-open socket is replaced even if the OS never delivers close.
   t.mock.timers.tick(30001);
   t.mock.timers.tick(1300);
@@ -445,8 +446,10 @@ test('a socket authenticates with a fresh ticket after disconnection and stops o
   assert.equal(updates.filter(event => event === 'call.changed').length, 1);
   // A legacy server never promised heartbeats. Keep chat delivery connected.
   t.mock.timers.tick(60000);
-  assert.deepEqual(states, [[true, true, true, false], [false, false, false, false], [true, true, false, false],
-    [false, false, false, false], [true, false, false, false]]);
+  sockets[2].onmessage?.(new MessageEvent('message', { data: '{"v":1,"type":"room.changed"}' }));
+  assert.equal(updates.filter(event => event === 'room.changed').length, 1);
+  assert.deepEqual(states, [[true, true, true, false, true], [false, false, false, false, false], [true, true, false, false, false],
+    [false, false, false, false, false], [true, false, false, false, false]]);
   await api.logout();
   t.mock.timers.tick(60000);
   await new Promise<void>(resolve => setImmediate(resolve));

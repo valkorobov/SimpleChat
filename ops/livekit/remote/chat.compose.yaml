@@ -1,0 +1,21 @@
+# Overrides for the SimpleChat host. Combine with backend/compose.yaml.
+services:
+  calls:
+    environment:
+      SIMPLECHAT_GROUP_CALLS: ${SIMPLECHAT_GROUP_CALLS:-0}
+      SIMPLECHAT_LIVEKIT_KEY: ${SIMPLECHAT_LIVEKIT_KEY:?Set the LiveKit API key}
+      SIMPLECHAT_LIVEKIT_SECRET: ${SIMPLECHAT_LIVEKIT_SECRET:?Set the LiveKit signing secret}
+      SIMPLECHAT_SFU_SECRET: ${SIMPLECHAT_SFU_SECRET:?Set a separate admission service secret}
+      SIMPLECHAT_LIVEKIT_URL: ${SIMPLECHAT_LIVEKIT_URL:?Set the public WSS URL}
+      SIMPLECHAT_LIVEKIT_INTERNAL: http://${SIMPLECHAT_SFU_PRIVATE_IP:?Use the SFU host VPN IPv4 address}:7880
+      SIMPLECHAT_SFU_GATEWAY: http://${SIMPLECHAT_SFU_PRIVATE_IP:?Use the SFU host VPN IPv4 address}:8080
+  sfu-callback:
+    image: caddy:2-alpine
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/config, /data]
+    ports:
+      - "${SIMPLECHAT_CALLS_PRIVATE_IP:?Use the Calls host VPN IPv4 address}:8000:8000"
+    volumes:
+      - ../ops/livekit/remote/Callback.Caddyfile:/etc/caddy/Caddyfile:ro

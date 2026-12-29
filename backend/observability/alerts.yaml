@@ -1,6 +1,17 @@
 groups:
   - name: simplechat
     rules:
+      - alert: GroupCallAccessCheckFailed
+        expr: sum(increase(simplechat_group_reconcile_total{result="error"}[1m])) > 1
+        labels: {severity: warning}
+        annotations:
+          summary: "Не удаётся подтвердить состояние групповых звонков. Проверьте Calls, Chat, Identity и SFU."
+      - alert: GroupCallWaitingRoomFull
+        expr: max(simplechat_group_participants{state="waiting"}) >= 24
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "В очередях групповых звонков ожидают не менее 24 человек."
       - alert: DeadLetterPublished
         expr: sum(increase(kafka_partition_current_offset_ratio{topic="delivery.dlq.v1"}[5m])) > 0
         labels: {severity: warning}

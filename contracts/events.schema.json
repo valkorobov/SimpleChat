@@ -20,7 +20,7 @@
       "required": ["v", "type"],
       "properties": {
         "v": { "const": 1 },
-        "type": { "enum": ["call.changed", "user.changed", "presence.changed", "ping"] }
+        "type": { "enum": ["call.changed", "room.changed", "user.changed", "presence.changed", "ping"] }
       }
     },
     {
@@ -40,6 +40,7 @@
         },
         "typing": { "const": true },
         "calls": { "const": true },
+        "group_calls": { "const": true },
         "video": { "const": true },
         "presence": {
           "const": true

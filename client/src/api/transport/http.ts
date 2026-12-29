@@ -146,7 +146,7 @@ export class Transport {
   }
 
   openSocket(presence = true) {
-    const url = this.storage.origin().replace(/^http/, 'ws') + '/v1/events?' + (presence ? 'presence=1&' : '') + 'calls=1&video=1' + (presence ? '&typing=1' : '');
+    const url = this.storage.origin().replace(/^http/, 'ws') + '/v1/events?' + (presence ? 'presence=1&' : '') + 'calls=1&video=1' + (presence ? '&typing=1&rooms=1' : '');
     if (this.storage.client === 'web') return new WebSocket(url);
     // React Native supports a third argument for native handshake headers.
     const NativeSocket: new (url: string, protocols: undefined,
@@ -167,7 +167,7 @@ export class Transport {
     } };
   }
 
-  private async send<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  private async send<T>(path: string, options: RequestOptions = {}, omitCookies = false): Promise<T> {
     const { method = 'GET', signal, sessionId, body, activity } = options;
     if (signal?.aborted) throw cancelled();
     const web = this.storage.client === 'web';
@@ -188,7 +188,7 @@ export class Transport {
     const timeout = setTimeout(abort, options.binary ? 120000 : 10000);
     try {
       const response = await fetch(this.storage.origin() + '/v1' + path, {
-        method, headers, signal: controller.signal, credentials: web ? 'same-origin' : 'omit',
+        method, headers, signal: controller.signal, credentials: web && !omitCookies ? 'same-origin' : 'omit',
         cache: 'no-store', redirect: 'error', body: JSON.stringify(body),
       });
       if (!response.ok) {
@@ -232,8 +232,8 @@ export class Transport {
   }
 
   // A pre-login challenge cannot refresh, impersonate, or replace a session.
-  anonymous<T>(path: string, options: Omit<RequestOptions, 'sessionId'> = {}) {
-    return this.send<T>(path, { ...options, sessionId: undefined });
+  anonymous<T>(path: string, options: Omit<RequestOptions, 'sessionId'> & { omitCookies?: boolean } = {}) {
+    return this.send<T>(path, { ...options, sessionId: undefined }, options.omitCookies);
   }
 
   async authenticate(path: string, body: unknown, signal?: AbortSignal): Promise<Session | LoginApproval> {

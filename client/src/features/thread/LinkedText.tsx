@@ -4,6 +4,8 @@ import { ActionGroup } from '../../ui/controls'
 import { target, typography } from '../../ui/metrics'
 import { useTheme } from '../../ui/theme'
 import { ChatContext } from '../chatContext'
+import { credentials } from '../../platform/credentials'
+import { roomLink, roomLinks } from '../../platform/roomPath'
 import type { MessagePart } from './links'
 import { strings } from './strings'
 
@@ -18,7 +20,13 @@ function standalone(parts: MessagePart[], index: number) {
 }
 
 function webLink(part: Link, index: number, color: string, separate: boolean) {
+  const room = roomLink(part.href, credentials.origin())
   return <a key={index} href={part.href} tabIndex={0} target="_blank" rel="noopener noreferrer"
+    onClick={room ? event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
+      event.preventDefault()
+      roomLinks.set(room)
+    } : undefined}
     style={{ color, textDecoration: 'underline', overflowWrap: 'anywhere',
       ...(separate && {
         minHeight: target, minWidth: target, boxSizing: 'border-box',
@@ -93,7 +101,9 @@ function NativeLink({ href, text, color, onLongPress }: {
       // Accessibility activations can arrive without a touch sequence.
       if (nativeEvent.touches && !start.current) return
       try {
-        await Linking.openURL(href)
+        const room = roomLink(href, credentials.origin())
+        if (room) roomLinks.set(room)
+        else await Linking.openURL(href)
       } catch {
         Alert.alert(strings.linkFailed)
       }

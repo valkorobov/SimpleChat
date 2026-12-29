@@ -10,6 +10,7 @@ import { outgoingStatus } from '../../sync/read'
 import { isIOS } from '../../platform/apple'
 import { useKeyboardInset } from '../../ui/tablet'
 import { PhoneToolbar } from './PhoneHeader'
+import { RoomPanel } from '../groupCalls'
 import { Avatar } from '../../ui/Avatar'
 import { AppText, IconButton, Loading, Spinner } from '../../ui/controls'
 import { nativeActions } from '../../ui/interactions'
@@ -111,6 +112,7 @@ export function Thread(props: ThreadProps) {
         </View>
       )}
       {Platform.OS === 'web' && !chat.blocked && <SkipToComposer />}
+      {chat.kind === 'group' && <RoomPanel key={chat.membership_id} chat={chat} />}
       <View style={styles.root}>
         <TransferNotice />
         {visit && <ReplyNavigation visit={visit} close={close} retry={() => open(visit.target, visit.source)} />}

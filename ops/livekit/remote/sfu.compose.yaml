@@ -1,0 +1,14 @@
+# Standalone media node. Only the two VPN peers may reach 7880 and 8080.
+services:
+  livekit:
+    extends:
+      file: ../../../backend/livekit.compose.yaml
+      service: livekit
+    build: ..
+    extra_hosts:
+      calls: ${SIMPLECHAT_CALLS_PRIVATE_IP:?Use the Calls host VPN IPv4 address}
+    ports:
+      - "${SIMPLECHAT_SFU_PRIVATE_IP:?Use the SFU host VPN IPv4 address}:7880:7880"
+      - "${SIMPLECHAT_SFU_PRIVATE_IP:?Use the SFU host VPN IPv4 address}:8080:8080"
+networks:
+  sfu: {}
