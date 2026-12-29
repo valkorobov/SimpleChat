@@ -3,7 +3,7 @@
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, bindparam, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -16,11 +16,32 @@ from simplechat.conversations.infrastructure.persistence.models import (
 from simplechat.conversations.infrastructure.persistence.repository import lock_pair
 from simplechat.media.infrastructure.persistence.models import AssetRow
 from simplechat.messaging.application.ports.inbound import ForwardMessage, ForwardOrigin
+from simplechat.messaging.application.ports.outbound import Submission
 from simplechat.messaging.infrastructure.persistence.models import MessageRow
+from simplechat.messaging.infrastructure.persistence.repository import submission_from_row
 from simplechat.shared.errors import AppError
 from simplechat.shared.runtime import SystemClock
 
 COPY_TTL = timedelta(minutes=15)
+
+_LOCK_KEY = text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 1))")
+# Read both unique keys after acquiring the lock. The single-row anchor keeps
+# pending copies visible even when the corresponding message does not exist yet.
+_SUBMISSION = (
+    select(MessageRow, AssetRow.forward_digest)
+    .select_from(select(literal(1)).subquery())
+    .outerjoin(
+        MessageRow,
+        and_(
+            MessageRow.sender_id == bindparam("actor"),
+            MessageRow.client_message_id == bindparam("key"),
+        ),
+    )
+    .outerjoin(
+        AssetRow,
+        and_(AssetRow.owner_id == bindparam("actor"), AssetRow.forward_key == bindparam("key")),
+    )
+)
 
 
 class ForwardStore:
@@ -45,19 +66,15 @@ class ForwardStore:
         )
         return {key: title for key, title in rows}.get(cmd.source_chat_id)
 
-    async def reserve(self, actor: UUID, key: UUID, digest: bytes) -> None:
+    async def reserve(self, actor: UUID, key: UUID, digest: bytes) -> Submission | None:
         # All message kinds share one idempotency namespace, including in-flight copies.
-        await self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 1))"),
-            {"key": f"{actor}:{key}"},
-        )
-        existing = await self.session.scalar(
-            select(AssetRow.forward_digest).where(
-                AssetRow.owner_id == actor, AssetRow.forward_key == key
-            )
-        )
+        await self.session.execute(_LOCK_KEY, {"key": f"{actor}:{key}"})
+        message, existing = (
+            await self.session.execute(_SUBMISSION, {"actor": actor, "key": key})
+        ).one()
         if existing is not None and existing != digest:
             raise AppError("idempotency_conflict", 409)
+        return submission_from_row(message)
 
     async def origins(self, actor: UUID, chat: UUID, copies: set[UUID]) -> list[ForwardOrigin]:
         original = aliased(MessageRow)

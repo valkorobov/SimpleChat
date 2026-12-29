@@ -4,17 +4,21 @@ import argparse
 import asyncio
 import json
 import platform
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter as clock
 from uuid import UUID
 
 import httpx
+from client_metrics import Traffic, observe_pool, verify_window
 from fixture import environment, verify_inbox_mode
-from read_metrics import cpu_metrics, host_window, observers
+from probe_results import diagnostics, difference, explain_writes, probe_database
+from read_metrics import host_window, observers
 from reads import directory, require
 from run import Load, summary
+from send_audit import reconcile, replay, wait_for_writers
+from window_metrics import Timeline
 
 MODES = ("v1", "v2", "v2-preview")
 CASES = (
@@ -35,22 +39,48 @@ def parse_args(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--modes", default="v1", help=", ".join(MODES))
     parser.add_argument(
-        "--cases", default=",".join(CASES), help=", ".join(CASES) + " or capacity alone"
+        "--cases",
+        default=",".join(CASES),
+        help=", ".join(CASES) + ", single or capacity alone",
     )
     parser.add_argument("--pairs", type=int, default=1)
     parser.add_argument("--seconds", type=int, default=15)
+    parser.add_argument("--messages-per-second", default="20", help="Rates, e.g. 5,10,15,20")
+    parser.add_argument(
+        "--recover",
+        action="store_true",
+        help="Replay unacknowledged sends after verification",
+    )
+    parser.add_argument(
+        "--strict", action="store_true", help="Check send and read latency objectives"
+    )
     parser.add_argument("--list-samples", type=int, default=40)
     parser.add_argument("--diagnostics", action="store_true")
+    parser.add_argument(
+        "--publication",
+        choices=("normal", "muted", "paused"),
+        default="normal",
+        help="Diagnostic control on the disposable Chat database only",
+    )
     args = parser.parse_args(argv)
-    for name, choices in (("modes", MODES), ("cases", (*CASES, "capacity"))):
+    for name, choices in (("modes", MODES), ("cases", (*CASES, "single", "capacity"))):
         selected = getattr(args, name).split(",")
         if len(set(selected)) != len(selected) or not set(selected) <= set(choices):
             parser.error(f"--{name}: expected unique comma-separated values from {choices}")
         setattr(args, name, selected)
     if "capacity" in args.cases and len(args.cases) > 1:
         parser.error("Use --cases capacity alone. It requires a different seed.")
-    if not (1 <= args.seconds <= 60 and 1 <= args.list_samples <= 500 and 1 <= args.pairs <= 10):
-        parser.error("Use 1–60 seconds, 1–500 list samples and 1–10 pairs")
+    if args.publication != "normal" and (args.strict or set(args.cases) - {"private", "write"}):
+        parser.error("Publication controls are for private/write diagnosis only, not acceptance")
+    try:
+        rates = [int(x) for x in args.messages_per_second.split(",")]
+    except ValueError:
+        parser.error("Expected comma-separated integer rates")
+    if len(set(rates)) != len(rates) or not all(1 <= r <= 20 for r in rates):
+        parser.error("Use unique rates between 1 and 20 messages per second")
+    args.messages_per_second = rates
+    if not (1 <= args.seconds <= 300 and 1 <= args.list_samples <= 500 and 1 <= args.pairs <= 10):
+        parser.error("Use 1–300 seconds, 1–500 list samples and 1–10 pairs")
     return args
 
 
@@ -68,16 +98,15 @@ def schedule(options):
 
 
 class DiagnosticLoad(Load):
-    expected_pushes = 0
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.traffic = Traffic()
 
     async def api(self, user, path, **kwargs):
         delay = {"staggered.list": 0.125, "staggered.history": 0.375}.get(kwargs.get("label"))
         if delay:
             await asyncio.sleep(delay)
-        row = await super().api(user, path, **kwargs)
-        if row and kwargs.get("expected") == 201:
-            self.expected_pushes += 199 if path == f"/chats/{self.chats[0]}/messages" else 1
-        return row
+        return await super().api(user, path, **kwargs)
 
     async def samples(self, phase, second):
         if phase in ("combined", "staggered"):
@@ -94,57 +123,49 @@ class DiagnosticLoad(Load):
                 self.errors["page_size"] += 1
 
     async def search(self, profiles, seconds):
-        begin = clock()
-        for i in range(4 * seconds):
-            await asyncio.sleep(max(0, begin + i / 4 - clock()))
-            name = f"load{i:04}"
-            row = await self.api(20 + i, "/profiles/by-username/@" + name.upper(), label="search")
+        async def lookup(i):
+            name = f"load{i % len(profiles):04}"
+            row = await self.api(
+                20 + i % 280, "/profiles/by-username/@" + name.upper(), label="search"
+            )
             if row and (row["username"] != name or row["account_id"] != profiles[name]):
                 self.errors["wrong_profile"] += 1
 
-    async def writes(self, case, seconds, profiles):
+        begin = clock()
         async with asyncio.TaskGroup() as jobs:
-            jobs.create_task(self.phase(case, 20, seconds, private_only=case == "private"))
+            for i in range(4 * seconds):
+                await asyncio.sleep(max(0, begin + i / 4 - clock()))
+                jobs.create_task(lookup(i))
+
+    async def writes(self, case, seconds, profiles, rate=20, *, strict=False):
+        self.traffic.begin = clock()
+        async with asyncio.TaskGroup() as jobs:
+            jobs.create_task(
+                self.phase(
+                    case,
+                    rate,
+                    seconds,
+                    private_only=case in ("private", "single"),
+                    retry_at=min(1, rate - 1),
+                )
+            )
             if case in ("search", "combined", "staggered"):
                 jobs.create_task(self.search(profiles, seconds))
-        if len(self.accepted) != 20 * seconds:
+        if len(self.accepted) != rate * seconds:
             self.errors["incomplete_workload"] += 1
+        verify_window(self, case, seconds, rate, strict)
 
     def result(self):
         return {
             "accepted": len(self.accepted),
             "retries": self.retries,
+            "client": self.traffic.report(self.sends),
             "http": dict(self.statuses),
             "operations": dict(self.operations),
             "errors": dict(self.errors),
             "milliseconds": {k.split(".")[-1]: summary(v) for k, v in self.metrics.items()},
             "bytes": {k.split(".")[-1]: summary(v, 1) for k, v in self.sizes.items()},
         }
-
-
-async def diagnostics(stack):
-    async def read(role):
-        raw = await stack.compose("exec", "-T", role, "cat", "/tmp/inbox-metrics.json")
-        return role, json.loads(raw)
-
-    return dict(await asyncio.gather(read("chat"), read("inbox")))
-
-
-def difference(before, after):
-    result = {}
-    for role, values in after.items():
-        result[role] = {}
-        for key, (count, total, peak) in values.items():
-            n, s, _ = before[role].get(key, [0, 0, 0])
-            if count > n:
-                result[role][key] = {
-                    "n": count - n,
-                    "sum": round(total - s, 7),
-                    "max_since_start": peak,
-                }
-            elif count < n:
-                raise RuntimeError("Server counters were reset")
-    return result
 
 
 def check_snapshot(result, errors):
@@ -166,6 +187,22 @@ async def outbox(db):
         FROM service_outbox
     """)
     return dict(row)
+
+
+@asynccontextmanager
+async def publication(db, mode):
+    if mode != "paused":
+        yield
+        return
+    # Same key as transport.publish_batch, but held by the fixture connection.
+    # Other sessions keep writing the real outbox. Release before reconciliation.
+    key = "hashtextextended('sc_chat', 70156)"
+    async with asyncio.timeout(10):
+        await db.execute(f"SELECT pg_advisory_lock({key})")
+    try:
+        yield
+    finally:
+        await db.execute(f"SELECT pg_advisory_unlock({key})")
 
 
 async def received(stack):
@@ -205,43 +242,84 @@ def host():
 
 
 @asynccontextmanager
-async def window(stack, snapshot, result, detailed):
+async def window(stack, snapshot, result, detailed, traffic):
     db = stack.databases["chat"]
+
+    async def queues():
+        return {
+            "outbox": await outbox(db),
+            "notifications": await received(stack) - result["settle"]["notifications"],
+        }
+
     if detailed:
+        traffic.diagnostics = True
         await asyncio.sleep(1.1)  # exclude warmup counters and the preceding window
         counters = await diagnostics(stack)
     result["outbox_start"] = await outbox(db)
     before, _ = await snapshot()
     start = host()
-    begin = clock()
+    timeline = Timeline(snapshot, before)
     try:
-        async with host_window() as metrics:
-            yield
+        async with (
+            host_window() as metrics,
+            probe_database(stack, result) if detailed else nullcontext(),
+            timeline.during(result, queues),
+        ):
+            yield timeline
     finally:
         end = host()
-        elapsed = clock() - begin
         after, memory = await snapshot()
-        cpu = cpu_metrics(before, after, 0)
-        del cpu["seconds_per_gib"]
         if start and end and end[0] > start[0]:
             metrics.update(
                 cpu_busy_pct=round(100 * (1 - (end[1] - start[1]) / (end[0] - start[0])), 2),
                 cpu0_khz=[start[2], end[2]],
             )
         result.update(
-            seconds=round(elapsed, 3),
-            cpu=cpu,
+            **timeline.elapsed(after),
             memory=memory,
             host=metrics,
             outbox_end=await outbox(db),
         )
         if detailed:
             await asyncio.sleep(1.2)  # allow the server's one-second metrics flush
-            result["server"] = difference(counters, await diagnostics(stack))
+            result["server"] = difference(counters, await diagnostics(stack), traffic.traces)
+
+
+async def finish_writes(stack, load, result, timeline, recover):
+    db = stack.databases["chat"]
+    if any(not isinstance(s.status, int) for s in load.sends):
+        await wait_for_writers(db)
+    audit, found = await reconcile(load, db)
+    result["send_audit"] = audit
+    before = result["settle"]["notifications"]
+    target = before + audit["pushes"]
+    result["notifications_pending"] = max(0, target - await received(stack))
+    result["drain"] = await settle(stack, target, result)
+    result["until_drained"] = await timeline.sample()
+    if result["drain"]["notifications"] != target:
+        load.errors["wrong_notification_count"] += 1
+    if recover and any(not s.ack for s in load.sends):
+        result["recovery"] = await replay(load, db, found)
+        target = before + result["recovery"]["database"]["pushes"]
+        if (await settle(stack, target, result))["notifications"] != target:
+            load.errors["wrong_recovered_notification_count"] += 1
+    return target
 
 
 def save(report, output):
     output.write_text(json.dumps(report, indent=2) + "\n")
+
+
+def check_warmup(report, warmup, pair, mode, case):
+    if warmup.errors:
+        report["warmup_failure"] = {
+            "round": pair,
+            "mode": mode,
+            "case": case,
+            "operations": dict(warmup.operations),
+            "errors": dict(warmup.errors),
+        }
+        raise RuntimeError(f"Warmup failed: {dict(warmup.errors)}")
 
 
 async def switch(stack, mode, recreate):
@@ -422,11 +500,17 @@ async def measure(options, report):
         ) as http,
     ):
         report["backend_sha256"] = stack.source
+        report["chat_send_concurrency"] = stack.send_concurrency
+        report["chat_workers"] = stack.chat_workers
         profiles = {}
         if set(options.cases) & {"search", "combined", "staggered"}:
             profiles = await directory(stack, http, data[0])
         trigger = await db.fetchval("SELECT current_setting('simplechat.service', true)")
         require(trigger != "chat", "The seed connection must bypass message fan-out")
+        if options.diagnostics:
+            report["postgres_insert"] = await explain_writes(db)
+        if options.publication == "muted":
+            await db.execute("UPDATE memberships SET muted=true")
         if "lists" in options.cases:
             await prepare_mixed(db)
         if "capacity" in options.cases:
@@ -440,7 +524,7 @@ async def measure(options, report):
             await extend_sessions(stack)
             async with observers(stack, memory_roles=("chat", "inbox")) as snapshot:
 
-                async def run(case, reads=None, *, pair=pair, mode=mode):
+                async def run(case, reads=None, *, pair=pair, mode=mode, rate=None):
                     nonlocal target
                     load = DiagnosticLoad(http, data, tls, endpoint)
                     result = {
@@ -449,21 +533,38 @@ async def measure(options, report):
                         "case": case,
                         "complete": False,
                     }
+                    if rate is not None:
+                        result.update(rate=rate, scheduled=options.seconds * rate)
                     report["runs"].append(result)
                     save(report, options.output)
                     try:
                         result["settle"] = await settle(stack, target, result)
-                        async with window(stack, snapshot, result, options.diagnostics):
+                        async with (
+                            publication(db, options.publication),
+                            window(
+                                stack,
+                                snapshot,
+                                result,
+                                options.diagnostics,
+                                load.traffic,
+                            ) as timeline,
+                        ):
                             if case in CAPACITY:
                                 await capacity(load, case, reference)
                             elif reads is not None:
                                 await read_lists(load, case, reads, reference)
                             else:
-                                result["scheduled"] = options.seconds * 20
-                                await load.writes(case, options.seconds, profiles)
+                                await load.writes(
+                                    case,
+                                    options.seconds,
+                                    profiles,
+                                    rate,
+                                    strict=options.strict,
+                                )
                         if "scheduled" in result:
-                            target = result["settle"]["notifications"] + load.expected_pushes
-                            result["notifications_pending"] = max(0, target - await received(stack))
+                            target = await finish_writes(
+                                stack, load, result, timeline, options.recover
+                            )
                         if reads is not None and not load.errors:
                             cpu = result["cpu"]
                             cpu["seconds_per_1000_reads"] = {
@@ -503,10 +604,7 @@ async def measure(options, report):
                     for case in ("warm", "backlog", "mixed"):
                         warmup = DiagnosticLoad(http, data, tls, endpoint)
                         await read_lists(warmup, case, 5, reference)
-                        require(
-                            not warmup.errors,
-                            f"Read warmup failed: {dict(warmup.errors)}",
-                        )
+                        check_warmup(report, warmup, pair, mode, case)
                         await run(case, options.list_samples)
                     await advance(db, ids[:1])
                     await run("one_changed", 1)
@@ -517,13 +615,19 @@ async def measure(options, report):
                     await settle(stack, target)
                     warmup = DiagnosticLoad(http, data, tls, endpoint)
                     await warmup.samples("combined", 1)
-                    require(not warmup.errors, f"Write warmup failed: {dict(warmup.errors)}")
+                    check_warmup(report, warmup, pair, mode, "combined")
                     for case in cases:
-                        await run(case)
+                        for rate in options.messages_per_second:
+                            await extend_sessions(stack)
+                            await run(case, rate=rate)
         if set(options.cases) - {"lists", "capacity"}:
             async with asyncio.timeout(240):
                 report["queues"] = await stack.drain()
             report["written"] = await db.fetchval("SELECT count(*) FROM messages") - 100_199
+            require(
+                report["queues"]["inbox"] == target,
+                "Notification count changed after drain",
+            )
         report["complete"] = True
 
 
@@ -537,12 +641,23 @@ def main():
         "cases": options.cases,
         "rounds": options.pairs,
         "seconds": options.seconds,
+        "messages_per_second": options.messages_per_second,
+        "recover": options.recover,
+        "strict": options.strict,
         "list_samples": options.list_samples,
         "diagnostics": options.diagnostics,
+        "publication": options.publication,
         "runs": [],
     }
     try:
-        asyncio.run(measure(options, report))
+        with observe_pool():
+            asyncio.run(measure(options, report))
+    except (Exception, KeyboardInterrupt) as error:
+        # A failed startup or teardown can occur outside any measured window.
+        # Never copy raw subprocess or HTTP exception text to the report.
+        report["complete"] = False
+        report["exception_type"] = type(error).__name__
+        raise
     finally:
         report["finished_utc"] = datetime.now(UTC).isoformat()
         report["accepted"] = sum(r.get("accepted", 0) for r in report["runs"])

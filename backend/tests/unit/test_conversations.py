@@ -216,5 +216,5 @@ class TestConversationService(IsolatedAsyncioTestCase):
         self.store.access.assert_awaited_once_with(ACTOR, CHAT, lock=True)
         self.assertEqual(result.last_event_seq, 4)
         self.assertEqual(await self.service.advance(CHAT), 5)
-        self.store.advance.assert_awaited_once_with(CHAT)
+        self.store.advance.assert_awaited_once_with(CHAT, reveal=True)
         self.uow.transaction.assert_not_called()

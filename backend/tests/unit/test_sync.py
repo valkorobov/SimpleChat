@@ -47,19 +47,22 @@ async def test_append_uses_callers_transaction_to_queue_the_change() -> None:
     session.in_transaction.return_value = False
     with pytest.raises(RuntimeError):
         await journal.append(CHAT, 7, "message.created", OTHER)
-    session.add.assert_not_called()
+    session.execute.assert_not_awaited()
     session.in_transaction.return_value = True
     await journal.append(CHAT, 7, "message.created", OTHER)
-    row = session.add.call_args.args[0]
-    assert (row.chat_id, row.seq, row.kind, row.entity_id) == (CHAT, 7, "message.created", OTHER)
-    session.flush.assert_awaited_once()
-    (statement,) = session.execute.await_args.args
+    session.execute.assert_awaited_once()
+    statement, params = session.execute.await_args.args
     assert statement.table.name == "service_outbox"
-    assert statement.compile().params == {
-        "topic": "chat.events.v1",
-        "key": CHAT,
-        "kind": "chat.changed",
-        "payload": {"seq": 7, "kind": "message.created", "entity_id": str(OTHER)},
+    assert statement.compile().params["kind"] == "chat.changed"
+    assert params == {
+        "event_topic": "chat.events.v1",
+        "chat": CHAT,
+        "position": 7,
+        "event_kind": "message.created",
+        "entity": OTHER,
+        "action": None,
+        "subject": None,
+        "hint": {"seq": 7, "kind": "message.created", "entity_id": str(OTHER)},
     }
     session.commit.assert_not_called()
     session.rollback.assert_not_called()

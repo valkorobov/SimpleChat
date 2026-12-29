@@ -25,7 +25,7 @@ class ReadsTests(unittest.IsolatedAsyncioTestCase):
                 ([{}] * 300, [], [], {}),
                 True,
                 "localhost",
-                SimpleNamespace(source="fixture"),
+                SimpleNamespace(source="fixture", chat_workers=1, send_concurrency=0),
             )
 
         @asynccontextmanager

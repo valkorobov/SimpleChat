@@ -383,9 +383,14 @@ async def measure(options):
         ) as http,
     ):
         reader = await reader_metadata(stack)
+        chat_config = {
+            "chat_workers": stack.chat_workers,
+            "chat_send_concurrency": stack.send_concurrency,
+        }
         lists = await compare_lists(stack, http, data[0], options.list_samples)
         if options.lists_only:
             return {
+                **chat_config,
                 "backend_sha256": stack.source,
                 "inbox_mode": options.inbox_mode,
                 "file_delivery": reader,
@@ -416,6 +421,7 @@ async def measure(options):
                     # Preserve the incomplete run for diagnostics. Never turn it
                     # into a valid File Delivery comparison or log request bodies.
                     partial = {
+                        **chat_config,
                         "backend_sha256": stack.source,
                         "inbox_mode": options.inbox_mode,
                         "file_delivery": reader,
@@ -440,6 +446,7 @@ async def measure(options):
             for role in ("chat", READER)
         }
         return {
+            **chat_config,
             "finished_utc": datetime.now(UTC).isoformat(),
             "backend_sha256": stack.source,
             "inbox_mode": options.inbox_mode,

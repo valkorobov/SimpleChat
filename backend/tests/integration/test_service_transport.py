@@ -57,6 +57,28 @@ async def test_outbox_rollback_and_unacknowledged_batch_replay(engine: AsyncEngi
     assert broker.records[0]["event_id"] != broker.records[1]["event_id"]
 
 
+async def test_outbox_preserves_existing_trace_when_exporter_is_off(engine: AsyncEngine) -> None:
+    db = async_sessionmaker(engine, expire_on_commit=False)
+    parent = f"00-{'ab' * 16}-{'cd' * 8}-01"
+    async with db.begin() as session:
+        await session.execute(
+            text("SELECT set_config('simplechat.traceparent', :p, true)"), {"p": parent}
+        )
+        await emit(session, "chat.events.v1", uuid4(), "chat.changed", {"seq": 1})
+    async with db.begin() as session:
+        await emit(session, "chat.events.v1", uuid4(), "chat.changed", {"seq": 2})
+
+    class Recorder(Broker):
+        async def send(self, topic, record, *, key, headers):
+            expected = [("traceparent", parent.encode())] if not self.records else []
+            assert headers == expected
+            return await super().send(topic, record, key=key, headers=headers)
+
+    broker = Recorder()
+    broker.fail_at = None
+    assert await publish_batch(db, broker) == 2
+
+
 async def test_batch_waits_for_every_ack_before_deleting(engine: AsyncEngine) -> None:
     db = async_sessionmaker(engine, expire_on_commit=False)
     chat = uuid4()

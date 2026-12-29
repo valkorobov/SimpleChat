@@ -1,11 +1,13 @@
 import asyncio
 import os
+from contextlib import asynccontextmanager
 from threading import Event
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
-from simplechat.bootstrap.limits import BucketSet, RateLimited, RequestLimits
+from simplechat.bootstrap.limits import BucketSet, RateLimited, RequestLimits, SendAdmission
+from simplechat.shared.errors import AppError
 
 
 class TestRequestLimits(TestCase):
@@ -55,6 +57,90 @@ class TestRequestLimits(TestCase):
 
 
 class TestAdmission(IsolatedAsyncioTestCase):
+    async def test_send_admission_bounds_and_releases_waiters(self) -> None:
+        gate = SendAdmission(1)
+        enter = asynccontextmanager(gate.enter)
+        admitted = asyncio.Event()
+
+        async def send() -> None:
+            async with enter():
+                admitted.set()
+
+        async with enter():
+            pending = [asyncio.create_task(send()) for _ in range(128)]
+            await asyncio.sleep(0)
+            self.assertFalse(admitted.is_set())
+            with self.assertRaises(AppError) as rejected:
+                await send()
+            self.assertEqual(rejected.exception.status, 503)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            self.assertEqual(gate.waiting, 0)
+            with patch("asyncio.timeout", return_value=asyncio.timeout(0)):
+                with self.assertRaises(AppError) as expired:
+                    await send()
+                self.assertEqual(expired.exception.code, "service_unavailable")
+            self.assertEqual(gate.waiting, 0)
+        with self.assertRaises(RuntimeError):
+            async with enter():
+                raise RuntimeError("interrupted write")
+        async with asyncio.timeout(1):
+            await send()
+        self.assertTrue(admitted.is_set())
+
+    async def test_waiting_send_rechecks_auth_and_does_not_block_reads(self) -> None:
+        from httpx import ASGITransport, AsyncClient
+
+        from simplechat.bootstrap.directory import RemoteSessions
+        from simplechat.bootstrap.settings import Settings
+        from simplechat.main import create_app
+
+        with patch.dict(
+            os.environ,
+            SIMPLECHAT_CHAT_SEND_CONCURRENCY="1",
+            SIMPLECHAT_DATABASE_URL="postgresql+asyncpg://localhost/unused",
+        ):
+            app = create_app(Settings.from_env("chat"))
+        start = asyncio.Event()
+        proceed = asyncio.Event()
+        attempts = 0
+
+        async def resolve(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                start.set()
+                await proceed.wait()
+            raise AppError("unauthorized", 401)
+
+        path = f"/v1/chats/{UUID(int=1)}/messages"
+        headers = {
+            "X-SimpleChat-Client": "ios",
+            "Authorization": "Bearer " + "x" * 43,
+            "X-Session-Id": str(UUID(int=2)),
+            "X-Membership-Id": str(UUID(int=3)),
+        }
+        payload = {"kind": "text", "text": "test", "client_message_id": str(UUID(int=4))}
+        with patch.object(RemoteSessions, "resolve", resolve):
+            async with (
+                AsyncClient(
+                    transport=ASGITransport(app=app), base_url="https://chat.test", headers=headers
+                ) as client,
+                asyncio.timeout(3),
+                asyncio.TaskGroup() as tasks,
+            ):
+                first = tasks.create_task(client.post(path, json=payload))
+                await start.wait()
+                second = tasks.create_task(client.post(path, json=payload))
+                await asyncio.sleep(0)
+                self.assertEqual(attempts, 1)
+                self.assertEqual((await client.get(path)).status_code, 401)
+                self.assertEqual(attempts, 2)
+                proceed.set()
+        self.assertEqual(attempts, 3)
+        self.assertEqual([task.result().status_code for task in (first, second)], [401, 401])
+
     async def test_forwarded_headers_do_not_change_limits(self) -> None:
         from httpx import ASGITransport, AsyncClient
 
@@ -76,7 +162,48 @@ class TestAdmission(IsolatedAsyncioTestCase):
             self.assertEqual(rejected.status_code, 429)
             self.assertEqual(rejected.json(), {"code": "rate_limited"})
             self.assertTrue(1 <= int(rejected.headers["Retry-After"]) <= 60)
-            self.assertEqual(rejected.headers["Cache-Control"], "no-store")
+            for response in (first, rejected):
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+
+    async def test_privacy_headers_preserve_streaming_and_both_session_cookies(self) -> None:
+        from simplechat.main import PrivateResponses
+
+        cookies = [(b"set-cookie", b"access=test"), (b"set-cookie", b"refresh=test")]
+        receive = AsyncMock()
+        send = AsyncMock()
+
+        async def handler(scope, next_receive, next_send):
+            self.assertIs(next_receive, receive)
+            await next_send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [*cookies, (b"cache-control", b"public")],
+                }
+            )
+            await next_send({"type": "http.response.body", "body": b"one", "more_body": True})
+            self.assertEqual(send.await_count, 2)
+            await next_send({"type": "http.response.body", "body": b"two"})
+
+        app = PrivateResponses(handler, RequestLimits())
+        await app({"type": "http", "method": "POST", "path": "/v1/sessions"}, receive, send)
+        start, first, last = (call.args[0] for call in send.await_args_list)
+        self.assertCountEqual(
+            start["headers"],
+            [*cookies, (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff")],
+        )
+        self.assertEqual(first, {"type": "http.response.body", "body": b"one", "more_body": True})
+        self.assertEqual(last, {"type": "http.response.body", "body": b"two"})
+
+    async def test_websocket_and_lifespan_pass_through_unchanged(self) -> None:
+        from simplechat.main import PrivateResponses
+
+        for protocol in ("websocket", "lifespan"):
+            scope = {"type": protocol}
+            handler, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
+            await PrivateResponses(handler, RequestLimits())(scope, receive, send)
+            handler.assert_awaited_once_with(scope, receive, send)
 
     async def test_cancelled_hash_keeps_slot_until_worker_finishes(self) -> None:
         from simplechat.identity.infrastructure.integrations import _PasswordPool

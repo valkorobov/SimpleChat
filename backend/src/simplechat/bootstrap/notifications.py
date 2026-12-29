@@ -12,7 +12,7 @@ from uuid import UUID
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -242,6 +242,54 @@ async def _accept(
             ready[channel].set()
 
 
+_CLAIM_MESSAGES = text("""
+    WITH commands AS (
+        SELECT * FROM unnest(CAST(:ids AS uuid[]), CAST(:accounts AS uuid[]))
+            AS cmd(id, account)
+    ), claimed AS (
+        INSERT INTO service_inbox(consumer, event_id)
+        SELECT :consumer, id FROM commands
+        ON CONFLICT DO NOTHING RETURNING event_id
+    )
+    SELECT c.id FROM commands c JOIN claimed ON event_id=c.id
+    JOIN push_devices d ON d.account_id=c.account
+    ORDER BY d.id FOR KEY SHARE OF d
+""")
+
+
+async def _accept_messages(
+    database: Database, policy: WebPolicy, ready: dict[Channel, asyncio.Event], events: list[Event]
+) -> bool:
+    """Claim a burst of message alerts in one transaction, including recipients without devices."""
+    if any(e.topic != COMMANDS or e.kind != "push.message" for e in events):
+        return False
+    ids = [e.event_id for e in events]
+    if len(set(ids)) != len(ids):
+        return False  # let the ordinary inbox path establish the first occurrence
+    # Validate even commands for accounts without devices before committing markers.
+    for event in events:
+        UUID(event.payload["message_id"])
+        UUID(event.payload["membership_id"])
+    queued: set[Channel] = set()
+    async with database.begin() as session:
+        # Acquire device locks for the entire batch in the same order as
+        # token registration, even when Kafka delivers accounts in reverse.
+        eligible = set(
+            await session.scalars(
+                _CLAIM_MESSAGES,
+                {"consumer": GROUP, "ids": ids, "accounts": [e.key for e in events]},
+            )
+        )
+        for event in events:
+            if event.event_id in eligible:
+                # schedule still locks and rechecks the device, binding and subscription.
+                queued.update(await handle(session, event, policy=policy))
+    for channel in queued:
+        if channel in ready:
+            ready[channel].set()
+    return True
+
+
 async def prune(database: Database) -> None:
     async with database.begin() as db:
         expired_activities = delete(CallActivity).where(CallActivity.expires_at <= func.now())
@@ -313,7 +361,10 @@ async def running(
     async with asyncio.TaskGroup() as group:
         consumer = group.create_task(
             transport.consume(
-                GROUP, [COMMANDS, IDENTITY], partial(_accept, database, policy, ready)
+                GROUP,
+                [COMMANDS, IDENTITY],
+                partial(_accept, database, policy, ready),
+                batch=partial(_accept_messages, database, policy, ready),
             )
         )
         cleanup = group.create_task(_cleanup(database))

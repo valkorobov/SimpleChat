@@ -28,16 +28,25 @@ done
 
 # The observer joins just the service's PID namespace, with no network or
 # application credentials. Its CPU and memory are charged to a separate cgroup.
-# PID 1 is the server in both images. PSS may be inaccessible on some hosts.
+# With multiple Uvicorn workers PID 1 is their supervisor. Include its children.
 MEMORY = """
 import json, select, sys
 from pathlib import Path
 
-def mib(name, key):
-    for line in Path("/proc/1", name).read_text().splitlines():
+def kib(process, name, key):
+    for line in (process / name).read_text().splitlines():
         if line.startswith(key + ":"):
-            return round(int(line.split()[1]) / 1024, 2)
+            return int(line.split()[1])
     raise RuntimeError("Missing " + key)
+
+def processes():
+    root = Path("/proc/1")
+    children = root / "task/1/children"
+    ids = children.read_text().split() if children.exists() else []
+    return [root, *(root.parent / pid for pid in ids)]
+
+def mib(name, key):
+    return round(sum(kib(p, name, key) for p in servers) / 1024, 2)
 
 def pss():
     try:
@@ -47,6 +56,7 @@ def pss():
 
 print("ready", flush=True)
 while sys.stdin.readline():
+    servers = processes()
     start_pss = pss()
     start = peak = mib("status", "VmRSS")
     n = 1
@@ -57,6 +67,8 @@ while sys.stdin.readline():
     if not sys.stdin.readline():
         break
     peak = max(peak, mib("status", "VmRSS"))
+    if servers != processes():
+        raise RuntimeError("Service processes changed during sampling")
     print(json.dumps({"start_mib": start, "peak_mib": peak, "samples": n + 1,
                       "pss_start_mib": start_pss, "pss_end_mib": pss()}), flush=True)
 """
@@ -165,13 +177,14 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
                 if (await process.stdout.readline()).strip() != b"ready":
                     raise RuntimeError(f"Cannot monitor {role}")
 
-        async def snapshot():
-            for process in (*cpu.values(), *memory.values()):
+        async def snapshot(*, cpu_only=False):
+            samples = {} if cpu_only else memory
+            for process in (*cpu.values(), *samples.values()):
                 process.stdin.write(b"sample\n")
             async with asyncio.timeout(15):
                 return (
                     {role: int(await p.stdout.readline()) for role, p in cpu.items()},
-                    {role: json.loads(await p.stdout.readline()) for role, p in memory.items()},
+                    {role: json.loads(await p.stdout.readline()) for role, p in samples.items()},
                 )
 
         yield snapshot

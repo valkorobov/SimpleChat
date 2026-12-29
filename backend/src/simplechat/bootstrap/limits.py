@@ -3,7 +3,7 @@
 import asyncio
 import os
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from hashlib import blake2s
 from math import ceil
 from time import monotonic
@@ -18,6 +18,32 @@ class RateLimited(AppError):
     def __init__(self, retry_after: int) -> None:
         super().__init__("rate_limited", 429)
         self.retry_after = retry_after
+
+
+class SendAdmission:
+    """Bound simultaneous sends before opening a session RPC or a DB transaction."""
+
+    def __init__(self, concurrency: int) -> None:
+        self.slots = asyncio.BoundedSemaphore(concurrency)
+        self.waiting = 0
+
+    async def enter(self) -> AsyncIterator[None]:
+        # A burst can outlive the sender. Limit both the number of waiting
+        # requests and their age, and never retry or abort an admitted write.
+        if self.waiting >= 128:
+            raise AppError("service_unavailable", 503)
+        self.waiting += 1
+        try:
+            async with asyncio.timeout(10):
+                await self.slots.acquire()
+        except TimeoutError:
+            raise AppError("service_unavailable", 503) from None
+        finally:
+            self.waiting -= 1
+        try:
+            yield
+        finally:
+            self.slots.release()
 
 
 def _per_minute(name: str, default: int) -> int:

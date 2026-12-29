@@ -40,10 +40,13 @@ class Settings:
     social_limit: int = 3
     redis_url: str = field(default="", repr=False)
     push_key: bytes = field(default=b"", repr=False)
+    chat_send_concurrency: int = 0
 
     def __post_init__(self) -> None:
         if self.service not in ROLES:
             raise ValueError("Invalid SIMPLECHAT_SERVICE")
+        if not 0 <= self.chat_send_concurrency <= 128:
+            raise ValueError("SIMPLECHAT_CHAT_SEND_CONCURRENCY must be between 0 and 128")
         if self.service == "identity" and len(self.refresh_key) != 32:
             raise ValueError("Set SIMPLECHAT_REFRESH_KEY to 32 random bytes encoded as hex")
         if self.service == "notifications" and len(self.push_key) != 32:
@@ -66,6 +69,9 @@ class Settings:
         return cls(
             database_url=database_url() if DATABASES.get(service) else "",
             service=service,
+            chat_send_concurrency=int(os.getenv("SIMPLECHAT_CHAT_SEND_CONCURRENCY", "0"))
+            if service == "chat"
+            else 0,
             legacy_profiles=os.getenv("SIMPLECHAT_PROFILE_OWNER") == "identity",
             legacy_list=os.getenv("SIMPLECHAT_INBOX_OWNER") == "chat",
             legacy_files=os.getenv("SIMPLECHAT_FILES_OWNER") == "chat",

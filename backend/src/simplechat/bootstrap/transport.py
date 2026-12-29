@@ -3,22 +3,23 @@
 import asyncio
 import logging
 import os
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hmac import compare_digest
 from itertools import chain
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import httpx
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from opentelemetry.trace import SpanKind, StatusCode
+from opentelemetry.trace import NoOpTracer, SpanKind, StatusCode
 from pydantic import TypeAdapter
-from sqlalchemy import BigInteger, DateTime, Identity, delete, event, select, text
+from sqlalchemy import BigInteger, DateTime, Identity, Table, bindparam, delete, event, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import (
@@ -273,6 +274,19 @@ async def emit(
     await session.execute(insert(Outbox).values(topic=topic, key=key, kind=kind, payload=payload))
 
 
+_BATCH_LIMIT = 100
+# The publisher only reads these values. No tracked objects are needed.
+_PENDING = (
+    select(Outbox.__table__)
+    .where(Outbox.owner == text("current_user"))
+    .order_by(Outbox.id)
+    .limit(_BATCH_LIMIT)
+)
+_ACK = delete(cast(Table, Outbox.__table__)).where(
+    Outbox.id.in_(bindparam("published", expanding=True))
+)
+
+
 async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
     # One ordered publisher per service role, including across replicas. No business
     # rows are locked. A crash after the broker ack can replay this batch.
@@ -289,14 +303,7 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
             )
             return 0
         # Read a fresh snapshot after locking in case a previous publisher just committed.
-        rows = (
-            await session.scalars(
-                select(Outbox)
-                .where(Outbox.owner == text("current_user"))
-                .order_by(Outbox.id)
-                .limit(100)
-            )
-        ).all()
+        rows = (await session.execute(_PENDING)).all()
         telemetry.metrics.queue_checks.add(
             1, {"queue": "outbox", "result": "claimed" if rows else "empty"}
         )
@@ -309,6 +316,7 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
         # Enqueue in outbox order so records for a key stay ordered. The producer
         # can now batch by partition. Delete nothing until every delivery succeeds.
         deliveries: list[asyncio.Future[Any]] = []
+        tracing = not isinstance(telemetry.tracer, NoOpTracer)
         async with asyncio.timeout(10):
             with ExitStack() as spans:
                 try:
@@ -316,24 +324,30 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
                         event = Event(
                             row.event_id, row.topic, row.key, row.kind, row.payload, row.created_at
                         )
-                        spans.enter_context(
-                            telemetry.span(
-                                "kafka.publish",
-                                SpanKind.PRODUCER,
-                                source=row.traceparent or "",
-                                linked=True,
-                                attributes={
-                                    "messaging.system": "kafka",
-                                    "messaging.destination.name": row.topic,
-                                },
+                        # The writer may have had tracing enabled even if this
+                        # publisher has since restarted with tracing disabled.
+                        with_trace = tracing or bool(row.traceparent)
+                        if with_trace:
+                            spans.enter_context(
+                                telemetry.span(
+                                    "kafka.publish",
+                                    SpanKind.PRODUCER,
+                                    source=row.traceparent or "",
+                                    linked=True,
+                                    attributes={
+                                        "messaging.system": "kafka",
+                                        "messaging.destination.name": row.topic,
+                                    },
+                                )
                             )
-                        )
                         deliveries.append(
                             await producer.send(
                                 row.topic,
                                 _codec.dump_json(event),
                                 key=str(row.key).encode(),
-                                headers=[(k, v.encode()) for k, v in telemetry.headers().items()],
+                                headers=[(k, v.encode()) for k, v in telemetry.headers().items()]
+                                if with_trace
+                                else [],
                             )
                         )
                     await asyncio.gather(*deliveries)
@@ -343,9 +357,9 @@ async def publish_batch(database: Database, producer: AIOKafkaProducer) -> int:
                         if not future.cancel() and not future.cancelled():
                             future.exception()
                     raise
-        for row in rows:
-            telemetry.metrics.events.add(1, {"operation": "publish", "topic": row.topic})
-        await session.execute(delete(Outbox).where(Outbox.id.in_([r.id for r in rows])))
+        for topic, count in Counter(row.topic for row in rows).items():
+            telemetry.metrics.events.add(count, {"operation": "publish", "topic": topic})
+        await session.execute(_ACK, {"published": [r.id for r in rows]})
         return len(rows)
 
 
@@ -409,7 +423,9 @@ async def publish(database: Database) -> None:
                     ready.clear()
                     count = await publish_batch(database, producer)
                     delay = 1
-                    if not count:
+                    # A short batch already exhausted the snapshot. A concurrent
+                    # local commit has set ready and will resume us immediately.
+                    if count < _BATCH_LIMIT:
                         # Reconcile other replicas, raw SQL and missed hints.
                         try:
                             async with asyncio.timeout(0.5):
@@ -462,12 +478,39 @@ def _fetch_wait_ms() -> int:
     return int(value)
 
 
+type BatchHandler = Callable[[list[Event]], Awaitable[bool]]
+
+
+async def _try_batch(records: list[Any], group: str, handler: BatchHandler) -> bool:
+    """Apply a whole partition fragment atomically or retain per-record retry and DLQ."""
+    budget = asyncio.timeout(10)
+    try:
+        events = [decode_event(r.topic, r.key, r.value) for r in records]
+        async with budget:
+            if not await handler(events):
+                return False
+    except Exception as error:
+        # A large batch may time out even when every individual command fits.
+        # After rollback, give each record its own budget to ensure progress.
+        if budget.expired():
+            return False
+        if dead_letters.unavailable(error):
+            raise
+        # A malformed record must not quarantine its valid neighbours.
+        return False
+    telemetry.metrics.events.add(
+        len(records), {"operation": "consume", "topic": records[0].topic, "group": group}
+    )
+    return True
+
+
 async def consume(
     group: str,
     topics: list[str],
     handler: Callable[[Event], Awaitable[None]],
     *,
     started: asyncio.Event | None = None,
+    batch: BatchHandler | None = None,
 ) -> None:
     fetch_wait = _fetch_wait_ms()
     delay = 1
@@ -497,8 +540,17 @@ async def consume(
                     for partition, records in batches.items():
                         if not records:
                             continue
-                        for message in records:
-                            await _deliver(message, group, handler, dlq)
+                        # When tracing, keep the individual span and traceparent
+                        # for every job created in the consumer transaction.
+                        if not (
+                            batch is not None
+                            and len(records) > 1
+                            and isinstance(telemetry.tracer, NoOpTracer)
+                            and not any(record.headers for record in records)
+                            and await _try_batch(records, group, batch)
+                        ):
+                            for message in records:
+                                await _deliver(message, group, handler, dlq)
                         # Only acknowledge a contiguous, fully applied partition batch.
                         await consumer.commit({partition: records[-1].offset + 1})
                         delay = 1

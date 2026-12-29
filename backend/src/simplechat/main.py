@@ -4,13 +4,14 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from starlette.middleware.base import RequestResponseEndpoint
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from simplechat.bootstrap import (
     dead_letters,
@@ -26,7 +27,7 @@ from simplechat.bootstrap import (
     transport,
 )
 from simplechat.bootstrap.call_health import Availability, CallHealth
-from simplechat.bootstrap.limits import RateLimited, RequestLimits
+from simplechat.bootstrap.limits import RateLimited, RequestLimits, SendAdmission
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
 from simplechat.conversations.application.use_cases import ConversationService
@@ -43,6 +44,42 @@ from simplechat.media.application.use_cases import MediaService
 from simplechat.messaging.application.use_cases import MessagingService
 from simplechat.notifications.application.use_cases import NotificationService
 from simplechat.shared.errors import AppError
+
+
+def _error_response(error: AppError) -> JSONResponse:
+    response = JSONResponse({"code": error.code}, status_code=error.status)
+    if error.status == 429:
+        wait = error.retry_after if isinstance(error, RateLimited) else 1
+        response.headers["Retry-After"] = str(wait)
+    return response
+
+
+class PrivateResponses:
+    """Apply admission and privacy headers without buffering or relaying response bodies."""
+
+    def __init__(self, app: ASGIApp, limits: RequestLimits) -> None:
+        self.app = app
+        self.limits = limits
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def respond(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store"
+                headers["X-Content-Type-Options"] = "nosniff"
+            await send(message)
+
+        peer = scope.get("client")
+        try:
+            self.limits.check_peer(scope["method"], scope["path"], peer[0] if peer else "")
+        except RateLimited as error:
+            await _error_response(error)(scope, receive, respond)
+        else:
+            await self.app(scope, receive, respond)
 
 
 def create_service() -> FastAPI:
@@ -193,28 +230,11 @@ def create_app(config: Settings) -> FastAPI:
             "/.well-known/apple-app-site-association", association, include_in_schema=False
         )
 
-    @app.middleware("http")
-    async def private_responses(request: Request, call_next: RequestResponseEndpoint) -> Response:
-        response: Response
-        try:
-            limits.check_peer(
-                request.method, request.scope["path"], request.client.host if request.client else ""
-            )
-        except RateLimited as error:
-            response = await app_error(request, error)
-        else:
-            response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+    app.add_middleware(PrivateResponses, limits=limits)
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, error: AppError) -> JSONResponse:
-        response = JSONResponse({"code": error.code}, status_code=error.status)
-        if error.status == 429:
-            wait = error.retry_after if isinstance(error, RateLimited) else 1
-            response.headers["Retry-After"] = str(wait)
-        return response
+        return _error_response(error)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(_: Request, error: RequestValidationError) -> JSONResponse:
@@ -312,6 +332,8 @@ def create_app(config: Settings) -> FastAPI:
         from simplechat.messaging.api import http as messaging
 
         assert database is not None
+        capacity = config.chat_send_concurrency
+        admission = SendAdmission(capacity).enter if capacity else None
         public.extend(
             [
                 conversations.make_router(
@@ -319,7 +341,7 @@ def create_app(config: Settings) -> FastAPI:
                 ),
                 media.make_router(get_media, actor),
                 groups.make_router(get_groups, actor),
-                messaging.make_router(get_messaging, actor),
+                messaging.make_router(get_messaging, actor, admit_send=admission),
                 messaging.actions_router(get_messaging, actor),
             ]
         )

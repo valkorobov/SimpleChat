@@ -142,7 +142,7 @@ async def test_commit_follows_dlq_ack_and_next_valid_record(monkeypatch, failed)
         # Interrupt reconnect to inspect the failed iteration.
         monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError()))
     with pytest.raises(asyncio.CancelledError):
-        await transport.consume(GROUP, [TOPIC], handler)
+        await transport.consume(GROUP, [TOPIC], handler, batch=AsyncMock(return_value=True))
     publish.assert_awaited_once()
     if failed:
         handler.assert_not_awaited()
@@ -150,6 +150,55 @@ async def test_commit_follows_dlq_ack_and_next_valid_record(monkeypatch, failed)
     else:
         handler.assert_awaited_once()
         consumer.commit.assert_awaited_once_with({partition: 5})
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "mixed", "invalid", "outage", "traced"])
+async def test_batch_commit_and_fallback(monkeypatch, outcome):
+    a, b = record(), record()
+    b.offset = 4
+    if outcome == "traced":
+        b.headers = [("traceparent", f"00-{'ab' * 16}-{'cd' * 8}-01".encode())]
+    partition = TopicPartition(TOPIC, 2)
+    consumer = MagicMock()
+    consumer.start = consumer.stop = AsyncMock()
+    consumer.getmany = AsyncMock(side_effect=[{partition: [a, b]}, asyncio.CancelledError()])
+    consumer.commit = AsyncMock()
+    monkeypatch.setattr(transport, "AIOKafkaConsumer", lambda *a, **kw: consumer)
+    handler = AsyncMock()
+
+    async def batch(events):
+        assert [str(event.key).encode() for event in events] == [a.key, b.key]
+        consumer.commit.assert_not_awaited()
+        if outcome == "outage":
+            raise OSError()
+        if outcome == "invalid":
+            raise ValueError()
+        return outcome in {"accepted", "traced"}
+
+    if outcome == "outage":
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError()))
+    with pytest.raises(asyncio.CancelledError):
+        await transport.consume(GROUP, [TOPIC], handler, batch=batch)
+    assert handler.await_count == (2 if outcome in {"mixed", "invalid", "traced"} else 0)
+    if outcome == "outage":
+        consumer.commit.assert_not_awaited()
+    else:
+        consumer.commit.assert_awaited_once_with({partition: 5})
+
+
+async def test_batch_budget_exhaustion_falls_back_but_dependency_timeout_propagates(monkeypatch):
+    records = [record(), record()]
+    with pytest.raises(TimeoutError):
+        await transport._try_batch(records, GROUP, AsyncMock(side_effect=TimeoutError()))
+
+    timeout = asyncio.timeout
+    monkeypatch.setattr(asyncio, "timeout", lambda _: timeout(0))
+
+    async def slow(events):
+        await asyncio.sleep(0)
+        return True
+
+    assert not await transport._try_batch(records, GROUP, slow)
 
 
 @pytest.mark.parametrize(

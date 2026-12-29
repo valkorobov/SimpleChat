@@ -510,8 +510,11 @@ class MessagingService:
         if access.blocked:
             raise AppError("blocked", 403)
         if self.forwarding:
-            await self.forwarding.reserve(command.account_id, command.client_message_id, digest)
-        previous = await self.messages.find(command.account_id, command.client_message_id)
+            previous = await self.forwarding.reserve(
+                command.account_id, command.client_message_id, digest
+            )
+        else:
+            previous = await self.messages.find(command.account_id, command.client_message_id)
         if previous is None:
             return None, access
         if previous.message.chat_id != command.chat_id or previous.digest != digest:

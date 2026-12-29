@@ -95,7 +95,8 @@ class LocalBroker:
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
 
-    async def consume(self, group, topics, handler, *, started=None):
+    async def consume(self, group, topics, handler, *, started=None, batch=None):
+        # This fixture delivers single records. Batch semantics use a real inbox separately.
         self.consumers.setdefault(group, (topics, handler))
         if started is not None:
             started.set()

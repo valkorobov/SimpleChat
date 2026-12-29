@@ -276,8 +276,7 @@ class ConversationService:
         return await self.repository.advance(chat_id)
 
     async def advance(self, chat_id: UUID) -> int:
-        await self.repository.reveal(chat_id)
-        return await self.repository.advance(chat_id)
+        return await self.repository.advance(chat_id, reveal=True)
 
 
 def _item(entry: DirectEntry, peer: Peer | None, preview: ChatPreview | None) -> ChatItem:

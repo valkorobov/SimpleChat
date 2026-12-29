@@ -3,7 +3,19 @@ from datetime import datetime
 from itertools import batched
 from uuid import UUID
 
-from sqlalchemy import Select, and_, case, exists, func, insert, or_, select, text, update
+from sqlalchemy import (
+    Select,
+    and_,
+    bindparam,
+    case,
+    exists,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +31,43 @@ from simplechat.conversations.infrastructure.persistence.models import (
     ReadReceiptRow,
 )
 from simplechat.shared.errors import AppError
+
+# Match lock_pair's sorted UUIDs and seed. The query locks nothing for groups
+# or saved chats, and always finishes before the chat row is locked.
+_LOCK_DIRECT = text("""
+    SELECT pg_advisory_xact_lock(
+        hashtextextended(first_account_id::text || ':' || second_account_id::text, 0)
+    ) FROM direct_chats WHERE chat_id = :chat
+""")
+_LOCK_CHAT = text("SELECT id FROM chats WHERE id = :chat FOR UPDATE")
+_ACCESS = text("""
+    SELECT m.id, c.last_event_seq, m.role, c.kind, m.last_read_seq,
+           EXISTS (
+              SELECT FROM user_blocks b
+              WHERE (b.blocker_id = d.first_account_id AND b.blocked_id = d.second_account_id)
+                 OR (b.blocker_id = d.second_account_id AND b.blocked_id = d.first_account_id)
+           ) AS blocked
+    FROM memberships m
+    JOIN chats c ON c.id = m.chat_id
+    LEFT JOIN direct_chats d ON d.chat_id = c.id
+    WHERE m.account_id = :actor AND m.chat_id = :chat AND c.closed_at IS NULL
+      AND (c.saved_owner_id IS NULL OR c.saved_owner_id = :actor)
+""")
+_ADVANCE = (
+    update(ChatRow)
+    .where(ChatRow.id == bindparam("chat"))
+    .values(last_event_seq=ChatRow.last_event_seq + 1)
+    .returning(ChatRow.last_event_seq)
+)
+# A new message always holds the chat lock. Write both changes directly,
+# without ORM state synchronization for the already-authorized chat.
+_ADVANCE_AND_REVEAL = text("""
+    WITH reveal AS (
+        UPDATE memberships SET hidden = false WHERE chat_id = :chat AND hidden
+    )
+    UPDATE chats SET last_event_seq = last_event_seq + 1
+    WHERE id = :chat RETURNING last_event_seq
+""")
 
 
 async def lock_pair(session: AsyncSession, pair: DirectPair) -> None:
@@ -263,35 +312,16 @@ class SqlConversationRepository:
         ]
 
     async def access(self, account_id: UUID, chat_id: UUID, *, lock: bool) -> Access | None:
+        # Text statements do not trigger the ORM's implicit flush.
+        await self.session.flush()
         # Re-read membership *after* obtaining the chat lock: a joined FOR UPDATE
         # can otherwise return the pre-expulsion membership from the old snapshot.
-        pair = None
-        direct = await self.session.get(DirectChatRow, chat_id)
-        if direct:
-            pair = DirectPair(direct.first_account_id, direct.second_account_id)
         if lock:
-            if pair:
-                await lock_pair(self.session, pair)
-            await self.session.scalar(
-                select(ChatRow.id).where(ChatRow.id == chat_id).with_for_update()
-            )
-        query = (
-            select(
-                MembershipRow.id,
-                ChatRow.last_event_seq,
-                MembershipRow.role,
-                ChatRow.kind,
-                MembershipRow.last_read_seq,
-            )
-            .join(ChatRow, ChatRow.id == MembershipRow.chat_id)
-            .where(
-                MembershipRow.account_id == account_id,
-                or_(ChatRow.saved_owner_id.is_(None), ChatRow.saved_owner_id == account_id),
-                MembershipRow.chat_id == chat_id,
-                ChatRow.closed_at.is_(None),
-            )
-        )
-        row = (await self.session.execute(query)).one_or_none()
+            await self.session.execute(_LOCK_DIRECT, {"chat": chat_id})
+            await self.session.execute(_LOCK_CHAT, {"chat": chat_id})
+        row = (
+            await self.session.execute(_ACCESS, {"chat": chat_id, "actor": account_id})
+        ).one_or_none()
         if row is None:
             return None
         return Access(
@@ -299,7 +329,7 @@ class SqlConversationRepository:
             row.last_event_seq,
             row.role,
             row.kind == "group",
-            bool(pair and await blocked(self.session, pair)),
+            row.blocked,
             row.last_read_seq,
             saved=row.kind == "saved",
         )
@@ -389,13 +419,6 @@ class SqlConversationRepository:
         )
         return {key: role for key, role in await self.session.execute(query)}
 
-    async def reveal(self, chat_id: UUID) -> None:
-        await self.session.execute(
-            update(MembershipRow)
-            .where(MembershipRow.chat_id == chat_id, MembershipRow.hidden)
-            .values(hidden=False)
-        )
-
     async def entry(self, actor: UUID, chat_id: UUID) -> DirectEntry:
         row = (await self.session.execute(_entries(actor).where(ChatRow.id == chat_id))).one()
         return _entry(*row._tuple())
@@ -447,11 +470,10 @@ class SqlConversationRepository:
             changed.update(await self.session.scalars(eligible))
         return changed
 
-    async def advance(self, chat_id: UUID) -> int:
-        query = (
-            update(ChatRow)
-            .where(ChatRow.id == chat_id)
-            .values(last_event_seq=ChatRow.last_event_seq + 1)
-            .returning(ChatRow.last_event_seq)
-        )
-        return (await self.session.execute(query)).scalar_one()
+    async def advance(self, chat_id: UUID, *, reveal: bool = False) -> int:
+        if reveal:
+            await self.session.flush()
+            return int(
+                (await self.session.execute(_ADVANCE_AND_REVEAL, {"chat": chat_id})).scalar_one()
+            )
+        return (await self.session.execute(_ADVANCE, {"chat": chat_id})).scalar_one()

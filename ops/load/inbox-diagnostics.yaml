@@ -9,3 +9,4 @@ x-measured: &measured
 services:
   chat: *measured
   inbox: *measured
+  identity: *measured

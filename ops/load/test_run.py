@@ -35,6 +35,8 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         queues = {"lag": dict.fromkeys(groups, 0), "outbox": 0, "inbox": 380 + 198 * 114}
         stack = SimpleNamespace(
             source="fixture",
+            send_concurrency=0,
+            chat_workers=1,
             ratio=None,
             databases={},
             drain=AsyncMock(return_value=queues),
@@ -48,7 +50,11 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         secret = "sensitive-value-must-not-appear"
         message = str(uuid4())
         stack = SimpleNamespace(
-            source="fixture", ratio=None, drain=AsyncMock(side_effect=TimeoutError(secret))
+            source="fixture",
+            send_concurrency=4,
+            chat_workers=2,
+            ratio=None,
+            drain=AsyncMock(side_effect=TimeoutError(secret)),
         )
         db = AsyncMock()
         db.fetch.return_value = [{"id": message, "text": secret}]
@@ -84,6 +90,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(message, contents)
         result = json.loads(contents)
         self.assertFalse(result["complete"])
+        self.assertEqual((result["chat_workers"], result["chat_send_concurrency"]), (2, 4))
         self.assertEqual(result["inbox_mode"], "v2-preview")
         self.assertEqual(result["interrupted_phase"], stage)
         self.assertEqual(result["exception_type"], "TimeoutError")

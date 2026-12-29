@@ -60,6 +60,15 @@ class Stack:
             for k, v in os.environ.items()
             if not k.startswith(("COMPOSE_", "SIMPLECHAT_", "LOAD_"))
         }
+        # Only explicit benchmark parameters may cross into the disposable stack.
+        self.send_concurrency = int(os.getenv("LOAD_CHAT_SEND_CONCURRENCY", "0"))
+        if not 0 <= self.send_concurrency <= 128:
+            raise ValueError("LOAD_CHAT_SEND_CONCURRENCY must be between 0 and 128")
+        self.env["SIMPLECHAT_CHAT_SEND_CONCURRENCY"] = str(self.send_concurrency)
+        self.chat_workers = int(os.getenv("LOAD_CHAT_WORKERS", "1"))
+        if self.chat_workers not in (1, 2):
+            raise ValueError("LOAD_CHAT_WORKERS must be 1 or 2")
+        self.env["SIMPLECHAT_CHAT_WORKERS"] = str(self.chat_workers)
         for key in (
             "REFRESH_KEY",
             "PROFILE_PASSWORD",
@@ -260,6 +269,8 @@ async def environment(
     inbox_diagnostics=False,
 ):
     stack = Stack(ratio, backend=backend)
+    if inbox_diagnostics and stack.chat_workers != 1:
+        raise ValueError("In-process diagnostics require a single Chat worker")
     if inbox_mode:
         stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
     if inbox_diagnostics:

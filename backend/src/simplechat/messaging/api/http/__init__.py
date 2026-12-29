@@ -230,12 +230,18 @@ class EventPageResponse(BaseModel):
     has_more: bool
 
 
-def make_router(get_service: Callable[..., object], get_actor: Callable[..., object]) -> APIRouter:
+def make_router(
+    get_service: Callable[..., object],
+    get_actor: Callable[..., object],
+    *,
+    admit_send: Callable[..., object] | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/chats/{chat_id}", tags=["messaging"])
 
     @router.post(
         "/messages",
         status_code=201,
+        dependencies=[Depends(admit_send)] if admit_send else [],
         response_model=MessageResponse,
         responses={
             202: {"model": ForwardPending},

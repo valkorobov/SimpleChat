@@ -2,18 +2,58 @@
 
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import httpx
 import inbox
 import inbox_probe
+from client_metrics import Traffic, observe_pool, verify_window
+from fixture import Stack
+from httpcore._async.connection_pool import AsyncPoolRequest
+from send_audit import reconcile
+from window_metrics import Timeline
 
 
 class OptionsTests(unittest.TestCase):
+    def test_isolated_chat_settings(self):
+        with patch.dict(os.environ, {"SIMPLECHAT_CHAT_WORKERS": "7"}, clear=True):
+            default = Stack(None)
+            self.assertEqual(default.env["SIMPLECHAT_CHAT_WORKERS"], "1")
+            self.assertEqual(default.env["SIMPLECHAT_CHAT_SEND_CONCURRENCY"], "0")
+            os.environ.update(LOAD_CHAT_WORKERS="2", LOAD_CHAT_SEND_CONCURRENCY="4")
+            limited = Stack(None)
+            self.assertEqual(limited.env["SIMPLECHAT_CHAT_WORKERS"], "2")
+            self.assertEqual(limited.env["SIMPLECHAT_CHAT_SEND_CONCURRENCY"], "4")
+            os.environ["LOAD_CHAT_SEND_CONCURRENCY"] = "-1"
+            with self.assertRaises(ValueError):
+                Stack(None)
+
+    def test_write_matrix_and_continuous_mode(self):
+        opts = inbox.parse_args(
+            [
+                "--output",
+                "ignored",
+                "--cases",
+                "single,combined",
+                "--seconds",
+                "300",
+                "--messages-per-second",
+                "5,10,15,20",
+                "--strict",
+                "--recover",
+            ]
+        )
+        self.assertEqual(opts.messages_per_second, [5, 10, 15, 20])
+        self.assertEqual(opts.seconds, 300)
+        self.assertTrue(opts.strict and opts.recover)
+
     def test_rounds_are_paired_and_reads_complete_before_writes(self):
         opts = inbox.parse_args(
             [
@@ -37,9 +77,14 @@ class OptionsTests(unittest.TestCase):
         for option, value in [
             ("--modes", "v1,v1"),
             ("--cases", "lists,capacity"),
-            ("--seconds", "61"),
+            ("--seconds", "301"),
+            ("--messages-per-second", "5,5"),
+            ("--messages-per-second", "0"),
+            ("--messages-per-second", "20,21"),
+            ("--messages-per-second", "5,"),
             ("--pairs", "0"),
             ("--cases", "invalid"),
+            ("--publication", "paused"),
         ]:
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 inbox.parse_args(["--output", "ignored", option, value])
@@ -58,7 +103,20 @@ class OptionsTests(unittest.TestCase):
                 inbox.main()
             report = json.loads(out.read_text())
             self.assertFalse(report["passed"])
+            self.assertEqual(report["exception_type"], "RuntimeError")
+            self.assertNotIn("interrupted", out.read_text())
             self.assertEqual(report["runs"][0]["errors"]["expected_201_got_503"], 1)
+
+    def test_warmup_failure_keeps_counters_but_no_requests(self):
+        from types import SimpleNamespace
+
+        report = {"runs": []}
+        warmup = SimpleNamespace(operations={"list": {503: 1}}, errors={"list_size": 1})
+        with self.assertRaises(RuntimeError):
+            inbox.check_warmup(report, warmup, 2, "v1", "combined")
+        self.assertEqual(report["runs"], [])
+        self.assertEqual(report["warmup_failure"]["operations"]["list"][503], 1)
+        self.assertEqual(report["warmup_failure"]["round"], 2)
 
     def test_aggregate_counters_are_subtracted_not_peak(self):
         before = {"chat": {"sql": [3, 1.2, 0.8]}}
@@ -100,7 +158,7 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
             await inbox_probe.acquire(pending, 0.1)
             trace.assert_awaited_once()
 
-    async def simulate(self, case, status=200):
+    async def simulate(self, case, status=200, rate=20):
         seen = set()
         profiles = {f"load{i:04}": str(i) for i in range(4)}
 
@@ -134,8 +192,102 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 patch("asyncio.sleep", new_callable=AsyncMock),
                 redirect_stdout(io.StringIO()),
             ):
-                await load.writes(case, 1, profiles)
+                await load.writes(case, 1, profiles, rate)
         return load
+
+    async def test_one_chat_at_variable_rate_and_strict_thresholds(self):
+        load = await self.simulate("single", rate=5)
+        self.assertEqual([s.chat for s in load.sends], [1] * 5)
+        self.assertEqual(load.retries, 1)
+        self.assertEqual(load.result()["client"]["send_from_deadline_ms"]["201"]["n"], 5)
+        self.assertFalse(load.errors)
+        load.traffic.durations["send 201"][0] = 0.4
+        verify_window(load, "single", 1, 5, strict=True)
+        self.assertEqual(load.errors, {"slow_send": 1})
+        load.traffic.durations["send 201"][0] = 0.01
+        load.sends[-1].start = load.traffic.begin + 1.1
+        verify_window(load, "single", 1, 5, strict=True)
+        self.assertEqual(load.errors["uneven_send_rate"], 1)
+        self.assertEqual(load.errors["slow_generator"], 1)
+
+    async def test_client_pool_wait_only_for_queued_calls(self):
+        client = Traffic()
+        request = httpx.Request("GET", "https://test", extensions={"load_timing": (client, "send")})
+        pending = AsyncPoolRequest(request)
+        with observe_pool():
+            with self.assertRaises(TimeoutError):
+                with patch.object(pending._connection_acquired, "wait", side_effect=TimeoutError):
+                    await pending.wait_for_connection(timeout=0.1)
+            pending.connection = object()
+            await pending.wait_for_connection()
+        self.assertEqual(client.report([])["pool_wait_ms"]["send"]["n"], 1)
+
+    async def test_ledger_keeps_failures_and_flags_duplicate_events_without_leaking_data(self):
+        traces = []
+        recorded = []
+        chat, member = str(uuid4()), uuid4()
+
+        def respond(request):
+            traces.append(request.headers["X-Load-Trace"])
+            if len(traces) == 1:
+                return httpx.Response(503)
+            body = json.loads(request.content)
+            row = body | {"id": uuid4(), "chat_id": chat, "valid_event": True, "recipients": 1}
+            recorded.append(row)
+            if len(traces) == 2:
+                raise httpx.ReadTimeout("secret")
+            return httpx.Response(201, json=body | {"message_id": str(row["id"])})
+
+        data = ([{}], [chat], [[0]], {(0, 0): member})
+        async with httpx.AsyncClient(
+            base_url="https://test", transport=httpx.MockTransport(respond)
+        ) as http:
+            load = inbox.DiagnosticLoad(http, data, None, None)
+            load.traffic.diagnostics = True
+            load.traffic.begin = perf_counter()
+            for i in range(3):
+                await load.send("private", i, 0, perf_counter(), retry=i == 1)
+        db = AsyncMock()
+        db.fetch.return_value = recorded
+        audit, _ = await reconcile(load, db)
+        self.assertEqual(
+            audit["by_status"],
+            {"503 missing": 1, "ReadTimeout written_unconfirmed": 1, "201 confirmed": 1},
+        )
+        self.assertEqual(audit["pushes"], 2)
+        self.assertEqual(load.traffic.traces[traces[1]], ("send", "timeout"))
+        report = load.result()
+        self.assertEqual(report["client"]["retries_skipped"], 1)
+        self.assertEqual(report["client"]["milliseconds_by_status"]["send ReadTimeout"]["n"], 1)
+        serialized = json.dumps(report | audit)
+        for value in (
+            "secret",
+            *traces,
+            chat,
+            str(member),
+            recorded[0]["text"],
+            recorded[1]["client_message_id"],
+        ):
+            self.assertNotIn(value, serialized)
+        db.fetch.return_value = [recorded[0], recorded[0] | {"valid_event": False}]
+        audit, _ = await reconcile(load, db)
+        self.assertEqual(audit["duplicate_event_or_message"], 1)
+        self.assertEqual(audit["invalid_event"], 1)
+        self.assertEqual(audit["confirmed_missing"], 1)
+        self.assertEqual(audit["pushes"], 1)
+
+    async def test_minute_snapshots_include_queues_and_preserve_cpu_baseline(self):
+        result = {"scheduled": 6000, "rate": 20}
+        snapshot = AsyncMock(return_value=({"chat": 1_000_100, "file-delivery": 0}, {}))
+        queues = AsyncMock(return_value={"notifications": 3})
+        timeline = Timeline(snapshot, {"chat": 100, "file-delivery": 0})
+        with patch("asyncio.sleep", new_callable=AsyncMock):
+            async with timeline.during(result, queues):
+                pass
+        self.assertEqual([s["deadline_s"] for s in result["offered"]], [60, 120, 180, 240, 300])
+        self.assertEqual(result["offered"][-1]["cpu"]["stack_seconds"], 1)
+        self.assertEqual(result["offered"][-1]["notifications"], 3)
+        snapshot.assert_awaited_with(cpu_only=True)
 
     async def test_writes_use_the_same_rate_and_idempotent_retries(self):
         for case in (
@@ -151,7 +303,7 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 load = await self.simulate(case)
                 self.assertEqual(len(load.accepted), 20)
                 self.assertEqual(load.retries, 1)
-                self.assertEqual(load.expected_pushes, 20 if case == "private" else 218)
+                self.assertEqual(sum(send.chat == 0 for send in load.sends), int(case != "private"))
                 self.assertFalse(load.errors)
                 combined = case in ("combined", "staggered")
                 self.assertEqual(load.denied, 2 if combined else 0)
@@ -184,6 +336,19 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(load.errors["stale_preview"], 2)
         await inbox.read_lists(load, "warm", 1, {"warm": {"items": list(range(200))}})
         self.assertEqual(load.errors["list_mismatch"], 1)
+
+    async def test_pause_releases_the_publisher_on_failure(self):
+        opts = ["--output", "ignored", "--cases", "private,write", "--publication", "paused"]
+        self.assertEqual(inbox.parse_args(opts).publication, "paused")
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            inbox.parse_args([*opts, "--strict"])
+        db = AsyncMock()
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            async with inbox.publication(db, "paused"):
+                raise RuntimeError("interrupted")
+        lock, unlock = (call.args[0] for call in db.execute.await_args_list)
+        self.assertIn("pg_advisory_lock(", lock)
+        self.assertEqual(unlock, lock.replace("_lock(", "_unlock("))
 
     async def test_settle_waits_for_outbox_and_notifications(self):
         stack = AsyncMock()

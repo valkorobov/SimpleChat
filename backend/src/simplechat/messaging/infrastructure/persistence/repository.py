@@ -1,8 +1,21 @@
 from itertools import batched
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Uuid, column, delete, func, literal, select, true, update, values
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import (
+    BigInteger,
+    Uuid,
+    bindparam,
+    column,
+    delete,
+    func,
+    literal,
+    select,
+    text,
+    true,
+    update,
+    values,
+)
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.messaging.application.ports.inbound import PREVIEW_LENGTH, Preview
@@ -10,6 +23,20 @@ from simplechat.messaging.application.ports.outbound import Submission, Submissi
 from simplechat.messaging.domain import Mention, Reaction, TextMessage
 
 from .models import MessageRow, ReactionRow
+
+# PostgreSQL's dialect-specific ON CONFLICT insert has no SQLAlchemy cache key.
+# Keep one cacheable statement and bind all message data, including JSON, per call.
+_ADD = text("""
+    INSERT INTO messages (
+        id, chat_id, sender_id, client_message_id, submission_digest, reply_to_message_id,
+        forward_author, origin_chat, origin_message, origin_title, kind, asset_id,
+        sticker_id, text, mentions, created_seq, updated_seq, content_version, created_at
+    ) VALUES (
+        :id, :chat_id, :sender_id, :client_message_id, :submission_digest, :reply_to_message_id,
+        :forward_author, :origin_chat, :origin_message, :origin_title, :kind, :asset_id,
+        :sticker_id, :text, :mentions, :created_seq, :updated_seq, :content_version, :created_at
+    ) ON CONFLICT (sender_id, client_message_id) DO NOTHING RETURNING id
+""").bindparams(bindparam("mentions", type_=JSONB))
 
 
 def _mentions(message: TextMessage) -> list[dict[str, str | int]]:
@@ -44,6 +71,10 @@ def _message(row: MessageRow) -> TextMessage:
             for m in row.mentions
         ),
     )
+
+
+def submission_from_row(row: MessageRow | None) -> Submission | None:
+    return Submission(_message(row), row.submission_digest) if row is not None else None
 
 
 class SqlMessageStore:
@@ -128,13 +159,13 @@ class SqlMessageStore:
                 MessageRow.client_message_id == client_message_id,
             )
         )
-        return Submission(_message(row), row.submission_digest) if row is not None else None
+        return submission_from_row(row)
 
     async def add(self, submission: Submission) -> None:
         message = submission.message
-        statement = (
-            insert(MessageRow)
-            .values(
+        created = await self.session.scalar(
+            _ADD,
+            dict(
                 id=message.message_id,
                 chat_id=message.chat_id,
                 sender_id=message.sender_id,
@@ -154,13 +185,9 @@ class SqlMessageStore:
                 updated_seq=message.updated_seq,
                 content_version=message.content_version,
                 created_at=message.created_at,
-            )
-            .on_conflict_do_nothing(
-                index_elements=[MessageRow.sender_id, MessageRow.client_message_id]
-            )
-            .returning(MessageRow.id)
+            ),
         )
-        if await self.session.scalar(statement) is None:
+        if created is None:
             raise SubmissionCollision
 
     async def latest(self, chat_id: UUID, before: int | None, count: int) -> list[TextMessage]:

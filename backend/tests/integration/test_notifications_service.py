@@ -1,6 +1,8 @@
 """Split notification commands, isolated HTTP read models and a fake APNs provider."""
 
+import asyncio
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -53,6 +55,77 @@ async def command(db: Database, kind: str) -> Event:
     async with db.begin() as session:
         [row] = await session.scalars(select(Outbox).where(Outbox.kind == kind))
         return Event(row.event_id, row.topic, row.key, row.kind, row.payload, row.created_at)
+
+
+async def test_message_batch_claims_once_and_only_wakes_after_commit(
+    database: Database, api: httpx.AsyncClient, users, settings: Settings, monkeypatch
+) -> None:
+    alice, bob = users
+    await register(database, bob, settings)
+    ready = {"apns": asyncio.Event()}
+    policy = push.WebPolicy()
+
+    def message(user):
+        return Event(
+            uuid4(),
+            push.COMMANDS,
+            UUID(user["profile"]["account_id"]),
+            "push.message",
+            {"message_id": str(uuid4()), "membership_id": str(uuid4())},
+            datetime.now(UTC),
+        )
+
+    alerts = [message(alice), message(bob), message(bob)]
+    original = push.handle
+
+    async def fail(*args, **kwargs):
+        await original(*args, **kwargs)
+        raise RuntimeError("before commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(push, "handle", fail)
+        with pytest.raises(RuntimeError, match="before commit"):
+            await push._accept_messages(database, policy, ready, alerts)
+    assert not ready["apns"].is_set()
+    async with database() as session:
+        assert await session.scalar(text("SELECT count(*) FROM push_jobs")) == 0
+    assert not await push._accept_messages(database, policy, ready, [alerts[0]] * 2)
+    assert await push._accept_messages(database, policy, ready, alerts)
+    assert ready["apns"].is_set()
+    ready["apns"].clear()
+    async with database.begin() as session:
+        jobs = await session.scalars(text("DELETE FROM push_jobs RETURNING message_id"))
+        assert set(jobs) == {UUID(e.payload["message_id"]) for e in alerts[1:]}
+        claimed = await session.scalars(
+            text("SELECT event_id FROM service_inbox WHERE consumer='notifications.v1'")
+        )
+        assert {e.event_id for e in alerts} <= set(claimed)
+    assert await push._accept_messages(database, policy, ready, alerts)
+    assert not ready["apns"].is_set()
+    async with database() as session:
+        assert await session.scalar(text("SELECT count(*) FROM push_jobs")) == 0
+
+    # Registration can move a token across accounts. Before scheduling the
+    # first command, the batch must have locked devices for both accounts.
+    await register(database, alice, settings, "b5" * 32)
+    async with database() as session:
+        accounts = await session.scalars(
+            text("SELECT account_id FROM push_devices ORDER BY id DESC")
+        )
+        users_by_id = {UUID(u["profile"]["account_id"]): u for u in users}
+        reverse = [message(users_by_id[account]) for account in accounts]
+    assert len(reverse) == 2
+
+    async def check_locks(*args, **kwargs):
+        async with database.begin() as other:
+            assert not (
+                await other.execute(text("SELECT id FROM push_devices FOR UPDATE SKIP LOCKED"))
+            ).all()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(push, "handle", check_locks)
+    assert await push._accept_messages(database, policy, ready, reverse)
+    assert ready["apns"].is_set()
 
 
 @pytest.mark.parametrize(

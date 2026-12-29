@@ -1,11 +1,15 @@
 from dataclasses import replace
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from simplechat import openapi
+from simplechat.bootstrap.directory import RemoteSessions
 from simplechat.bootstrap.settings import ROLES, Settings
 from simplechat.main import create_app, create_service
+from simplechat.shared.errors import AppError
 from tests.integration.stack import route_owner
 
 CONFIG = Settings(
@@ -95,6 +99,36 @@ async def test_private_endpoints_require_internal_credentials(
     ) as client:
         for headers in ([], [("X-Internal-Token", "wrong")], [("X-Internal-Token", "s" * 64)] * 2):
             assert (await client.post(path, json={}, headers=headers)).status_code == 403
+
+
+async def test_chat_rejects_duplicate_credentials_and_fails_closed_on_identity_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolve = AsyncMock(side_effect=AppError("service_unavailable", 503))
+    monkeypatch.setattr(RemoteSessions, "resolve", resolve)
+    api = create_app(replace(CONFIG, service="chat"))
+    path = f"/v1/chats/{uuid4()}/messages"
+    body = {"kind": "text", "client_message_id": str(uuid4()), "text": "test"}
+    headers = [
+        ("X-Membership-Id", str(uuid4())),
+        ("X-SimpleChat-Client", "ios"),
+        ("X-Session-Id", str(uuid4())),
+        ("Authorization", "Bearer test"),
+    ]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api), base_url="http://test"
+    ) as client:
+        for duplicate in headers[-2:]:
+            response = await client.post(path, headers=[*headers, duplicate], json=body)
+            assert response.status_code == 401
+            assert response.json() == {"code": "invalid_session"}
+        resolve.assert_not_awaited()
+        response = await client.post(path, headers=headers, json=body)
+        resolve.assert_awaited_once()
+        assert response.status_code == 503
+        assert response.json() == {"code": "service_unavailable"}
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
 @pytest.mark.parametrize("role", ["all", "api", "", "unknown", "file-delivery"])

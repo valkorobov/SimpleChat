@@ -90,6 +90,9 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                     cpu.write_text("usage_usec 120\nuser_usec 20\n")
                     status.write_text("VmRSS: 8192 kB\n")
                     pss.write_text("Pss: 7168 kB\n")
+                    counters, no_memory = await sample(cpu_only=True)
+                    self.assertEqual(counters["chat"], 120)
+                    self.assertEqual(no_memory, {})
                     last, memory = await sample()
                     for role in ("chat", READER):
                         self.assertEqual(memory[role]["start_mib"], 5)
@@ -104,6 +107,19 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                     _, memory = await sample()
                     self.assertIsNone(memory[READER]["pss_start_mib"])
                     self.assertIsNone(memory[READER]["pss_end_mib"])
+                    # Uvicorn supervisor, two workers and a resource tracker.
+                    (directory / "task/1").mkdir(parents=True)
+                    (directory / "task/1/children").write_text("2 3 4 ")
+                    pss.write_text("Pss: 1024 kB\n")
+                    for pid in ("2", "3", "4"):
+                        child = directory / pid
+                        child.mkdir()
+                        (child / "status").write_text("VmRSS: 5120 kB\n")
+                        (child / "smaps_rollup").write_text("Pss: 4096 kB\n")
+                    await sample()
+                    _, memory = await sample()
+                    self.assertEqual(memory["chat"]["pss_end_mib"], 13)
+                    self.assertEqual(memory["chat"]["peak_mib"], 23)
                 stack.compose.return_value = "realtime r\ncalls c\ndb d\ncollector e"
                 async with metrics.observers(
                     stack, memory_roles=("realtime", "calls"), exclude=("collector",)

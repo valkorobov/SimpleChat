@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import httpx
 import websockets
 from fixture import add_inbox_mode, environment
+from send_audit import Send, reconcile, wait_for_writers
 
 
 def summary(values, scale=1000):
@@ -53,6 +54,9 @@ class Load:
         self.closing = False
         self.step = "loopback_http"
         self.rows = None
+        self.sends = []
+        self.audit = None
+        self.traffic = None
 
     async def api(
         self,
@@ -65,6 +69,7 @@ class Load:
         label=None,
         membership=None,
         operation=None,
+        submission=None,
     ):
         headers = self.headers[user]
         if membership:
@@ -74,12 +79,31 @@ class Load:
             operation = (
                 label.rsplit(".", 1)[-1] if label else "denied" if expected == 404 else "other"
             )
+        trace = None
+        extensions = {}
+        if self.traffic:
+            extensions["load_timing"] = (self.traffic, operation)
+            if self.traffic.diagnostics:
+                trace = uuid4().hex
+                headers = headers | {"X-Load-Trace": trace}
+        status = "interrupted"
         try:
-            response = await self.http.request(method, "/v1" + path, headers=headers, json=payload)
+            response = await self.http.request(
+                method, "/v1" + path, headers=headers, json=payload, extensions=extensions
+            )
+            status = response.status_code
         except httpx.HTTPError as error:
-            self.errors[type(error).__name__] += 1
-            self.operations[operation][type(error).__name__] += 1
+            status = type(error).__name__
+            self.errors[status] += 1
+            self.operations[operation][status] += 1
             return None
+        finally:
+            end = clock()
+            if submission:
+                submission.end = end
+                submission.status = status
+            if self.traffic:
+                self.traffic.record(operation, status, begin, end, trace)
         self.statuses[response.status_code] += 1
         self.operations[operation][response.status_code] += 1
         if response.status_code != expected:
@@ -195,6 +219,8 @@ class Load:
         path = f"/chats/{self.chats[i]}/messages"
         body = {"client_message_id": str(uuid4()), "kind": "text", "text": f"Load · {phase} {seq}"}
         start = clock()
+        submission = Send(user, i, body, deadline, start, retry)
+        self.sends.append(submission)
         self.metrics[f"{phase}.schedule"].append(start - deadline)
         result = await self.api(
             user,
@@ -204,10 +230,12 @@ class Load:
             payload=body,
             membership=self.members[i, user],
             label=f"{phase}.send",
+            submission=submission,
         )
         if not result:
             return
         key = result["message_id"]
+        submission.ack = key
         if key in self.accepted or result["client_message_id"] != body["client_message_id"]:
             self.errors["duplicate_ack"] += 1
         self.accepted[key] = (phase, start, body["text"])
@@ -245,7 +273,7 @@ class Load:
                 else:
                     self.errors["access_check"] += 1
 
-    async def phase(self, phase, rate, duration, *, private_only=False):
+    async def phase(self, phase, rate, duration, *, private_only=False, retry_at=1):
         self.step = phase
         print(phase, rate, "msg/s for", duration, "seconds", flush=True)
         begin = clock()
@@ -257,9 +285,9 @@ class Load:
                 if phase == "warmup" or (not private_only and seq % 20 == 0):
                     i = 0
                 else:
-                    i = private % 50 + 1
+                    i = 1 if phase == "single" else private % 50 + 1
                     private += 1
-                jobs.create_task(self.send(phase, seq, i, deadline, seq % rate == 1))
+                jobs.create_task(self.send(phase, seq, i, deadline, seq % rate == retry_at))
                 if seq % rate == 0:
                     jobs.create_task(self.samples(phase, seq // rate))
                 if self.typing and phase != "warmup" and seq % (2 * rate) == 0:
@@ -373,6 +401,10 @@ class Load:
 
     async def report(self, db, smoke, stack):
         self.step = "database"
+        if self.sends:
+            if any(not isinstance(send.status, int) for send in self.sends):
+                await wait_for_writers(db)
+            self.audit, _ = await reconcile(self, db)
         stored = await db.fetch(
             """
           SELECT id,text FROM messages WHERE id=ANY($1::uuid[])
@@ -426,6 +458,8 @@ class Load:
             "finished_utc": datetime.now(UTC).isoformat(),
             "smoke": smoke,
             "backend_sha256": stack.source,
+            "chat_send_concurrency": stack.send_concurrency,
+            "chat_workers": stack.chat_workers,
             "python": sys.version.split()[0],
             "os": platform.platform(),
             "wss": len(self.sockets),
@@ -438,6 +472,7 @@ class Load:
             "denied": self.denied,
             "retries": self.retries,
             "accepted": len(self.accepted),
+            "send_audit": self.audit,
             "delivered": len(self.visible),
             "planned": 380 if smoke else 21700,
             "scheduled": sum(
