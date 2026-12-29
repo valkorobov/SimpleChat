@@ -104,6 +104,18 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                     _, memory = await sample()
                     self.assertIsNone(memory[READER]["pss_start_mib"])
                     self.assertIsNone(memory[READER]["pss_end_mib"])
+                stack.compose.return_value = "realtime r\ncalls c\ndb d\ncollector e"
+                async with metrics.observers(
+                    stack, memory_roles=("realtime", "calls"), exclude=("collector",)
+                ) as sample:
+                    await sample()
+                    counters, memory = await sample()
+                    self.assertEqual(set(counters), {"realtime", "calls", "db"})
+                    self.assertEqual(set(memory), {"realtime", "calls"})
+                stack.compose.return_value = "realtime r\ndb d"
+                with self.assertRaisesRegex(RuntimeError, "Expected one running container"):
+                    async with metrics.observers(stack, memory_roles=("realtime", "calls")):
+                        self.fail("Missing Calls must invalidate the measurement")
 
 
 class HostWindowTests(unittest.IsolatedAsyncioTestCase):

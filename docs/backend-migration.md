@@ -1,6 +1,6 @@
 # Переход SimpleChat на микросервисы
 
-[Текущая конфигурация](#состояние-реализации) включает **девять приложений за одним шлюзом и семь рабочих баз PostgreSQL**. Владельцы отдельных операций изменились, Web и iOS сохраняют публичный контракт и одно WebSocket-соединение. Для обновления старой установки начните с [проверки состава баз](databases.md#обновление-с-пяти-или-шести-баз).
+[Текущая конфигурация](#состояние-реализации) включает **десять приложений за одним шлюзом и семь рабочих баз PostgreSQL**. Владельцы отдельных операций изменились, Web и iOS сохраняют публичный контракт и основное WebSocket-соединение чатов. Для обновления старой установки начните с [проверки состава баз](databases.md#обновление-с-пяти-или-шести-баз).
 
 ## История перехода на пять сервисов
 
@@ -66,13 +66,14 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует общий образ для восьми приложений на Python и отдельный [образ Go для File Delivery](../backend/file-delivery-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для восьми приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельный [образ Go для File Delivery](../backend/file-delivery-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
 | Identity · `sc_identity` | Аккаунты, исходные профили, владельцы и резервы имён, приглашения, сессии, факторы, восстановление и безопасность | Регистрация, вход, `GET` и `PATCH /v1/me/profile`, `GET /v1/profiles/{account_id}`, управление устройствами и защитой аккаунта |
 | Chat · `sc_chat` | Чаты, участники, сообщения, реакции, права на файлы, курсоры, журнал и копия профилей | Команды, история, загрузки, установка аватаров и стикеры. Группы `chat.profiles.v1` и `chat-media` |
-| Realtime | WebSocket, проверка сессии и участия, доставка подсказок | `/v1/events`, группа `realtime.v1` |
+| Realtime | WebSocket, проверка сессии и участия, доставка подсказок, включая `call.changed` | `/v1/events`, группа `realtime.v1` |
+| Calls | Комнаты Redis, сигнализация, билеты и временный доступ к TURN | `/v1/calls` и `/v1/calls/*`, включая WSS `/v1/calls/signal`. Без Kafka |
 | Presence · `sc_realtime` | Временные подключения в Redis, последний подтверждённый визит в PostgreSQL, видимость статусов по правилам Chat | `GET /v1/presence` |
 | Profile · `sc_profile` | Каталог публичных полей из Identity | `GET /v1/me`, `GET /v1/profiles/by-username/{username}`. Группа `profile.directory.v1` |
 | Inbox · `sc_inbox` | Список чатов, системная карточка и кэш подтверждённых счётчиков | `GET /v1/chats` |

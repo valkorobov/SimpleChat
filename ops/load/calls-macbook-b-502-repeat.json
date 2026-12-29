@@ -1,0 +1,401 @@
+{
+  "profile": "stress",
+  "smoke": false,
+  "backend_sha256": "cd11eb423d2500a7c12f0c91366b02358a701a84bea71e5bc39f11a4a401f1e8",
+  "images": {
+    "realtime": "sha256:a8617d34633fa05f56549096323b26ddd37ac14c75856ca231b3ad8b465208d3",
+    "calls": "sha256:9e4c642026d6f2684952b35c06f41d58cf9589b29630da8e018fe066c1859f0b"
+  },
+  "architecture": "compose",
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 1.16,
+    "inbox": 255338
+  },
+  "sampled_peaks": null,
+  "trace_ratio": null,
+  "finished_utc": "2026-12-28T21:30:06.059642+00:00",
+  "python": "3.13.15",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "postgres": "18.7",
+  "revision": {
+    "identity": "0004_service_invites.sql",
+    "chat": "0007_saved_messages.sql",
+    "media": "0001_initial.sql",
+    "notifications": "0005_web_push_events.sql",
+    "realtime": "0001_initial.sql",
+    "profile": "0002_username_ownership.sql",
+    "inbox": "0001_initial.sql"
+  },
+  "database_bytes": 188358457,
+  "wss": 300,
+  "presence": false,
+  "typing": false,
+  "typing_pairs": 0,
+  "typing_received": 0,
+  "pongs": 0,
+  "frames": 275036,
+  "denied": 386,
+  "retries": 963,
+  "accepted": 21698,
+  "delivered": 21698,
+  "rows": 121897,
+  "http": {
+    "200": 24917,
+    "201": 21698,
+    "404": 386,
+    "502": 2
+  },
+  "errors": {
+    "expected_201_got_502": 2,
+    "incomplete_workload": 1
+  },
+  "response_bytes": {
+    "warmup.history": {
+      "n": 5,
+      "p50": 26989,
+      "p95": 27159,
+      "p99": 27159,
+      "p100": 27159
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 156456,
+      "p95": 156456,
+      "p99": 156456,
+      "p100": 156456
+    },
+    "steady.history": {
+      "n": 900,
+      "p50": 27056,
+      "p95": 27106,
+      "p99": 27106,
+      "p100": 27106
+    },
+    "steady.list": {
+      "n": 900,
+      "p50": 156682,
+      "p95": 156683,
+      "p99": 156683,
+      "p100": 156683
+    },
+    "burst.history": {
+      "n": 60,
+      "p50": 27006,
+      "p95": 27073,
+      "p99": 27106,
+      "p100": 27106
+    },
+    "burst.list": {
+      "n": 60,
+      "p50": 156681,
+      "p95": 156681,
+      "p99": 156683,
+      "p100": 156683
+    }
+  },
+  "milliseconds": {
+    "warmup.schedule": {
+      "n": 100,
+      "p50": 1.14,
+      "p95": 1.18,
+      "p99": 1.18,
+      "p100": 1.86
+    },
+    "warmup.history": {
+      "n": 5,
+      "p50": 15.42,
+      "p95": 39.01,
+      "p99": 39.01,
+      "p100": 39.01
+    },
+    "warmup.send": {
+      "n": 100,
+      "p50": 11.91,
+      "p95": 19.28,
+      "p99": 50.91,
+      "p100": 56.01
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 43.22,
+      "p95": 107.2,
+      "p99": 107.2,
+      "p100": 107.2
+    },
+    "warmup.elapsed": {
+      "n": 1,
+      "p50": 5000.97,
+      "p95": 5000.97,
+      "p99": 5000.97,
+      "p100": 5000.97
+    },
+    "catchup_100": {
+      "n": 20,
+      "p50": 60.31,
+      "p95": 89.11,
+      "p99": 89.41,
+      "p100": 89.41
+    },
+    "steady.schedule": {
+      "n": 18000,
+      "p50": 1.19,
+      "p95": 1.29,
+      "p99": 1.35,
+      "p100": 5.41
+    },
+    "steady.history": {
+      "n": 900,
+      "p50": 11.38,
+      "p95": 13.49,
+      "p99": 15.79,
+      "p100": 64.72
+    },
+    "steady.send": {
+      "n": 17998,
+      "p50": 10.63,
+      "p95": 14.52,
+      "p99": 22.38,
+      "p100": 66.99
+    },
+    "steady.list": {
+      "n": 900,
+      "p50": 34.41,
+      "p95": 39.48,
+      "p99": 76.15,
+      "p100": 88.76
+    },
+    "call.create": {
+      "n": 1,
+      "p50": 28.22,
+      "p95": 28.22,
+      "p99": 28.22,
+      "p100": 28.22
+    },
+    "call.create_hint": {
+      "n": 1,
+      "p50": 19.35,
+      "p95": 19.35,
+      "p99": 19.35,
+      "p100": 19.35
+    },
+    "call.current": {
+      "n": 1,
+      "p50": 19.09,
+      "p95": 19.09,
+      "p99": 19.09,
+      "p100": 19.09
+    },
+    "call.accept": {
+      "n": 1,
+      "p50": 25.36,
+      "p95": 25.36,
+      "p99": 25.36,
+      "p100": 25.36
+    },
+    "call.accept_hint": {
+      "n": 1,
+      "p50": 18.03,
+      "p95": 18.03,
+      "p99": 18.03,
+      "p100": 18.03
+    },
+    "call.ticket": {
+      "n": 3,
+      "p50": 13.98,
+      "p95": 16.48,
+      "p99": 16.48,
+      "p100": 16.48
+    },
+    "call.accept_to_answer": {
+      "n": 1,
+      "p50": 73.52,
+      "p95": 73.52,
+      "p99": 73.52,
+      "p100": 73.52
+    },
+    "call.ice_roundtrip": {
+      "n": 960,
+      "p50": 2.2,
+      "p95": 3.22,
+      "p99": 4.23,
+      "p100": 8.52
+    },
+    "reconciliation": {
+      "n": 1,
+      "p50": 55014.66,
+      "p95": 55014.66,
+      "p99": 55014.66,
+      "p100": 55014.66
+    },
+    "call.reconnect": {
+      "n": 1,
+      "p50": 33.41,
+      "p95": 33.41,
+      "p99": 33.41,
+      "p100": 33.41
+    },
+    "steady.elapsed": {
+      "n": 1,
+      "p50": 900001.13,
+      "p95": 900001.13,
+      "p99": 900001.13,
+      "p100": 900001.13
+    },
+    "burst.schedule": {
+      "n": 3600,
+      "p50": 0.54,
+      "p95": 0.85,
+      "p99": 1.22,
+      "p100": 3.86
+    },
+    "burst.history": {
+      "n": 60,
+      "p50": 14.19,
+      "p95": 19.5,
+      "p99": 29.84,
+      "p100": 29.84
+    },
+    "burst.send": {
+      "n": 3600,
+      "p50": 11.41,
+      "p95": 17.36,
+      "p99": 31.93,
+      "p100": 100.08
+    },
+    "burst.list": {
+      "n": 60,
+      "p50": 39.69,
+      "p95": 54.5,
+      "p99": 98.2,
+      "p100": 98.2
+    },
+    "call.end": {
+      "n": 1,
+      "p50": 41.03,
+      "p95": 41.03,
+      "p99": 41.03,
+      "p100": 41.03
+    },
+    "call.end_hint": {
+      "n": 1,
+      "p50": 43.86,
+      "p95": 43.86,
+      "p99": 43.86,
+      "p100": 43.86
+    },
+    "burst.elapsed": {
+      "n": 1,
+      "p50": 60000.58,
+      "p95": 60000.58,
+      "p99": 60000.58,
+      "p100": 60000.58
+    },
+    "warmup.display": {
+      "n": 100,
+      "p50": 39.05,
+      "p95": 56.38,
+      "p99": 106.5,
+      "p100": 122.52
+    },
+    "steady.display": {
+      "n": 17998,
+      "p50": 27.37,
+      "p95": 50.22,
+      "p99": 57.47,
+      "p100": 110.4
+    },
+    "burst.display": {
+      "n": 3600,
+      "p50": 29.84,
+      "p95": 60.65,
+      "p99": 85.97,
+      "p100": 148.95
+    }
+  },
+  "violations": [
+    "Число обработанных команд push не совпадает с числом получателей",
+    "Ошибки сценария: {'expected_201_got_502': 2, 'incomplete_workload': 1}",
+    "Не совпадают объёмы отправки, выдачи и записи в БД",
+    "Неполная проверка прав или повторных отправок",
+    "steady.send — ожидалось 18000 измерений",
+    "steady.display — ожидалось 18000 измерений"
+  ],
+  "active_call": true,
+  "call_attempts": 1,
+  "call_completed": 1,
+  "resources": {
+    "seconds": 960.002,
+    "generator_cpu_seconds": 111.9642,
+    "stack_cpu_percent": 95.479,
+    "cpu_percent": {
+      "api": 2.824,
+      "calls": 0.236,
+      "chat": 27.909,
+      "db": 12.413,
+      "file-delivery": 0.022,
+      "identity": 12.306,
+      "inbox": 0.886,
+      "kafka": 3.836,
+      "media": 0.355,
+      "minio": 0.064,
+      "notifications": 18.223,
+      "presence": 0.095,
+      "profile": 0.177,
+      "realtime": 12.73,
+      "redis": 0.257,
+      "web": 3.146
+    },
+    "memory": {
+      "realtime": {
+        "start_mib": 131.54,
+        "peak_mib": 133.51,
+        "samples": 19006,
+        "pss_start_mib": 109.53,
+        "pss_end_mib": 111.57
+      },
+      "calls": {
+        "start_mib": 102.83,
+        "peak_mib": 104.22,
+        "samples": 19002,
+        "pss_start_mib": 81.25,
+        "pss_end_mib": 82.66
+      }
+    }
+  },
+  "http_failures": [
+    {
+      "phase": "steady",
+      "operation": "POST /v1/chats/{id}/messages 502",
+      "count": 2
+    }
+  ],
+  "last_phase": "burst",
+  "last_operation": "done",
+  "gateway_errors": {
+    "api": {},
+    "web": {}
+  },
+  "cgroup_memory_bytes": {
+    "realtime": {
+      "memory.current": 124231680,
+      "anon": 118145024,
+      "file": 81920,
+      "memory.swap.current": 0
+    },
+    "calls": {
+      "memory.current": 93491200,
+      "anon": 87875584,
+      "file": 28672,
+      "memory.swap.current": 0
+    }
+  }
+}

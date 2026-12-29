@@ -1,15 +1,26 @@
 # Only used with the randomly named local project created by fixture.py.
+# Speed up cold starts without changing the interval once healthy.
+x-startup: &startup
+  healthcheck: {start_interval: 1s}
+
 services:
   db:
+    <<: *startup
     ports: ["127.0.0.1::5432"]
     environment:
       POSTGRES_PASSWORD: ${LOAD_DB_PASSWORD:?run ops/load/run.py}
   migrate:
     environment:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:${LOAD_DB_PASSWORD}@db/simplechat
+  identity: *startup
+  chat: *startup
+  notifications: *startup
+  realtime: *startup
+  api: *startup
   # Text-only profile. Keep the Media worker and its fail-closed scanner settings,
   # without a second copy of the signature database in the Docker VM.
   media:
+    <<: *startup
     depends_on: !override
       migrate: {condition: service_completed_successfully}
       kafka-init: {condition: service_completed_successfully}

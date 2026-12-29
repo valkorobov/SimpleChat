@@ -97,10 +97,10 @@ SIMPLECHAT_TEST_RESTORE=1 .venv/bin/pytest -q -s tests/integration/test_disaster
 ```sh
 simplechat_compose() { docker compose --project-directory backend -f backend/compose.yaml "$@"; }
 ./simplechat prepare-env
-simplechat_compose build migrate minio storage-init file-delivery
+simplechat_compose build migrate minio storage-init file-delivery calls
 simplechat_compose stop web api
 # После завершения активных заданий и проверки очередей
-simplechat_compose stop identity chat realtime presence media notifications file-delivery profile inbox
+simplechat_compose stop identity chat realtime calls presence media notifications file-delivery profile inbox
 snapshot="$HOME/Library/Application Support/SimpleChat/cutover/$(date -u +%Y%m%dT%H%M%SZ)"
 key="$HOME/.config/simplechat/cutover.key"
 backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
@@ -113,13 +113,13 @@ backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
 | Общая база на ревизии 0018, разделение ещё не проводилось | `./simplechat split-databases` |
 | В реестре уже есть пять, шесть или семь владельцев | `simplechat_compose run --rm -T --no-deps migrate` |
 
-При обновлении с пяти баз оставшиеся в служебной базе старые таблицы не требуют повторного переноса. Проверьте совпадение исходных данных **до запуска писателей**. Затем запустите девять приложений при закрытом шлюзе. Задание `storage-init` подготовит отдельные права для загрузки и выдачи объектов. [Проверка чтения](../check-cutover.py) запускается на хосте. Она проверяет членство и историю под ролью Chat и через закрытый канал передаёт разрешённые ключи в [одноразовый контейнер проверки](../file-delivery-probe.compose.yaml). Он читает первый байт каждого объекта и превью с теми же правами MinIO, что и File Delivery. Для проверки самого Go-сервиса после открытия шлюза скачайте тестовое вложение через приложение.
+При обновлении с пяти баз оставшиеся в служебной базе старые таблицы не требуют повторного переноса. Проверьте совпадение исходных данных **до запуска писателей**. Затем запустите десять приложений при закрытом шлюзе. Задание `storage-init` подготовит отдельные права для загрузки и выдачи объектов. [Проверка чтения](../check-cutover.py) запускается на хосте. Она проверяет членство и историю под ролью Chat и через закрытый канал передаёт разрешённые ключи в [одноразовый контейнер проверки](../file-delivery-probe.compose.yaml). Он читает первый байт каждого объекта и превью с теми же правами MinIO, что и File Delivery. Для проверки самого Go-сервиса после открытия шлюза скачайте тестовое вложение через приложение.
 
 ```sh
 backend/.venv/bin/python ops/backup/cutover.py compare "$snapshot" --key "$key"
 simplechat_compose exec -T db psql -X -U simplechat -d simplechat -c 'TABLE simplechat_databases'
 # При работающем Collector задайте SIMPLECHAT_OTLP_ENDPOINT=http://collector:4318
-simplechat_compose up -d --wait identity chat realtime presence media notifications file-delivery profile inbox
+simplechat_compose up -d --wait identity chat realtime calls presence media notifications file-delivery profile inbox
 backend/.venv/bin/python ops/check-cutover.py
 simplechat_compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --all-groups --describe
 ```

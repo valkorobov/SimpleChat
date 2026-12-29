@@ -1,0 +1,397 @@
+{
+  "profile": "stress",
+  "smoke": false,
+  "backend_sha256": "cd11eb423d2500a7c12f0c91366b02358a701a84bea71e5bc39f11a4a401f1e8",
+  "images": {
+    "realtime": "sha256:ea48f8b37122748fa29975f4a80e6e8007d4eeb50668392ae60874abc0edb19f",
+    "calls": "sha256:e2cc8c9f0ec0a99fe382bb2dda0948283b59110ac831754b5822d475e0cb47e4"
+  },
+  "architecture": "compose",
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 1.15,
+    "inbox": 255339
+  },
+  "sampled_peaks": null,
+  "trace_ratio": null,
+  "finished_utc": "2026-12-28T21:12:36.886922+00:00",
+  "python": "3.13.15",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "postgres": "18.7",
+  "revision": {
+    "identity": "0004_service_invites.sql",
+    "chat": "0007_saved_messages.sql",
+    "media": "0001_initial.sql",
+    "notifications": "0005_web_push_events.sql",
+    "realtime": "0001_initial.sql",
+    "profile": "0002_username_ownership.sql",
+    "inbox": "0001_initial.sql"
+  },
+  "database_bytes": 188669753,
+  "wss": 300,
+  "presence": false,
+  "typing": false,
+  "typing_pairs": 0,
+  "typing_received": 0,
+  "pongs": 0,
+  "frames": 275038,
+  "denied": 386,
+  "retries": 964,
+  "accepted": 21699,
+  "delivered": 21699,
+  "rows": 121898,
+  "http": {
+    "200": 24919,
+    "201": 21699,
+    "404": 386,
+    "502": 1
+  },
+  "errors": {
+    "expected_201_got_502": 1,
+    "incomplete_workload": 1
+  },
+  "response_bytes": {
+    "warmup.history": {
+      "n": 5,
+      "p50": 26989,
+      "p95": 27159,
+      "p99": 27159,
+      "p100": 27159
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 156456,
+      "p95": 156456,
+      "p99": 156456,
+      "p100": 156456
+    },
+    "steady.history": {
+      "n": 900,
+      "p50": 27056,
+      "p95": 27106,
+      "p99": 27106,
+      "p100": 27106
+    },
+    "steady.list": {
+      "n": 900,
+      "p50": 156682,
+      "p95": 156683,
+      "p99": 156683,
+      "p100": 156683
+    },
+    "burst.history": {
+      "n": 60,
+      "p50": 27006,
+      "p95": 27073,
+      "p99": 27106,
+      "p100": 27106
+    },
+    "burst.list": {
+      "n": 60,
+      "p50": 156681,
+      "p95": 156681,
+      "p99": 156683,
+      "p100": 156683
+    }
+  },
+  "milliseconds": {
+    "warmup.schedule": {
+      "n": 100,
+      "p50": 1.13,
+      "p95": 1.2,
+      "p99": 1.22,
+      "p100": 1.76
+    },
+    "warmup.history": {
+      "n": 5,
+      "p50": 15.67,
+      "p95": 39.31,
+      "p99": 39.31,
+      "p100": 39.31
+    },
+    "warmup.send": {
+      "n": 100,
+      "p50": 11.68,
+      "p95": 18.06,
+      "p99": 41.87,
+      "p100": 56.06
+    },
+    "warmup.list": {
+      "n": 5,
+      "p50": 41.21,
+      "p95": 106.83,
+      "p99": 106.83,
+      "p100": 106.83
+    },
+    "warmup.elapsed": {
+      "n": 1,
+      "p50": 5001.08,
+      "p95": 5001.08,
+      "p99": 5001.08,
+      "p100": 5001.08
+    },
+    "catchup_100": {
+      "n": 20,
+      "p50": 62.52,
+      "p95": 85.98,
+      "p99": 112.79,
+      "p100": 112.79
+    },
+    "steady.schedule": {
+      "n": 18000,
+      "p50": 1.19,
+      "p95": 1.28,
+      "p99": 1.36,
+      "p100": 7.38
+    },
+    "steady.history": {
+      "n": 900,
+      "p50": 11.32,
+      "p95": 13.1,
+      "p99": 14.55,
+      "p100": 81.57
+    },
+    "steady.send": {
+      "n": 17999,
+      "p50": 10.61,
+      "p95": 14.29,
+      "p99": 21.94,
+      "p100": 82.63
+    },
+    "steady.list": {
+      "n": 900,
+      "p50": 34.4,
+      "p95": 39.97,
+      "p99": 84.95,
+      "p100": 119.79
+    },
+    "call.create": {
+      "n": 1,
+      "p50": 28.83,
+      "p95": 28.83,
+      "p99": 28.83,
+      "p100": 28.83
+    },
+    "call.create_hint": {
+      "n": 1,
+      "p50": 19.14,
+      "p95": 19.14,
+      "p99": 19.14,
+      "p100": 19.14
+    },
+    "call.current": {
+      "n": 1,
+      "p50": 19.7,
+      "p95": 19.7,
+      "p99": 19.7,
+      "p100": 19.7
+    },
+    "call.accept": {
+      "n": 1,
+      "p50": 20.67,
+      "p95": 20.67,
+      "p99": 20.67,
+      "p100": 20.67
+    },
+    "call.accept_hint": {
+      "n": 1,
+      "p50": 18.59,
+      "p95": 18.59,
+      "p99": 18.59,
+      "p100": 18.59
+    },
+    "call.ticket": {
+      "n": 3,
+      "p50": 17.16,
+      "p95": 22.21,
+      "p99": 22.21,
+      "p100": 22.21
+    },
+    "call.accept_to_answer": {
+      "n": 1,
+      "p50": 73.94,
+      "p95": 73.94,
+      "p99": 73.94,
+      "p100": 73.94
+    },
+    "call.ice_roundtrip": {
+      "n": 960,
+      "p50": 2.21,
+      "p95": 3.21,
+      "p99": 4.65,
+      "p100": 7.87
+    },
+    "reconciliation": {
+      "n": 1,
+      "p50": 55014.32,
+      "p95": 55014.32,
+      "p99": 55014.32,
+      "p100": 55014.32
+    },
+    "call.reconnect": {
+      "n": 1,
+      "p50": 35.32,
+      "p95": 35.32,
+      "p99": 35.32,
+      "p100": 35.32
+    },
+    "steady.elapsed": {
+      "n": 1,
+      "p50": 900001.09,
+      "p95": 900001.09,
+      "p99": 900001.09,
+      "p100": 900001.09
+    },
+    "burst.schedule": {
+      "n": 3600,
+      "p50": 0.51,
+      "p95": 0.88,
+      "p99": 1.28,
+      "p100": 7.47
+    },
+    "burst.history": {
+      "n": 60,
+      "p50": 13.56,
+      "p95": 15.01,
+      "p99": 17.49,
+      "p100": 17.49
+    },
+    "burst.send": {
+      "n": 3600,
+      "p50": 11.38,
+      "p95": 17.46,
+      "p99": 31.02,
+      "p100": 78.42
+    },
+    "burst.list": {
+      "n": 60,
+      "p50": 39.5,
+      "p95": 52.16,
+      "p99": 80.16,
+      "p100": 80.16
+    },
+    "call.end": {
+      "n": 1,
+      "p50": 6.88,
+      "p95": 6.88,
+      "p99": 6.88,
+      "p100": 6.88
+    },
+    "call.end_hint": {
+      "n": 1,
+      "p50": 9.75,
+      "p95": 9.75,
+      "p99": 9.75,
+      "p100": 9.75
+    },
+    "burst.elapsed": {
+      "n": 1,
+      "p50": 60000.6,
+      "p95": 60000.6,
+      "p99": 60000.6,
+      "p100": 60000.6
+    },
+    "warmup.display": {
+      "n": 100,
+      "p50": 39.26,
+      "p95": 56.53,
+      "p99": 111.86,
+      "p100": 128.01
+    },
+    "steady.display": {
+      "n": 17999,
+      "p50": 27.51,
+      "p95": 50.63,
+      "p99": 57.85,
+      "p100": 124.72
+    },
+    "burst.display": {
+      "n": 3600,
+      "p50": 30.15,
+      "p95": 61.72,
+      "p99": 97.1,
+      "p100": 141.71
+    }
+  },
+  "violations": [
+    "Число обработанных команд push не совпадает с числом получателей",
+    "Ошибки сценария: {'expected_201_got_502': 1, 'incomplete_workload': 1}",
+    "Не совпадают объёмы отправки, выдачи и записи в БД",
+    "Неполная проверка прав или повторных отправок",
+    "steady.send — ожидалось 18000 измерений",
+    "steady.display — ожидалось 18000 измерений"
+  ],
+  "active_call": true,
+  "call_attempts": 1,
+  "call_completed": 1,
+  "resources": {
+    "seconds": 960.002,
+    "generator_cpu_seconds": 113.2657,
+    "stack_cpu_percent": 95.997,
+    "cpu_percent": {
+      "api": 2.818,
+      "calls": 0.233,
+      "chat": 27.922,
+      "db": 13.082,
+      "file-delivery": 0.023,
+      "identity": 12.248,
+      "inbox": 0.886,
+      "kafka": 3.834,
+      "media": 0.36,
+      "minio": 0.066,
+      "notifications": 18.149,
+      "presence": 0.095,
+      "profile": 0.178,
+      "realtime": 12.714,
+      "redis": 0.256,
+      "web": 3.133
+    },
+    "memory": {
+      "realtime": {
+        "start_mib": 131.59,
+        "peak_mib": 133.36,
+        "samples": 19003,
+        "pss_start_mib": 109.57,
+        "pss_end_mib": 111.64
+      },
+      "calls": {
+        "start_mib": 102.82,
+        "peak_mib": 103.95,
+        "samples": 19006,
+        "pss_start_mib": 81.24,
+        "pss_end_mib": 82.61
+      }
+    }
+  },
+  "http_failures": [
+    {
+      "phase": "steady",
+      "operation": "POST /v1/chats/{id}/messages 502",
+      "count": 1
+    }
+  ],
+  "last_phase": "burst",
+  "last_operation": "done",
+  "cgroup_memory_bytes": {
+    "realtime": {
+      "memory.current": 124387328,
+      "anon": 118218752,
+      "file": 86016,
+      "memory.swap.current": 0
+    },
+    "calls": {
+      "memory.current": 93757440,
+      "anon": 87576576,
+      "file": 32768,
+      "memory.swap.current": 0
+    }
+  }
+}

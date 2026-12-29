@@ -111,13 +111,13 @@
 
 ## 4. Архитектура сервера
 
-Identity, Chat, Realtime, Media, Notifications, Presence, File Delivery, Profile и Inbox запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
+Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, Profile и Inbox запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
 Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). [После обновления с закрытой вкладкой](ops/load/REPORT.md#raspberry-pi-4b-с-закрытой-вкладкой) медиана CPU составила 31,18% одного ядра (−20,8% к исходной серии), число транзакций снизилось на 36,8%. [Цель по CPU](docs/resource-optimization-plan.md) достигнута.
 
-Следующий этап — [выделить Calls из Realtime](docs/calls-service-plan.md) в отдельный сервис на Python. Управление звонками и сигнализация перейдут в Calls. Основное соединение с чатами и доставка `call.changed` останутся в Realtime. Решение о Go примем после [сравнения нагрузки до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook).
+[Calls выделен в отдельный сервис на Python](docs/calls-service-plan.md). Он управляет звонками и сигнализацией WebRTC. Основное соединение с чатами и доставка `call.changed` остались в Realtime. [Замеры до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook) служат основанием для решения о Go.
 
 | Компонент | Назначение |
 |---|---|

@@ -26,15 +26,16 @@ GROUPS = {
 }
 
 
-def source_digest(paths):
+def source_digest(paths, backend=BACKEND):
     source = hashlib.sha256()
     for path in sorted(paths):
-        source.update(path.relative_to(BACKEND).as_posix().encode() + b"\x00" + path.read_bytes())
+        source.update(path.relative_to(backend).as_posix().encode() + b"\x00" + path.read_bytes())
     return source.hexdigest()
 
 
 class Stack:
-    def __init__(self, ratio):
+    def __init__(self, ratio, *, backend=BACKEND):
+        self.backend = backend.resolve()
         self.name = "sc-load-" + secrets.token_hex(8)
         self.ratio = ratio
         self.env = {
@@ -55,6 +56,10 @@ class Stack:
             "PROFILE_RPC_KEY",
             "CHAT_PROFILE_RPC_KEY",
             "TYPING_RPC_KEY",
+            "CALLS_CHAT_RPC_KEY",
+            "CALLS_IDENTITY_RPC_KEY",
+            "VOIP_RPC_KEY",
+            "WEB_CALL_RPC_KEY",
             "PRESENCE_RPC_KEY",
             "HEARTBEAT_RPC_KEY",
             "S3_READER_KEY",
@@ -88,13 +93,13 @@ class Stack:
             "docker",
             "compose",
             "--project-directory",
-            str(BACKEND),
+            str(self.backend),
             "--env-file",
             os.devnull,
             "-p",
             self.name,
             "-f",
-            str(BACKEND / "compose.yaml"),
+            str(self.backend / "compose.yaml"),
             "-f",
             str(HERE / "compose.yaml"),
             "-f",
@@ -102,24 +107,25 @@ class Stack:
             "--profile",
             "observability",
         ]
-        self.source = source_digest((BACKEND / "src").rglob("*.py"))
-        root = BACKEND / "file-delivery-go"
+        self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
+        root = self.backend / "file-delivery-go"
         self.delivery_source = source_digest(
             [
-                BACKEND / "compose.yaml",
+                self.backend / "compose.yaml",
                 root / "go.mod",
                 root / "go.sum",
                 root / "Dockerfile",
                 root / ".dockerignore",
                 *root.rglob("*.go"),
-            ]
+            ],
+            self.backend,
         )
 
     async def compose(self, *args):
         process = await asyncio.to_thread(
             subprocess.run,
             [*self.command, *args],
-            cwd=BACKEND,
+            cwd=self.backend,
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -222,8 +228,10 @@ with httpx.Client(base_url='http://prometheus:9090',trust_env=False) as http:
 
 
 @asynccontextmanager
-async def environment(ratio, *, typing=False, fetch_wait_ms=None):
-    stack = Stack(ratio)
+async def environment(ratio, *, typing=False, fetch_wait_ms=None, calls=False, backend=BACKEND):
+    stack = Stack(ratio, backend=backend)
+    if calls:
+        stack.env["SIMPLECHAT_CALLS"] = "1"
     if typing:
         stack.env["SIMPLECHAT_TYPING"] = "1"
     if fetch_wait_ms is not None:

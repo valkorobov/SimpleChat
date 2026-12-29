@@ -31,10 +31,11 @@ def summary(values, scale=1000):
 
 
 class Load:
-    def __init__(self, http, data, tls, endpoint, presence=False, *, typing=False):
+    def __init__(self, http, data, tls, endpoint, presence=False, *, typing=False, on_call=None):
         self.http, self.tls, self.endpoint = http, tls, endpoint
         self.presence = presence or typing
         self.typing = typing
+        self.on_call = on_call
         self.writers = {}
         self.indications = Counter()
         self.pulses = Counter()
@@ -80,12 +81,17 @@ class Load:
         ticket = await self.api(user, "/sessions/ws-tickets", method="POST")
         if not ticket:
             raise RuntimeError("ticket unavailable")
+        params = [
+            name + "=1"
+            for name, enabled in (
+                ("presence", self.presence),
+                ("typing", self.typing),
+                ("calls", self.on_call is not None),
+            )
+            if enabled
+        ]
         ws = await websockets.connect(
-            "wss://"
-            + self.endpoint
-            + "/v1/events"
-            + ("?presence=1" if self.presence else "")
-            + ("&typing=1" if self.typing else ""),
+            "wss://" + self.endpoint + "/v1/events" + ("?" + "&".join(params) if params else ""),
             ssl=self.tls,
             additional_headers={"X-SimpleChat-Client": "ios"},
             proxy=None,
@@ -96,6 +102,8 @@ class Load:
             ready = json.loads(await ws.recv())
             if ready["type"] != "ready" or ready.get("presence", False) != self.presence:
                 raise RuntimeError("WSS unavailable")
+            if self.on_call is not None and ready.get("calls") is not True:
+                raise RuntimeError("Calls were not negotiated")
         if self.typing:
             if ready.get("typing") is not True:
                 raise RuntimeError("Typing was not negotiated")
@@ -117,6 +125,9 @@ class Load:
         try:
             async for frame in ws:
                 item = json.loads(frame)
+                if item["type"] == "call.changed" and self.on_call is not None:
+                    self.on_call(user, item)
+                    continue
                 if item["type"] == "ping" and self.presence:
                     await ws.send(json.dumps({"v": 1, "type": "pong"}))
                     self.pulses[user] += 1
@@ -266,6 +277,13 @@ class Load:
                 }
                 jobs.create_task(self.writers[author].send(json.dumps(data)))
 
+    async def workload(self, smoke):
+        async with asyncio.TaskGroup() as jobs:
+            if not smoke:
+                jobs.create_task(self.lost_signal())
+            await self.phase("steady", 20, 5 if smoke else 900)
+            await self.phase("burst", 60, 3 if smoke else 60)
+
     async def run(self, smoke, *, idle_seconds=0):
         self.idle_seconds = idle_seconds
         stagger = self.presence and not smoke
@@ -289,11 +307,7 @@ class Load:
                 raise RuntimeError("Warmup delivery incomplete before idle window")
             print(f"Pausing writes for {idle_seconds} seconds", flush=True)
             await asyncio.sleep(idle_seconds)
-        async with asyncio.TaskGroup() as jobs:
-            if not smoke:
-                jobs.create_task(self.lost_signal())
-            await self.phase("steady", 20, 5 if smoke else 900)
-            await self.phase("burst", 60, 3 if smoke else 60)
+        await self.workload(smoke)
         if self.typing:
             await self.indicate(False)
         # Keep the clients reading after the last scheduled write. This time is

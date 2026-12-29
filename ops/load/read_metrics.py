@@ -122,11 +122,13 @@ async def finish(process):
 
 
 @asynccontextmanager
-async def observers(stack):
+async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
     rows = await stack.compose("ps", "--status", "running", "--format", "{{.Service}} {{.ID}}")
     containers = dict(line.split() for line in rows.splitlines())
-    if len(containers) != len(rows.splitlines()) or not {"chat", READER} <= containers.keys():
+    if len(containers) != len(rows.splitlines()) or not set(memory_roles) <= containers.keys():
         raise RuntimeError("Expected one running container per service")
+    for role in exclude:
+        containers.pop(role, None)
     # Keep the pipes open across all three phases. A restart breaks the pipe
     # instead of comparing CPU counters from two different server processes.
     async with AsyncExitStack() as cleanup:
@@ -156,7 +158,7 @@ async def observers(stack):
                 "-c",
                 MEMORY,
             )
-            for role in ("chat", READER)
+            for role in memory_roles
         }
         async with asyncio.timeout(60):
             for role, process in (*cpu.items(), *memory.items()):
