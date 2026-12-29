@@ -8,7 +8,8 @@ export type Ticket = Schema['CallTicket']
 export type VoipRegistration = Schema['VoIPRegistration']
 export type CameraState = 'off' | 'requested' | 'on' | 'paused'
 export type Source = 'none' | 'camera' | 'screen'
-export type Quality = 'auto' | '480p' | '360p'
+export type ReceiveQuality = 'auto' | '480p' | '360p'
+export type Quality = ReceiveQuality | '1440p' | '1080p' | '720p'
 export type Savings = 'off' | 'mobile' | 'always'
 export type StreamStats = {
   codec?: string; width?: number; height?: number; fps?: number; kbps?: number; loss?: number

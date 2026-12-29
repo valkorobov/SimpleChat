@@ -1,8 +1,8 @@
-import type { CameraState, Source, Quality } from './model.ts'
+import type { CameraState, Source, ReceiveQuality } from './model.ts'
 
 type Reply = { generation: number; request_id: string | null; reply_to: string | null; receive: boolean }
 export type MediaState = Reply & { type: 'media'; camera: CameraState }
-export type MediaV2 = Reply & { type: 'media_v2'; source: Source; state: CameraState; receive_limit: Quality }
+export type MediaV2 = Reply & { type: 'media_v2'; source: Source; state: CameraState; receive_limit: ReceiveQuality }
 
 function uuid(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value)

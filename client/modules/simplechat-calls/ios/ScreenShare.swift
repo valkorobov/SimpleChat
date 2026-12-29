@@ -23,20 +23,23 @@ final class ScreenShare: VideoInput {
   private var ready: ((Bool) -> Void)?
   private var close: (() -> Void)?
   private var lockObserver: NSObjectProtocol?
-  private var longSide = 1280
-  private var fps = 15
+  private var longSide = VideoQuality.profiles[0].screenSide
+  private var shortSide = VideoQuality.profiles[0].screenShortSide
+  private var fps = VideoQuality.profiles[0].screenFPS
   private var lastSent: UInt64 = 0
   private var latest: (CVPixelBuffer, CGImagePropertyOrientation)?
   private var scheduled: DispatchWorkItem?
+  private(set) var captureSize: (width: Int, height: Int)?
 
   init(onStop: @escaping (String?) -> Void) {
     self.onStop = onStop
     track = CallPeer.factory.videoTrack(with: source, trackId: UUID().wire)
   }
 
-  func constrain(longSide: Int, fps: Int) {
-    self.longSide = max(2, min(1280, longSide))
-    self.fps = max(1, min(15, fps))
+  func constrain(longSide: Int, shortSide: Int = VideoQuality.profiles[0].screenShortSide, fps: Int) {
+    self.longSide = max(2, min(VideoQuality.profiles[0].screenSide, longSide))
+    self.shortSide = max(2, min(VideoQuality.profiles[0].screenShortSide, shortSide))
+    self.fps = max(1, min(VideoQuality.profiles[0].screenFPS, fps))
   }
 
   func start(_ ready: @escaping (Bool) -> Void) {
@@ -90,10 +93,12 @@ final class ScreenShare: VideoInput {
   // Set adapted dimensions on the full pixel buffer. A fixed camera aspect
   // ratio here would crop the corners of landscape, portrait and iPad frames.
   static func frame(_ image: CVPixelBuffer, orientation: CGImagePropertyOrientation,
-                    longSide: Int, timestamp: Int64) -> RTCVideoFrame {
+                    longSide: Int, shortSide: Int = VideoQuality.profiles[0].screenShortSide,
+                    timestamp: Int64) -> RTCVideoFrame {
     let width = CVPixelBufferGetWidth(image)
     let height = CVPixelBufferGetHeight(image)
-    let scale = min(1, Double(longSide) / Double(max(width, height)))
+    let scale = min(1, Double(longSide) / Double(max(width, height)),
+      Double(shortSide) / Double(min(width, height)))
     func fit(_ value: Int) -> Int32 { max(2, Int32(Double(value) * scale) & ~1) }
     let buffer = RTCCVPixelBuffer(pixelBuffer: image,
       adaptedWidth: fit(width), adaptedHeight: fit(height),
@@ -115,6 +120,7 @@ final class ScreenShare: VideoInput {
     }
     // The very first frame may arrive before startCapture completes. A still
     // screen may never deliver another frame, even after a burst of changes.
+    captureSize = (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image))
     latest = (image, orientation)
     flush()
   }
@@ -136,7 +142,8 @@ final class ScreenShare: VideoInput {
     }
     latest = nil
     lastSent = now
-    let frame = Self.frame(image, orientation: orientation, longSide: longSide, timestamp: Int64(now))
+    let frame = Self.frame(image, orientation: orientation, longSide: longSide,
+      shortSide: shortSide, timestamp: Int64(now))
     source.capturer(capturer, didCapture: frame)
   }
 }

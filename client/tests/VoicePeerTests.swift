@@ -121,7 +121,7 @@ struct VoicePeerTests {
         send(["type": "test.stats", "audio": audio?.values["packetsReceived"] as? Int ?? 0,
           "video": await count(peer), "camera": video.camera, "remote": video.remoteCamera,
           "source": video.source.rawValue, "remoteSource": video.remoteSource.rawValue,
-          "screenReady": video.screenReady, "level": video.quality.level])
+          "screenReady": video.screenReady, "limitHeight": video.quality.profile.height])
       default: try await peer.receive(frame, ticket: ticket)
       }
     }
@@ -244,16 +244,16 @@ struct VoicePeerTests {
     precondition(a.quality.manual == .medium)
     b.saveTraffic(true)
     try await pump(3)
-    precondition(a.quality.level == 2 && b.quality.level == 2)
+    precondition(a.quality.profile.height == 360 && b.quality.profile.height == 360)
     b.saveTraffic(false)
     try await pump(3)
-    precondition(a.quality.level == 1)
+    precondition(a.quality.profile.height == 480)
     if CommandLine.arguments.contains("--traffic") {
       a.limit(.auto)
       try await traffic(caller, callee, a.input as! FakeCamera, b.input as! FakeCamera) { limited in
         b.saveTraffic(limited)
         try await pump(3)
-        precondition(a.quality.level == (limited ? 2 : 0) && b.quality.level == a.quality.level)
+        precondition(a.quality.profile.height == (limited ? 360 : 2160) && b.quality.level == a.quality.level)
       }
     }
 
@@ -362,26 +362,59 @@ struct VoicePeerTests {
     let direct = CallTicket(ticket: "test", ice_servers: [stun], relay_only: false, video_enabled: true)
     precondition(!direct.refreshICE(after: .seconds(7200)))
     var quality = VideoQuality()
-    for level in 1...3 {
+    let ultra = quality.profile
+    precondition(ultra.width == 3840 && ultra.height == 2160 && ultra.bitrate == 50_000_000)
+    precondition(ultra.fps == 120 && ultra.screenFPS == 120)
+    precondition(VideoQuality.profiles.map(\.screenSide) == [3840, 2560, 1920, 1280, 1280, 854])
+    precondition(VideoQuality.profiles.map(\.screenShortSide) == [2160, 1440, 1080, 720, 1280, 854])
+    precondition(VideoQuality.profiles.map(\.screenFPS) == [120, 60, 60, 15, 10, 6])
+    for level in 1...VideoQuality.profiles.count {
       for _ in 1...3 { _ = quality.update(VideoNetwork(rtt: 1)) }
       precondition(quality.level == level)
     }
     precondition(quality.paused)
     for _ in 1...5 { _ = quality.update(VideoNetwork(rtt: 0.1)) }
-    precondition(!quality.paused && quality.level == 2)
-    for _ in 1...10 { _ = quality.update(VideoNetwork(route: "relay", rtt: 0.1)) }
-    precondition(quality.level == 1)
+    precondition(!quality.paused && quality.profile.height == 360)
+    for _ in 1...25 { _ = quality.update(VideoNetwork(route: "relay", rtt: 0.1)) }
+    precondition(quality.profile == ultra)
+    for limit in [VideoLimit.hd, .fullHD, .quadHD] {
+      quality.manual = limit
+      precondition(String(quality.profile.height) + "p" == limit.rawValue)
+      precondition(limit.receiveLimit == .auto)
+    }
     quality.manual = .medium
     quality.remote = .low
-    precondition(quality.level == 2)
+    precondition(quality.profile.height == 360)
     quality.remote = .auto
     quality.saving = true
-    precondition(quality.level == 2)
+    precondition(quality.profile.height == 360)
     quality.saving = false
     _ = quality.update(VideoNetwork(route: "direct", rtt: 0.1))
-    precondition(quality.level == 1)
+    precondition(quality.profile.height == 480)
     quality.manual = .auto
     precondition(quality.level == 0)
+    let hd120 = CameraMode(width: 1920, height: 1080, rates: [24...240], limit: ultra)!
+    precondition(hd120.fps == 120 && hd120.level == 0)
+    let hd30 = CameraMode(width: 1280, height: 720, rates: [24...30], limit: ultra)!
+    precondition(hd30.fps == 30 && hd30.level == VideoLimit.hd.level)
+    precondition(CameraMode(width: 1920, height: 1080, rates: [240...240], limit: ultra) == nil)
+    precondition(ultra.fit(width: 1280, height: 720) == (1280, 720))
+    precondition(ultra.fit(width: 3240, height: 4320) == (2160, 2880))
+    for _ in 1...3 { _ = quality.update(VideoNetwork(rtt: 0.1, available: 12_500_000), camera: hd120) }
+    precondition(quality.profile == ultra)
+    for _ in 1...3 { _ = quality.update(VideoNetwork(rtt: 0.1, available: 1_000_000)) }
+    precondition(quality.profile.height == 720)
+    for _ in 1...5 { _ = quality.update(VideoNetwork(rtt: 0.1, available: 60_000_000)) }
+    precondition(quality.profile.height == 1080)
+    let weak = VideoNetwork(rtt: 0.1, available: 150_000)
+    for _ in 1...3 { _ = quality.update(weak) }
+    precondition(quality.profile.height == 360 && !quality.paused)
+    for _ in 1...3 { _ = quality.update(weak) }
+    precondition(quality.paused)
+    for _ in 1...5 { _ = quality.update(weak) }
+    precondition(quality.paused)
+    for _ in 1...5 { _ = quality.update(VideoNetwork(rtt: 0.1, available: 500_000)) }
+    precondition(quality.profile.height == 360 && !quality.paused)
     precondition(VideoSavings.mobile.active(cellular: true, expensive: false, constrained: false))
     precondition(VideoSavings.mobile.active(cellular: false, expensive: true, constrained: false))
     precondition(VideoSavings.mobile.active(cellular: false, expensive: false, constrained: true))
@@ -398,6 +431,11 @@ struct VoicePeerTests {
       precondition(CallMediaState.parse(frame, v2: false) == nil)
     }
     for frame in samples["invalid"]! {
+      precondition(CallMediaState.parse(frame, v2: true) == nil)
+    }
+    var frame = samples["valid"]!.first!
+    for limit in [VideoLimit.hd, .fullHD, .quadHD] {
+      frame["receive_limit"] = limit.rawValue
       precondition(CallMediaState.parse(frame, v2: true) == nil)
     }
   }

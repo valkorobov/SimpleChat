@@ -1,8 +1,8 @@
-import { cameraError, captureCamera, nextCamera, release, type CameraInput } from './camera.ts'
+import { cameraConstraints, cameraError, captureCamera, nextCamera, release, type CameraInput } from './camera.ts'
 import { blurAvailable, blurCamera } from './blur.ts'
 import { canShare, captureDisplay, DisplayGuard } from './display.ts'
 import { validMediaV2, type MediaState, type MediaV2 } from './media.ts'
-import type { CallStatus, CameraState, Quality, Savings, Source } from './model.ts'
+import type { CallStatus, CameraState, Quality, ReceiveQuality, Savings, Source } from './model.ts'
 import { decodedFrames, VideoQuality } from './videoQuality.ts'
 
 export type { MediaState, MediaV2 }
@@ -30,7 +30,7 @@ export class CallVideo {
   private caller = false
   private seen = new Set<string>()
   private manual: Quality = 'auto'
-  private receiver: Quality = 'auto'
+  private receiver: ReceiveQuality = 'auto'
   private savings: Savings = 'off'
   private saving = false
   private blurred = false
@@ -96,16 +96,17 @@ export class CallVideo {
         this.effect = undefined
         release(this.camera?.stream)
       }
-      const camera = await captureCamera(input).catch(async error => {
+      const camera = await captureCamera(input, this.quality.captureLimit).catch(async error => {
         if (!previous || !valid()) throw error
         this.patch({ videoNotice: 'Не удалось переключить камеру.' })
-        return captureCamera(previous)
+        return captureCamera(previous, this.quality.captureLimit)
       })
       if (!valid()) {
         release(camera.stream)
         return false
       }
       this.camera = camera
+      this.updateCapture()
       camera.track.onended = () => {
         if (this.camera === camera) this.off('Камера отключена.')
       }
@@ -142,6 +143,7 @@ export class CallVideo {
   blur(enabled: boolean) {
     if (this.closed || this.blurred === enabled) return
     this.blurred = enabled
+    this.quality.configure(this.manual, this.receiver, this.saving, !!this.guard, this.blurred)
     this.patch({ blurred: enabled })
     if (!this.camera) return
     if (this.opening) return this.off('Настройка изменена. Включите камеру снова.')
@@ -155,6 +157,7 @@ export class CallVideo {
         track.onended = () => { if (this.camera?.track === track) this.off('Камера отключена.') }
       } catch { return this.off('Включите камеру снова для размытия фона.') }
     }
+    this.updateCapture()
     if (!this.preparePreview()) return
     this.sync()
   }
@@ -171,11 +174,26 @@ export class CallVideo {
   }
 
   private updateLimits() {
-    this.quality.configure(this.manual, this.receiver, this.saving, !!this.guard)
+    this.quality.configure(this.manual, this.receiver, this.saving, !!this.guard, this.blurred)
+    this.updateCapture()
     const sender = this.channel?.sender
     const track = this.output?.track
     if (track && sender?.track === track) void this.quality.apply(sender, track)
     this.publish()
+  }
+
+  // Change hardware capture only for explicit caps and effects. Transient
+  // congestion is handled by the encoder without reopening the camera.
+  private updateCapture() {
+    const camera = this.camera
+    const limit = this.quality.captureLimit
+    if (!camera || camera.limit === limit || !camera.track.applyConstraints) return
+    camera.limit = limit
+    void camera.track.applyConstraints(cameraConstraints(limit)).then(() => {
+      if (this.camera !== camera || camera.limit !== limit) return
+      const sender = this.channel?.sender
+      if (sender?.track === camera.track) void this.quality.apply(sender, camera.track)
+    }).catch(() => { /* Keep sender limits when the device cannot switch formats. */ })
   }
 
   share(request = this.guard ? this.request : '') {
@@ -252,8 +270,8 @@ export class CallVideo {
   }
 
   private resetQuality() {
-    this.quality = new VideoQuality(this.pc?.getConfiguration?.().iceTransportPolicy === 'relay')
-    this.quality.configure(this.manual, this.receiver, this.saving, !!this.guard)
+    this.quality = new VideoQuality()
+    this.quality.configure(this.manual, this.receiver, this.saving, !!this.guard, this.blurred)
     this.lastSample = 0
   }
 

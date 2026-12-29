@@ -1,4 +1,5 @@
 import { features } from './features.ts'
+import { MAX_VIDEO_FPS, MAX_VIDEO_WIDTH } from './videoLimits.ts'
 
 // Some desktop browsers expose an explicit lock signal. Otherwise stop
 // when SimpleChat leaves the foreground, including during source selection.
@@ -41,7 +42,13 @@ export function canShare() {
 
 export async function captureDisplay() {
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { width: { ideal: 1280 }, height: { ideal: 1280 }, frameRate: { ideal: 15 } }, audio: false,
+    // The chosen surface can be portrait. Fit the short edge after selection.
+    video: {
+      width: { ideal: MAX_VIDEO_WIDTH, max: MAX_VIDEO_WIDTH },
+      height: { ideal: MAX_VIDEO_WIDTH, max: MAX_VIDEO_WIDTH },
+      frameRate: { ideal: MAX_VIDEO_FPS, max: MAX_VIDEO_FPS },
+    },
+    audio: false,
   })
   for (const track of stream.getAudioTracks()) { track.stop(); stream.removeTrack(track) }
   const track = stream.getVideoTracks()[0]

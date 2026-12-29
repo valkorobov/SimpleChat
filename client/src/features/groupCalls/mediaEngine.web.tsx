@@ -5,6 +5,7 @@ import {
   cameraUnavailable, idleMedia, mediaUnavailable, micUnavailable, screenUnavailable,
   type Engine, type MediaParticipant, type PreviewProps, type Publish, type RoomMediaOptions, type VideoProps,
 } from './mediaTypes'
+import { cameraCapture, groupPublishDefaults, limitVideoCapture, previewVideo, screenCapture } from './videoQuality'
 
 type Tile = {
   identity: string
@@ -67,7 +68,7 @@ export function CameraPreview({ style, onError }: PreviewProps) {
     void (async () => {
       try {
         if (document.hidden) return checkVisibility()
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user' } })
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: previewVideo })
         if (stopped || document.hidden) stream.getTracks().forEach(track => track.stop())
         else video.srcObject = stream
       } catch {
@@ -147,11 +148,15 @@ export function openMedia(start: RoomMediaOptions, publish: Publish): Engine {
     if (!room || (on && (sharing || document.hidden))) throw new Error(cameraUnavailable)
     const local = room.localParticipant
     try {
-      const pub = await local.setCameraEnabled(on, { facingMode: front ? 'user' : 'environment' })
+      const pub = await local.setCameraEnabled(on, cameraCapture(front))
+      if (on && pub?.videoTrack && !closed) await limitVideoCapture(pub.videoTrack.mediaStreamTrack)
       if (closed) pub?.track?.stop()
       else if (on && document.hidden) await local.setCameraEnabled(false)
       render()
-    } catch { throw new Error(cameraUnavailable) }
+    } catch {
+      if (on && local.isCameraEnabled) await local.setCameraEnabled(false).catch(() => {})
+      throw new Error(cameraUnavailable)
+    }
   }
   async function setSharing(on: boolean, viewers: string[] = []) {
     if (!room) throw new Error(mediaUnavailable)
@@ -180,14 +185,24 @@ export function openMedia(start: RoomMediaOptions, publish: Publish): Engine {
     try {
       // Invoke getDisplayMedia inside the initiating gesture. Do not await
       // any permission requests or HTTP round trips before the picker.
-      const cameraOff = local.isCameraEnabled ? local.setCameraEnabled(false) : undefined
-      const [pub] = await Promise.all([
-        local.setScreenShareEnabled(true, { audio: false, resolution: { width: 1280, height: 720, frameRate: 15 } }),
-        cameraOff,
-      ])
-      if (generation !== screenGeneration || closed || document.hidden) {
-        pub?.track?.stop()
-        if (!closed) await local.setScreenShareEnabled(false)
+      const [display, ...other] = await local.createScreenTracks(screenCapture)
+      other.forEach(t => t.stop())
+      const cancelled = () => generation !== screenGeneration || closed || document.hidden
+      try {
+        if (cancelled()) return display.stop()
+        await Promise.all([
+          limitVideoCapture(display.mediaStreamTrack),
+          local.isCameraEnabled ? local.setCameraEnabled(false) : undefined,
+        ])
+        if (cancelled()) return display.stop()
+        await local.publishTrack(display)
+        if (cancelled()) {
+          display.stop()
+          if (!closed) await local.unpublishTrack(display)
+        }
+      } catch (error) {
+        display.stop()
+        throw error
       }
       render()
     } catch {
@@ -197,14 +212,14 @@ export function openMedia(start: RoomMediaOptions, publish: Publish): Engine {
   }
 
   async function join() {
-    const { Room, RoomEvent, Track, setLogLevel, LogLevel } = await import('livekit-client')
+    const { Room, RoomEvent, Track, setLogLevel, LogLevel, VideoPreset } = await import('livekit-client')
     if (closed) return
     setLogLevel(LogLevel.silent)
     const session = room = new Room({
       adaptiveStream: { pauseVideoInBackground: true },
       dynacast: true,
-      videoCaptureDefaults: { resolution: { width: 960, height: 540, frameRate: 24 } },
-      publishDefaults: { simulcast: true, stopMicTrackOnMute: true },
+      videoCaptureDefaults: cameraCapture(true),
+      publishDefaults: groupPublishDefaults(VideoPreset),
     })
     const me = session.localParticipant
     const { Camera, Microphone, ScreenShare } = Track.Source
@@ -321,7 +336,8 @@ export function openMedia(start: RoomMediaOptions, publish: Publish): Engine {
       const track = [...local.videoTrackPublications.values()].find(p => p.source === 'camera')?.videoTrack
       if (!track || !local.isCameraEnabled || document.hidden) throw new Error(cameraUnavailable)
       try {
-        await track.restartTrack({ facingMode: front ? 'environment' : 'user' })
+        await track.restartTrack(cameraCapture(!front))
+        await limitVideoCapture(track.mediaStreamTrack)
         front = !front
         if (closed || document.hidden) track.stop()
         render()

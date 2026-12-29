@@ -1,3 +1,5 @@
+import { videoLevels, type VideoLevel } from './videoLimits.ts'
+
 export type CameraInput = { front: boolean; deviceId?: string }
 
 export function cameraError(error: unknown) {
@@ -25,15 +27,22 @@ export async function nextCamera(input: CameraInput) {
   return { ...alternate, deviceId: cameras[(index + 1) % cameras.length].deviceId }
 }
 
+export function cameraConstraints({ width, height, fps }: VideoLevel): MediaTrackConstraints {
+  return {
+    width: { ideal: width, max: width }, height: { ideal: height, max: height },
+    frameRate: { ideal: fps, max: fps },
+  }
+}
+
 // Both the preview and the sender consume this one source. Neither owns
 // the capture device, so remounting a video element never restarts it.
-export async function captureCamera(input?: CameraInput) {
+export async function captureCamera(input?: CameraInput, limit: VideoLevel = videoLevels[0]) {
   const facingMode = input ? { exact: input.front ? 'user' : 'environment' } : { ideal: 'user' }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
       ...(input?.deviceId ? { deviceId: { exact: input.deviceId } } : { facingMode }),
-      width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 },
+      ...cameraConstraints(limit),
     },
   })
   const track = stream.getVideoTracks()[0]
@@ -43,5 +52,5 @@ export async function captureCamera(input?: CameraInput) {
   }
   const { deviceId, facingMode: facing } = track.getSettings()
   const front = facing ? facing === 'user' : input?.front ?? true
-  return { stream, track, input: { deviceId, front } }
+  return { stream, track, input: { deviceId, front }, limit }
 }

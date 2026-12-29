@@ -1,14 +1,22 @@
 import Foundation
 
 enum VideoLimit: String {
-  case auto, medium = "480p", low = "360p"
+  case auto, quadHD = "1440p", fullHD = "1080p", hd = "720p", medium = "480p", low = "360p"
 
   var level: Int {
     switch self {
     case .auto: return 0
-    case .medium: return 1
-    case .low: return 2
+    case .quadHD: return 1
+    case .fullHD: return 2
+    case .hd: return 3
+    case .medium: return 4
+    case .low: return 5
     }
+  }
+
+  // media_v2 predates the higher local capture presets.
+  var receiveLimit: Self {
+    self == .medium || self == .low ? self : .auto
   }
 }
 
@@ -43,7 +51,7 @@ struct CallMediaState: Equatable {
     if v2 {
       payload["source"] = source.rawValue
       payload["state"] = state
-      payload["receive_limit"] = limit.rawValue
+      payload["receive_limit"] = limit.receiveLimit.rawValue
     } else {
       payload["camera"] = state
     }
@@ -62,6 +70,7 @@ struct CallMediaState: Equatable {
       guard frame.count == 8,
         let rawSource = frame["source"] as? String, let input = CallSource(rawValue: rawSource),
         let rawLimit = frame["receive_limit"] as? String, let cap = VideoLimit(rawValue: rawLimit),
+        cap == cap.receiveLimit,
         frame["request_id"] != nil, frame["reply_to"] != nil,
         (input == .none) == (state == "off") else { return nil }
       source = input

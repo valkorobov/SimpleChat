@@ -170,10 +170,18 @@ final class CallVideo {
     guard self.source == .none else { return source.stop() }
     self.source = .camera
     input = source
+    quality.sourceLevel = (source as? CallCamera)?.sourceLevel ?? 0
     notice = nil
     if incoming?.source == .camera && incoming?.allow == nil { incoming?.allow = true }
     if generation != nil { requestVideo() }
     update()
+  }
+
+  func cameraChanged(_ camera: CallCamera) {
+    quality.sourceLevel = camera.sourceLevel
+    applyLimits()
+    if !quality.paused { notice = nil }
+    change()
   }
 
   func requestScreen() {
@@ -229,6 +237,7 @@ final class CallVideo {
     picking = nil
     input?.stop()
     input = nil
+    quality.sourceLevel = 0
     quality.compactScreen = false
     accepted = false
     request = nil
@@ -291,6 +300,7 @@ final class CallVideo {
     quality = VideoQuality(relay: relay)
     quality.manual = manual
     quality.saving = saving
+    quality.sourceLevel = (input as? CallCamera)?.sourceLevel ?? 0
     reported = false
     if input != nil { requestVideo() }
     update()
@@ -492,12 +502,14 @@ final class CallVideo {
 
   func adapt(_ sample: VideoNetwork, stats: [String: Any]) {
     self.stats = stats
-    guard quality.update(sample, transmitting: sending), let sender, input != nil, accepted else {
+    guard quality.update(sample, transmitting: sending, camera: (input as? CallCamera)?.maximumMode,
+      screen: (input as? ScreenShare)?.captureSize), let sender, input != nil, accepted else {
       if diagnostics { change() }
       return
     }
     if quality.paused {
       sender.track = nil
+      (input as? CallCamera)?.constrain(quality.profile)
       notice = "Слабая связь. Передача видео приостановлена."
     } else {
       notice = nil

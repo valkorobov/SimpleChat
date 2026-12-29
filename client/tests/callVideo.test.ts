@@ -346,7 +346,8 @@ test('quality lowers gradually, pauses only video, and resumes using live audio 
     ['video', { type: 'remote-inbound-rtp', kind: 'video', fractionLost: loss }],
     ['audio', { type: 'remote-inbound-rtp', kind: 'audio', fractionLost: 0 }],
   ]) as RTCStatsReport
-  for (const height of [720, 480, 360]) {
+  const resolution = () => quality.limit.height
+  for (const height of [2160, 1440, 1080, 720, 480, 360]) {
     assert.equal(quality.limit.height, height)
     assert.equal(quality.sample(stats(.10)), false)
     assert.equal(quality.sample(stats(.10)), false)
@@ -354,11 +355,11 @@ test('quality lowers gradually, pauses only video, and resumes using live audio 
   }
   assert.ok(quality.paused)
   for (let i = 0; i < 5; i++) quality.sample(stats(.10))
-  assert.equal(quality.limit.height, 360)
-  for (let i = 0; i < 12; i++) quality.sample(stats(0, 'relay'))
-  assert.equal(quality.limit.height, 480)
-  for (let i = 0; i < 5; i++) quality.sample(stats(0))
-  assert.equal(quality.limit.height, 720)
+  assert.equal(resolution(), 360)
+  for (const height of [480, 720, 1080, 1440, 2160]) {
+    for (let i = 0; i < 5; i++) quality.sample(stats(0, 'relay'))
+    assert.equal(resolution(), height)
+  }
 })
 
 test('ICE restart reuses the open socket and refreshes only aging TURN credentials before the offer', async t => {

@@ -148,13 +148,13 @@ async function test(browser, nativeCaller) {
     const restored = await wait('ICE restart', (ios, web) => offers === 2 && ios.remote === 'on' && web.visible
       && ios.video > both.video + 5 && web.video > both.web.video + 5 && ios.audio > both.audio)
     send('ios', { type: 'test.limit' })
-    await wait('iOS receive limit', (ios, web) => ios.level === 2 && web.reason?.startsWith('360p'))
+    await wait('iOS receive limit', (ios, web) => ios.limitHeight === 360 && web.reason?.startsWith('360p'))
     send('ios', { type: 'test.release' })
-    await wait('released limit', (ios, web) => ios.level < 2 && !web.reason?.startsWith('360p'))
+    await wait('released limit', (ios, web) => ios.limitHeight > 360 && !web.reason?.startsWith('360p'))
     await page.evaluate(() => savings(true))
-    await wait('web receive limit', ios => ios.level === 2)
+    await wait('web receive limit', ios => ios.limitHeight === 360)
     await page.evaluate(() => savings(false))
-    await wait('released limit', ios => ios.level < 2)
+    await wait('released limit', ios => ios.limitHeight > 360)
 
     send('ios', { type: 'test.request' })
     await wait('screen offer', (ios, web) => web.remote === 'screen' && web.remoteCamera === 'requested'

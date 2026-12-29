@@ -1,4 +1,5 @@
-import type { Quality } from './model.ts'
+import type { Quality, ReceiveQuality } from './model.ts'
+import { qualityIndex, videoLevels as levels, type VideoLevel } from './videoLimits.ts'
 
 // The RTC report stays on the device. Raw candidate rows may contain IP addresses.
 export function selectedPair(stats: RTCStatsReport) {
@@ -29,59 +30,72 @@ export function decodedFrames(stats: RTCStatsReport) {
   return counts
 }
 
-const levels = [
-  { height: 720, fps: 30, bitrate: 1_500_000 },
-  { height: 480, fps: 24, bitrate: 750_000 },
-  { height: 360, fps: 15, bitrate: 360_000 },
-]
+// Treat landscape and portrait sources alike. Never enlarge a small window
+// or crop the sides of an ultrawide desktop to fit a 16:9 encoder profile.
+function dimensions(level: VideoLevel, screen: boolean) {
+  const long = screen ? level.screenWidth : level.width
+  const short = screen && level.height <= 480 ? long : level.height
+  return { long, short, fps: screen ? level.screenFps : level.fps }
+}
 
-// Bound the encoder. WebRTC still controls the actual bitrate inside these
-// limits. Keep some headroom on a relayed path for audio, RTCP and framing.
+function scale(settings: MediaTrackSettings, long: number, short: number) {
+  const { width = 0, height = 0 } = settings
+  return Math.max(1, Math.max(height, width) / long, Math.min(height, width) / short)
+}
+
+// P2P uses one encoding. Direct and relayed routes share the same ceilings.
+// WebRTC controls actual throughput and can also reduce resolution on its own.
 export class VideoQuality {
-  private level: number
+  private level = 0
   private bad = 0
   private good = 0
-  private readonly relayOnly: boolean
-  private relay = false
   private manual: Quality = 'auto'
-  private receiver: Quality = 'auto'
+  private receiver: ReceiveQuality = 'auto'
   private saving = false
   private screen = false
+  private blur = false
+  private settings: MediaTrackSettings = {}
 
-  constructor(relayOnly = false) {
-    this.relayOnly = relayOnly
-    this.level = relayOnly ? 1 : 0
-  }
-
-  configure(manual: Quality, receiver: Quality, saving: boolean, screen: boolean) {
+  configure(manual: Quality, receiver: ReceiveQuality, saving: boolean, screen: boolean, blur = false) {
     this.manual = manual
     this.receiver = receiver
     this.saving = saving
     this.screen = screen
+    this.blur = blur && !screen
   }
 
   private get ceiling() {
-    const rank = (v: Quality) => v === '360p' ? 2 : v === '480p' ? 1 : 0
-    return Math.max(this.saving ? 2 : 0, rank(this.manual), rank(this.receiver))
+    return Math.max(this.saving ? qualityIndex['360p'] : 0, this.blur ? qualityIndex['720p'] : 0,
+      qualityIndex[this.manual], qualityIndex[this.receiver])
   }
 
+  get captureLimit() { return levels[this.ceiling] }
   get limit() { return levels[Math.max(this.ceiling, this.level)] }
   get paused() { return this.level === levels.length }
   get reason() {
     if (this.paused) return 'Пауза · слабая связь'
     const value = this.limit.height + 'p'
-    const note = this.saving ? 'экономия трафика' : this.receiver === value ? 'запрос собеседника'
-      : this.manual === value ? 'ваш выбор' : (this.relay || this.relayOnly) && value === '480p' ? 'через TURN'
-        : this.level > 0 ? 'слабая связь' : 'авто'
+    const note = this.level > this.ceiling ? 'слабая связь' : this.saving ? 'экономия трафика'
+      : this.receiver === value ? 'запрос собеседника' : this.manual === value ? 'ваш выбор'
+        : this.blur ? 'размытие фона' : 'авто'
     return value + ' · ' + note
+  }
+
+  // A 720p webcam does not require the bandwidth of a 4K/120 source. Use
+  // pixel throughput to adjust the congestion threshold, not the sender cap.
+  private demand(level: VideoLevel) {
+    const { width, height, frameRate } = this.settings
+    if (!width || !height) return level.bitrate
+    const { long, short, fps } = dimensions(level, this.screen)
+    const pixels = width * height / scale(this.settings, long, short) ** 2
+    const fraction = Math.min(1, pixels / (level.width * level.height)) * Math.min(1, (frameRate || fps) / fps)
+    return Math.max(levels[qualityIndex['360p']].bitrate, level.bitrate * fraction)
   }
 
   // Called every two seconds. While paused, old video feedback cannot tell
   // whether the path recovered, so rely on audio and the selected ICE pair.
   sample(stats: RTCStatsReport): boolean {
     const before = this.level
-    this.relay = selectedRoute(stats) === 'relay'
-    const floor = this.relayOnly || this.relay ? 1 : 0
     const pair = selectedPair(stats)
     let rtt: number = pair?.currentRoundTripTime ?? 0
     let loss = 0
@@ -93,16 +107,22 @@ export class VideoQuality {
       measured ||= row.roundTripTime != null || row.fractionLost != null
     }
     const available: number | undefined = pair?.availableOutgoingBitrate
-    const poor = loss > .08 || rtt > .65 ||
-      (available != null && !this.paused && available < this.limit.bitrate * .55 + 64_000)
-    const higher = levels[this.level - 1]
+    const insufficient = (profile: VideoLevel) => available != null && available < this.demand(profile) * .55 + 64_000
+    const poor = loss > .08 || rtt > .65 || (!this.paused && insufficient(this.limit))
+    const higher = levels[Math.max(this.ceiling, this.level - 1)]
     const good = measured && loss < .03 && rtt < .4 &&
-      (this.paused || available == null || !higher || available > higher.bitrate * .85)
+      (this.paused ? !insufficient(higher) : available == null || this.level <= this.ceiling ||
+        available > this.demand(higher) * .85)
     this.bad = poor ? this.bad + 1 : 0
     this.good = good && !poor ? this.good + 1 : 0
-    if (this.bad >= 3 && !this.paused) this.level = Math.max(this.level, this.ceiling) + 1
-    else if (this.good >= 5 && this.level > floor) --this.level
-    this.level = Math.max(floor, this.level)
+    if (this.bad >= 3 && !this.paused) {
+      this.level = Math.max(this.level, this.ceiling) + 1
+      // Do not wait another 6 seconds at each intermediate resolution if
+      // the entire link has already fallen below that profile's threshold.
+      while (this.level < levels.length - 1 && insufficient(this.limit)) ++this.level
+    } else if (this.good >= 5 && this.level > 0) {
+      this.level = this.level > this.ceiling + 1 ? this.level - 1 : 0
+    }
     if (this.level === before) return false
     this.bad = this.good = 0
     return true
@@ -110,27 +130,26 @@ export class VideoQuality {
 
   async apply(sender: RTCRtpSender, track: MediaStreamTrack) {
     if (this.paused) return
-    const { height, bitrate } = this.limit
-    const fps = this.screen ? (height === 720 ? 15 : height === 480 ? 10 : 6) : this.limit.fps
-    const settings = track.getSettings()
-    const size = this.screen ? Math.max(settings.height ?? 0, settings.width ?? 0)
-      : Math.min(settings.height ?? height, settings.width ?? height)
-    const target = this.screen ? height === 360 ? 854 : 1280 : height
+    const { bitrate } = this.limit
+    const { long, short, fps } = dimensions(this.limit, this.screen)
+    const settings = this.settings = track.getSettings()
+    const factor = scale(settings, long, short)
     try {
       const parameters = sender.getParameters()
-      if (parameters.encodings.length === 0) return
-      Object.assign(parameters.encodings[0], {
-        maxBitrate: bitrate, maxFramerate: fps, scaleResolutionDownBy: Math.max(1, size / target),
-      })
-      await sender.setParameters(parameters)
-    } catch {
-      // Some engines only support limits on capture. Failure here should
-      // leave WebRTC congestion control and the voice call intact.
-      if (sender.track === track) {
-        await track.applyConstraints(this.screen
-          ? { width: { max: target }, height: { max: target }, frameRate: { max: fps } }
-          : { height: { ideal: height }, frameRate: { max: fps } }).catch(() => {})
+      if (parameters.encodings.length) {
+        Object.assign(parameters.encodings[0], {
+          maxBitrate: bitrate, maxFramerate: fps, scaleResolutionDownBy: factor,
+        })
+        await sender.setParameters(parameters)
+        return
       }
+    } catch { /* Older engines can still constrain capture. */ }
+    if (sender.track === track && track.applyConstraints) {
+      const portrait = (settings.height ?? 0) > (settings.width ?? 0)
+      await track.applyConstraints({
+        width: { max: portrait ? short : long }, height: { max: portrait ? long : short },
+        frameRate: { max: fps },
+      }).catch(() => {})
     }
   }
 }

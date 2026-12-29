@@ -3,11 +3,78 @@ import AVKit
 import Combine
 import ExpoModulesCore
 import LiveKit
+import LiveKitWebRTC
 #if canImport(ScreenCaptureKit)
 import ScreenCaptureKit
 #endif
 
 private enum GroupMediaError: Error { case unavailable }
+
+private enum GroupVideoQuality {
+  static let maxFPS = 120
+  static let maxBitrate = 50_000_000
+  static let maxSize = Dimensions.h2160_169
+  static let preview = CameraCaptureOptions(position: .front, dimensions: .h540_169, fps: 24)
+
+  // LiveKit applies a bitrate cap to each encoding. Reserve both smaller
+  // layers inside the same budget as the main layer, matching the Web client.
+  static let publishing: VideoPublishOptions = {
+    let layers = [
+      VideoParameters(dimensions: .h180_169, encoding: VideoEncoding(maxBitrate: 150_000, maxFps: 15)),
+      VideoParameters(dimensions: .h360_169, encoding: VideoEncoding(maxBitrate: 600_000, maxFps: 30)),
+    ]
+    let remaining = layers.reduce(maxBitrate) { $0 - $1.encoding.maxBitrate }
+    let main = VideoEncoding(maxBitrate: remaining, maxFps: maxFPS)
+    return VideoPublishOptions(encoding: main, screenShareEncoding: main, simulcast: true,
+      simulcastLayers: layers, screenShareSimulcastLayers: layers)
+  }()
+
+  static func camera(position: AVCaptureDevice.Position, allowFallback: Bool) async throws -> CameraCaptureOptions {
+    let devices = try await CameraCapturer.captureDevices()
+    guard let device = devices.first(where: { $0.position == position && $0.deviceType == .builtInWideAngleCamera })
+      ?? devices.first(where: { $0.position == position }) ?? (allowFallback ? devices.first : nil)
+      else { throw GroupMediaError.unavailable }
+
+    // LiveKit's automatic selection prefers a frame-rate match, which could
+    // select 720p120 over 4K60. Use the actual WebRTC formats of this lens.
+    var best: CameraCaptureOptions?
+    var score = (0, Int32(0), 0)
+    for format in LKRTCCameraVideoCapturer.supportedFormats(for: device) {
+      let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+      guard max(size.width, size.height) <= maxSize.width,
+        min(size.width, size.height) <= maxSize.height else { continue }
+      for range in format.videoSupportedFrameRateRanges {
+        let fps = min(maxFPS, Int(range.maxFrameRate))
+        guard fps > 0, Double(fps) >= range.minFrameRate else { continue }
+        let rank = (fps >= 24 ? 1 : 0, size.width * size.height, fps)
+        if rank > score {
+          score = rank
+          best = CameraCaptureOptions(device: device, position: device.position,
+            preferredFormat: format, dimensions: Dimensions(from: size), fps: fps)
+        }
+      }
+    }
+    return best ?? CameraCaptureOptions(device: device, position: device.position, dimensions: .h720_169, fps: 30)
+  }
+
+  @MainActor static func screen() -> ScreenShareCaptureOptions {
+    // ScreenCaptureKit picks the actual frame rate. The encoder still caps
+    // publication at maxFPS. Avoid requesting a 4K buffer for a smaller display.
+    let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }?.screen
+    var size = maxSize
+    if let screen {
+      let pixels = screen.nativeBounds.size
+      let long = max(pixels.width, pixels.height), short = min(pixels.width, pixels.height)
+      let scale = min(1, CGFloat(maxSize.width) / long, CGFloat(maxSize.height) / short)
+      let w = Int32(long * scale) & ~1, h = Int32(short * scale) & ~1
+      let landscape = screen.bounds.width > screen.bounds.height
+      size = Dimensions(width: landscape ? w : h, height: landscape ? h : w)
+    }
+    return ScreenShareCaptureOptions(dimensions: size, fps: maxFPS,
+      appAudio: false, useBroadcastExtension: false, useScreenCaptureKit: true)
+  }
+}
 
 private extension Participant {
   var key: String { identity?.stringValue ?? "" }
@@ -87,7 +154,7 @@ private final class GroupVideoView: ExpoView {
       let granted = await AVCaptureDevice.requestAccess(for: .video)
       guard !Task.isCancelled else { return }
       guard granted else { self?.onFailure(); return }
-      let track = await LocalVideoTrack.createCameraTrack(options: Session.cameraOptions)
+      let track = await LocalVideoTrack.createCameraTrack(options: GroupVideoQuality.preview)
       do {
         try await track.start()
         guard let self, !Task.isCancelled, self.window != nil, self.preview,
@@ -111,7 +178,6 @@ private final class GroupVideoView: ExpoView {
 @MainActor
 private final class Session: NSObject {
   static let changed = Notification.Name("SimpleChatGroupVideoChanged")
-  static let cameraOptions = CameraCaptureOptions(position: .front, dimensions: .h540_169, fps: 24)
   static var current: Session?
   static func session(_ generation: Int) throws -> Session {
     guard let active = current, generation == active.generation else { throw GroupMediaError.unavailable }
@@ -152,9 +218,8 @@ private final class Session: NSObject {
     #else
     let relay = false
     #endif
-    let options = RoomOptions(defaultCameraCaptureOptions: Session.cameraOptions,
-      defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(dimensions: .h720_169,
-        fps: 15, appAudio: false, useBroadcastExtension: false, useScreenCaptureKit: true),
+    let options = RoomOptions(defaultScreenShareCaptureOptions: GroupVideoQuality.screen(),
+      defaultVideoPublishOptions: GroupVideoQuality.publishing,
       // The app mutes on background. The SDK's automatic suspension would
       // resume a previously active camera on foreground without a new tap.
       adaptiveStream: true, dynacast: true, suspendLocalVideoTracksInBackground: false,
@@ -282,11 +347,17 @@ private final class Session: NSObject {
   }
 
   func setCamera(_ enabled: Bool) async throws {
+    var options: CameraCaptureOptions?
     if enabled {
       guard !screenRequested, await AVCaptureDevice.requestAccess(for: .video), active,
         UIApplication.shared.applicationState == .active else { throw GroupMediaError.unavailable }
+      if local.publication(.camera) == nil {
+        options = try await GroupVideoQuality.camera(position: .front, allowFallback: true)
+        guard active, !screenRequested, UIApplication.shared.applicationState == .active
+          else { throw GroupMediaError.unavailable }
+      }
     }
-    try await local.setCamera(enabled: enabled)
+    try await local.setCamera(enabled: enabled, captureOptions: options)
     if enabled && (!active || UIApplication.shared.applicationState != .active) {
       _ = try? await local.setCamera(enabled: false)
     }
@@ -296,7 +367,11 @@ private final class Session: NSObject {
   func flip() async throws {
     guard local.isCameraEnabled(), let track = local.publication(.camera)?.track as? LocalVideoTrack,
       let capturer = track.capturer as? CameraCapturer else { throw GroupMediaError.unavailable }
-    _ = try await capturer.switchCameraPosition()
+    let next = try await GroupVideoQuality.camera(
+      position: capturer.position == .front ? .back : .front, allowFallback: false)
+    guard active, local.isCameraEnabled(), !screenRequested, UIApplication.shared.applicationState == .active
+      else { throw GroupMediaError.unavailable }
+    _ = try await capturer.set(options: next)
   }
 
   private func restrictTracks() async throws {
@@ -340,7 +415,7 @@ private final class Session: NSObject {
     do {
       if local.isCameraEnabled() { try await setCamera(false) }
       guard screenRequested, active else { throw GroupMediaError.unavailable }
-      try await local.setScreenShare(enabled: true)
+      try await local.set(source: .screenShareVideo, enabled: true, captureOptions: GroupVideoQuality.screen())
       if !active || !screenRequested { try await local.setScreenShare(enabled: false) }
       refresh()
     } catch {

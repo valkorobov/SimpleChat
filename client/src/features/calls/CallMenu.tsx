@@ -9,7 +9,10 @@ import type { Calls, CallStats, CallStatus, Quality, Savings, StreamStats } from
 import { Layer } from './VideoStage'
 import { features } from './features'
 
-const quality = { auto: 'Авто (до 720p)', '480p': 'До 480p', '360p': 'До 360p' }
+const quality = {
+  auto: 'Авто (до 4K)', '1440p': 'До 1440p', '1080p': 'До 1080p',
+  '720p': 'До 720p', '480p': 'До 480p', '360p': 'До 360p',
+}
 const savings = { off: 'Выкл.', mobile: 'На мобильной сети', always: 'Всегда' }
 const routes = { direct: 'Напрямую', relay: 'Через TURN', unknown: 'Определяем…' }
 const pages = { main: 'Параметры звонка', stats: 'Соединение', quality: 'Качество видео',
@@ -77,7 +80,7 @@ function Traffic({ actions, call }: { actions: Calls; call?: CallStatus }) {
       selected={value} choose={next => { setMode(next); actions.savings(next) }} />
     <AppText variant="caption" tone="secondary" style={styles.note}>
       {call?.saving && !call.mediaV2 ? 'Экономия только при отправке. ' : ''}
-      В экономном режиме качество камеры ограничено до 360p. Настройка сохраняется на устройстве.
+      В экономном режиме камера ограничена до 360p, показ экрана — до 6 кадров/с. Настройка сохраняется на устройстве.
       {!automatic && ' Браузер не сообщает тип сети.'}
     </AppText>
   </>
@@ -139,7 +142,8 @@ export function CallMenu({ call, actions, close }: { call: CallStatus; actions: 
           {page === 'quality' && <>
             <Choices<Quality> choices={quality} selected={call.quality ?? 'auto'} choose={actions.quality} />
             <AppText variant="caption" tone="secondary" style={styles.note}>
-              {call.qualityReason}. Ограничение действует до конца звонка. Если связь ухудшится, качество снизится для сохранения звука.
+              {call.qualityReason}. Выбор действует до конца звонка. В режиме «Авто» камера и экран могут передавать
+              до 120 кадров/с при битрейте до 50 Мбит/с. Качество зависит от устройства и сети.
             </AppText>
           </>}
           {page === 'savings' && <Traffic actions={actions} call={call} />}

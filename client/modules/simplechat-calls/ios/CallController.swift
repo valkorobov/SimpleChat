@@ -298,7 +298,7 @@ final class CallController: NSObject, CXProviderDelegate, PKPushRegistryDelegate
       let camera = CallCamera(blur: self.blurred) { [weak call] camera, error in
         guard let call, call.video.input === camera else { return }
         if let error { call.video.stopCamera(error) }
-        else { call.video.message(nil) }
+        else { call.video.cameraChanged(camera) }
       }
       guard camera.start(front: true) else { return call.video.message("Камера недоступна.") }
       call.video.setInput(camera)
