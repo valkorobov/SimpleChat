@@ -1,8 +1,9 @@
 """Identity's private HTTP contract and Chat's local public directory."""
 
 import asyncio
+import os
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from itertools import batched
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends
-from pydantic import BaseModel, Field, RootModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, RootModel, TypeAdapter, ValidationError
 from sqlalchemy import BigInteger, DateTime, String, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,18 +43,57 @@ class Resolve(BaseModel):
     ip: str | None
 
 
+class ResolveInbox(Resolve):
+    # Never accept a separate account_id from the caller.
+    model_config = ConfigDict(extra="forbid")
+
+
+class SessionPreview(BaseModel):
+    session: Session
+    preview: SecurityPreview | None
+
+
 def router(graph: Callable[..., object]) -> APIRouter:
     api = APIRouter(prefix="/internal")
+    stats: dict[str, int] | None = None
+    if os.getenv("SIMPLECHAT_SESSION_STATS") == "1":
+        stats = {"resolve": 0, "resolve_inbox": 0, "security_preview": 0, "updated": 0}
+
+        @api.get("/stats")
+        async def counters() -> dict[str, object]:
+            assert stats is not None
+            return {**stats, "pool": {}}
+
+    async def authenticate(data: Resolve, services: "Services") -> Session:
+        session = await services.sessions.resolve(**data.model_dump())
+        if stats is not None and services.uow.session.info.get("session_touched"):
+            stats["updated"] += 1
+        return replace(session, device=DeviceInfo("Unknown", None, None, None))
 
     @api.post("/resolve")
     async def resolve(data: Resolve, services: "Services" = Depends(graph)) -> Session:
-        session = await services.sessions.resolve(**data.model_dump())
-        return replace(session, device=DeviceInfo("Unknown", None, None, None))
+        if stats is not None:
+            stats["resolve"] += 1
+        return await authenticate(data, services)
+
+    @api.post("/resolve-inbox")
+    async def resolve_inbox(
+        data: ResolveInbox, services: "Services" = Depends(graph)
+    ) -> SessionPreview:
+        if stats is not None:
+            stats["resolve_inbox"] += 1
+        session = await authenticate(data, services)
+        # The activity transaction is committed before the read-only snapshot,
+        # just as it is when the two HTTP requests are made separately.
+        preview = await services.security.preview(session.account_id)
+        return SessionPreview(session=session, preview=preview)
 
     @api.post("/security-preview")
     async def preview(
         account_id: UUID = Body(embed=True), services: "Services" = Depends(graph)
     ) -> Preview:
+        if stats is not None:
+            stats["security_preview"] += 1
         return Preview(root=await services.security.preview(account_id))
 
     @api.post("/profiles")
@@ -66,21 +106,27 @@ def router(graph: Callable[..., object]) -> APIRouter:
     return api
 
 
-async def _fetch[T](path: str, data: dict[str, object], response: TypeAdapter[T]) -> T:
+async def _fetch[T](
+    path: str, data: dict[str, object], response: TypeAdapter[T], *, owner: str = "identity"
+) -> T:
     try:
-        return response.validate_python(await post("identity", "/internal/" + path, data))
+        return response.validate_python(await post(owner, "/internal/" + path, data))
     except ValidationError:
         raise AppError("service_unavailable", 503) from None
 
 
 _session = TypeAdapter(Session)
+_session_preview = TypeAdapter(SessionPreview)
 _preview = TypeAdapter(Preview)
 _profiles = TypeAdapter(list[profile.Record])
 _SNAPSHOT = "/internal/profiles/snapshot"
 GROUP = "chat.profiles.v1"
 
 
+@dataclass(slots=True)
 class RemoteSessions:
+    owner: str = field(default_factory=transport.session_owner)
+
     async def resolve(
         self,
         access_token: str,
@@ -97,7 +143,35 @@ class RemoteSessions:
             expected_id=expected_id,
             ip=ip,
         )
-        return await _fetch("resolve", body.model_dump(), _session)
+        result = await self._request(body)
+        if (
+            result.client != client
+            or result.revoked_at is not None
+            or (expected_id is not None and result.session_id != expected_id)
+        ):
+            raise AppError("service_unavailable", 503)
+        return result
+
+    async def _request(self, body: Resolve) -> Session:
+        return await _fetch("resolve", body.model_dump(), _session, owner=self.owner)
+
+
+@dataclass(slots=True)
+class InboxSessions(RemoteSessions):
+    """FastAPI creates this dependency once per request, shared by actor and list."""
+
+    result: SessionPreview | None = field(default=None, init=False, repr=False)
+
+    async def _request(self, body: Resolve) -> Session:
+        self.result = await _fetch(
+            "resolve-inbox", body.model_dump(), _session_preview, owner=self.owner
+        )
+        return self.result.session
+
+    async def preview(self, account_id: UUID) -> SecurityPreview | None:
+        if self.result is None or self.result.session.account_id != account_id:
+            raise AppError("service_unavailable", 503)
+        return self.result.preview
 
 
 class RemoteSecurity:

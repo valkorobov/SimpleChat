@@ -25,6 +25,8 @@ jobs:
             binary: chat-read
           - service: Chat Write
             binary: chat-write
+          - service: Session
+            binary: session
     runs-on: ubuntu-24.04
     container: golang:1.27.1-bookworm
     timeout-minutes: 15
@@ -130,6 +132,18 @@ jobs:
             tests/integration/test_forwarding.py tests/integration/test_read_receipts.py \
             tests/integration/test_chat_write.py tests/integration/test_saved_messages.py \
             tests/integration/test_groups.py tests/integration/test_api.py
+      - name: Exercise combined Identity and Go Session on PostgreSQL
+        env:
+          GOTOOLCHAIN: go1.27.1
+          SIMPLECHAT_TEST_CHAT_READ_GO: ${{ runner.temp }}/chat-read
+        run: |
+          SIMPLECHAT_TEST_SESSION_POSTGRES=1 go -C session-go test -race -count=1 ./internal/server
+          CGO_ENABLED=0 go -C session-go build -mod=readonly -o "$RUNNER_TEMP/session" ./cmd/session
+          SIMPLECHAT_TEST_INBOX_COMBINED=1 pytest -q -rs --tb=no tests/integration/test_session_service.py
+          SIMPLECHAT_TEST_SESSION_GO="$RUNNER_TEMP/session" pytest -q -rs --tb=no \
+            tests/integration/test_session_service.py tests/integration/test_api.py \
+            tests/integration/test_devices.py tests/integration/test_security.py \
+            tests/integration/test_inbox_v2.py tests/integration/test_service_transport.py
       - name: Verify the checked-in OpenAPI contract
         run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
       - name: Test container resource measurements
@@ -141,7 +155,8 @@ jobs:
             --junitxml="$RUNNER_TEMP/pytest.xml"
       - name: Upgrade the legacy database, split it and rerun service migrations
         run: |
-          for owner in IDENTITY CHAT CHAT_WRITE MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do
+          export SIMPLECHAT_SESSION_OWNER=session
+          for owner in IDENTITY SESSION CHAT CHAT_WRITE MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do
             export "SIMPLECHAT_${owner}_PASSWORD=$(openssl rand -hex 32)"
           done
           alembic upgrade head

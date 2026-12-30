@@ -7,11 +7,45 @@ from unittest.mock import AsyncMock, patch
 
 from client_metrics import Traffic
 from probe_results import correlate, go_timings
-from profile_chat import profile
+from profile_chat import profile, resolver_coverage
 from window_metrics import Timeline
 
 
 class ProfileSummary(unittest.TestCase):
+    def test_resolver_percentile_combines_only_the_same_requests_legs(self):
+        requests = [
+            {
+                "operation": "list",
+                "client": {"total": 70_000},
+                "identity": {
+                    "total": first,
+                    "preview_total": second,
+                    "preview": second // 2,
+                    "attempts": tries,
+                    "preview_attempts": 1,
+                },
+                "inbox": {"total": 50_000, "chat": 30_000, "rows": 200, "list_response_bytes": 42},
+                "chat-read": {"total": 20_000},
+            }
+            for first, second, tries in [(10_000, 1_000, 2), (2_000, 10_000, 1)]
+        ]
+        row = {"requests_us": requests, "operations": {"list": {"200": 2}}, "session_rpc": {}}
+        split = profile(row, "list", "inbox", 500)
+        coverage = resolver_coverage(row, "identity")["list"]
+        self.assertEqual(coverage["attempts"], 3)
+        self.assertEqual(coverage["preview_attempts"], 2)
+        self.assertEqual(coverage["matched"], 2)
+        self.assertEqual(resolver_coverage(row, "session")["list"]["matched"], 0)
+        self.assertEqual(split["rpc_retries"], 1)
+        self.assertEqual(split["resolver_stages"]["total"], {"n": 2, "p95_ms": 12})
+        for request in requests:
+            data = request["identity"]
+            data["total"] += data.pop("preview_total")
+            del data["preview_attempts"]
+        combined = profile(row, "list", "inbox", 500)
+        self.assertEqual(combined["resolver_stages"]["total"], split["resolver_stages"]["total"])
+        self.assertEqual(combined["rpc_retries"], 1)
+
     def test_components_belong_to_request_at_client_percentile(self):
         requests = [
             {

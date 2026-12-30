@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from simplechat.bootstrap import databases, inbox, transport
@@ -330,10 +331,54 @@ async def test_snapshot_parity_and_outage(pilot, app, api, users, monkeypatch):
     assert (await api.get("chats", headers=headers)).status_code == 503
 
 
-async def test_identity_activity_outage_and_revocation(api, users, monkeypatch):
+async def test_identity_activity_outage_and_revocation(
+    app, api, users, identity_engine, monkeypatch
+):
     alice, bob = users
     chat = await open_direct(api, alice, bob)
     path = f"chats/{chat['chat_id']}/messages"
+    headers = auth(alice)
+    if "session" in app.apps:
+        await _check_go_outage(api, path, headers, app.apps["session"], identity_engine)
+    else:
+        await _check_python_outage(api, path, headers, monkeypatch)
+    (await api.delete("sessions/" + alice["session_id"], headers=headers)).raise_for_status()
+    assert (await api.get(path, headers=headers)).status_code == 401
+
+
+async def _check_go_outage(api, path, headers, service, engine):
+    async with AsyncClient(transport=ASGITransport(app=service), base_url="http://session") as rpc:
+
+        async def counters():
+            return (await rpc.get("/internal/stats")).raise_for_status().json()
+
+        # A failed request must not silently fall back to Identity, which
+        # remains healthy and keeps full access to the disposable database.
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE sessions SET last_user_activity_at=now() - interval '5 minutes' WHERE id=:sid"
+                ),
+                {"sid": UUID(headers["X-Session-Id"])},
+            )
+        active = headers | {"X-User-Activity": "1"}
+        start = await counters()
+        (await api.get(path, headers=active)).raise_for_status()
+        assert (await counters())["updated"] == start["updated"] + 1
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("REVOKE SELECT (access_hash) ON sessions FROM sc_session")
+        try:
+            assert (await api.get(path, headers=active)).status_code == 503
+            assert (await counters())["resolve"] == start["resolve"] + 2
+            assert (await api.get(path, headers=headers)).status_code == 503
+            assert (await counters())["resolve"] == start["resolve"] + 4
+        finally:
+            async with engine.begin() as conn:
+                await conn.exec_driver_sql("GRANT SELECT (access_hash) ON sessions TO sc_session")
+        (await api.get(path, headers=headers)).raise_for_status()
+
+
+async def _check_python_outage(api, path, headers, monkeypatch):
     resolve = SessionService.resolve
     activity = []
 
@@ -345,7 +390,6 @@ async def test_identity_activity_outage_and_revocation(api, users, monkeypatch):
 
     monkeypatch.setattr(SessionService, "resolve", intercept)
     offline = False
-    headers = auth(alice)
     (await api.get(path, headers=headers | {"X-User-Activity": "1"})).raise_for_status()
     assert activity == [True]
     offline = True
@@ -354,8 +398,6 @@ async def test_identity_activity_outage_and_revocation(api, users, monkeypatch):
     assert (await api.get(path, headers=headers)).status_code == 503
     assert activity == [True, True, False, False]  # One retry is safe for reads.
     offline = False
-    (await api.delete("sessions/" + alice["session_id"], headers=headers)).raise_for_status()
-    assert (await api.get(path, headers=headers)).status_code == 401
 
 
 async def test_attachment_metadata_and_avatars(engine, app, api, users, compare, monkeypatch):

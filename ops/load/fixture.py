@@ -13,6 +13,7 @@ from time import monotonic
 from uuid import uuid4
 
 import asyncpg
+import session_metrics
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parents[1] / "backend"
@@ -175,6 +176,7 @@ class Stack:
             "--profile",
             "observability",
         ]
+        session_metrics.configure(self)
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
         self.read_impl = self.reader_source = None
         if self.read_mode != "off":
@@ -395,6 +397,7 @@ async def environment(
     write_features=False,
 ):
     stack = Stack(ratio, backend=backend)
+    stack.session_diagnostics = bool(inbox_diagnostics and stack.session_mode)
     if inbox_diagnostics and stack.chat_workers != 1:
         raise ValueError("In-process diagnostics require a single Chat worker")
     if inbox_mode:
@@ -433,6 +436,8 @@ async def environment(
     print("Creating", stack.name, flush=True)
     try:
         extra = ["collector", "prometheus"] if ratio is not None else []
+        if stack.session_mode == "go":
+            extra.append("session")
         if group_calls:
             extra.append("livekit")
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
@@ -441,6 +446,8 @@ async def environment(
             await stack.verify_read_image()
         if stack.writer_source is not None:
             await stack.verify_writer()
+        if stack.session_mode:
+            await session_metrics.verify(stack)
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
         certificate = await stack.compose(

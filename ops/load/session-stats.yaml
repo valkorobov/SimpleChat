@@ -1,0 +1,5 @@
+# Test-only counters for the A/B/C comparison. No public gateway route.
+services:
+  identity:
+    environment:
+      SIMPLECHAT_SESSION_STATS: "1"

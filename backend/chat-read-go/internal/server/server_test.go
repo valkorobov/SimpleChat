@@ -188,3 +188,50 @@ func TestResponseHidesErrors(t *testing.T) {
 		t.Error("unexpected public body")
 	}
 }
+
+func TestSessionRoutingKeepsProfileInIdentity(t *testing.T) {
+	sessionKey := strings.Repeat("s", 64)
+	profileKey := strings.Repeat("p", 64)
+	var checked, profiles atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		profiles.Add(1)
+		if r.URL.Path != "/internal/profiles/snapshot" || r.Header.Get("X-Internal-Token") != profileKey {
+			t.Error("session request or credential sent to profile service")
+		}
+		fmt.Fprint(w, "[]")
+	}))
+	defer api.Close()
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checked.Add(1)
+		if r.URL.Path != "/internal/resolve" || r.Header.Get("X-Internal-Token") != sessionKey {
+			t.Error("incorrect route or session credential")
+		}
+		w.WriteHeader(503)
+	}))
+	defer worker.Close()
+	t.Setenv("SIMPLECHAT_SESSION_OWNER", "session")
+	t.Setenv("SIMPLECHAT_SESSION_URL", worker.URL)
+	t.Setenv("SIMPLECHAT_SESSION_RPC_KEY", sessionKey)
+	resolver, err := NewResolver(api.URL, key, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.Close()
+	if _, err := resolver.ResolveSession(t.Context(), sessionRequest{Activity: true}); err == nil {
+		t.Error("Session unavailable should fail")
+	}
+	if _, err := resolver.ProfileSnapshot(t.Context(), profileKey, []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	if checked.Load() != 1 || profiles.Load() != 1 {
+		t.Fatal("unexpected fallback or retry")
+	}
+	for _, tc := range [][3]string{{"session", worker.URL, key}, {"session", worker.URL, ""}, {"session", worker.URL + "/invalid", sessionKey}, {"unknown", worker.URL, sessionKey}} {
+		t.Setenv("SIMPLECHAT_SESSION_OWNER", tc[0])
+		t.Setenv("SIMPLECHAT_SESSION_URL", tc[1])
+		t.Setenv("SIMPLECHAT_SESSION_RPC_KEY", tc[2])
+		if _, err := NewResolver(api.URL, key, nil, nil); err == nil {
+			t.Error("accepted invalid Session configuration")
+		}
+	}
+}

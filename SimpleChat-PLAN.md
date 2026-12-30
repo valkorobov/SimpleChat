@@ -123,6 +123,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [Chat Write на Go](docs/chat-write-go-plan.md) — обязательный сервис отправки, редактирования, удаления и реакций. Python `chat` обслуживает остальные операции и публикацию событий. [Профилирование на Pi](ops/load/REPORT.md#профилирование-задержек-chat) выявило пики на COMMIT и при обращениях Inbox к Identity. Целевые задержки под нагрузкой пока не достигнуты.
 
+[Session на Go](docs/session-go-plan.md) доступен как отдельный внутренний сервис. На Raspberry Pi 4B [сравнили три варианта](ops/load/REPORT.md#session-на-go), чтобы отделить эффект объединения двух запросов Inbox от переноса проверки сессий на Go. По умолчанию сессии проверяет Identity. [Переключение и откат](docs/backend-migration.md#session) выполняются без переноса пользовательских данных.
+
 Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). [После обновления с закрытой вкладкой](ops/load/REPORT.md#raspberry-pi-4b-с-закрытой-вкладкой) медиана CPU составила 31,18% одного ядра (−20,8% к исходной серии), число транзакций снизилось на 36,8%. [Цель по CPU](docs/resource-optimization-plan.md) достигнута.
 
 [Calls выделен в отдельный сервис на Python](docs/calls-service-plan.md). Он управляет звонками и сигнализацией WebRTC. Основное соединение с чатами и доставка `call.changed` остались в Realtime. [Замеры до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook) служат основанием для решения о Go.

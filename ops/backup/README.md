@@ -104,7 +104,7 @@ simplechat_compose() { docker compose --project-directory backend -f backend/com
 simplechat_compose build migrate minio storage-init file-delivery calls chat-write
 simplechat_compose stop web api
 # После завершения активных заданий и проверки очередей
-simplechat_compose --profile chat-read stop identity chat chat-write chat-read realtime calls presence media notifications file-delivery profile inbox
+simplechat_compose --profile chat-read --profile session stop identity session chat chat-write chat-read realtime calls presence media notifications file-delivery profile inbox
 snapshot="$HOME/Library/Application Support/SimpleChat/cutover/$(date -u +%Y%m%dT%H%M%SZ)"
 key="$HOME/.config/simplechat/cutover.key"
 backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
@@ -123,6 +123,8 @@ backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
 backend/.venv/bin/python ops/backup/cutover.py compare "$snapshot" --key "$key"
 simplechat_compose exec -T db psql -X -U simplechat -d simplechat -c 'TABLE simplechat_databases'
 # При работающем Collector задайте SIMPLECHAT_OTLP_ENDPOINT=http://collector:4318
+# Если хотя бы один клиент использует Go Session
+# simplechat_compose --profile session up -d --wait --build session
 simplechat_compose up -d --wait identity chat chat-write realtime calls presence media notifications file-delivery profile inbox
 # Если хотя бы один маршрут назначен Chat Read
 # simplechat_compose --profile chat-read up -d --wait --build chat-read

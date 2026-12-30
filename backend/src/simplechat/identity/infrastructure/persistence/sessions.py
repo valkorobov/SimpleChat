@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,
+    CursorResult,
     DateTime,
     ForeignKey,
     Index,
@@ -188,7 +189,7 @@ class SqlSessionStore:
         return [row.domain() for row in await self.db.scalars(statement)]
 
     async def touch(self, session_id: UUID, now: datetime, ip: str | None) -> None:
-        await self.db.execute(
+        result = await self.db.execute(
             update(SessionRow)
             .where(
                 SessionRow.id == session_id,
@@ -197,6 +198,8 @@ class SqlSessionStore:
             )
             .values(last_user_activity_at=now, ip=ip, region=None)
         )
+        if isinstance(result, CursorResult) and result.rowcount == 1:
+            self.db.info["session_touched"] = True
 
     async def lock_rotation(
         self, digest: bytes

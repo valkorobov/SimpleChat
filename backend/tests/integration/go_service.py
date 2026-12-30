@@ -1,4 +1,4 @@
-"""Loopback HTTP bridges for the local Chat Read and Chat Write binaries."""
+"""Loopback HTTP bridges for the local Go binaries."""
 
 import asyncio
 import os
@@ -12,11 +12,11 @@ from starlette.responses import Response
 
 
 @asynccontextmanager
-async def _identity_url(identity, writer):
+async def _identity_url(identity, writer, session_url):
     # Expose only the required RPCs to the binary. Identity verifies the real per-service
     # key, session, activity and revocations in the same fixture as the writer.
     async def resolve(scope, receive, send):
-        if scope["path"] == "/internal/resolve" or (
+        if (not session_url and scope["path"] == "/internal/resolve") or (
             writer and scope["path"] == "/internal/profiles/snapshot"
         ):
             await identity(scope, receive, send)
@@ -49,32 +49,68 @@ async def _identity_url(identity, writer):
             await task
 
 
+SESSION_CLIENTS = (
+    "CHAT",
+    "CHAT_READ",
+    "CHAT_WRITE",
+    "PROFILE",
+    "PRESENCE",
+    "NOTIFICATIONS",
+    "CALLS",
+    "FILE_DELIVERY",
+    "INBOX",
+)
+
+
 @asynccontextmanager
-async def go_service(database_url, web_origin, identity, *, writer=False):
+async def session_service(database_url):
+    credentials = {
+        f"SIMPLECHAT_SESSION_{client}_RPC_KEY": os.environ[f"SIMPLECHAT_SESSION_{client}_RPC_KEY"]
+        for client in SESSION_CLIENTS
+    }
+    async with _binary("session", database_url, credentials) as result:
+        yield result
+
+
+@asynccontextmanager
+async def go_service(database_url, web_origin, identity, *, writer=False, session_url=None):
+    service = "chat-write" if writer else "chat-read"
+    prefix = service.replace("-", "_").upper()
+    keys = [
+        prefix + "_IDENTITY_RPC_KEY",
+        "CHAT_WRITE_PROFILE_RPC_KEY" if writer else "INBOX_RPC_KEY",
+    ]
+    async with _identity_url(identity, writer, session_url) as identity_url:
+        config = {
+            "SIMPLECHAT_IDENTITY_URL": identity_url,
+            "SIMPLECHAT_WEB_ORIGIN": web_origin,
+            "SIMPLECHAT_FORWARDING": os.getenv("SIMPLECHAT_FORWARDING", "0"),
+            **{"SIMPLECHAT_" + key: os.environ["SIMPLECHAT_" + key] for key in keys},
+        }
+        if session_url:
+            config.update(
+                SIMPLECHAT_SESSION_OWNER="session",
+                SIMPLECHAT_SESSION_URL=session_url,
+                SIMPLECHAT_SESSION_RPC_KEY=os.environ[f"SIMPLECHAT_SESSION_{prefix}_RPC_KEY"],
+            )
+        async with _binary(service, database_url, config) as (proxy, _):
+            yield proxy
+
+
+@asynccontextmanager
+async def _binary(service, database_url, config):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         listen = f"127.0.0.1:{sock.getsockname()[1]}"
-
-    async with (
-        _identity_url(identity, writer) as identity_url,
-        httpx.AsyncClient(base_url=f"http://{listen}", trust_env=False) as client,
-    ):
-        service = "chat-write" if writer else "chat-read"
-        prefix = service.replace("-", "_").upper()
-        keys = [
-            prefix + "_IDENTITY_RPC_KEY",
-            "CHAT_WRITE_PROFILE_RPC_KEY" if writer else "INBOX_RPC_KEY",
-        ]
+    prefix = service.replace("-", "_").upper()
+    async with httpx.AsyncClient(base_url=f"http://{listen}", trust_env=False) as client:
         process = await asyncio.create_subprocess_exec(
             os.environ[f"SIMPLECHAT_TEST_{prefix}_GO"],
             env={
                 "SIMPLECHAT_SERVICE": service,
                 "SIMPLECHAT_DATABASE_URL": database_url,
                 f"SIMPLECHAT_{prefix}_LISTEN": listen,
-                "SIMPLECHAT_IDENTITY_URL": identity_url,
-                "SIMPLECHAT_WEB_ORIGIN": web_origin,
-                "SIMPLECHAT_FORWARDING": os.getenv("SIMPLECHAT_FORWARDING", "0"),
-                **{"SIMPLECHAT_" + key: os.environ["SIMPLECHAT_" + key] for key in keys},
+                **config,
             },
         )
         try:
@@ -112,7 +148,7 @@ async def go_service(database_url, web_origin, identity, *, writer=False):
                 )
                 await response(scope, receive, send)
 
-            yield proxy
+            yield proxy, f"http://{listen}"
         finally:
             if process.returncode is None:
                 process.terminate()

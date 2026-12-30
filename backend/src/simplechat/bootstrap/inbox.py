@@ -12,7 +12,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from simplechat.bootstrap import inbox_metrics, transport
-from simplechat.bootstrap.directory import RemoteSecurity
+from simplechat.bootstrap.directory import InboxSessions, RemoteSecurity
 from simplechat.bootstrap.services import Services
 from simplechat.conversations.api.http import add_list_route
 from simplechat.conversations.application.ports.inbound import (
@@ -195,6 +195,7 @@ def router(
     use_v2: bool = False,
     previews: PreviewCache | None = None,
     snapshot_owner: str = "chat",
+    combined: Callable[..., object] | None = None,
 ) -> APIRouter:
     api = APIRouter(prefix="/chats", tags=["chats"])
     reader = InboxService(
@@ -208,7 +209,14 @@ def router(
     async def service() -> InboxService:
         return reader
 
-    add_list_route(api, service, actor)
+    if combined is None:
+        add_list_route(api, service, actor)
+    else:
+
+        async def per_request(sessions: InboxSessions = Depends(combined)) -> InboxService:
+            return replace(reader, security=SecurityPreviewAdapter(sessions))
+
+        add_list_route(api, per_request, actor)
     return api
 
 

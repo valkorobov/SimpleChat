@@ -13,6 +13,18 @@ from read_metrics import READER
 
 
 class CPUCostTests(unittest.TestCase):
+    def test_stack_pss_uses_matched_samples_only(self):
+        samples = [{"db": 2048, "chat": 1024}, {"db": 512, "chat": 3072}]
+        data = metrics.stack_pss(samples)
+        self.assertEqual(data["stack"]["peak_mib"], 3.5)
+        self.assertEqual(data["services"]["db"]["peak_mib"], 2)
+        samples.append({"db": None, "chat": 4096})
+        data = metrics.stack_pss(samples)
+        self.assertIsNone(data["stack"]["peak_mib"])
+        self.assertIsNone(data["stack"]["end_mib"])
+        self.assertEqual(data["stack"]["missing"], 1)
+        self.assertEqual(data["services"]["chat"]["peak_mib"], 4)
+
     def test_chat_cost_uses_the_drain_tail_and_all_processes(self):
         row = {
             "cpu": {"seconds": {"chat": 1.0, "chat-read": 0.5, "inbox": 0.3}},
@@ -57,6 +69,50 @@ class CPUCostTests(unittest.TestCase):
 
 
 class ObserverTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_diagnostics_watch_postgres_workers_but_not_observers(self):
+        stack = SimpleNamespace(
+            compose=AsyncMock(return_value="db abc"),
+            session_diagnostics=True,
+        )
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root) / "proc"
+            for pid, parent, kib in [(1, 0, 2048), (2, 1, 1024), (3, 0, 9999)]:
+                path = proc / str(pid)
+                path.mkdir(parents=True)
+                (path / "status").write_text(
+                    f"PPid: {parent}\nUid: 70 70 70 70\nGid: 71 71 71 71\n"
+                )
+                (path / "smaps_rollup").write_text(f"Pss: {kib} kB\n")
+            (proc / "self").mkdir()
+            (proc / "self" / "cgroup").write_text("0::/\n")
+            (proc / "cpu.stat").write_text("usage_usec 10\n")
+
+            async def local_probe(_, *args, **kwargs):
+                if "-i" in args:
+                    self.assertEqual(args[2:5], ("--user", "70:71", "abc"))
+                code = args[-1].replace("/proc/", "proc/").replace("/sys/fs/cgroup/", "proc/")
+                return await asyncio.create_subprocess_exec(
+                    "sh", "-ec", code, cwd=root, stdout=asyncio.subprocess.PIPE, **kwargs
+                )
+
+            with patch("read_metrics.docker", local_probe):
+                async with metrics.observers(stack, memory_roles=()) as sample:
+                    await sample()
+                    (proc / "2" / "smaps_rollup").write_text("Pss: 4096 kB\n")
+                    self.assertEqual(await sample(cpu_only=True), ({"db": 10}, {}))
+                    (proc / "2" / "smaps_rollup").write_text("Pss: 2048 kB\n")
+                    _, result = await sample()
+                    total = result["stack_pss"]["stack"]
+                    self.assertEqual(total["start_mib"], 3)
+                    self.assertEqual(total["peak_mib"], 6)
+                    self.assertEqual(total["end_mib"], 4)
+                    self.assertEqual(await sample(cpu_only=True), ({"db": 10}, {}))
+                    await sample()
+                    (proc / "2" / "smaps_rollup").unlink()
+                    _, result = await sample()
+                    self.assertEqual(result["stack_pss"]["stack"]["samples"], 2)
+                    self.assertIsNone(result["stack_pss"]["stack"]["end_mib"])
+
     async def test_reader_must_match_project_image(self):
         stack = SimpleNamespace(
             compose=AsyncMock(return_value="container"), name="test", delivery_source="digest"

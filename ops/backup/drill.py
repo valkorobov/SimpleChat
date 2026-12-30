@@ -163,6 +163,7 @@ async def verify_role(owner: str, port: int, *, login_name: str | None = None):
     login_name = login_name or owner
     reader = login_name == "chat_read"
     writer = login_name == "chat_write"
+    session = login_name == "session"
 
     async def login(db):
         return await asyncpg.connect(
@@ -180,7 +181,7 @@ async def verify_role(owner: str, port: int, *, login_name: str | None = None):
             == ("chat-read" if reader else owner),
             "Invalid role binding",
         )
-        readable = tables(owner)
+        readable = [] if session else tables(owner)
         if reader:
             readable = databases.CHAT_READ_TABLES
         if writer:
@@ -194,7 +195,28 @@ async def verify_role(owner: str, port: int, *, login_name: str | None = None):
                 continue
             await wrong.close()
             raise RuntimeError(f"{login_name} incorrectly connected to {other}")
-        if reader:
+        if session:
+            require(
+                await db.fetchval(databases.SESSION_GRANTS.read_text()),
+                "Unexpected Session privileges",
+            )
+            await db.execute("SELECT id,access_hash FROM sessions LIMIT 0")
+            await db.execute("UPDATE sessions SET ip=NULL,region=NULL WHERE false")
+            for statement in (
+                "SELECT * FROM sessions LIMIT 0",
+                "SELECT * FROM refresh_tokens LIMIT 0",
+                "SELECT * FROM accounts LIMIT 0",
+                "SELECT * FROM security_events LIMIT 0",
+                "UPDATE sessions SET revoked_at=now() WHERE false",
+                "DELETE FROM sessions WHERE false",
+                "CREATE TEMP TABLE extra(id int)",
+            ):
+                try:
+                    await db.execute(statement)
+                except asyncpg.InsufficientPrivilegeError:
+                    continue
+                raise RuntimeError(f"Unexpected Session permission: {statement}")
+        elif reader:
             require(
                 await db.fetchval("SHOW transaction_read_only") == "on",
                 "Chat Read does not default to read-only transactions",
@@ -401,13 +423,34 @@ async def run(port: int, root: Path, load: bool):
     async with connect() as db:
         require(
             await db.fetchval(
-                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_chat_write') IS NOT NULL"
+                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_session') IS NULL "
+                "AND to_regrole('sc_chat_write') IS NOT NULL"
             ),
-            "Expected the mandatory Chat Write login and no optional Chat Read login",
+            "Expected the mandatory Chat Write login and no optional logins",
         )
     os.environ["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
     os.environ["SIMPLECHAT_CHAT_WRITE_PASSWORD"] = secrets.token_hex(32)
+    os.environ["SIMPLECHAT_SESSION_OWNER"] = "session"
+    await expect_failure(migrate("identity"), "SIMPLECHAT_SESSION_PASSWORD")
+    os.environ["SIMPLECHAT_SESSION_PASSWORD"] = secrets.token_hex(32)
     await migrate()
+    async with connect("identity_db") as db:
+        await db.execute("GRANT SELECT ON refresh_tokens TO sc_session")
+        require(
+            not await db.fetchval(databases.SESSION_GRANTS.read_text()),
+            "Session unexpectedly allowed to read refresh tokens",
+        )
+    await databases.retire_session()
+    async with connect("identity_db") as db:
+        require(
+            await db.fetchval(
+                "SELECT NOT rolcanlogin AND NOT has_any_column_privilege(oid, 'sessions', "
+                "'SELECT,UPDATE') FROM pg_roles WHERE rolname='sc_session'"
+            ),
+            "Session login or privileges still active",
+        )
+    os.environ["SIMPLECHAT_SESSION_PASSWORD"] = secrets.token_hex(32)
+    await migrate("identity")
     async with connect("chat_db") as db:
         await db.execute("GRANT UPDATE ON messages TO sc_chat_read")
         await db.execute("GRANT SELECT ON service_outbox TO sc_chat_read")
@@ -451,10 +494,11 @@ async def run(port: int, root: Path, load: bool):
         await verify_role(owner, port)
     await verify_role("chat", port, login_name="chat_read")
     await verify_role("chat", port, login_name="chat_write")
+    await verify_role("identity", port, login_name="session")
     await verify_chat_outbox()
     print(
-        f"Upgrade from five databases, {len(TABLES) * (len(TABLES) + 2)} denied connections, "
-        "Chat Read/Write grants, mailboxes and restart verified"
+        f"Upgrade from five databases, {len(TABLES) * (len(TABLES) + 3)} denied connections, "
+        "Chat Read/Write and Session grants, mailboxes and restart verified"
     )
 
     assets = [uuid4(), uuid4()]

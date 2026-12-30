@@ -261,3 +261,30 @@ func TestInvalidConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionServiceSelection(t *testing.T) {
+	token := strings.Repeat("s", 64)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/resolve" || r.Header.Get("X-Internal-Token") != token {
+			t.Error("wrong Session route or key")
+		}
+		io.WriteString(w, sessionJSON)
+	}))
+	defer api.Close()
+	t.Setenv("SIMPLECHAT_SESSION_OWNER", "session")
+	t.Setenv("SIMPLECHAT_SESSION_URL", api.URL)
+	t.Setenv("SIMPLECHAT_SESSION_RPC_KEY", token)
+	r := testResolver(t, "http://127.0.0.1:1")
+	account, err := r.ResolveSession(t.Context(), delivery.SessionRequest{Client: "web", ExpectedID: sessionID})
+	if err != nil || account != actorID || r.chat.origin == api.URL {
+		t.Fatal("wrong upstream", err)
+	}
+	for _, tc := range [][3]string{{"session", api.URL, chatToken}, {"session", api.URL, ""}, {"session", api.URL + "/invalid", token}, {"unknown", api.URL, token}} {
+		t.Setenv("SIMPLECHAT_SESSION_OWNER", tc[0])
+		t.Setenv("SIMPLECHAT_SESSION_URL", tc[1])
+		t.Setenv("SIMPLECHAT_SESSION_RPC_KEY", tc[2])
+		if _, err := NewResolver(api.URL, api.URL, identityToken, chatToken, nil, nil); err == nil {
+			t.Error("accepted invalid Session configuration")
+		}
+	}
+}

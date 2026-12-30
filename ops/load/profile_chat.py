@@ -14,19 +14,50 @@ from fixture import GROUPS
 WRITER = "total wait identity execute pool_acquire batch lock_chats receipt sql access advance insert journal commit view"
 INBOX = "total resolve security cache_read chat list_total list_json decode assemble cache_write sort render"
 READER = "total decode pool_acquire begin query sql entries previews commit encode write"
+SESSION = (
+    "acquire pool_wait connect ping begin sql touch commit validate preview preview_total "
+    "preview_acquire preview_pool_wait preview_connect preview_ping preview_begin "
+    "preview_sql preview_commit"
+)
+
+
+def resolver_time(server):
+    # Split mode has two HTTP requests per list. In combined mode the preview
+    # and any repeated attempts are already included in the recorded total.
+    return server["total"] + server.get("preview_total", 0)
+
+
+def resolver_coverage(row, resolver):
+    """Keep missing traces visible alongside counters from the actual resolver."""
+    coverage = {}
+    for action, statuses in row["operations"].items():
+        records = [
+            request[resolver]
+            for request in row["requests_us"]
+            if request["operation"] == action and "total" in request.get(resolver, {})
+        ]
+        coverage[action] = {
+            "requests": sum(statuses.values()),
+            "matched": len(records),
+            "attempts": sum(r.get("attempts", 0) for r in records),
+            "preview_attempts": sum(r.get("preview_attempts", 0) for r in records),
+        }
+    return coverage
 
 
 def stages(row, owner):
     client = row["client"]
+    resolver = "session" if "session" in row else "identity"
+    server = row[resolver]
     out = {
         "client": client["total"],
         "with_json": client["total"] + client.get("json", 0),
         "outside_owner": client["total"] - row[owner]["total"],
-        "identity_server": row["identity"]["total"],
+        resolver + "_server": resolver_time(server),
     }
     if "sent" in client:
         out["before_sent"] = client["sent"]
-    sections = {"identity": "acquire sql commit validate"}
+    sections = {resolver: SESSION}
     if owner == "inbox":
         sections.update({"inbox": INBOX, "chat-read": READER})
         out["snapshot_rpc_overhead"] = row[owner]["chat"] - row["chat-read"]["total"]
@@ -46,13 +77,39 @@ def profile(row, operation, owner, limit):
     requests = [r for r in row["requests_us"] if r["operation"] == operation]
     expected = sum(row["operations"][operation].values())
     require(len(requests) == expected, "Missing generator timings")
-    required = {owner, "identity"}
+    resolver = "session" if any("session" in r for r in requests) else "identity"
+    required = {owner, resolver}
     if operation == "list":
         required.add("chat-read")
     usable = [r for r in requests if all("total" in r.get(role, {}) for role in required)]
     result = {"requests": expected, "matched": len(usable)}
+    if "session_rpc" in row:
+        result["resolver"] = resolver
+        result["with_preview_sql"] = sum("preview_sql" in r[resolver] for r in usable)
+        result["with_touch"] = sum("touch" in r[resolver] for r in usable)
+        result["rpc_retries"] = sum(
+            max(r[resolver].get(key, 0) - 1, 0)
+            for key in ("attempts", "preview_attempts")
+            for r in usable
+        )
     if len(usable) != expected:
         return result
+    if "session_rpc" in row:
+        # Stage-specific distributions differ from the timings of the request
+        # occupying p95 on the client. Never sum independent percentiles.
+        percentiles = {}
+        for field in ("total " + SESSION).split():
+            values = sorted(
+                resolver_time(r[resolver]) if field == "total" else r[resolver][field]
+                for r in usable
+                if field in r[resolver]
+            )
+            if values:
+                percentiles[field] = {
+                    "n": len(values),
+                    "p95_ms": round(values[ceil(len(values) * 0.95) - 1] / 1000, 3),
+                }
+        result["resolver_stages"] = percentiles
     if operation == "list":
         inbox = row.get("server", {}).get("inbox", {})
         require(
@@ -152,6 +209,8 @@ def summarize(report):
             "passed",
         )
     }
+    if "session" in report:
+        summary.update({k: v for k, v in report.items() if k.startswith("session")})
     summary["windows"] = []
     for row in report["runs"]:
         # Also validate confirmation IDs, errors, reads, and reference health.
@@ -203,6 +262,25 @@ def summarize(report):
         )
         if "reference" in row:
             item["reference"] = row["reference"]
+        if "session_rpc" in row:
+            item["session_rpc"] = row["session_rpc"]
+            item["identity_total"] = row["identity_total"]
+            item["http_ms"] = row["client"]["milliseconds_by_status"]
+            item["cpu_until_response_s"] = row["cpu"]["seconds"]
+            item["cpu_until_drained_s"] = row["until_drained"]["cpu"]["seconds"]
+            item["generator_cpu_s"] = row["cpu"]["generator_seconds"]
+            item["confirmed"] = row["send_audit"]["confirmed"]
+            item["notifications"] = row["send_audit"]["pushes"]
+            for key in ("postgres_delta", "activity_audit", "sessions_changed"):
+                if key in row:
+                    item[key] = row[key]
+            if "stack_pss" in row["memory"]:
+                item["stack_pss"] = row["memory"]["stack_pss"]
+            else:
+                item["pss_mib"] = {
+                    role: {k: v for k, v in data.items() if k.startswith("pss_")}
+                    for role, data in row["memory"].items()
+                }
         if "timings_us" in row.get("admission", {}):
             gate = row["admission"]
             item["per_post_ms_including_retries"] = {
@@ -213,6 +291,10 @@ def summarize(report):
             item["pg_samples"] = row["postgres"]["samples"]
             role = "sc_chat_write" if report["chat_write_impl"] == "go" else "sc_chat"
             item["writer_pg_activity"] = row["postgres"].get(role, {})
+            if "session" in report:
+                resolver = "session" if report["session"] == "go" else "identity"
+                item["session_pg_activity"] = row["postgres"].get("sc_" + resolver, {})
+                item["resolver_coverage"] = resolver_coverage(row, resolver)
             item["loop_lag_p95_ms"] = {
                 role: round(v["loop_lag"]["p95"] * 1000, 3)
                 for role, v in row["server"].items()
@@ -238,7 +320,16 @@ def summarize(report):
                         k: round(v, 3)
                         for k, v in x["cpu_s"].items()
                         if k
-                        in {"chat", "chat-read", "chat-write", "db", "identity", "kafka", "inbox"}
+                        in {
+                            "chat",
+                            "chat-read",
+                            "chat-write",
+                            "db",
+                            "identity",
+                            "session",
+                            "kafka",
+                            "inbox",
+                        }
                     },
                     "pressure_us": x["pressure_us"],
                 }

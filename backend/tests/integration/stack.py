@@ -32,7 +32,7 @@ from simplechat.media.infrastructure.storage import Storage
 from simplechat.presence.infrastructure.redis_presence import RedisPresence
 from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
-from tests.integration.go_service import go_service
+from tests.integration.go_service import SESSION_CLIENTS, go_service, session_service
 
 
 def _routes():
@@ -88,6 +88,7 @@ class Cluster:
 
     # Only the read-only verification of the second, restored DB lacks a writer.
     go_writer_url: str | None = field(default=None, repr=False)
+    go_session_url: str | None = field(default=None, repr=False)
 
     def config(self, owner):
         binding = DATABASES[owner]
@@ -203,6 +204,16 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY", secrets.token_hex(32))
         # Test configuration is independent of the operator's deployment flags.
+        use_session = cluster.go_session_url is not None
+        combined = use_session or os.getenv("SIMPLECHAT_TEST_INBOX_COMBINED") == "1"
+        patch.setenv("SIMPLECHAT_SESSION_OWNER", "session" if use_session else "identity")
+        patch.setenv("SIMPLECHAT_INBOX_SESSION_MODE", "combined" if combined else "split")
+        patch.setenv("SIMPLECHAT_SESSION_URL", "http://session:8000")
+        for caller in SESSION_CLIENTS:
+            patch.setenv(f"SIMPLECHAT_SESSION_{caller}_RPC_KEY", secrets.token_hex(32))
+        # All Python applications share the ASGI test process. Direct private
+        # contract tests exercise distinct keys and reject cross-service access.
+        patch.setenv("SIMPLECHAT_SESSION_RPC_KEY", os.environ["SIMPLECHAT_SESSION_INBOX_RPC_KEY"])
         owner = "chat-read" if cluster.go_reader_url else "chat"
         patch.setenv("SIMPLECHAT_CHAT_READ_OWNER", owner)
         patch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", owner)
@@ -267,9 +278,19 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             apps[owner] = main.create_app(config)
         for service in apps.values():
             await stack.enter_async_context(service.router.lifespan_context(service))
+        session_url = None
+        if cluster.go_session_url:
+            apps["session"], session_url = await stack.enter_async_context(
+                session_service(cluster.go_session_url)
+            )
         if cluster.go_reader_url:
             apps["chat-read"] = await stack.enter_async_context(
-                go_service(cluster.go_reader_url, cluster.settings.web_origin, apps["identity"])
+                go_service(
+                    cluster.go_reader_url,
+                    cluster.settings.web_origin,
+                    apps["identity"],
+                    session_url=session_url,
+                )
             )
         if cluster.go_writer_url:
             apps["chat-write"] = await stack.enter_async_context(
@@ -278,6 +299,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                     cluster.settings.web_origin,
                     apps["identity"],
                     writer=True,
+                    session_url=session_url,
                 )
             )
         async with asyncio.timeout(5):
@@ -289,4 +311,5 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         gateway = Gateway(apps, broker, cluster)
         gateway.prefix = prefix
         gateway.redis = redis
+        gateway.session_url = session_url
         yield gateway

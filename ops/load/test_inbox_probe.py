@@ -107,3 +107,23 @@ class RequestTimings(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(self.samples), [a, c])
         self.assertEqual(self.samples[a]["lookup"], 24_000)
         self.assertEqual(self.samples[c]["lookup"], 12_000)
+
+    async def test_session_and_security_preview_share_trace_but_not_sql_time(self):
+        async def handler(request, receive, send):
+            route = inbox_probe.route_name("POST", request["path"])
+            inbox_metrics.record(f"{route}.sql", 0.007 if route == "preview" else 0.003)
+            await send({"type": "http.response.start", "status": 200})
+            await send({"type": "http.response.body", "body": b"private"})
+
+        measured = inbox_probe.timing_app(handler, inbox_metrics.record)
+        first, second = "a" * 32, "b" * 32
+        for path in ("/internal/resolve", "/internal/security-preview"):
+            await measured(scope(first, path=path), None, AsyncMock())
+        await measured(scope(second, path="/internal/resolve-inbox"), None, AsyncMock())
+        self.assertEqual(self.samples[first]["attempts"], 1)
+        self.assertEqual(self.samples[first]["preview_attempts"], 1)
+        self.assertEqual(self.samples[first]["sql"], 3000)
+        self.assertEqual(self.samples[first]["preview_sql"], 7000)
+        self.assertIn("preview_total", self.samples[first])
+        self.assertEqual(self.samples[second]["resolve_inbox"], 1)
+        self.assertNotIn("preview_total", self.samples[second])

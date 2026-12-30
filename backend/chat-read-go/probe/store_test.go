@@ -81,3 +81,21 @@ func TestBoundedConcurrentSnapshots(t *testing.T) {
 		}
 	}
 }
+
+func TestAddAccumulatesConcurrentRetries(t *testing.T) {
+	t.Setenv("SIMPLECHAT_INBOX_DIAGNOSTICS", "1")
+	s := New()
+	const id = "0123456789abcdef0123456789abcdef"
+	values := map[string]int64{"total": 42, "attempts": 1}
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() { s.Add(id, values) })
+	}
+	snapshot(t, s)
+	wg.Wait()
+	values["total"] = 0
+	record := snapshot(t, s)[id]
+	if record["total"] != 420 || record["attempts"] != 10 {
+		t.Fatal("RPC retry totals lost")
+	}
+}

@@ -4,7 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from idle import host as host_status
-from read_metrics import inspect
+from idle import host_memory
+from read_metrics import inspect, swap_pages
 
 
 async def state(stack):
@@ -30,7 +31,7 @@ async def check(stack, baseline, result):
     host = result["host"]
     if now != baseline:
         raise RuntimeError("Reference application changed")
-    # Test the current firmware flag outside the load window. Historical
+    # Test the current firmware flag as well as the reference app. Historical
     # throttling (bit 18) may predate the run by days and is not a stop signal.
     flags = (await asyncio.to_thread(host_status)).get("pi_throttled_flags")
     host["pi_throttled_flags"] = flags
@@ -48,6 +49,49 @@ async def check(stack, baseline, result):
 
 
 @asynccontextmanager
+async def protect(stack, baseline):
+    """Abort prolonged windows on the same conditions as the post-run guard."""
+    if baseline is None:
+        yield
+        return
+    done = asyncio.Event()
+    before = swap_pages()
+
+    async def verify():
+        host = host_memory()
+        pages = swap_pages()
+        await check(
+            stack,
+            baseline,
+            {
+                "host": {
+                    "temperature_max_mC": host.get("temperature_mC"),
+                    "mem_available_min_bytes": host.get("MemAvailable"),
+                    **{
+                        name + "_pages": pages[name] - before[name]
+                        for name in before.keys() & pages.keys()
+                    },
+                }
+            },
+        )
+
+    async def periodic():
+        while not done.is_set():
+            try:
+                await asyncio.wait_for(done.wait(), 20)
+            except TimeoutError:
+                await verify()
+
+    await verify()
+    async with asyncio.TaskGroup() as jobs:
+        jobs.create_task(periodic())
+        try:
+            yield
+        finally:
+            done.set()
+
+
+@asynccontextmanager
 async def connections(stack, result):
     # A separate, otherwise idle connection avoids concurrent operations with
     # the outbox sampler. The seed/observer login is excluded from all counts.
@@ -57,11 +101,12 @@ async def connections(stack, result):
     async def sample():
         rows = await conn.fetch("""
             SELECT usename, count(*) AS n FROM pg_stat_activity
-            WHERE usename IN ('sc_chat','sc_chat_read','sc_chat_write','sc_inbox','sc_identity')
+            WHERE usename IN ('sc_chat','sc_chat_read','sc_chat_write','sc_inbox','sc_identity','sc_session')
             GROUP BY usename
         """)
         current = {row["usename"][3:].replace("_", "-"): row["n"] for row in rows}
         current["chat_total"] = sum(current.get(k, 0) for k in ("chat", "chat-read", "chat-write"))
+        current["identity_total"] = current.get("identity", 0) + current.get("session", 0)
         for key, value in current.items():
             peaks[key] = max(peaks.get(key, 0), value)
 

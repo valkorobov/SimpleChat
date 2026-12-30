@@ -14,5 +14,10 @@ services:
   chat-write:
     environment:
       SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
+  session:
+    environment:
+      SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
   inbox: *measured
   identity: *measured
+  # Propagate the synthetic request ID through username lookups.
+  profile: *measured

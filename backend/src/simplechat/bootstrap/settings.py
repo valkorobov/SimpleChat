@@ -10,7 +10,7 @@ def database_url() -> str:
     return url
 
 
-# Python application roles only. Chat Read, Chat Write and File Delivery use Go.
+# Python application roles only. Session, Chat Read, Chat Write and File Delivery use Go.
 DATABASES = {
     "identity": "identity",
     "chat": "chat",
@@ -41,12 +41,15 @@ class Settings:
     redis_url: str = field(default="", repr=False)
     push_key: bytes = field(default=b"", repr=False)
     chat_pool_size: int = 7
+    identity_pool_size: int = 15
 
     def __post_init__(self) -> None:
         if self.service not in ROLES:
             raise ValueError("Invalid SIMPLECHAT_SERVICE")
         if self.service == "chat" and self.chat_pool_size < 2:
             raise ValueError("SIMPLECHAT_CHAT_POOL_SIZE must leave room for SQL requests")
+        if self.service == "identity" and not 1 <= self.identity_pool_size <= 15:
+            raise ValueError("SIMPLECHAT_IDENTITY_POOL_SIZE must be between 1 and 15")
         if self.service == "identity" and len(self.refresh_key) != 32:
             raise ValueError("Set SIMPLECHAT_REFRESH_KEY to 32 random bytes encoded as hex")
         if self.service == "notifications" and len(self.push_key) != 32:
@@ -71,6 +74,9 @@ class Settings:
             service=service,
             chat_pool_size=int(os.getenv("SIMPLECHAT_CHAT_POOL_SIZE", "7"))
             if service == "chat"
+            else 15,
+            identity_pool_size=int(os.getenv("SIMPLECHAT_IDENTITY_POOL_SIZE", "15"))
+            if service == "identity"
             else 15,
             legacy_profiles=os.getenv("SIMPLECHAT_PROFILE_OWNER") == "identity",
             legacy_list=os.getenv("SIMPLECHAT_INBOX_OWNER") == "chat",

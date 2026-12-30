@@ -188,6 +188,14 @@ async def drive():
     target = ".inbox-" + uuid4().hex + ".json"
     command = [
         "env",
+        *(
+            [
+                f"LOAD_SESSION={settings.session_mode}",
+                f"LOAD_SESSION_WORKLOAD={settings.session_workload}",
+            ]
+            if settings.session_mode
+            else []
+        ),
         f"LOAD_CHAT_READ={settings.read_mode}",
         f"LOAD_CHAT_WORKERS={settings.chat_workers}",
         f"LOAD_CHAT_SEND_CONCURRENCY={settings.send_concurrency}",

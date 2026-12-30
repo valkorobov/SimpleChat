@@ -108,7 +108,7 @@ func (m *Monitor) Failure(ctx context.Context, component string) {
 	switch component {
 	case "file.open", "file.stream":
 		class = "OSError"
-	case "http.identity", "http.chat":
+	case "http.identity", "http.chat", "http.session":
 		class = "HTTPError"
 	default:
 		component, class = "unknown", "RuntimeError"

@@ -56,17 +56,34 @@ func TraceID(ctx context.Context) string {
 // Put replaces a retried call's measurements without using a second slot.
 // The keys of values must be fixed operation names. Durations are microseconds.
 func (s *Store) Put(id string, values map[string]int64) {
+	s.store(id, values, false)
+}
+
+// Add accumulates attempts of a retried RPC under the same trace. Publish
+// a fresh map every time so snapshots already being encoded stay immutable.
+func (s *Store) Add(id string, values map[string]int64) {
+	if len(values) != 0 {
+		s.store(id, values, true)
+	}
+}
+
+func (s *Store) store(id string, values map[string]int64, add bool) {
 	if s == nil || !validID.MatchString(id) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.records[id]; !exists {
+	next := maps.Clone(values)
+	if previous, exists := s.records[id]; !exists {
 		delete(s.records, s.keys[s.next])
 		s.keys[s.next] = id
 		s.next = (s.next + 1) % capacity
+	} else if add {
+		for key, value := range previous {
+			next[key] += value
+		}
 	}
-	s.records[id] = maps.Clone(values)
+	s.records[id] = next
 }
 
 // Register exposes a bounded snapshot on the internal service network only.

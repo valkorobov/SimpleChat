@@ -10,6 +10,42 @@ from idle import delta, host_memory
 
 READER = "file-delivery"
 
+# Match both IDs of PID 1. An image without a passwd entry for its numeric
+# user would otherwise run docker exec --user UID with the wrong primary GID.
+SERVICE_IDS = """
+while read -r key real effective rest; do
+    if [ "$key" = Uid: ]; then uid=$effective; fi
+    if [ "$key" = Gid: ]; then gid=$effective; break; fi
+done < /proc/1/status
+echo "$uid:$gid"
+"""
+
+# Only the Session diagnostic series pays for these reads. The existing
+# per-container shell samples all service processes (including PostgreSQL
+# backends). Docker exec and the PID-namespace observers have PPid 0.
+STACK_PSS = """
+sample_pss() {
+    total=0
+    for path in /proc/[0-9]*; do
+        if [ "$path" != /proc/1 ]; then
+            parent=
+            while read -r key value rest; do
+                if [ "$key" = PPid: ]; then parent=$value; break; fi
+            done < "$path/status" || return 1
+            test -n "$parent" || return 1
+            if [ "$parent" = 0 ]; then continue; fi
+        fi
+        kib=
+        while read -r key value rest; do
+            if [ "$key" = Pss: ]; then kib=$value; break; fi
+        done < "$path/smaps_rollup" || return 1
+        test -n "$kib" || return 1
+        total=$((total + kib))
+    done
+    echo "$total"
+}
+"""
+
 # Keep a shell asleep on stdin in each cgroup. Start the entire set before
 # measuring, so a sequence of docker exec calls doesn't dwarf a short phase.
 CPU = """
@@ -23,6 +59,10 @@ while read -r signal; do
             break
         fi
     done < /sys/fs/cgroup/cpu.stat
+    if [ "$signal" = pss ]; then
+        # A short-lived backend may have exited after listing /proc.
+        sample_pss 2>/dev/null || sample_pss 2>/dev/null || echo -1
+    fi
 done
 """
 
@@ -30,7 +70,7 @@ done
 # application credentials. Its CPU and memory are charged to a separate cgroup.
 # With multiple Uvicorn workers PID 1 is their supervisor. Include its children.
 MEMORY = """
-import json, select, sys
+import json, select, sys, time
 from pathlib import Path
 
 def kib(process, name, key):
@@ -55,17 +95,24 @@ def pss():
         return None
 
 print("ready", flush=True)
-while sys.stdin.readline():
+while signal := sys.stdin.readline():
     servers = processes()
     samples = [pss()]
+    # Align periodic observations across PID namespaces on host monotonic
+    # seconds. Do not add peaks occurring in unrelated intervals.
+    by_second = {}
+    slot = int(time.monotonic())
     start = peak = mib("status", "VmRSS")
     n = 1
     print("null", flush=True)
     while not select.select([sys.stdin], [], [], 0.05)[0]:
         peak = max(peak, mib("status", "VmRSS"))
         n += 1
-        if n % 20 == 0:
+        current = int(time.monotonic())
+        if current > slot:
+            slot = current
             samples.append(pss())
+            by_second[slot] = samples[-1]
     if not sys.stdin.readline():
         break
     peak = max(peak, mib("status", "VmRSS"))
@@ -75,6 +122,7 @@ while sys.stdin.readline():
     print(json.dumps({"start_mib": start, "peak_mib": peak, "samples": n + 1,
                       "pss_start_mib": samples[0], "pss_end_mib": samples[-1],
                       "pss_peak_mib": None if None in samples else max(samples),
+                      "pss_by_second": by_second if signal == "pair\\n" else {},
                       "pss_samples": len(samples)}), flush=True)
 """
 
@@ -138,6 +186,30 @@ async def finish(process):
         await process.wait()
 
 
+def stack_pss(samples):
+    """Aggregate simultaneous per-container KiB readings, never separate peaks."""
+
+    def summary(values):
+        complete = [v for v in values if v is not None]
+        return {
+            "start_mib": None if values[0] is None else round(values[0] / 1024, 2),
+            "end_mib": None if values[-1] is None else round(values[-1] / 1024, 2),
+            "peak_mib": round(max(values) / 1024, 2) if len(complete) == len(values) else None,
+            "samples": len(values),
+            "missing": len(values) - len(complete),
+        }
+
+    roles = samples[0].keys()
+    totals = [
+        sum(row.values()) if row.keys() == roles and None not in row.values() else None
+        for row in samples
+    ]
+    return {
+        "stack": summary(totals),
+        "services": {role: summary([row.get(role) for row in samples]) for role in roles},
+    }
+
+
 @asynccontextmanager
 async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
     rows = await stack.compose("ps", "--status", "running", "--format", "{{.Service}} {{.ID}}")
@@ -155,10 +227,19 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
             cleanup.push_async_callback(finish, process)
             return process
 
-        cpu = {
-            role: await watch("exec", "-i", cid, "sh", "-ec", CPU)
-            for role, cid in containers.items()
-        }
+        diagnostic = getattr(stack, "session_diagnostics", False)
+        cpu = {}
+        for role, cid in containers.items():
+            if diagnostic:
+                user = await inspect(stack, "exec", cid, "sh", "-ec", SERVICE_IDS)
+                uid, _, gid = user.partition(":")
+                if not uid.isdecimal() or not gid.isdecimal():
+                    raise RuntimeError(f"Unknown service UID or GID for {role}")
+                cpu[role] = await watch(
+                    "exec", "-i", "--user", user, cid, "sh", "-ec", STACK_PSS + CPU
+                )
+            else:
+                cpu[role] = await watch("exec", "-i", cid, "sh", "-ec", CPU)
         memory = {
             role: await watch(
                 "run",
@@ -182,15 +263,30 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
                 if (await process.stdout.readline()).strip() != b"ready":
                     raise RuntimeError(f"Cannot monitor {role}")
 
+        readings = []
+
         async def snapshot(*, cpu_only=False):
             samples = {} if cpu_only else memory
-            for process in (*cpu.values(), *samples.values()):
-                process.stdin.write(b"sample\n")
+            # Include the per-second Timeline samples between the two memory
+            # boundaries. Leave the post-window drain observation CPU-only.
+            with_pss = diagnostic and (not cpu_only or bool(readings))
+            for process in cpu.values():
+                process.stdin.write(b"pss\n" if with_pss else b"sample\n")
+            for role, process in samples.items():
+                process.stdin.write(b"pair\n" if role in ("identity", "session") else b"sample\n")
             async with asyncio.timeout(15):
-                return (
-                    {role: int(await p.stdout.readline()) for role, p in cpu.items()},
-                    {role: json.loads(await p.stdout.readline()) for role, p in samples.items()},
-                )
+                counters = {role: int(await p.stdout.readline()) for role, p in cpu.items()}
+                usage = {role: json.loads(await p.stdout.readline()) for role, p in samples.items()}
+                if with_pss:
+                    row = {}
+                    for role, process in cpu.items():
+                        value = int(await process.stdout.readline())
+                        row[role] = value if value >= 0 else None
+                    readings.append(row)
+                    if not cpu_only and len(readings) > 1:
+                        usage["stack_pss"] = stack_pss(readings)
+                        readings.clear()
+                return counters, usage
 
         yield snapshot
 
@@ -232,6 +328,37 @@ def chat_usage(window):
             usage["cpu_seconds_per_1000_confirmed"] = {
                 "chat_total": round(1000 * drained / count, 3),
                 "stack": round(1000 * total["stack_seconds"] / count, 3),
+            }
+    return usage
+
+
+def identity_usage(window):
+    """Keep the original Identity in the cost of the new service."""
+    cpu = window["cpu"]["seconds"]
+    roles = ["identity"] + (["session"] if "session" in cpu else [])
+    memory = [window["memory"][role] for role in roles]
+    usage = {"cpu_seconds": round(sum(cpu[role] for role in roles), 6)}
+
+    def total(values):
+        return None if None in values else round(sum(values), 2)
+
+    for key in ("pss_start_mib", "pss_end_mib"):
+        usage[key] = total([m[key] for m in memory])
+    samples = [m.pop("pss_by_second") for m in memory]
+    times = set().union(*samples)
+    combined = [usage["pss_start_mib"], usage["pss_end_mib"]]
+    combined.extend(total([s.get(t) for s in samples]) for t in times)
+    usage["pss_missing"] = combined.count(None)
+    usage["pss_samples"] = len(combined)
+    usage["pss_peak_mib"] = None if None in combined else max(combined)
+    if "until_drained" in window:
+        drained = window["until_drained"]["cpu"]
+        consumed = sum(drained["seconds"][role] for role in roles)
+        usage["cpu_until_drained_seconds"] = round(consumed, 6)
+        if count := window["send_audit"].get("confirmed", 0):
+            usage["cpu_seconds_per_1000_confirmed"] = {
+                "identity_total": round(1000 * consumed / count, 3),
+                "stack": round(1000 * drained["stack_seconds"] / count, 3),
             }
     return usage
 

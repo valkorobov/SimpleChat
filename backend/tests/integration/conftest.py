@@ -31,8 +31,8 @@ async def settings() -> AsyncIterator[Settings]:
     # Never run DDL, migrations or test queries against the configured app database.
     server = make_url(source)
     assert server.drivername == "postgresql+asyncpg"
-    # Chat Write validates the database name and login at startup. Never try
-    # to provision these fixed names on the application server.
+    # The Go services validate database names and logins at startup. Never
+    # provision these fixed names on the application server.
     if (
         server.host not in ("127.0.0.1", "::1", "test-db")
         or server.database != "postgres"
@@ -44,10 +44,11 @@ async def settings() -> AsyncIterator[Settings]:
     admin = await asyncpg.connect(maintenance.render_as_string(hide_password=False))
     try:
         if await admin.fetchval("""
-            SELECT EXISTS(SELECT FROM pg_database WHERE datname='chat_db')
-                OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('sc_chat_read','sc_chat_write','sc_chat'))
+            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db'))
+                OR EXISTS(SELECT FROM pg_roles WHERE rolname IN
+                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session'))
         """):
-            pytest.fail("Refusing to reuse chat_db or Chat logins on the test server")
+            pytest.fail("Refusing to reuse Chat or Identity databases or logins on the test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         try:
             await admin.execute(f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC')
@@ -95,8 +96,9 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
         server.set(drivername="postgresql").render_as_string(hide_password=False)
     )
     instances = {}
-    go_reader_url = go_writer_url = None
+    go_reader_url = go_writer_url = go_session_url = None
     read = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
+    session = os.getenv("SIMPLECHAT_TEST_SESSION_GO")
     try:
         async with AsyncExitStack() as stack:
             # Register cleanup only after creating each role ourselves. A
@@ -104,6 +106,8 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
             roles = ["sc_chat_write", "sc_chat"]
             if read:
                 roles.append("sc_chat_read")
+            if session:
+                roles.append("sc_session")
             for role in roles:
                 await admin.execute(f"CREATE ROLE {role} LOGIN")
                 stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
@@ -111,6 +115,8 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 db = f"{name}_{owner}"
                 if owner == "chat":
                     db = "chat_db"
+                elif owner == "identity" and session:
+                    db = "identity_db"
                 await admin.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
                 stack.push_async_callback(admin.execute, f'DROP DATABASE "{db}" WITH (FORCE)')
                 await admin.execute(f'REVOKE ALL ON DATABASE "{db}" FROM PUBLIC')
@@ -121,6 +127,12 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 try:
                     async with conn.transaction():
                         await databases._schema(conn, owner, False)
+                        if owner == "identity" and session:
+                            password = secrets.token_hex(32)
+                            await databases._grant_session(conn, password)
+                            go_session_url = address.set(
+                                drivername="postgresql", username="sc_session", password=password
+                            ).render_as_string(hide_password=False)
                         if owner == "chat" and read:
                             password = secrets.token_hex(32)
                             await databases._grant_chat_read(conn, password)
@@ -147,7 +159,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 stack.push_async_callback(engine.dispose)
                 instances[owner] = engine
             assert go_writer_url
-            yield Cluster(settings, instances, go_reader_url, go_writer_url)
+            yield Cluster(settings, instances, go_reader_url, go_writer_url, go_session_url)
     finally:
         await admin.close()
 

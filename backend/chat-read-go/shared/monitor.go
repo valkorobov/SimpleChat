@@ -1,0 +1,12 @@
+package shared
+
+import (
+	"context"
+
+	"simplechat/chat-read/internal/observe"
+)
+
+// NewSessionMonitor uses the same bounded HTTP labels as the other Go services.
+func NewSessionMonitor(ctx context.Context) (*Monitor, error) {
+	return observe.NewService(ctx, "session")
+}

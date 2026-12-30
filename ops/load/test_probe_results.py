@@ -13,13 +13,40 @@ import probe_results
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_postgres_deltas_and_counter_reset(self):
+        before = {
+            "identity_transactions": 5,
+            "chat_transactions": 12,
+            "cluster_wal_lsn_bytes": 2048,
+        }
+        after = {
+            "identity_transactions": 17,
+            "chat_transactions": 14,
+            "cluster_wal_lsn_bytes": 3072,
+        }
+        db = SimpleNamespace(
+            fetch=AsyncMock(return_value=[]),
+            fetchrow=AsyncMock(side_effect=[before, after, after, before]),
+        )
+        stack = SimpleNamespace(databases={"profile": db}, session_diagnostics=True)
+        result = {}
+        async with probe_results.probe_database(stack, result):
+            pass
+        self.assertEqual(
+            result["postgres_delta"],
+            {"identity_transactions": 12, "chat_transactions": 2, "cluster_wal_lsn_bytes": 1024},
+        )
+        with self.assertRaisesRegex(RuntimeError, "reset PostgreSQL"):
+            async with probe_results.probe_database(stack, {}):
+                pass
+
     async def test_python_probe_never_runs_in_the_go_reader(self):
         trace = "e" * 32
         for mode in ("off", "snapshot", "public", "both"):
             stack = SimpleNamespace(read_mode=mode, compose=AsyncMock(return_value="{}"))
             after = await probe_results.diagnostics(stack)
-            self.assertEqual(set(after), {"chat", "inbox", "identity"})
-            self.assertEqual(stack.compose.await_count, 3)
+            self.assertEqual(set(after), {"chat", "inbox", "identity", "profile"})
+            self.assertEqual(stack.compose.await_count, 4)
             report = probe_results.difference(
                 dict.fromkeys(after, {}), after, {trace: ("history", 200)}
             )
@@ -27,6 +54,10 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(trace, json.dumps(report))
 
     async def test_read_metrics_distinguish_methods_and_hide_private_paths(self):
+        self.assertEqual(
+            inbox_probe.route_name("GET", "/v1/profiles/by-username/@private"), "search"
+        )
+
         async def app(scope, receive, send):
             await send({"type": "http.response.start", "status": 200})
 

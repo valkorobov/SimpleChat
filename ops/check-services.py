@@ -4,7 +4,7 @@ Run from the backend directory with
 docker compose exec -T identity python - < ../ops/check-services.py
 Add --media after the dash once ClamAV has downloaded its signatures.
 Go Chat Write is always checked. Add --chat-read [both|public|snapshot|off]
-to exercise read routing. With --traces verify the actual HTTP owners.
+to exercise read routing, --session go for Go Session. With --traces verify the actual HTTP owners.
 """
 
 import argparse
@@ -50,7 +50,9 @@ async def register(api: httpx.AsyncClient, code: str) -> tuple[Headers, str]:
     return headers, session["profile"]["account_id"]
 
 
-async def check_trace(trace_id: str, forbidden: list[str], *, reader_enabled: bool) -> None:
+async def check_trace(
+    trace_id: str, forbidden: list[str], *, reader_enabled: bool, session_enabled: bool = False
+) -> None:
     """Check all three signals through the same Grafana read path used by a developer."""
     async with (
         httpx.AsyncClient(
@@ -128,6 +130,8 @@ async def check_trace(trace_id: str, forbidden: list[str], *, reader_enabled: bo
             }
             if reader_enabled:
                 expected.add("chat-read")
+            if session_enabled:
+                expected.add("session")
             if expected <= {row["metric"]["job"].removeprefix("simplechat/") for row in count}:
                 print(
                     f"Grafana trace, TraceQL metrics, Loki correlation and {len(expected)} services passed"
@@ -158,6 +162,7 @@ async def check_messages(
     chat_id: str,
     traces: bool,
     chat_read: str | None,
+    session: str = "split",
 ) -> None:
     path = f"chats/{chat_id}"
     ticket = (await api.post("sessions/ws-tickets", headers=reader)).raise_for_status().json()
@@ -200,6 +205,7 @@ async def check_messages(
                 sender["X-Session-Id"],
             ],
             reader_enabled=chat_read not in (None, "off"),
+            session_enabled=session == "go",
         )
 
     events = (await api.get(path + "/events?after=0", headers=reader)).raise_for_status()
@@ -246,6 +252,7 @@ async def check_messages(
                     reader["X-Session-Id"],
                     reader["Authorization"].split()[1],
                 ],
+                session,
             )
     read = {
         "membership_id": chat["membership_id"],
@@ -257,11 +264,15 @@ async def check_messages(
     if state["unread_count"] or peer["read_receipts"] != expected:
         raise RuntimeError("Read acknowledgement was not recorded")
     print("Registration, direct chat, send/retry, WebSocket, delta and read receipt passed")
-    await check_actions(api, sender, response, traces)
+    await check_actions(api, sender, response, traces, session)
 
 
 async def check_actions(
-    api: httpx.AsyncClient, sender: Headers, created: httpx.Response, traces: bool
+    api: httpx.AsyncClient,
+    sender: Headers,
+    created: httpx.Response,
+    traces: bool,
+    session: str = "split",
 ) -> None:
     message = created.json()
     path = "messages/" + message["message_id"]
@@ -306,21 +317,35 @@ async def check_actions(
                 (put, "PUT /v1/messages/{message_id}/reactions/{emoji_id}"),
                 (remove, "DELETE /v1/messages/{message_id}/reactions/{emoji_id}"),
             ):
-                expected = {("chat-write", route), ("identity", "POST /internal/resolve")}
+                expected = {
+                    ("chat-write", route),
+                    ("session" if session == "go" else "identity", "POST /internal/resolve"),
+                }
                 jobs.create_task(check_route_trace(response, forbidden, expected))
     print("Edit, conflict, reactions and deletion passed")
 
 
 async def check_read_traces(
-    mode: str, listing: httpx.Response, reads: dict[str, httpx.Response], forbidden: list[str]
+    mode: str,
+    listing: httpx.Response,
+    reads: dict[str, httpx.Response],
+    forbidden: list[str],
+    session: str = "split",
 ) -> None:
     owner = "chat-read" if mode in ("both", "public") else "chat"
     snapshot = "chat-read" if mode in ("both", "snapshot") else "chat"
     async with asyncio.TaskGroup() as jobs:
         for route, response in reads.items():
-            public = {(owner, route), ("identity", "POST /internal/resolve")}
+            public = {
+                (owner, route),
+                ("session" if session == "go" else "identity", "POST /internal/resolve"),
+            }
             jobs.create_task(check_route_trace(response, forbidden, public))
         private = {("inbox", "GET /v1/chats"), (snapshot, "POST /internal/inbox/snapshot")}
+        if session != "split":
+            private.add(
+                ("session" if session == "go" else "identity", "POST /internal/resolve-inbox")
+            )
         jobs.create_task(check_route_trace(listing, forbidden, private))
     print(f"Public reads reached {owner} and Inbox snapshots reached {snapshot}")
 
@@ -359,7 +384,12 @@ async def check_route_trace(
 
 
 async def check_media(
-    api: httpx.AsyncClient, sender: Headers, reader: Headers, chat_id: str, traces: bool
+    api: httpx.AsyncClient,
+    sender: Headers,
+    reader: Headers,
+    chat_id: str,
+    traces: bool,
+    session: str = "split",
 ) -> None:
     data = b"SimpleChat media smoke test " + uuid4().hex.encode()
     request = {
@@ -409,11 +439,11 @@ async def check_media(
             ],
             {
                 ("file-delivery", "GET /v1/messages/{message_id}/attachment"),
-                ("identity", "POST /internal/resolve"),
+                ("session" if session == "go" else "identity", "POST /internal/resolve"),
                 ("chat", "POST /internal/files/resolve"),
             },
         )
-        print("File Delivery, Identity and Chat share one download trace")
+        print("File Delivery, session validation and Chat share one download trace")
     print("Signed upload, media processing and attachment download passed")
 
 
@@ -481,23 +511,32 @@ async def main(
     traces: bool,
     calls: bool,
     chat_read: str | None,
+    session: str = "split",
 ) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
         services = {"chat", "chat-write"}
         if chat_read not in (None, "off"):
             services.add("chat-read")
+        if session == "go":
+            services.add("session")
         for service in services:
             health = await api.get(f"http://{service}:8000/health")
             if health.raise_for_status().json().get("service") != service:
                 raise RuntimeError(f"Unexpected health response from {service}")
-        if (await api.get("http://api:8000/internal/admission")).status_code != 404:
-            raise RuntimeError("The gateway exposed the private admission counters")
+        for path in ("admission", "stats", "diagnostics"):
+            if (await api.get("http://api:8000/internal/" + path)).status_code != 404:
+                raise RuntimeError("The gateway exposed private counters")
+        stats = "http://session:8000/internal/stats"
+        if session == "go":
+            before = (await api.get(stats)).raise_for_status().json()
         for path in (
             "profiles",
             "profiles/export",
             "profiles/lookup",
             "profiles/snapshot",
             "resolve",
+            "resolve-inbox",
+            "security-preview",
             "inbox/snapshot",
             "inbox/snapshot-v2",
             "files/resolve",
@@ -533,11 +572,11 @@ async def main(
         chat = response.raise_for_status().json()
         sender["X-Membership-Id"] = chat["membership_id"]
         async with check_write_routing(api):
-            await check_messages(api, sender, reader, chat["chat_id"], traces, chat_read)
+            await check_messages(api, sender, reader, chat["chat_id"], traces, chat_read, session)
         if calls:
             await check_calls(api, sender, reader, chat["chat_id"])
         if media:
-            await check_media(api, sender, reader, chat["chat_id"], traces)
+            await check_media(api, sender, reader, chat["chat_id"], traces, session)
 
         # Unbinding requires a live iOS session but never calls the APNs provider.
         (await api.delete("notifications/device", headers=reader)).raise_for_status()
@@ -551,6 +590,11 @@ async def main(
         ):
             if (await api.request(method, path, headers=reader)).status_code != 401:
                 raise RuntimeError(f"Revoked credentials still work on {path}")
+        if session == "go":
+            after = (await api.get(stats)).raise_for_status().json()
+            if any(after[k] <= before[k] for k in ("resolve", "resolve_inbox")):
+                raise RuntimeError("Missing Session traffic")
+            print("Go Session handled verification and the combined Inbox request")
         print("Gateway isolation, device removal and immediate session revocation passed")
 
 
@@ -568,6 +612,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--traces", action="store_true", help="Verify Grafana and all three signals"
     )
+    parser.add_argument("--session", choices=("split", "combined", "go"), default="split")
     options = parser.parse_args()
     asyncio.run(
         main(
@@ -576,5 +621,6 @@ if __name__ == "__main__":
             options.traces,
             options.calls,
             options.chat_read,
+            options.session,
         )
     )

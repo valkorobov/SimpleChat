@@ -14,6 +14,7 @@ import admission
 import host_guard
 import httpx
 import remote_load
+import session_metrics
 from client_metrics import Traffic, observe_pool, verify_window
 from fixture import environment, verify_inbox_mode, writer_metadata
 from probe_results import (
@@ -24,7 +25,7 @@ from probe_results import (
     go_timings,
     probe_database,
 )
-from read_metrics import chat_usage, host_window, observers
+from read_metrics import chat_usage, host_window, identity_usage, observers
 from reads import directory, require
 from run import Load, summary
 from send_audit import reconcile, replay, wait_for_writers
@@ -527,6 +528,7 @@ async def measure(options, report):
         reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
         report.update(writer_metadata(stack))
+        report.update(stack.session_metadata)
         if stack.read_mode != "off":
             report["chat_read_impl"] = stack.read_impl
             report["chat_read_sha256"] = stack.reader_source
@@ -534,6 +536,9 @@ async def measure(options, report):
         report["backend_sha256"] = stack.source
         report["chat_send_concurrency"] = stack.send_concurrency
         report["chat_workers"] = stack.chat_workers
+        activity = stack.session_workload == "activity"
+        if activity:
+            await session_metrics.activity_fixture(stack, http, data[0])
         profiles = {}
         if set(options.cases) & {"search", "combined", "staggered"}:
             profiles = await directory(stack, http, data[0])
@@ -560,6 +565,8 @@ async def measure(options, report):
             await switch(stack, mode, bool(report["runs"]))
             await extend_sessions(stack)
             roles = (*stack.pool_limits, "inbox", "identity")
+            if stack.session_mode == "go":
+                roles += ("session",)
             async with observers(stack, memory_roles=roles) as snapshot:
 
                 async def run(case, reads=None, *, pair=pair, mode=mode, rate=None):
@@ -578,7 +585,12 @@ async def measure(options, report):
                     try:
                         result["settle"] = await settle(stack, target, result)
                         counters = await admission.capture(stack)
+                        if stack.session_mode:
+                            session_before = await session_metrics.counters(stack)
+                        if activity:
+                            marker = await session_metrics.reset_activity(stack, data[0])
                         async with (
+                            host_guard.protect(stack, reference_state),
                             publication(db, options.publication),
                             window(
                                 stack,
@@ -624,6 +636,21 @@ async def measure(options, report):
                                 cpu["coordinator_seconds"] = cpu.pop("generator_seconds")
                             result["cpu"]["generator_seconds"] = generator
                         result["chat_total"] = chat_usage(result)
+                        result["identity_total"] = identity_usage(result)
+                        if stack.session_mode:
+                            result["session_rpc"] = session_metrics.delta(
+                                session_before, await session_metrics.counters(stack)
+                            )
+                            if "scheduled" in result and not options.recover:
+                                session_metrics.check_routing(
+                                    stack.session_mode,
+                                    result["session_rpc"],
+                                    load.result()["operations"],
+                                )
+                            if activity:
+                                await session_metrics.audit_activity(
+                                    stack, data[0], marker, load.sends, result, load.errors
+                                )
                         await host_guard.check(stack, reference_state, result)
                         if reads is not None and not load.errors:
                             cpu = result["cpu"]
@@ -684,16 +711,22 @@ async def measure(options, report):
                     report.setdefault("warmup", []).append(warmup.result())
                     if options.idle_seconds and "idle" not in report:
                         idle = report["idle"] = {"settle": await settle(stack, target)}
-                        async with window(stack, snapshot, idle, False, warmup.traffic):
+                        async with (
+                            host_guard.protect(stack, reference_state),
+                            window(stack, snapshot, idle, False, warmup.traffic),
+                        ):
                             await asyncio.sleep(options.idle_seconds)
                         idle["cpu"]["coordinator_seconds"] = idle["cpu"].pop("generator_seconds")
                         idle["chat_total"] = chat_usage(idle)
+                        idle["identity_total"] = identity_usage(idle)
                         await host_guard.check(stack, reference_state, idle)
                         save(report, options.output)
                     for case in cases:
                         for rate in options.messages_per_second:
                             await extend_sessions(stack)
                             await run(case, rate=rate)
+        if activity:
+            report["session_denials"] = await session_metrics.check_revocation(stack, http, data[0])
         if set(options.cases) - {"lists", "capacity"}:
             async with asyncio.timeout(240):
                 report["queues"] = await stack.drain()

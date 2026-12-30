@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -30,10 +31,11 @@ type endpoint struct {
 }
 
 type Resolver struct {
-	identity  endpoint
-	client    *http.Client
-	onRetry   func(string)
-	onFailure func(context.Context, string)
+	identityOrigin string
+	session        endpoint
+	client         *http.Client
+	onRetry        func(string)
+	onFailure      func(context.Context, string)
 }
 
 func validOrigin(raw string) bool {
@@ -56,8 +58,23 @@ func NewResolver(identityURL, identityToken string, onRetry func(string), onFail
 		!tokenFormat.MatchString(identityToken) {
 		return nil, errors.New("invalid RPC origin or token")
 	}
+	origin := strings.TrimSuffix(identityURL, "/")
+	dest := endpoint{"identity", origin, "/internal/resolve", identityToken}
+	switch os.Getenv("SIMPLECHAT_SESSION_OWNER") {
+	case "", "identity":
+	case "session":
+		url, token := env("SIMPLECHAT_SESSION_URL", "http://session:8000"), os.Getenv("SIMPLECHAT_SESSION_RPC_KEY")
+		if !validOrigin(url) || !tokenFormat.MatchString(token) || token == identityToken ||
+			token == os.Getenv("SIMPLECHAT_INBOX_RPC_KEY") || token == os.Getenv("SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY") {
+			return nil, errors.New("invalid Session RPC configuration")
+		}
+		dest = endpoint{"session", strings.TrimSuffix(url, "/"), "/internal/resolve", token}
+	default:
+		return nil, errors.New("invalid SIMPLECHAT_SESSION_OWNER")
+	}
 	return &Resolver{
-		identity: endpoint{"identity", strings.TrimSuffix(identityURL, "/"), "/internal/resolve", identityToken},
+		identityOrigin: origin,
+		session:        dest,
 		client: &http.Client{
 			Transport: &http.Transport{
 				DialContext:         (&net.Dialer{Timeout: time.Second}).DialContext,
@@ -159,7 +176,7 @@ func unavailable(code string) error {
 }
 
 func (r *Resolver) ResolveSession(ctx context.Context, input sessionRequest) (string, error) {
-	body, err := r.post(ctx, r.identity, input, !input.Activity)
+	body, err := r.post(ctx, r.session, input, !input.Activity)
 	if err != nil {
 		return "", err
 	}
@@ -199,6 +216,6 @@ func (r *Resolver) Authenticate(req *http.Request, origin string) (string, error
 // ProfileSnapshot always sends the separately scoped key to Identity's
 // snapshot endpoint. It never uses the session credential for this RPC.
 func (r *Resolver) ProfileSnapshot(ctx context.Context, key string, ids []string) ([]byte, error) {
-	dest := endpoint{"identity", r.identity.origin, "/internal/profiles/snapshot", key}
+	dest := endpoint{"identity", r.identityOrigin, "/internal/profiles/snapshot", key}
 	return r.post(ctx, dest, map[string][]string{"ids": ids}, true)
 }

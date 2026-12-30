@@ -103,11 +103,14 @@ async def _verify_database(database: transport.Database, service: str) -> None:
 
 def create_app(config: Settings) -> FastAPI:
     service = config.service
+    combined = transport.configure_sessions(service)
     observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
     owner = DATABASES[service]
     listen_url = config.database_url if service == "chat" else None
     # Reserve one connection per Chat worker for cross-process commit hints.
     budget = config.chat_pool_size - 1 if service == "chat" else 15
+    if service == "identity":
+        budget = config.identity_pool_size
     engine = (
         create_async_engine(
             config.database_url,
@@ -292,7 +295,12 @@ def create_app(config: Settings) -> FastAPI:
     async def remote_sessions() -> directory.RemoteSessions:
         return directory.RemoteSessions()
 
-    resolver = get_sessions if service == "identity" else remote_sessions
+    async def inbox_sessions() -> directory.InboxSessions:
+        return directory.InboxSessions()
+
+    resolver = (
+        get_sessions if service == "identity" else (inbox_sessions if combined else remote_sessions)
+    )
     current = sessions.make_current(resolver, config.web_origin)
     passive = sessions.make_current(resolver, config.web_origin, allow_activity=False)
 
@@ -384,7 +392,16 @@ def create_app(config: Settings) -> FastAPI:
         if snapshot_owner not in {"chat", "chat-read"}:
             raise ValueError("Invalid SIMPLECHAT_INBOX_SNAPSHOT_OWNER")
         preview_cache = PreviewCache() if mode == "v2-preview" else None
-        public.append(inbox.router(database, actor, mode != "v1", preview_cache, snapshot_owner))
+        public.append(
+            inbox.router(
+                database,
+                actor,
+                mode != "v1",
+                preview_cache,
+                snapshot_owner,
+                inbox_sessions if combined else None,
+            )
+        )
     elif service == "notifications":
         assert database is not None
         call_activities = CallActivities(database, apns, config.push_key)

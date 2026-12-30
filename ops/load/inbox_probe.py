@@ -26,6 +26,7 @@ _acquire = AsyncPoolRequest.wait_for_connection
 _send = httpx.AsyncClient.send
 _RPC = {
     "/internal/resolve": "resolve",
+    "/internal/resolve-inbox": "resolve_inbox",
     "/internal/security-preview": "system",
     "/internal/inbox/snapshot": "list",
     "/internal/inbox/snapshot-v2": "list",
@@ -34,7 +35,7 @@ _RPC = {
 # intervals. Keep one source per name, and never copy arbitrary metric keys.
 _ROUTE_STAGES = frozenset(
     "dependencies handler render resolve acquire sql commit validate lookup touch "
-    "access find views flush".split()
+    "access find views flush pool_wait connect ping preview".split()
 )
 _INBOX_STAGES = frozenset("security cache_read cache_write chat decode assemble sort".split())
 _RPC_STAGES = {
@@ -57,7 +58,8 @@ def detail(name, value):
     elif name in _INBOX_STAGES or name in _RPC_STAGES:
         timings[name] += round(value * 1_000_000)
     elif name.startswith(ctx["route"] + ".") and (stage := name.partition(".")[2]) in _ROUTE_STAGES:
-        timings[stage] += round(value * 1_000_000)
+        prefix = "preview_" if ctx.get("preview") and stage != "preview" else ""
+        timings[prefix + stage] += round(value * 1_000_000)
 
 
 def finish_request(ctx):
@@ -66,6 +68,15 @@ def finish_request(ctx):
     timings = ctx["timings"]
     if "total" not in timings:
         timings["total"] = round((monotonic() - ctx["start"]) * 1_000_000)
+    if ctx["route"] == "preview":
+        # Split mode shares the request ID across both HTTP calls to Identity.
+        # Keep the second RPC separate from the session validation.
+        timings["preview_total"] = timings.pop("total")
+        if "http" in timings:
+            timings["preview_http"] = timings.pop("http")
+        timings["preview_attempts"] += 1
+    elif ctx["route"] == "session":
+        timings["attempts"] += 1
     trace = ctx["id"]
     if trace in _requests:
         timings.update(_requests.pop(trace))
@@ -118,12 +129,16 @@ async def send(self, request, **kwargs):
 
 
 def route_name(method, path):
-    if path == "/internal/resolve":
+    if path in ("/internal/resolve", "/internal/resolve-inbox"):
         return "session"
+    if path == "/internal/security-preview":
+        return "preview"
     if path in ("/internal/inbox/snapshot", "/internal/inbox/snapshot-v2"):
         return "snapshot"
     if path == "/v1/chats":
         return "list"
+    if method == "GET" and path.startswith("/v1/profiles/by-username/"):
+        return "search"
     if path.startswith("/v1/chats/"):
         return {
             ("GET", "messages"): "history",
@@ -145,6 +160,10 @@ def timing_app(app, record):
         ctx = {"route": route, "id": trace, "stage": "entry", "last": "entry", "start": start}
         if trace and route != "other":
             ctx["timings"] = Counter()
+            if route == "preview":
+                ctx["preview"] = True
+            if scope["path"] == "/internal/resolve-inbox":
+                ctx["timings"]["resolve_inbox"] = 1
         token = _current.set(ctx)
 
         async def respond(message):
@@ -227,12 +246,15 @@ def instrument(stack):
     from simplechat.conversations.infrastructure.persistence.repository import (
         SqlConversationRepository,
     )
+    from simplechat.identity.application.use_cases.security import SecurityService
     from simplechat.identity.application.use_cases.sessions import SessionService
     from simplechat.identity.infrastructure.persistence.sessions import SqlSessionStore
     from simplechat.messaging.application.use_cases import MessagingService
     from simplechat.messaging.infrastructure.persistence.repository import SqlMessageStore
+    from sqlalchemy.engine.default import DefaultDialect
     from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
     from sqlalchemy.pool import Pool
+    from sqlalchemy.util.queue import AsyncAdaptedQueue
 
     aggregate = metrics.record
 
@@ -275,6 +297,8 @@ def instrument(stack):
                 return await original(*args, **kwargs)
             previous = ctx["stage"]
             ctx["stage"] = stage
+            if stage == "preview":
+                ctx["preview"] = True
             start = monotonic()
             if stage in ("handler", "validate"):
                 record(f"{route}.dependencies", start - ctx["start"])
@@ -286,7 +310,7 @@ def instrument(stack):
                 end = monotonic()
                 record(f"{route}.{stage}", end - start)
                 ctx["stage"] = previous
-                if stage in ("handler", "validate"):
+                if stage in ("handler", "validate", "preview"):
                     ctx["render"] = end
                 if stage == "enqueue":
                     ctx["enqueued"] = end
@@ -308,22 +332,28 @@ def instrument(stack):
         (AsyncSession, "flush", "flush"),
         (AsyncSessionTransaction, "__aexit__", "commit"),
         (SessionService, "resolve", "validate"),
+        (SecurityService, "preview", "preview"),
         (SqlSessionStore, "access", "lookup"),
         (SqlSessionStore, "touch", "touch"),
         (AIOKafkaProducer, "send", "enqueue"),
     ):
         measure(obj, name, stage)
-    connect = Pool.connect
     before, after = metrics._before_sql, metrics._after_sql
 
-    def checkout(pool):
-        start = monotonic()
-        try:
-            return connect(pool)
-        finally:
-            ctx = _current.get()
-            if ctx and ctx["route"] != "other":
-                record(ctx["route"] + ".acquire", monotonic() - start)
+    def measure_pool(obj, name, stage):
+        original = getattr(obj, name)
+
+        @wraps(original)
+        def timed(*args, **kwargs):
+            start = monotonic()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                ctx = _current.get()
+                if ctx and ctx["route"] not in ("other", "publish"):
+                    record(f"{ctx['route']}.{stage}", monotonic() - start)
+
+        replace(obj, name, timed)
 
     def before_sql(*args):
         before(*args)
@@ -368,7 +398,10 @@ def instrument(stack):
 
     replace(AsyncPoolRequest, "wait_for_connection", acquire)
     replace(httpx.AsyncClient, "send", send)
-    replace(Pool, "connect", checkout)
+    measure_pool(Pool, "connect", "acquire")
+    measure_pool(AsyncAdaptedQueue, "get", "pool_wait")
+    measure_pool(Pool, "_create_connection", "connect")
+    measure_pool(DefaultDialect, "_do_ping_w_event", "ping")
     replace(metrics, "_before_sql", before_sql)
     replace(metrics, "_after_sql", after_sql)
     replace(metrics, "_sample", sample)

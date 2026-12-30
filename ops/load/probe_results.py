@@ -8,7 +8,7 @@ from math import ceil
 from uuid import uuid4
 
 # Only these services run the Python probe from inbox-diagnostics.yaml.
-PROBED_ROLES = ("inbox", "chat", "identity")
+PROBED_ROLES = ("inbox", "chat", "identity", "profile")
 
 
 async def explain_writes(db):
@@ -90,12 +90,29 @@ async def explain_writes(db):
     return result
 
 
+async def postgres_counters(db):
+    # The observer uses profile_db. These two database totals exclude our
+    # polling transactions. WAL is cluster-wide and includes all seven DBs.
+    # Use the insertion point for a live reading, as pg_stat_wal can lag.
+    return await db.fetchrow("""
+        SELECT i.xact_commit + i.xact_rollback AS identity_transactions,
+               c.xact_commit + c.xact_rollback AS chat_transactions,
+               pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '0/0')::bigint
+                   AS cluster_wal_lsn_bytes
+        FROM pg_stat_database i CROSS JOIN pg_stat_database c
+        WHERE i.datname = 'identity_db' AND c.datname = 'chat_db'
+    """)
+
+
 @asynccontextmanager
 async def probe_database(stack, result):
     """Sample backend states across the isolated cluster using an idle fixture connection."""
     db = stack.databases["profile"]
     stop = asyncio.Event()
     observations = result["postgres"] = {"samples": 0}
+    detailed = getattr(stack, "session_diagnostics", False)
+    if detailed:
+        before = await postgres_counters(db)
 
     async def poll():
         while not stop.is_set():
@@ -106,7 +123,7 @@ async def probe_database(stack, result):
                        extract(epoch FROM clock_timestamp() - xact_start)::float AS age
                 FROM pg_stat_activity
                 WHERE datname IN ('chat_db', 'identity_db')
-                  AND usename IN ('sc_chat', 'sc_chat_read', 'sc_chat_write', 'sc_identity')
+                  AND usename IN ('sc_chat', 'sc_chat_read', 'sc_chat_write', 'sc_identity', 'sc_session')
                   AND state <> 'idle'
             """)
             observations["samples"] += 1
@@ -133,6 +150,11 @@ async def probe_database(stack, result):
     finally:
         stop.set()
         await task
+        if detailed:
+            after = await postgres_counters(db)
+            if not before or not after or any(after[k] < before[k] for k in before.keys()):
+                raise RuntimeError("Missing or reset PostgreSQL counters")
+            result["postgres_delta"] = {k: after[k] - before[k] for k in before.keys()}
 
 
 async def diagnostics(stack):
@@ -160,6 +182,8 @@ async def go_timings(stack):
     roles = ["chat-write"]
     if "chat-read" in stack.pool_limits:
         roles.append("chat-read")
+    if getattr(stack, "session_mode", None) == "go":
+        roles.append("session")
     return dict(await asyncio.gather(*(read(role) for role in roles)))
 
 
@@ -168,11 +192,11 @@ def correlate(traffic, samples):
     # visible, rather than silently dropping a failed or evicted request.
     rows = []
     for trace, (operation, status) in traffic.traces.items():
-        if operation not in {"send", "retry", "list", "history", "search"}:
+        if operation not in {"send", "retry", "list", "history", "search", "denied"}:
             continue
         client = traffic.timings.get(trace, {})
         records = {"client": client}
-        for role in (*PROBED_ROLES, "chat-read", "chat-write"):
+        for role in (*PROBED_ROLES, "chat-read", "chat-write", "session"):
             record = samples.get(role, {}).get("_requests", {}).get(trace)
             if record:
                 records[role] = record

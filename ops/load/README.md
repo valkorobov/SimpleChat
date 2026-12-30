@@ -349,6 +349,70 @@ backend/.venv/bin/python ops/load/inbox.py --cases combined --modes v1 \
 
 При ненулевом лимите свободный слот нужен только для `POST /v1/chats/{chat_id}/messages`. Запросы ждут до проверки сессии, без открытой транзакции. Одновременно могут ждать до 128 запросов на процесс, время ожидания ограничено 10 секундами. Если места нет или время истекло, Chat Write возвращает 503 до записи. Проверка сессии после допуска имеет прежний бюджет 4 секунды. Время в очереди входит в задержку отправки, поэтому проверяйте p95 и фактическую частоту даже при отсутствии ошибок.
 
+## Сравнение Session
+
+[План](../../docs/session-go-plan.md) · [Режимы и откат](../../docs/backend-migration.md#session) · [Результаты Pi 4B](REPORT.md#session-на-go)
+
+В пилоте `LOAD_SESSION=split` означает два RPC к Identity (A), `combined` — один RPC к Identity (B), `go` — внутренний Go Session (C). Выбор относится только к одноразовому проекту. Режимы B и C совмещают проверку сессии и получение системного превью при чтении списка.
+
+Перед запуском проверьте `backend/.venv/bin/python ops/load/session_check.py` на MacBook. Для Pi подготовьте в отдельном каталоге ту же ревизию с зависимостями генератора и доступом к Docker. Все четыре Go-сервиса нужно собирать из выбранной ревизии. Ключ `--python` в `remote_load.py` позволяет указать абсолютный путь к подготовленному Python на Pi. Рабочий проект `simplechat` должен быть запущен и исправен. Генератор запускается на MacBook. Не запускайте другие стенды одновременно.
+
+```sh
+export PI_TEST_ROOT=/path/to/isolated/SimpleChat
+export LOAD_CHAT_READ=both LOAD_CHAT_WORKERS=1 LOAD_CHAT_SEND_CONCURRENCY=4
+results=$(mktemp -d)
+measure_session() {
+  mode=$1
+  report=$2
+  shift 2
+  LOAD_SESSION="$mode" backend/.venv/bin/python ops/load/remote_load.py \
+    --ssh raspberry-global --root "$PI_TEST_ROOT" --guard-simplechat \
+    --strict --pairs "${SESSION_ROUNDS:-1}" --modes v1 --output "$results/$report.json" "$@"
+}
+measure_session split probe-A --cases combined --messages-per-second 5,10 --seconds 15
+measure_session combined probe-B --cases combined --messages-per-second 5,10 --seconds 15
+measure_session go probe-C --cases combined --messages-per-second 5,10 --seconds 15
+```
+
+При `--strict` превышение задержки даёт ненулевой код. Перед продолжением проверьте `complete`, `runs[].errors`, счётчики `session_rpc`, результат сверки доставки, `reference` и состояние хоста. При неполной сверке, ошибках доступа, перегреве, подкачке сверх лимита или изменении рабочего приложения остановите серию. Сохраните все файлы, включая неудачные попытки. В основной серии повторите одинаковую команду с новым проектом для каждого варианта. Сначала A, B, C, затем B, C, A и C, A, B. Например, первый запуск и обработка девяти файлов выглядят так.
+
+```sh
+measure_session split 1A --cases combined --messages-per-second 10 --seconds 60 --idle-seconds 90
+# После выполнения остальных восьми запусков
+backend/.venv/bin/python ops/load/compare_session.py \
+  "$results/1A.json" "$results/2B.json" "$results/3C.json" \
+  "$results/4B.json" "$results/5C.json" "$results/6A.json" \
+  "$results/7C.json" "$results/8A.json" "$results/9B.json" \
+  --output "$results/session-go-results.json"
+```
+
+Каждое изменение в `AB_pct`, `BC_pct` или `AC_pct` считается внутри одного блока, в процентах к первому варианту пары. Для PSS используется разность в МиБ. `identity_cpu_s_per_1000` включает весь оставшийся Identity и, в C, Session до обработки очередей. Проверки полного состава блока и соответствия конфигураций выполняет [compare_session.py](compare_session.py).
+
+В декабрьской серии задержки меняли направление. Чтобы повторить все шесть блоков, после первичных девяти запусков выполните ещё девять в порядке CBA, ACB, BAC с теми же параметрами. Имена файлов для них — `rev1C`, `rev2B`, `rev3A`, `rev4A`, `rev5C`, `rev6B`, `rev7B`, `rev8A`, `rev9C`. Обрабатывайте файлы в порядке выполнения.
+
+```sh
+backend/.venv/bin/python ops/load/compare_session.py \
+  "$results"/[1-9][ABC].json "$results"/rev[1-9][ABC].json \
+  --output "$results/session-go-results.json"
+```
+
+Для локализации затрат используйте отдельные запуски при 10/с с `--cases private,write,list --seconds 25`. Для диагностики запускайте каждый вариант с `--cases list,combined --messages-per-second 10 --seconds 25 --diagnostics`. Повторите с `LOAD_SESSION_WORKLOAD=activity`, чтобы одновременно проверить Web, iOS, обновление активности, три состояния превью, истечение и отзыв. Не сравнивайте эти времена с основными окнами. Пример для варианта C
+
+```sh
+measure_session go loc-C --cases private,write,list --messages-per-second 10 --seconds 25
+measure_session go diag-C --cases list,combined --messages-per-second 10 --seconds 25 --diagnostics
+LOAD_SESSION_WORKLOAD=activity measure_session go activity-C \
+  --cases list,combined --messages-per-second 10 --seconds 25 --diagnostics
+SESSION_ROUNDS=3 measure_session go steps-C \
+  --cases private,write,combined --messages-per-second 10 --seconds 15
+# После выполнения тех же сценариев для A и B
+backend/.venv/bin/python ops/load/profile_chat.py \
+  "$results"/probe-?.json "$results"/loc-?.json "$results"/steps-?.json \
+  "$results"/diag-?.json "$results"/activity-?.json --output "$results/session-go-profiles.json"
+```
+
+Для ступеней 15 и 20/с сначала требуются три успешных повтора предыдущей ступени. В `http_ms` сохраняется время HTTP до разбора JSON. `resolver_coverage` показывает долю запросов, сопоставленных по внутренним идентификаторам, сами идентификаторы удаляются. `stack_pss` и `postgres_delta` собираются только при диагностике Session. Если чтение памяти процесса недоступно, в отчёте будет `null` и число пропусков. `cluster_wal_lsn_bytes` показывает продвижение позиции вставки WAL тестового кластера. В число транзакций каждой БД входят COMMIT и ROLLBACK, их счётчики могут обновляться с задержкой.
+
 ## Профилирование задержек Chat
 
 [План](../../docs/chat-latency-profile.md) и [результаты на Pi](REPORT.md#профилирование-задержек-chat) охватывают отправку сообщений и открытие списка из 200 чатов. Подготовка стенда описана в [сравнении Chat Write](#сравнение-chat-write). На обеих машинах нужна одинаковая версия сценариев. Для другой виртуальной среды на Pi укажите абсолютный путь через `--python`. Для каждого запуска используйте отдельное имя отчёта. Одновременно на Pi должен работать только один нагрузочный стенд.

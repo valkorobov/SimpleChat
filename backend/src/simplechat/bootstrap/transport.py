@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from hmac import compare_digest
 from itertools import chain
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import asyncpg
@@ -46,6 +47,7 @@ _presence_http: httpx.AsyncClient | None = None
 
 # Only the caller and its target receive the credential for a new RPC.
 _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
+    "/internal/resolve-inbox": (("identity", "session"), "SESSION_INBOX_RPC_KEY"),
     "/internal/realtime/typing-peer": ("chat", "TYPING_RPC_KEY"),
     "/internal/calls/peers": ("chat", "CALLS_CHAT_RPC_KEY"),
     "/internal/calls/group-rights": ("chat", "CALLS_CHAT_RPC_KEY"),
@@ -95,6 +97,54 @@ def _token(name: str) -> str:
     if len(value) < 32 or not value.isascii():
         raise ValueError(f"Missing or invalid SIMPLECHAT_{name}")
     return value
+
+
+def session_owner() -> str:
+    owner = os.getenv("SIMPLECHAT_SESSION_OWNER", "identity")
+    if owner not in ("identity", "session"):
+        raise ValueError("Invalid SIMPLECHAT_SESSION_OWNER")
+    return owner
+
+
+def _session_key(name: str) -> None:
+    key = _token(name)
+    if (
+        not key.isprintable()
+        or " " in key
+        or any(
+            key == os.getenv("SIMPLECHAT_" + legacy)
+            for legacy in ("INTERNAL_TOKEN", "INBOX_RPC_KEY", *_SHARED["/internal/resolve"])
+        )
+    ):
+        raise ValueError(f"SIMPLECHAT_{name} must be a dedicated Session credential")
+
+
+def configure_sessions(service: str) -> bool:
+    """Validate startup settings and select the request-scoped Inbox resolver."""
+    if service == "identity" and os.getenv("SIMPLECHAT_SESSION_INBOX_RPC_KEY"):
+        _session_key("SESSION_INBOX_RPC_KEY")
+    if service not in {"chat", "calls", "notifications", "inbox", "profile", "presence"}:
+        return False
+    owner = session_owner()
+    combined = False
+    if service == "inbox":
+        mode = os.getenv("SIMPLECHAT_INBOX_SESSION_MODE", "split")
+        if mode not in ("split", "combined") or (owner == "session" and mode != "combined"):
+            raise ValueError("Invalid SIMPLECHAT_INBOX_SESSION_MODE")
+        combined = mode == "combined"
+    if owner == "session" or combined:
+        _session_key("SESSION_RPC_KEY")
+    if owner == "session":
+        origin = os.getenv("SIMPLECHAT_SESSION_URL", "http://session:8000")
+        url = urlsplit(origin)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or url.username is not None
+            or origin != f"{url.scheme}://{url.netloc}"
+        ):
+            raise ValueError("SIMPLECHAT_SESSION_URL must be an HTTP origin without a path")
+    return combined
 
 
 async def internal_auth(request: Request) -> None:
@@ -167,7 +217,15 @@ _READS = {
 async def post(service: str, path: str, body: dict[str, Any]) -> Any:
     scoped = _SCOPED.get(path)
     client = _presence_http if service == "presence" else _http
-    if scoped is not None:
+    session_rpc = path in ("/internal/resolve", "/internal/resolve-inbox")
+    if session_rpc:
+        if service not in {"identity", "session"}:
+            raise ValueError("Invalid internal destination")
+        # A caller only receives its own key. Legacy resolve on Identity
+        # still uses the default credential of the HTTP client.
+        if service == "session" or path == "/internal/resolve-inbox":
+            scoped = (service, "SESSION_RPC_KEY")
+    elif scoped is not None:
         targets = (scoped[0],) if isinstance(scoped[0], str) else scoped[0]
         if service not in targets:
             raise ValueError("Invalid internal destination")
@@ -177,7 +235,7 @@ async def post(service: str, path: str, body: dict[str, Any]) -> Any:
         raise RuntimeError("Internal HTTP pool is not running")
     key = service.upper().replace("-", "_")
     url = os.getenv(f"SIMPLECHAT_{key}_URL", f"http://{service}:8000")
-    retryable = path in _READS or (path == "/internal/resolve" and body.get("activity") is False)
+    retryable = path in _READS or (session_rpc and body.get("activity") is False)
     try:
         async with asyncio.timeout(4):
             for attempt in range(2):

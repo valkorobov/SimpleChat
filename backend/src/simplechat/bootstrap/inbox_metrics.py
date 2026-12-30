@@ -92,6 +92,7 @@ async def request(
 ) -> httpx.Response:
     prefix = {
         "/internal/resolve": "resolve",
+        "/internal/resolve-inbox": "resolve_inbox",
         "/internal/security-preview": "system",
         "/internal/inbox/snapshot": "list",
         "/internal/inbox/snapshot-v2": "list",

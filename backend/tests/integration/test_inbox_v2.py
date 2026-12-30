@@ -257,8 +257,12 @@ async def test_invalid_snapshots_and_unavailable_dependencies(api, users, cluste
 
     monkeypatch.setattr(transport, "post", intercept)
     monkeypatch.setattr(directory, "post", intercept)
-    identity = ["/internal/resolve", "/internal/security-preview"]
-    for fault in ("version", "truncated", inbox.PATH_V2, identity[1], identity[0]):
+    identity = (
+        ["/internal/resolve-inbox"]
+        if transport.configure_sessions("inbox")
+        else ["/internal/resolve", "/internal/security-preview"]
+    )
+    for fault in ("version", "truncated", inbox.PATH_V2, *reversed(identity)):
         calls.clear()
         response = await api.get("chats", headers=headers)
         paths = [path for path, _ in calls if path in (*identity, inbox.PATH_V2, inbox.PATH)]

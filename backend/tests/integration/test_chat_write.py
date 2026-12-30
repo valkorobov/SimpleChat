@@ -32,6 +32,7 @@ async def replica(app, api):
             app.cluster.settings.web_origin,
             app.apps["identity"],
             writer=True,
+            session_url=app.session_url,
         ) as writer,
         AsyncClient(
             transport=ASGITransport(app=writer), base_url=api.base_url, headers=api.headers
@@ -117,6 +118,7 @@ async def test_writer_refuses_role_drift(app, chat_admin):
             app.cluster.settings.web_origin,
             app.apps["identity"],
             writer=True,
+            session_url=app.session_url,
         ):
             pytest.fail("The writer must never be able to acknowledge publisher rows")
 

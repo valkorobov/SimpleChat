@@ -68,7 +68,7 @@ func TestLoadTraceOnlyReachesSessionResolver(t *testing.T) {
 	}
 	defer resolver.Close()
 	ctx := probe.WithTrace(t.Context(), trace)
-	if _, _, err := resolver.attempt(ctx, resolver.identity, nil); err != nil {
+	if _, _, err := resolver.attempt(ctx, resolver.session, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := resolver.ProfileSnapshot(ctx, key, []string{id}); err != nil {

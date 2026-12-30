@@ -278,6 +278,8 @@ for service in TABLES:
     os.environ['SIMPLECHAT_' + service.upper() + '_PASSWORD'] = secrets.token_hex(32)
 os.environ['SIMPLECHAT_CHAT_READ_PASSWORD'] = secrets.token_hex(32)
 os.environ['SIMPLECHAT_CHAT_WRITE_PASSWORD'] = secrets.token_hex(32)
+os.environ['SIMPLECHAT_SESSION_OWNER'] = 'session'
+os.environ['SIMPLECHAT_SESSION_PASSWORD'] = secrets.token_hex(32)
 restore = sys.argv[1] == 'restore'
 if not restore:
     subprocess.check_call(['alembic', 'upgrade', 'head'])
@@ -297,6 +299,8 @@ def capture(archive):
         *COMPOSE,
         "--profile",
         "chat-read",
+        "--profile",
+        "session",
         "ps",
         "--status",
         "running",
@@ -308,6 +312,7 @@ def capture(archive):
                 "web",
                 "api",
                 "identity",
+                "session",
                 "chat",
                 "chat-read",
                 "chat-write",

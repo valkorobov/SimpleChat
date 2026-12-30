@@ -42,6 +42,7 @@ async def forwarding_disabled(app, monkeypatch):
             app.cluster.settings.web_origin,
             app.apps["identity"],
             writer=True,
+            session_url=app.session_url,
         ) as service:
             patch.setitem(app.apps, "chat-write", service)
             yield

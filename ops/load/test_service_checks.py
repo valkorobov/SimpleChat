@@ -99,6 +99,30 @@ class ServiceChecks(unittest.IsolatedAsyncioTestCase):
                     {("inbox", "GET /v1/chats"), (snapshot, "POST /internal/inbox/snapshot")},
                 )
 
+    async def test_session_routes_inbox_and_public_reads_independently_of_snapshots(self):
+        check = CHECK["check_read_traces"]
+        history = "GET /v1/chats/{chat_id}/messages"
+        for mode, owner in (("combined", "identity"), ("go", "session")):
+            verify = AsyncMock()
+            with (
+                self.subTest(mode=mode),
+                patch.dict(check.__globals__, check_route_trace=verify),
+                redirect_stdout(io.StringIO()),
+            ):
+                await check("both", "listing", {history: "messages"}, [], mode)
+                verify.assert_any_await(
+                    "messages", [], {("chat-read", history), (owner, "POST /internal/resolve")}
+                )
+                verify.assert_any_await(
+                    "listing",
+                    [],
+                    {
+                        ("inbox", "GET /v1/chats"),
+                        ("chat-read", "POST /internal/inbox/snapshot"),
+                        (owner, "POST /internal/resolve-inbox"),
+                    },
+                )
+
     async def test_v2_snapshot_requires_its_server_span(self):
         name = "POST /internal/inbox/snapshot"
 

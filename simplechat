@@ -14,19 +14,40 @@ fi
 
 # Compose profiles must be selected before resolving optional dependencies.
 chat_read=0
-if [ -n "${SIMPLECHAT_CHAT_READ_OWNER:-}${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-}" ] ||
-   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ|INBOX_SNAPSHOT)_OWNER' backend/.env; }; then
+session=0
+if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE)=' ||
+   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE)' backend/.env; }; then
   selected_profiles=$(node -e '
     const fs = require("node:fs");
     const config = fs.existsSync("backend/.env") ? require("node:util").parseEnv(fs.readFileSync("backend/.env", "utf8")) : {};
     const owner = key => process.env[key] ?? config[key];
     if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
       console.log("chat-read");
+    const target = owner("SIMPLECHAT_SESSION_OWNER") || "identity";
+    const mode = owner("SIMPLECHAT_INBOX_SESSION_MODE") || "split";
+    if (!["identity", "session"].includes(target) || !["split", "combined"].includes(mode))
+      throw Error("Invalid Session configuration");
+    for (const service of ["CHAT", "CHAT_READ", "CHAT_WRITE", "PROFILE", "INBOX", "FILE_DELIVERY", "PRESENCE", "CALLS", "NOTIFICATIONS"]) {
+      const client = owner("SIMPLECHAT_" + service + "_SESSION_OWNER") || target;
+      if (client !== "identity" && (client !== "session" || target !== "session"))
+        throw Error("Enable SIMPLECHAT_SESSION_OWNER=session before switching " + service);
+      if (service === "INBOX" && client === "session" && mode !== "combined")
+        throw Error("Session requires SIMPLECHAT_INBOX_SESSION_MODE=combined");
+    }
+    if (target === "session") {
+      console.log("session");
+      if (!owner("SIMPLECHAT_IDENTITY_POOL_SIZE")) console.log("split-pool");
+    }
   ')
   case "$selected_profiles" in *chat-read*) chat_read=1 ;; esac
+  case "$selected_profiles" in *session*) session=1 ;; esac
+  case "$selected_profiles" in *split-pool*) export SIMPLECHAT_IDENTITY_POOL_SIZE=7 ;; esac
 fi
 
 compose() {
+  if [ "$session" = 1 ]; then
+    set -- --profile session "$@"
+  fi
   if [ "$chat_read" = 1 ]; then
     set -- --profile chat-read "$@"
   fi
@@ -51,6 +72,10 @@ const existing = fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
 const configured = require("node:util").parseEnv(existing);
 const missing = [];
 for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHAT_PASSWORD",
+                      "SESSION_PASSWORD", "SESSION_CHAT_RPC_KEY", "SESSION_CHAT_READ_RPC_KEY",
+                      "SESSION_CHAT_WRITE_RPC_KEY", "SESSION_INBOX_RPC_KEY", "SESSION_CALLS_RPC_KEY",
+                      "SESSION_NOTIFICATIONS_RPC_KEY", "SESSION_PRESENCE_RPC_KEY",
+                      "SESSION_FILE_DELIVERY_RPC_KEY", "SESSION_PROFILE_RPC_KEY",
                       "CHAT_READ_PASSWORD", "CHAT_READ_IDENTITY_RPC_KEY",
                       "CHAT_WRITE_PASSWORD", "CHAT_WRITE_IDENTITY_RPC_KEY", "CHAT_WRITE_PROFILE_RPC_KEY",
                       "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD",
@@ -131,6 +156,9 @@ start_stack() {
     set -- "$@" livekit
   fi
   # Explicitly wait for selected optional services even if api is running.
+  if [ "$session" = 1 ]; then
+    set -- "$@" session
+  fi
   if [ "$chat_read" = 1 ]; then
     set -- "$@" chat-read
   fi
@@ -187,7 +215,7 @@ case "${1:-up}" in
     prepare_env
     ;;
   split-databases)
-    if [ -n "$(compose --profile chat-read ps --status running -q web api identity chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
+    if [ -n "$(compose --profile chat-read --profile session ps --status running -q web api identity session chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
       echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
       exit 1
     fi
@@ -290,7 +318,7 @@ case "${1:-up}" in
     done
     ;;
   down)
-    compose --profile events --profile observability --profile chat-read --profile dev down
+    compose --profile events --profile observability --profile chat-read --profile session --profile dev down
     ;;
   *)
     printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2

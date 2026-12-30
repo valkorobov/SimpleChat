@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -30,10 +31,10 @@ type endpoint struct {
 }
 
 type Resolver struct {
-	identity, chat endpoint
-	client         *http.Client
-	onRetry        func(string)
-	onFailure      func(context.Context, string)
+	session, chat endpoint
+	client        *http.Client
+	onRetry       func(string)
+	onFailure     func(context.Context, string)
 }
 
 func validOrigin(raw string) bool {
@@ -56,9 +57,24 @@ func NewResolver(identityURL, chatURL, identityToken, chatToken string, onRetry 
 		!tokenFormat.MatchString(identityToken) || !tokenFormat.MatchString(chatToken) {
 		return nil, errors.New("invalid RPC origin or token")
 	}
+	dest := endpoint{"identity", strings.TrimSuffix(identityURL, "/"), "/internal/resolve", identityToken}
+	switch os.Getenv("SIMPLECHAT_SESSION_OWNER") {
+	case "", "identity":
+	case "session":
+		url, token := os.Getenv("SIMPLECHAT_SESSION_URL"), os.Getenv("SIMPLECHAT_SESSION_RPC_KEY")
+		if url == "" {
+			url = "http://session:8000"
+		}
+		if !validOrigin(url) || !tokenFormat.MatchString(token) || token == identityToken || token == chatToken {
+			return nil, errors.New("invalid Session RPC configuration")
+		}
+		dest = endpoint{"session", strings.TrimSuffix(url, "/"), "/internal/resolve", token}
+	default:
+		return nil, errors.New("invalid SIMPLECHAT_SESSION_OWNER")
+	}
 	return &Resolver{
-		identity: endpoint{"identity", strings.TrimSuffix(identityURL, "/"), "/internal/resolve", identityToken},
-		chat:     endpoint{"chat", strings.TrimSuffix(chatURL, "/"), "/internal/files/resolve", chatToken},
+		session: dest,
+		chat:    endpoint{"chat", strings.TrimSuffix(chatURL, "/"), "/internal/files/resolve", chatToken},
 		client: &http.Client{
 			Transport: &http.Transport{
 				DialContext:         (&net.Dialer{Timeout: time.Second}).DialContext,
@@ -156,7 +172,7 @@ func unavailable(code string) error {
 }
 
 func (r *Resolver) ResolveSession(ctx context.Context, input delivery.SessionRequest) (string, error) {
-	body, err := r.post(ctx, r.identity, input, !input.Activity)
+	body, err := r.post(ctx, r.session, input, !input.Activity)
 	if err != nil {
 		return "", err
 	}
