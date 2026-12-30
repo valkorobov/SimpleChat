@@ -8,6 +8,9 @@ x-measured: &measured
 
 services:
   chat: *measured
+  chat-read:
+    environment:
+      SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
   chat-write:
     environment:
       SIMPLECHAT_INBOX_DIAGNOSTICS: "1"

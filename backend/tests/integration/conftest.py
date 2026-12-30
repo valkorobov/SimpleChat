@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import subprocess
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -24,33 +25,29 @@ from tests.integration.stack import Cluster, gateway
 @pytest.fixture
 async def settings() -> AsyncIterator[Settings]:
     source = os.environ.get("SIMPLECHAT_TEST_DATABASE_URL")
-    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO") or os.getenv("SIMPLECHAT_TEST_CHAT_WRITE_GO")
-    if go and not (source and os.getenv("SIMPLECHAT_TEST_REDIS_URL")):
-        pytest.fail(
-            "The Go comparison requires SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL"
-        )
     if not source:
         pytest.skip("Set SIMPLECHAT_TEST_DATABASE_URL to run PostgreSQL integration tests")
 
     # Never run DDL, migrations or test queries against the configured app database.
     server = make_url(source)
     assert server.drivername == "postgresql+asyncpg"
-    if go:
-        # The binary checks the actual login and DB name. Only opt in on an
-        # isolated, local PostgreSQL instance and run this suite sequentially.
-        if server.host not in ("127.0.0.1", "::1") or server.database != "postgres" or server.query:
-            pytest.fail("The Go comparison needs an isolated loopback /postgres test server")
-    if {"dbname", "database", "dsn"} & server.query.keys():
-        pytest.fail("Specify the test database only in the URL path")
+    # Chat Write validates the database name and login at startup. Never try
+    # to provision these fixed names on the application server.
+    if (
+        server.host not in ("127.0.0.1", "::1", "test-db")
+        or server.database != "postgres"
+        or server.query
+    ):
+        pytest.fail("Use an isolated loopback or Compose test-db server with /postgres")
     name = f"simplechat_test_{uuid4().hex}"
     maintenance = server.set(drivername="postgresql", database="postgres")
     admin = await asyncpg.connect(maintenance.render_as_string(hide_password=False))
     try:
-        if go and await admin.fetchval("""
+        if await admin.fetchval("""
             SELECT EXISTS(SELECT FROM pg_database WHERE datname='chat_db')
                 OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('sc_chat_read','sc_chat_write','sc_chat'))
         """):
-            pytest.fail("Refusing to reuse chat_db or Chat logins on the Go test server")
+            pytest.fail("Refusing to reuse chat_db or Chat logins on the test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         try:
             await admin.execute(f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC')
@@ -100,22 +97,19 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
     instances = {}
     go_reader_url = go_writer_url = None
     read = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
-    write = os.getenv("SIMPLECHAT_TEST_CHAT_WRITE_GO")
-    go = read or write
     try:
         async with AsyncExitStack() as stack:
-            if go:
-                # Create first so even concurrent test runs cannot reuse another
-                # login. Drop the role last, after all database grants are gone.
-                roles = ["sc_chat_read"] if read else []
-                if write:
-                    roles.extend(["sc_chat_write", "sc_chat"])
-                for role in roles:
-                    await admin.execute(f"CREATE ROLE {role} LOGIN")
-                    stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
+            # Register cleanup only after creating each role ourselves. A
+            # concurrent run fails before it can touch another test database.
+            roles = ["sc_chat_write", "sc_chat"]
+            if read:
+                roles.append("sc_chat_read")
+            for role in roles:
+                await admin.execute(f"CREATE ROLE {role} LOGIN")
+                stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
             for owner in databases.TABLES:
                 db = f"{name}_{owner}"
-                if owner == "chat" and go:
+                if owner == "chat":
                     db = "chat_db"
                 await admin.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
                 stack.push_async_callback(admin.execute, f'DROP DATABASE "{db}" WITH (FORCE)')
@@ -133,14 +127,13 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                             go_reader_url = address.set(
                                 drivername="postgresql", username="sc_chat_read", password=password
                             ).render_as_string(hide_password=False)
-                        if owner == "chat" and write:
+                        if owner == "chat":
                             password = secrets.token_hex(32)
                             await databases._grant_chat_write(conn, password)
                             go_writer_url = address.set(
                                 drivername="postgresql", username="sc_chat_write", password=password
                             ).render_as_string(hide_password=False)
-                            # Use the real publisher login so RLS and trigger ownership
-                            # are exercised by the same broker as the Python writer.
+                            # The Python publisher drains rows committed by Go.
                             password = secrets.token_hex(32)
                             monkeypatch.setenv("SIMPLECHAT_CHAT_PASSWORD", password)
                             await databases._grant(conn, "chat")
@@ -153,6 +146,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 engine = create_async_engine(address, hide_parameters=True)
                 stack.push_async_callback(engine.dispose)
                 instances[owner] = engine
+            assert go_writer_url
             yield Cluster(settings, instances, go_reader_url, go_writer_url)
     finally:
         await admin.close()
@@ -185,8 +179,27 @@ def realtime_engine(cluster: Cluster) -> AsyncEngine:
     return cluster.engines["realtime"]
 
 
+@pytest.fixture(scope="session")
+def writer_binary(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """Use a prebuilt executable in CI and Compose, or build once for local pytest."""
+    if not os.getenv("SIMPLECHAT_TEST_DATABASE_URL") or not os.getenv("SIMPLECHAT_TEST_REDIS_URL"):
+        pytest.skip("Set SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL for API tests")
+    if executable := os.getenv("SIMPLECHAT_TEST_CHAT_WRITE_GO"):
+        return executable
+    output = tmp_path_factory.mktemp("writer") / "chat-write"
+    subprocess.run(
+        ["go", "build", "-mod=readonly", "-o", str(output), "./cmd/chat-write"],
+        cwd=Path(__file__).resolve().parents[2] / "chat-write-go",
+        check=True,
+    )
+    return str(output)
+
+
 @pytest.fixture
-async def app(cluster: Cluster, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FastAPI]:
+async def app(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch, writer_binary: str
+) -> AsyncIterator[FastAPI]:
+    monkeypatch.setenv("SIMPLECHAT_TEST_CHAT_WRITE_GO", writer_binary)
     async with AsyncSession(cluster.engines["identity"]) as session:
         await Services(session, cluster.config("identity")).accounts.bootstrap_admin(
             "private_admin", "password-for-test", "admin", "Администратор"

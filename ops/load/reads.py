@@ -17,7 +17,7 @@ from time import perf_counter as clock
 from uuid import uuid4
 
 import httpx
-from fixture import add_inbox_mode, environment
+from fixture import add_inbox_mode, environment, writer_metadata
 from read_metrics import READER, cpu_metrics, host_window, idle_phase, observers, reader_metadata
 from run import Load, summary
 
@@ -385,8 +385,7 @@ async def measure(options):
         reader = await reader_metadata(stack)
         chat_config = {
             "chat_workers": stack.chat_workers,
-            "chat_write": stack.write_mode,
-            "chat_write_sha256": stack.writer_source or stack.source,
+            **writer_metadata(stack),
             "chat_read": stack.read_mode,
             "chat_read_impl": stack.read_impl,
             "chat_read_sha256": stack.reader_source,

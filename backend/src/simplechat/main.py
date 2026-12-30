@@ -27,7 +27,7 @@ from simplechat.bootstrap import (
     transport,
 )
 from simplechat.bootstrap.call_health import Availability, CallHealth
-from simplechat.bootstrap.limits import RateLimited, RequestLimits, SendAdmission
+from simplechat.bootstrap.limits import RateLimited, RequestLimits
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
 from simplechat.conversations.application.use_cases import ConversationService
@@ -105,9 +105,9 @@ def create_app(config: Settings) -> FastAPI:
     service = config.service
     observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
     owner = DATABASES[service]
-    listen_url = config.database_url if service == "chat" and config.chat_write_enabled else None
+    listen_url = config.database_url if service == "chat" else None
     # Reserve one connection per Chat worker for cross-process commit hints.
-    budget = config.chat_pool_size - int(bool(listen_url)) if service == "chat" else 15
+    budget = config.chat_pool_size - 1 if service == "chat" else 15
     engine = (
         create_async_engine(
             config.database_url,
@@ -342,8 +342,6 @@ def create_app(config: Settings) -> FastAPI:
         from simplechat.messaging.api import http as messaging
 
         assert database is not None
-        capacity = config.chat_send_concurrency
-        admission = SendAdmission(capacity).enter if capacity else None
         public.extend(
             [
                 conversations.make_router(
@@ -351,9 +349,7 @@ def create_app(config: Settings) -> FastAPI:
                 ),
                 media.make_router(get_media, actor),
                 groups.make_router(get_groups, actor),
-                messaging.make_router(get_messaging, actor, admit_send=admission),
                 messaging.read_router(get_messaging, actor),
-                messaging.actions_router(get_messaging, actor),
             ]
         )
         if config.legacy_files:

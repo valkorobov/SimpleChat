@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -11,7 +12,6 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
@@ -196,11 +196,26 @@ async def test_reused_submission_across_chats_leaves_no_sequence_gap(
     assert fresh.status_code == 201 and fresh.json()["created_seq"] == "1"
 
 
+@asynccontextmanager
+async def fail_after_journal_insert(chat_admin: Any) -> AsyncIterator[None]:
+    # Inject inside the Go process's transaction, after the journal insert.
+    await chat_admin.execute("""
+        CREATE FUNCTION force_rollback() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'forced rollback'; END $$;
+        CREATE TRIGGER forced_failure AFTER INSERT ON chat_events
+        FOR EACH ROW EXECUTE FUNCTION force_rollback()
+    """)
+    try:
+        yield
+    finally:
+        await chat_admin.execute("DROP TRIGGER forced_failure ON chat_events")
+        await chat_admin.execute("DROP FUNCTION force_rollback()")
+
+
 async def test_rollback_after_journal_write(
     api: AsyncClient,
     users: tuple[Session, Session],
     chat_admin: Any,
-    app: Any,
     engine: AsyncEngine,
 ) -> None:
     alice, boris = users
@@ -208,20 +223,9 @@ async def test_rollback_after_journal_write(
     path = f"chats/{chat['chat_id']}/messages"
     headers = {**auth(alice), "X-Membership-Id": chat["membership_id"]}
     body = {"kind": "text", "text": "Текст", "client_message_id": str(uuid4())}
-    # Inject after the journal insert in either binary, before COMMIT.
-    await chat_admin.execute("""
-        CREATE FUNCTION force_rollback() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN RAISE EXCEPTION 'forced rollback'; END $$;
-        CREATE TRIGGER forced_failure AFTER INSERT ON chat_events
-        FOR EACH ROW EXECUTE FUNCTION force_rollback()
-    """)
-    if app.chat_write == "chat-write":
+    async with fail_after_journal_insert(chat_admin):
         failed = await api.post(path, headers=headers, json=body)
         assert failed.status_code == 503 and failed.json() == {"code": "service_unavailable"}
-    else:
-        with pytest.raises(DBAPIError, match="forced rollback"):
-            await api.post(path, headers=headers, json=body)
-    await chat_admin.execute("DROP TRIGGER forced_failure ON chat_events")
     async with engine.connect() as conn:
         assert await conn.scalar(text("SELECT last_event_seq FROM chats")) == 0
         assert await conn.scalar(text("SELECT count(*) FROM messages")) == 0

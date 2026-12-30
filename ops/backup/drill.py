@@ -42,7 +42,7 @@ def temporary_cluster(api=False):
         return container, int(address.split(":")[-1])
 
     try:
-        for service in TABLES:
+        for service in (*TABLES, "chat_write"):
             os.environ["SIMPLECHAT_" + service.upper() + "_PASSWORD"] = (
                 secrets.token_hex(32)
             )
@@ -122,7 +122,7 @@ def temporary_cluster(api=False):
                 "clamav/clamav:stable-debian13-slim",
             )
             os.environ.update(
-                SIMPLECHAT_TEST_DATABASE_URL=os.environ["SIMPLECHAT_DATABASE_URL"],
+                SIMPLECHAT_TEST_DATABASE_URL=f"postgresql+asyncpg://simplechat:{password}@127.0.0.1:{port}/postgres",
                 SIMPLECHAT_TEST_REDIS_URL=f"redis://127.0.0.1:{redis_port}/15",
                 SIMPLECHAT_TEST_RESTORE="1",
                 SIMPLECHAT_CLAMAV_HOST="127.0.0.1",
@@ -228,10 +228,14 @@ async def verify_role(owner: str, port: int, *, login_name: str | None = None):
                 "SELECT * FROM service_outbox LIMIT 1",
                 "DELETE FROM service_outbox WHERE false",
                 "SELECT * FROM service_inbox LIMIT 1",
-                "INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES "
-                "('sc_chat_write','chat.events.v1',gen_random_uuid(),'chat.changed','{}')",
-                "INSERT INTO service_outbox(topic,key,kind,payload) VALUES "
-                "('chat.events.v1',gen_random_uuid(),'push.message','{}')",
+                (
+                    "INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES "
+                    "('sc_chat_write','chat.events.v1',gen_random_uuid(),'chat.changed','{}')"
+                ),
+                (
+                    "INSERT INTO service_outbox(topic,key,kind,payload) VALUES "
+                    "('chat.events.v1',gen_random_uuid(),'push.message','{}')"
+                ),
                 "CREATE TEMP TABLE extra(id int)",
             ):
                 try:
@@ -391,13 +395,15 @@ async def run(port: int, root: Path, load: bool):
             "Legacy code survived a disaster restore",
         )
     await expect_failure(migrate(split=True), "unsplit")
+    with patch.dict(os.environ, SIMPLECHAT_CHAT_WRITE_PASSWORD=""):
+        await expect_failure(migrate(), "SIMPLECHAT_CHAT_WRITE_PASSWORD")
     await migrate()
     async with connect() as db:
         require(
             await db.fetchval(
-                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_chat_write') IS NULL"
+                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_chat_write') IS NOT NULL"
             ),
-            "Optional Chat logins should not exist yet",
+            "Expected the mandatory Chat Write login and no optional Chat Read login",
         )
     os.environ["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
     os.environ["SIMPLECHAT_CHAT_WRITE_PASSWORD"] = secrets.token_hex(32)
@@ -580,9 +586,9 @@ if __name__ == "__main__":
         if key.startswith(("SIMPLECHAT_", "OTEL_")):
             del os.environ[key]
     with temporary_cluster(args.api) as port, TemporaryDirectory() as root:
-        sp.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
-        asyncio.run(run(port, Path(root), args.load))
         if args.api:
+            # The Go integration suite creates and drops chat_db and its service
+            # roles. Run it on the fresh cluster before the migration drill.
             sp.run(
                 [
                     sys.executable,
@@ -594,3 +600,5 @@ if __name__ == "__main__":
                 ],
                 check=True,
             )
+        sp.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
+        asyncio.run(run(port, Path(root), args.load))

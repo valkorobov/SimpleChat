@@ -19,6 +19,12 @@ admin = test_api.admin
 alice_other_device = test_api.alice_other_device
 
 
+@pytest.fixture(autouse=True)
+def forwarding(monkeypatch):
+    # Go reads this setting when the gateway fixture starts the writer.
+    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+
+
 async def test_saved_creation_and_rollout(api, users, alice_other_device, monkeypatch, cluster):
     alice, bob = users
     monkeypatch.delenv("SIMPLECHAT_SAVED_MESSAGES", raising=False)
@@ -107,7 +113,6 @@ async def test_saved_realtime_is_private(app, api, users, alice_other_device, mo
 
 async def test_saved_access_and_preferences(api, users, monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
-    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
     alice, bob = users
     saved = (await api.post("chats/saved", headers=auth(alice))).raise_for_status().json()
     peer = await open_direct(api, bob, alice)
@@ -153,7 +158,6 @@ async def test_saved_access_and_preferences(api, users, monkeypatch):
 
 async def test_saved_forwarding_retains_only_original_access(api, users, monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
-    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
     alice, bob = users
     saved = (await api.post("chats/saved", headers=auth(alice))).json()
     room = await group(api, bob)

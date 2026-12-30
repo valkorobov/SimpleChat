@@ -1,4 +1,4 @@
-"""Join disposable HTTP traces in memory, retaining only aggregate outcomes."""
+"""Join disposable HTTP traces in memory and discard their correlation IDs."""
 
 import asyncio
 import json
@@ -19,7 +19,7 @@ async def explain_writes(db):
     try:
         # SET ROLE alone does not apply the role's login-time settings. The chat
         # trigger is gated on simplechat.service and is skipped during seeding.
-        await db.execute("SET LOCAL ROLE sc_chat")
+        await db.execute("SET LOCAL ROLE sc_chat_write")
         await db.execute("SET LOCAL simplechat.service = 'chat'")
         for kind, user, seq in (("direct", "load0200", 0), ("group", "load0000", 100000)):
             row = await db.fetchrow(
@@ -64,6 +64,9 @@ async def explain_writes(db):
                     raise RuntimeError("Expected exactly one message notification trigger")
                 if not i:
                     continue
+                # Only the publisher can read the queued commands. Run each
+                # INSERT and its trigger with the actual writer's grants.
+                await db.execute("SET LOCAL ROLE sc_chat")
                 recipients = await db.fetchval(
                     """
                     SELECT count(*) FROM service_outbox
@@ -71,6 +74,7 @@ async def explain_writes(db):
                 """,
                     str(message_id),
                 )
+                await db.execute("SET LOCAL ROLE sc_chat_write")
                 samples.append(
                     {
                         "execution_ms": plan["Execution Time"],
@@ -139,6 +143,46 @@ async def diagnostics(stack):
     return dict(await asyncio.gather(*(read(role) for role in PROBED_ROLES)))
 
 
+async def go_timings(stack):
+    async def read(role):
+        raw = await stack.compose(
+            "exec",
+            "-T",
+            role,
+            "wget",
+            "-qO-",
+            "-T",
+            "10",
+            "http://127.0.0.1:8000/internal/diagnostics",
+        )
+        return role, {"_requests": json.loads(raw)}
+
+    roles = ["chat-write"]
+    if "chat-read" in stack.pool_limits:
+        roles.append("chat-read")
+    return dict(await asyncio.gather(*(read(role) for role in roles)))
+
+
+def correlate(traffic, samples):
+    # Each service has a bounded ring. Keep unmatched client observations
+    # visible, rather than silently dropping a failed or evicted request.
+    rows = []
+    for trace, (operation, status) in traffic.traces.items():
+        if operation not in {"send", "retry", "list", "history", "search"}:
+            continue
+        client = traffic.timings.get(trace, {})
+        records = {"client": client}
+        for role in (*PROBED_ROLES, "chat-read", "chat-write"):
+            record = samples.get(role, {}).get("_requests", {}).get(trace)
+            if record:
+                records[role] = record
+        for metrics in records.values():
+            if not all(type(v) is int and v >= 0 for v in metrics.values()):
+                raise ValueError("Invalid request timing")
+        rows.append({"operation": operation, "status": status, **records})
+    return sorted(rows, key=lambda row: row["client"].get("offset", 0))
+
+
 def difference(before, after, traces=None):
     result = {}
     for role, values in after.items():
@@ -164,18 +208,6 @@ def difference(before, after, traces=None):
                 p99=lag[ceil(0.99 * len(lag)) - 1],
                 max=lag[-1],
             )
-        admissions = values.get("_admission", [])[len(previous.get("_admission", [])) :]
-        if admissions:
-            waits = sorted(seconds for seconds, _, _ in admissions)
-            metrics["admission"] = {
-                "admitted": sum(active > 0 for _, active, _ in admissions),
-                "rejected": sum(active == 0 for _, active, _ in admissions),
-                "queued": sum(active > 0 and waiting > 0 for _, active, waiting in admissions),
-                "peak_active": max(active for _, active, _ in admissions),
-                "peak_waiting": max(waiting for _, _, waiting in admissions),
-                "p95_s": waits[ceil(0.95 * len(waits)) - 1],
-                "max_s": waits[-1],
-            }
         samples = Counter(values.get("_cpu", {})) - Counter(previous.get("_cpu", {}))
         if samples:
             stages = Counter()

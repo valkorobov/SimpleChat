@@ -177,23 +177,18 @@ async def test_first_contact_before_registration_event(
             assert (await directory.profiles({uid}))[uid].display_name == "Alice"
 
 
-async def test_row_visibility_between_mailbox_owners(engine: AsyncEngine) -> None:
-    # Transaction-scoped test role, independent of the cluster's provisioned users.
-    role = "mailbox_test_" + uuid4().hex
-    async with engine.connect() as conn, conn.begin() as tx:
-        await conn.execute(text(f"CREATE ROLE {role}"))
-        await conn.execute(text(f"GRANT SELECT, INSERT, DELETE ON service_outbox TO {role}"))
-        await conn.execute(
-            text(
-                "INSERT INTO service_outbox(topic,key,kind,payload) VALUES ('chat.events.v1',gen_random_uuid(),'user.changed','{}')"
-            )
-        )
-        await conn.execute(text(f"SET LOCAL ROLE {role}"))
-        assert not await conn.scalar(select(func.count()).select_from(Outbox))
-        await conn.execute(text("DELETE FROM service_outbox"))
-        await conn.execute(text("RESET ROLE"))
-        assert await conn.scalar(select(func.count()).select_from(Outbox)) == 1
-        await tx.rollback()
+async def test_row_visibility_between_mailbox_owners(chat_admin) -> None:
+    # A row belonging to a different owner must be invisible to the real publisher.
+    async with chat_admin.transaction():
+        await chat_admin.execute("""
+            INSERT INTO service_outbox(topic,key,kind,payload)
+            VALUES ('chat.events.v1',gen_random_uuid(),'user.changed','{}')
+        """)
+        await chat_admin.execute("SET LOCAL ROLE sc_chat")
+        assert await chat_admin.fetchval("SELECT count(*) FROM service_outbox") == 0
+        await chat_admin.execute("DELETE FROM service_outbox")
+        await chat_admin.execute("RESET ROLE")
+        assert await chat_admin.fetchval("SELECT count(*) FROM service_outbox") == 1
 
 
 async def test_migration_seeds_public_profiles_and_publishes_changes(

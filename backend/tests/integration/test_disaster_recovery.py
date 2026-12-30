@@ -61,9 +61,12 @@ async def registry(cluster, monkeypatch):
     monkeypatch.syspath_prepend(str(ARCHIVE_DIR))
     import archive
 
-    # Synthetic source clusters also have unique database names in a shared test server.
+    # pg_dump needs the fixture administrator, including for the Chat tables
+    # that the restricted publisher may not read.
     addresses = {
-        owner + "_db": engine.url.render_as_string(hide_password=False)
+        owner + "_db": make_url(cluster.settings.database_url)
+        .set(database=engine.url.database)
+        .render_as_string(hide_password=False)
         for owner, engine in cluster.engines.items()
     }
     original = archive.database_url
@@ -111,7 +114,7 @@ async def targets(registry, settings):
 
 @pytest.mark.parametrize("layout", [1, 2])
 async def test_previous_service_sets_restore_with_rebuilt_profiles(
-    layout, registry, stores, settings, tmp_path, users, monkeypatch, cluster
+    layout, registry, stores, settings, tmp_path, users, monkeypatch, chat_admin
 ):
     import archive
 
@@ -123,11 +126,10 @@ async def test_previous_service_sets_restore_with_rebuilt_profiles(
     vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
     if layout == 1:
         # The older message schema has no forwarding columns during reconciliation.
-        async with cluster.engines["chat"].begin() as chat_db:
-            await chat_db.exec_driver_sql(
-                "ALTER TABLE messages DROP COLUMN forward_author, DROP COLUMN origin_chat, "
-                "DROP COLUMN origin_message, DROP COLUMN origin_title"
-            )
+        await chat_admin.execute(
+            "ALTER TABLE messages DROP COLUMN forward_author, DROP COLUMN origin_chat, "
+            "DROP COLUMN origin_message, DROP COLUMN origin_title"
+        )
         # Simulate the original five-database writer, which had no layout marker.
         original = vault.write
 
@@ -260,15 +262,23 @@ async def test_restore_with_live_revocations(
 
     vault = archive.Archive(tmp_path / "backups", tmp_path / "ledger", AESGCM(os.urandom(32)))
     start = monotonic()
-    ticket = (await api.post("sessions/ws-tickets", headers=auth(alice))).json()["ticket"]
-    async with web_socket(app, ticket, presence=True) as events:
-        assert '"ready"' in (await events.get())["text"]
-        sid = await archive.capture(vault, settings.database_url, source)
-        assert json.loads(vault.read(sid + "/manifest"))["layout"] == 3
-    first = await archive.checkpoint(vault, settings.database_url, sid)
-    assert (await api.delete(erased, headers=owner)).status_code == 200
-    assert (await api.delete(chat + "/members/" + account(bob), headers=owner)).status_code == 204
-    receipt = await archive.checkpoint(vault, settings.database_url, sid)
+    # Keep the synthetic backlog in the source while the API changes access.
+    # The publisher now uses sc_chat, so it can see these pending rows.
+    async with cluster.engines["chat"].begin() as publisher:
+        await publisher.exec_driver_sql(
+            "SELECT pg_advisory_xact_lock(hashtextextended(current_user::text, 70156))"
+        )
+        ticket = (await api.post("sessions/ws-tickets", headers=auth(alice))).json()["ticket"]
+        async with web_socket(app, ticket, presence=True) as events:
+            assert '"ready"' in (await events.get())["text"]
+            sid = await archive.capture(vault, settings.database_url, source)
+            assert json.loads(vault.read(sid + "/manifest"))["layout"] == 3
+        first = await archive.checkpoint(vault, settings.database_url, sid)
+        assert (await api.delete(erased, headers=owner)).status_code == 200
+        assert (
+            await api.delete(chat + "/members/" + account(bob), headers=owner)
+        ).status_code == 204
+        receipt = await archive.checkpoint(vault, settings.database_url, sid)
     async with targets(registry, settings) as (url, recovered):
         with pytest.raises(ValueError, match="stale"):
             await archive.restore(vault, url, target, sid, first)

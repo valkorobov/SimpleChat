@@ -14,28 +14,21 @@ fi
 
 # Compose profiles must be selected before resolving optional dependencies.
 chat_read=0
-chat_write=0
-if [ -n "${SIMPLECHAT_CHAT_READ_OWNER:-}${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-}${SIMPLECHAT_CHAT_WRITE_OWNER:-}${SIMPLECHAT_CHAT_ACTIONS_OWNER:-}" ] ||
-   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ|INBOX_SNAPSHOT|CHAT_WRITE|CHAT_ACTIONS)_OWNER' backend/.env; }; then
+if [ -n "${SIMPLECHAT_CHAT_READ_OWNER:-}${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-}" ] ||
+   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ|INBOX_SNAPSHOT)_OWNER' backend/.env; }; then
   selected_profiles=$(node -e '
     const fs = require("node:fs");
     const config = fs.existsSync("backend/.env") ? require("node:util").parseEnv(fs.readFileSync("backend/.env", "utf8")) : {};
     const owner = key => process.env[key] ?? config[key];
     if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
       console.log("chat-read");
-    if (["SIMPLECHAT_CHAT_WRITE_OWNER", "SIMPLECHAT_CHAT_ACTIONS_OWNER"].some(k => owner(k) === "chat-write"))
-      console.log("chat-write");
   ')
   case "$selected_profiles" in *chat-read*) chat_read=1 ;; esac
-  case "$selected_profiles" in *chat-write*) chat_write=1 ;; esac
 fi
 
 compose() {
   if [ "$chat_read" = 1 ]; then
     set -- --profile chat-read "$@"
-  fi
-  if [ "$chat_write" = 1 ]; then
-    set -- --profile chat-write "$@"
   fi
   if [ "${SIMPLECHAT_GROUP_CALLS:-0}" = 1 ]; then
     set -- -f backend/livekit.compose.yaml "$@"
@@ -141,9 +134,6 @@ start_stack() {
   if [ "$chat_read" = 1 ]; then
     set -- "$@" chat-read
   fi
-  if [ "$chat_write" = 1 ]; then
-    set -- "$@" chat-write
-  fi
   compose up -d --wait --build "$@"
 }
 
@@ -197,7 +187,7 @@ case "${1:-up}" in
     prepare_env
     ;;
   split-databases)
-    if [ -n "$(compose --profile chat-read --profile chat-write ps --status running -q web api identity chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
+    if [ -n "$(compose --profile chat-read ps --status running -q web api identity chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
       echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
       exit 1
     fi
@@ -281,12 +271,12 @@ case "${1:-up}" in
     frontend run test
     frontend run check:api
     compose up -d --wait redis
-    compose run --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 dev sh -ec 'uv sync --frozen; export PATH="/opt/venv/bin:$PATH"; ruff check; ruff format --check; mypy; pytest -q'
+    compose run --build --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 dev sh -ec 'uv sync --frozen; export PATH="/opt/venv/bin:$PATH"; ruff check; ruff format --check; mypy; pytest -q'
     compose run --rm -T dev uv run --frozen python -m simplechat.openapi | cmp - contracts/openapi.json
     ;;
   check-media)
-    compose up -d --wait --build db minio clamav redis
-    compose run --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 -e SIMPLECHAT_TEST_S3=1 -e SIMPLECHAT_S3_ENDPOINT=http://minio:9000 \
+    compose up -d --wait --build minio clamav redis
+    compose run --build --rm -T -e SIMPLECHAT_TEST_REDIS_URL=redis://redis:6379/15 -e SIMPLECHAT_TEST_S3=1 -e SIMPLECHAT_S3_ENDPOINT=http://minio:9000 \
       -e SIMPLECHAT_S3_BUCKET=simplechat-test -e SIMPLECHAT_S3_ACCESS_KEY=simplechat-local \
       -e SIMPLECHAT_S3_SECRET_KEY="${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}" \
       -e SIMPLECHAT_CLAMAV_HOST=clamav dev uv run --frozen pytest -q tests/integration/test_media.py \
@@ -300,10 +290,10 @@ case "${1:-up}" in
     done
     ;;
   down)
-    compose --profile events --profile observability --profile chat-read --profile chat-write down
+    compose --profile events --profile observability --profile chat-read --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--chat-write MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

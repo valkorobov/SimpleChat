@@ -66,6 +66,7 @@ async def generate(load, case, seconds, rate, strict):
     )
     load.sends = [Send(**row) for row in reply["sends"]]
     load.traffic.traces = {k: tuple(v) for k, v in reply["traces"].items()}
+    load.traffic.timings = reply.get("timings", {})
     load.errors.update(reply["result"]["errors"])
     load.remote_result = reply["result"]
     if (
@@ -167,6 +168,7 @@ async def serve(host, process, payload):
                     "result": load.result(),
                     "sends": [asdict(s) for s in load.sends],
                     "traces": load.traffic.traces,
+                    "timings": load.traffic.timings,
                     "generator_seconds": round(process_time() - start, 6),
                 }
             else:
@@ -187,7 +189,6 @@ async def drive():
     command = [
         "env",
         f"LOAD_CHAT_READ={settings.read_mode}",
-        f"LOAD_CHAT_WRITE={settings.write_mode}",
         f"LOAD_CHAT_WORKERS={settings.chat_workers}",
         f"LOAD_CHAT_SEND_CONCURRENCY={settings.send_concurrency}",
         args.python,

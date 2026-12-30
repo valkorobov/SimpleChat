@@ -15,8 +15,15 @@ import host_guard
 import httpx
 import remote_load
 from client_metrics import Traffic, observe_pool, verify_window
-from fixture import environment, verify_inbox_mode
-from probe_results import diagnostics, difference, explain_writes, probe_database
+from fixture import environment, verify_inbox_mode, writer_metadata
+from probe_results import (
+    correlate,
+    diagnostics,
+    difference,
+    explain_writes,
+    go_timings,
+    probe_database,
+)
 from read_metrics import chat_usage, host_window, observers
 from reads import directory, require
 from run import Load, summary
@@ -279,7 +286,7 @@ async def window(stack, snapshot, result, detailed, traffic):
             host_window() as metrics,
             host_guard.connections(stack, result),
             probe_database(stack, result) if detailed else nullcontext(),
-            timeline.during(result, queues),
+            timeline.during(result, queues, detailed=detailed),
         ):
             yield timeline
     finally:
@@ -298,7 +305,9 @@ async def window(stack, snapshot, result, detailed, traffic):
         )
         if detailed:
             await asyncio.sleep(1.2)  # allow the server's one-second metrics flush
-            result["server"] = difference(counters, await diagnostics(stack), traffic.traces)
+            after, go = await asyncio.gather(diagnostics(stack), go_timings(stack))
+            result["server"] = difference(counters, after, traffic.traces)
+            result["requests_us"] = correlate(traffic, after | go)
 
 
 async def finish_writes(stack, load, result, timeline, recover):
@@ -504,9 +513,7 @@ async def read_lists(load, case, samples, reference):
 
 async def measure(options, report):
     async with (
-        environment(
-            None, inbox_mode=options.modes[0], inbox_diagnostics=options.diagnostics, admission=True
-        ) as (
+        environment(None, inbox_mode=options.modes[0], inbox_diagnostics=options.diagnostics) as (
             db,
             data,
             tls,
@@ -519,12 +526,7 @@ async def measure(options, report):
     ):
         reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
-        report["chat_write"] = stack.write_mode
-        report["chat_pool_limits"] = stack.pool_limits
-        report["chat_write_impl"] = "python" if stack.write_mode == "off" else "go"
-        report["chat_write_sha256"] = stack.writer_source or stack.source
-        if stack.writer_image:
-            report["chat_write_image"] = stack.writer_image
+        report.update(writer_metadata(stack))
         if stack.read_mode != "off":
             report["chat_read_impl"] = stack.read_impl
             report["chat_read_sha256"] = stack.reader_source
@@ -575,7 +577,7 @@ async def measure(options, report):
                     save(report, options.output)
                     try:
                         result["settle"] = await settle(stack, target, result)
-                        counters = await admission.capture(stack, options.diagnostics)
+                        counters = await admission.capture(stack)
                         async with (
                             publication(db, options.publication),
                             window(
@@ -606,19 +608,16 @@ async def measure(options, report):
                             target = await finish_writes(
                                 stack, load, result, timeline, options.recover
                             )
-                        if not options.diagnostics or stack.write_mode != "off":
-                            gate = result["admission"] = admission.measurement(
-                                counters, await admission.capture(stack, options.diagnostics)
+                        gate = result["admission"] = admission.measurement(
+                            counters, await admission.capture(stack)
+                        )
+                        if not options.recover and "scheduled" in result:
+                            actual = load.result()["operations"]
+                            attempted = sum(
+                                sum(actual.get(op, {}).values()) for op in ("send", "retry")
                             )
-                            if gate and not options.recover and "scheduled" in result:
-                                # Count actual requests on the selected owner, even when
-                                # the gateway variables appear to be configured correctly.
-                                actual = load.result()["operations"]
-                                attempted = sum(
-                                    sum(actual.get(op, {}).values()) for op in ("send", "retry")
-                                )
-                                if gate["admitted"] + gate["rejected"] != attempted:
-                                    load.errors["admission_count_mismatch"] += 1
+                            if gate["admitted"] + gate["rejected"] != attempted:
+                                load.errors["admission_count_mismatch"] += 1
                         if options.remote_generator:
                             for boundary in (result, *result["offered"], result["until_drained"]):
                                 cpu = boundary["cpu"]

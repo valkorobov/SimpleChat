@@ -3,7 +3,7 @@
 import asyncio
 import json
 import unittest
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -34,7 +34,6 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         measured = inbox_probe.timing_app(app, lambda name, _: names.append(name))
         for method, path, operation in (
             ("GET", "/v1/chats/private/messages", "history"),
-            ("POST", "/v1/chats/private/messages", "write"),
             ("GET", "/v1/chats/private/messages/secret/context", "context"),
             ("GET", "/v1/chats/private/events", "events"),
             ("POST", "/v1/chats/private/forward-origins", "origins"),
@@ -45,40 +44,6 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             scope = {"type": "http", "method": method, "path": path, "headers": []}
             await measured(scope, None, AsyncMock())
             self.assertEqual(names.pop(), operation + ".http.200")
-
-    async def test_admission_wait_counts_only_the_current_window_and_releases_slots(self):
-        from simplechat.bootstrap.limits import SendAdmission
-        from simplechat.shared.errors import AppError
-
-        data = [(12, 8, 24)]  # Previous window.
-        with ExitStack() as stack, patch.object(inbox_probe, "_admission", data):
-            inbox_probe.instrument(stack)
-            gate = SendAdmission(1)
-            slot = asynccontextmanager(gate.enter)
-
-            async def waiting():
-                async with slot():
-                    pass
-
-            async with slot():
-                pending = asyncio.create_task(waiting())
-                await asyncio.sleep(0)
-                self.assertEqual(gate.waiting, 1)
-            await pending
-            self.assertFalse(gate.slots.locked())
-            with patch.object(gate, "waiting", 128), self.assertRaises(AppError):
-                async with slot():
-                    self.fail("admission should have been rejected")
-
-        result = probe_results.difference(
-            {"chat": {"_admission": data[:1]}}, {"chat": {"_admission": data}}
-        )["chat"]["admission"]
-        self.assertEqual(result["admitted"], 2)
-        self.assertEqual(result["rejected"], 1)
-        self.assertEqual(result["queued"], 1)
-        self.assertEqual(result["peak_active"], 1)
-        self.assertEqual(result["peak_waiting"], 128)
-        self.assertLess(result["max_s"], 12)
 
     async def test_timeout_keeps_last_io_hop_and_discards_ids_and_payload(self):
         trace = "f" * 32
@@ -101,7 +66,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
 
         scope = {
             "type": "http",
-            "method": "POST",
+            "method": "GET",
             "path": "/v1/chats/private-name/messages",
             "headers": [(b"x-load-trace", trace.encode())],
         }
@@ -115,12 +80,12 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
                 "identity": {"_traces": {trace: "200 validate"}},
             }
             report = probe_results.difference(
-                before, after, {trace: ("send", 503), "missing": ("retry", 503)}
+                before, after, {trace: ("history", 503), "missing": ("retry", 503)}
             )
         self.assertEqual(
             report["paths"],
             {
-                "send 503 / chat 503 resolve.cancelled.http11.receive_response_headers.started / identity 200 validate": 1,
+                "history 503 / chat 503 resolve.cancelled.http11.receive_response_headers.started / identity 200 validate": 1,
                 "retry 503 / unknown": 1,
             },
         )
@@ -181,6 +146,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "notification trigger"):
             await probe_results.explain_writes(db)
+        db.execute.assert_any_await("SET LOCAL ROLE sc_chat_write")
         tx.rollback.assert_awaited_once()
         tx.commit.assert_not_awaited()
 

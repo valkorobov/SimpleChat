@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import websockets
-from fixture import add_inbox_mode, environment
+from fixture import add_inbox_mode, environment, writer_metadata
 from send_audit import Send, reconcile, wait_for_writers
 
 
@@ -86,6 +86,7 @@ class Load:
             if self.traffic.diagnostics:
                 trace = uuid4().hex
                 headers = headers | {"X-Load-Trace": trace}
+                extensions["trace"] = self.traffic.observe(trace, begin)
         status = "interrupted"
         try:
             response = await self.http.request(
@@ -110,6 +111,8 @@ class Load:
             self.errors[f"expected_{expected}_got_{response.status_code}"] += 1
             return None
         result = response.json()
+        if trace:
+            self.traffic.timings[trace]["json"] = round((clock() - end) * 1_000_000)
         if label:
             self.metrics[label].append(clock() - begin)
             if label.endswith((".list", ".history")):
@@ -463,10 +466,7 @@ class Load:
             "chat_read": stack.read_mode,
             "chat_read_impl": stack.read_impl,
             "chat_read_sha256": stack.reader_source,
-            "chat_write": stack.write_mode,
-            "chat_write_sha256": stack.writer_source or stack.source,
-            "chat_write_image": stack.writer_image,
-            "chat_pool_limits": stack.pool_limits,
+            **writer_metadata(stack),
             "python": sys.version.split()[0],
             "os": platform.platform(),
             "wss": len(self.sockets),

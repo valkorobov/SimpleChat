@@ -88,19 +88,13 @@
 		}
 	}
 	handle @chat-write {
-		reverse_proxy {$SIMPLECHAT_CHAT_WRITE_OWNER:chat}:8000 {
-			import python_post_transport
-		}
+		reverse_proxy chat-write:8000
 	}
 	handle @chat-actions {
-		reverse_proxy {$SIMPLECHAT_CHAT_ACTIONS_OWNER:chat}:8000 {
-			import python_post_transport
-		}
+		reverse_proxy chat-write:8000
 	}
 	handle @chat-reactions {
-		reverse_proxy {$SIMPLECHAT_CHAT_ACTIONS_OWNER:chat}:8000 {
-			import python_post_transport
-		}
+		reverse_proxy chat-write:8000
 	}
 	handle @chat {
 		reverse_proxy chat:8000 {

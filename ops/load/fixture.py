@@ -50,6 +50,20 @@ def source_digest(paths, backend=BACKEND):
     return source.hexdigest()
 
 
+def writer_metadata(stack):
+    if stack.writer_source is None:
+        # Older Calls baselines have no separate writer to describe.
+        return {}
+    # Keep the same fields as the historical A/B reports without a runtime selector.
+    return {
+        "chat_write": "all",
+        "chat_write_impl": "go",
+        "chat_write_sha256": stack.writer_source,
+        "chat_write_image": stack.writer_image,
+        "chat_pool_limits": stack.pool_limits,
+    }
+
+
 class Stack:
     def __init__(self, ratio, *, backend=BACKEND):
         self.backend = backend.resolve()
@@ -83,29 +97,20 @@ class Stack:
         if self.read_mode != "off":
             self.env["SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"] = secrets.token_hex(32)
             self.env["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
-        self.write_mode = os.getenv("LOAD_CHAT_WRITE", "off")
-        if self.write_mode not in ("off", "send", "all"):
-            raise ValueError("LOAD_CHAT_WRITE must be off, send or all")
+        # Split the 15-connection budget between Chat Write and all Chat
+        # workers (each Chat worker's budget includes its LISTEN session).
+        per_worker = 7 // self.chat_workers
+        self.pool_limits = {"chat": per_worker * self.chat_workers, "chat-write": 8}
         self.env.update(
-            SIMPLECHAT_CHAT_WRITE_OWNER="chat" if self.write_mode == "off" else "chat-write",
-            SIMPLECHAT_CHAT_ACTIONS_OWNER="chat-write" if self.write_mode == "all" else "chat",
+            SIMPLECHAT_CHAT_POOL_SIZE=str(per_worker),
+            SIMPLECHAT_CHAT_WRITE_POOL_SIZE="8",
         )
-        self.pool_limits = {"chat": 15 * self.chat_workers}
         if self.read_mode != "off":
             self.pool_limits["chat-read"] = 15
-        if self.write_mode != "off":
-            if self.chat_workers != 1:
-                raise ValueError("The Chat Write benchmark uses one Python worker")
-            # Keep the original 15 connections including Chat's LISTEN session.
-            self.pool_limits.update({"chat": 7, "chat-write": 8})
-            self.env.update(
-                SIMPLECHAT_CHAT_WRITE_POOL_SIZE="8",
-                SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY=secrets.token_hex(32),
-                SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY=secrets.token_hex(32),
-                SIMPLECHAT_CHAT_WRITE_PASSWORD=secrets.token_hex(32),
-            )
-        self.env["SIMPLECHAT_CHAT_POOL_SIZE"] = str(self.pool_limits["chat"] // self.chat_workers)
         for key in (
+            "CHAT_WRITE_PASSWORD",
+            "CHAT_WRITE_IDENTITY_RPC_KEY",
+            "CHAT_WRITE_PROFILE_RPC_KEY",
             "REFRESH_KEY",
             "PROFILE_PASSWORD",
             "INBOX_PASSWORD",
@@ -186,15 +191,18 @@ class Stack:
                 self.backend,
             )
         self.writer_source = self.writer_image = None
-        if self.write_mode != "off":
-            self.command += ["--profile", "chat-write"]
+        writer = self.backend / "chat-write-go"
+        # Calls comparisons can explicitly build a checkout predating Chat Write.
+        if self.backend == BACKEND or writer.exists():
             # The writer imports shared response and session code from chat-read-go.
-            writer = self.backend / "chat-write-go"
             files = [writer / "Dockerfile"]
             for package in (writer, self.backend / "chat-read-go"):
                 files.extend([package / "go.mod", package / "go.sum", *package.rglob("*.sql")])
                 files.extend(p for p in package.rglob("*.go") if not p.name.endswith("_test.go"))
             self.writer_source = source_digest(files, self.backend)
+        else:
+            self.pool_limits = {"chat": 15 * self.chat_workers}
+            del self.env["SIMPLECHAT_CHAT_POOL_SIZE"]
         root = self.backend / "file-delivery-go"
         self.delivery_source = source_digest(
             [
@@ -260,15 +268,9 @@ class Stack:
     async def verify_writer(self):
         from read_metrics import inspect
 
-        services = (await self.compose("ps", "--status", "running", "--services")).splitlines()
-        if ("chat-write" in services) != (self.write_mode != "off"):
-            raise RuntimeError("Unexpected Chat Write process configuration")
-        for key in ("SIMPLECHAT_CHAT_WRITE_OWNER", "SIMPLECHAT_CHAT_ACTIONS_OWNER"):
-            if await self.compose("exec", "-T", "api", "printenv", key) != self.env[key]:
-                raise RuntimeError(f"Unexpected {key} in api")
-        if self.write_mode == "off":
-            return
         container = await self.compose("ps", "--status", "running", "-q", "chat-write")
+        if len(container.splitlines()) != 1:
+            raise RuntimeError("Expected one running Chat Write process")
         actual = await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
         expected = await inspect(
             self,
@@ -280,6 +282,13 @@ class Stack:
         )
         if actual != f"{expected} /usr/local/bin/chat-write":
             raise RuntimeError("Unexpected Chat Write implementation")
+        for service, key in (
+            ("chat", "SIMPLECHAT_CHAT_POOL_SIZE"),
+            ("chat-write", "SIMPLECHAT_CHAT_WRITE_POOL_SIZE"),
+            ("chat-write", "SIMPLECHAT_CHAT_SEND_CONCURRENCY"),
+        ):
+            if await self.compose("exec", "-T", service, "printenv", key) != self.env[key]:
+                raise RuntimeError(f"Unexpected {key} in {service}")
         self.writer_image = expected
 
     async def port(self, name, number):
@@ -383,7 +392,6 @@ async def environment(
     group_calls=False,
     inbox_mode=None,
     inbox_diagnostics=False,
-    admission=False,
     write_features=False,
 ):
     stack = Stack(ratio, backend=backend)
@@ -393,8 +401,6 @@ async def environment(
         stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
     if inbox_diagnostics:
         stack.command += ["-f", str(HERE / "inbox-diagnostics.yaml")]
-    elif admission and stack.send_concurrency:
-        stack.command += ["-f", str(HERE / "admission.yaml")]
     if group_calls:
         stack.command += ["-f", str(stack.backend / "livekit.compose.yaml")]
         stack.env.update(
@@ -433,7 +439,7 @@ async def environment(
         if stack.backend == BACKEND or stack.read_mode != "off":
             await stack.verify_readers()
             await stack.verify_read_image()
-        if stack.backend == BACKEND or stack.write_mode != "off":
+        if stack.writer_source is not None:
             await stack.verify_writer()
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)

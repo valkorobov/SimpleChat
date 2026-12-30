@@ -33,10 +33,30 @@ class Traffic:
     def __init__(self):
         self.diagnostics = False
         self.traces = {}
+        self.timings = {}
         self.pool = defaultdict(list)
         self.durations = defaultdict(list)
         self.begin = None
         self.per_minute = defaultdict(lambda: defaultdict(list))
+
+    def observe(self, trace, begin):
+        # Durations only. HTTPX info can contain headers and response bodies.
+        metrics = self.timings[trace] = {}
+        if self.begin is not None:
+            metrics["offset"] = round((begin - self.begin) * 1_000_000)
+        stages = {
+            "connection.connect_tcp.complete": "tcp",
+            "connection.start_tls.complete": "tls",
+            "http11.send_request_body.complete": "sent",
+            "http11.receive_response_headers.complete": "headers",
+            "http11.receive_response_body.complete": "received",
+        }
+
+        async def sample(event, _info):
+            if event in stages:
+                metrics[stages[event]] = round((clock() - begin) * 1_000_000)
+
+        return sample
 
     def record(self, operation, status, begin, end, trace):
         if trace:
@@ -44,6 +64,7 @@ class Traffic:
             if isinstance(status, str):
                 outcome = "timeout" if status.endswith("Timeout") else "error"
             self.traces[trace] = (operation, outcome)
+            self.timings.setdefault(trace, {})["total"] = round((end - begin) * 1_000_000)
         label = f"{operation} {status}"
         self.durations[label].append(end - begin)
         if self.begin is not None and operation in ("send", "list", "history"):

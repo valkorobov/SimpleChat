@@ -12,9 +12,9 @@ from uuid import uuid4
 import host_guard
 import httpx
 import websockets
-from admission import capture, delta
+from admission import capture, measurement
 from failures import stopped, until
-from fixture import environment
+from fixture import environment, writer_metadata
 from read_metrics import host_window
 from reads import download, require, seed_files
 from run import summary
@@ -27,7 +27,7 @@ def command(kind, **fields):
     return {"kind": kind, "client_message_id": str(uuid4()), **fields}
 
 
-class Pilot:
+class ChatWriteCheck:
     def __init__(self, stack, http, data):
         self.stack = stack
         self.http = http
@@ -38,25 +38,17 @@ class Pilot:
     def actor(self, chat=1, user=200):
         return self.headers[user] | {"X-Membership-Id": str(self.members[chat, user])}
 
-    async def switch(self, send, actions):
-        self.stack.env.update(
-            SIMPLECHAT_CHAT_WRITE_OWNER=send, SIMPLECHAT_CHAT_ACTIONS_OWNER=actions
-        )
-        await self.stack.compose("up", "-d", "--wait", "--no-deps", "api")
-        await self.stack.verify_writer()
-
     async def post(self, payload, chat=1, user=200, *, status=201):
-        owner = self.stack.env["SIMPLECHAT_CHAT_WRITE_OWNER"]
         start = clock()
         response = await self.http.post(
             f"/v1/chats/{self.chats[chat]}/messages",
             headers=self.actor(chat, user),
             json=payload,
         )
-        self.timings[f"{owner}.{payload['kind']}.{response.status_code}"].append(clock() - start)
+        self.timings[f"{GO}.{payload['kind']}.{response.status_code}"].append(clock() - start)
         require(
             response.status_code == status,
-            f"{owner} {payload['kind']}: {response.status_code}, expected {status}",
+            f"{GO} {payload['kind']}: {response.status_code}, expected {status}",
         )
         return response.json() if status != 503 else None
 
@@ -226,14 +218,13 @@ class Pilot:
         await self.post(text | {"client_message_id": copy["client_message_id"]}, status=409)
         return asset_commands + [(text, row), (sticker, answer)], copy, size, digest
 
-    async def replay(self, batch):
-        commands, copy, size, digest = batch
+    async def replay(self, commands, copy, size, digest):
         for payload, original in commands:
             require(
                 await self.post(payload, status=200) == original,
-                "Retry changed across owners",
+                "Retry changed after Chat Write restart",
             )
-        # No client-side recreation of the media copy on a new owner.
+        # A pending copy must survive a Chat Write restart.
         async with asyncio.timeout(45):
             while not await self.db.fetchval(  # noqa: ASYNC110 - Media commits independently
                 "SELECT EXISTS(SELECT FROM media_assets WHERE forward_key=$1 AND status='ready')",
@@ -324,12 +315,11 @@ class Pilot:
             "Failed send consumed an event sequence",
         )
         original = await self.lost_response(payload, tls)
-        await self.switch(PYTHON, PYTHON)
         async with stopped(self.stack, GO):
-            replay = await self.post(payload, status=200)
-            require(replay["message_id"] == original, "Unknown commit replayed as a new message")
-            require(replay["created_seq"] == str(before + 1), "Replay consumed another sequence")
-        await self.switch(GO, GO)
+            await self.post(payload, status=503)
+        replay = await self.post(payload, status=200)
+        require(replay["message_id"] == original, "Unknown commit replayed as a new message")
+        require(replay["created_seq"] == str(before + 1), "Replay consumed another sequence")
         require(await self.post(payload, status=200) == replay, "Restart changed a receipt")
         return {"identity": 503, "database": 503, "process": 503, "replay": [200, 200]}
 
@@ -392,10 +382,9 @@ class Pilot:
         require(await inbox.fetchval(query, push) == 1, "Duplicate notification after replay")
         return {"ack_before_restart": True, "inbox_rows_after_replay": 1}
 
-    async def matrix(self, send, actions):
-        await self.switch(send, actions)
-        py_before, before = await capture(self.stack)
-        # Race the same key and verify the winning row can be edited by either owner.
+    async def routing(self):
+        before = await capture(self.stack)
+        # Race the same key and edit the winning row.
         payload = command("text", text="Race")
         path = f"/v1/chats/{self.chats[1]}/messages"
         first, second = await asyncio.gather(
@@ -437,50 +426,40 @@ class Pilot:
             deleted.get("deleted_at") and await self.post(payload, status=200) == deleted,
             "Deleted replay",
         )
-        py_after, after = await capture(self.stack)
-        require(
-            delta(py_before, py_after)["admitted"] == (3 if send == PYTHON else 0),
-            "Python send route",
-        )
-        require(
-            after["admitted"] - before["admitted"] == (3 if send == GO else 0),
-            "Send route",
-        )
-        require(
-            after["actions"] - before["actions"] == (5 if actions == GO else 0),
-            "Actions route",
-        )
+        counts = measurement(before, await capture(self.stack))
+        require(counts["admitted"] == 3 and not counts["rejected"], "Send route")
+        require(counts["actions"] == 5, "Actions route")
         async with stopped(self.stack, GO):
             failed = command("text", text="Writer unavailable")
-            await self.post(failed, status=503 if send == GO else 201)
-            result = await self.http.delete(message, headers=self.actor())
-            require(
-                result.status_code == (503 if actions == GO else 200),
-                "Unexpected action fallback",
-            )
+            await self.post(failed, status=503)
+            for method, route, body in (
+                ("PATCH", message, edit),
+                ("DELETE", message, None),
+                ("PUT", reaction, None),
+                ("DELETE", reaction, None),
+            ):
+                result = await self.http.request(method, route, headers=self.actor(), json=body)
+                require(result.status_code == 503, f"Unexpected {method} action fallback")
             history = (
                 (await self.http.get(path, headers=self.headers[200])).raise_for_status().json()
             )
             visible = [
                 r for r in history["items"] if r["client_message_id"] == failed["client_message_id"]
             ]
-            require(len(visible) == int(send == PYTHON), "Unexpected send fallback")
+            require(not visible, "Unexpected send fallback")
         await self.stack.verify_writer()
-        print(
-            f"Gateway send={send}, actions={actions}, outage and recovery passed",
-            flush=True,
-        )
+        await self.post(failed)
+        print("Gateway routing, writer outage and recovery passed", flush=True)
 
 
 async def exercise(guard):
     os.environ.update(
         LOAD_CHAT_WORKERS="1",
         LOAD_CHAT_READ="both",
-        LOAD_CHAT_WRITE="all",
         LOAD_CHAT_SEND_CONCURRENCY="4",
     )
     async with (
-        environment(None, inbox_mode="v1", write_features=True, admission=True) as (
+        environment(None, inbox_mode="v1", write_features=True) as (
             _,
             data,
             tls,
@@ -492,21 +471,18 @@ async def exercise(guard):
         ) as http,
     ):
         baseline = await host_guard.state(stack) if guard else None
-        check = Pilot(stack, http, data)
+        check = ChatWriteCheck(stack, http, data)
         report = {
             "backend_sha256": stack.source,
-            "chat_write_sha256": stack.writer_source,
+            **writer_metadata(stack),
             "checks": [],
         }
         async with host_window() as metrics:
             report["wss"] = await check.wss(endpoint, tls)
-            go = await check.mixed()
-            await check.switch(PYTHON, PYTHON)
-            report["wss_python"] = await check.wss(endpoint, tls)
-            await check.replay(go)
-            python = await check.mixed()
-            await check.switch(GO, GO)
-            await check.replay(python)
+            commands, copy, size, digest = await check.mixed()
+            async with stopped(stack, GO):
+                await check.post(copy, chat=51, status=503)
+            await check.replay(commands, copy, size, digest)
         report["mixed"] = {"host": metrics}
         await host_guard.check(stack, baseline, report["mixed"])
         async with host_window() as metrics:
@@ -514,12 +490,11 @@ async def exercise(guard):
             report["publisher"] = await check.interrupted_publisher()
         report["interrupted"]["host"] = metrics
         await host_guard.check(stack, baseline, report["interrupted"])
-        for send, actions in ((GO, GO), (GO, PYTHON), (PYTHON, GO), (PYTHON, PYTHON)):
-            async with host_window() as metrics:
-                await check.matrix(send, actions)
-            phase = {"send": send, "actions": actions, "host": metrics}
-            await host_guard.check(stack, baseline, phase)
-            report["checks"].append(phase)
+        async with host_window() as metrics:
+            await check.routing()
+        phase = {"send": GO, "actions": GO, "host": metrics}
+        await host_guard.check(stack, baseline, phase)
+        report["checks"].append(phase)
         async with asyncio.timeout(240):
             report["queues"] = await stack.drain()
         report["milliseconds"] = {name: summary(samples) for name, samples in check.timings.items()}
@@ -534,4 +509,4 @@ if __name__ == "__main__":
     result = asyncio.run(exercise(args.guard_simplechat))
     if args.output:
         args.output.write_text(json.dumps(result, indent=2) + "\n")
-    print("Chat Write contract, cross-owner retries, actions, WSS and media checks passed")
+    print("Chat Write contract, retries after restart, actions, WSS and media checks passed")

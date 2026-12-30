@@ -1,4 +1,4 @@
-"""Compare Python and Go through HTTPS on two disposable, identically seeded stacks."""
+"""Verify Go Chat Write with both read configurations on identically seeded stacks."""
 
 import argparse
 import asyncio
@@ -211,7 +211,7 @@ async def replay(http, stack, data):
     return normalize(steps)
 
 
-async def collect(mode, read):
+async def collect(read):
     # Reuse fixture.seed's synthetic account, chat and membership IDs. Session
     # tokens, credentials, project names and ports stay random for each run.
     ids = (identifier(str(n)) for n in count())
@@ -219,7 +219,6 @@ async def collect(mode, read):
         patch.object(fixture, "uuid4", ids.__next__),
         patch.dict(
             os.environ,
-            LOAD_CHAT_WRITE=mode,
             LOAD_CHAT_READ=read,
             LOAD_CHAT_WORKERS="1",
             LOAD_CHAT_SEND_CONCURRENCY="4",
@@ -246,24 +245,27 @@ async def collect(mode, read):
 
 
 async def compare():
-    python, source, _ = await collect("off", "off")
-    go, common, writer = await collect("all", "both")
-    require(source == common, "Backend changed during the comparison")
-    require(python.keys() == go.keys(), "Different request collections")
-    for name, step in python.items():
+    baseline, source, writer = await collect("off")
+    reader, common, checked = await collect("both")
+    require(source == common and writer == checked, "Backend changed during the comparison")
+    require(baseline.keys() == reader.keys(), "Different request collections")
+    for name, step in baseline.items():
         for section, value in step.items():
             require(
-                json.dumps(value, sort_keys=True) == json.dumps(go[name][section], sort_keys=True),
+                json.dumps(value, sort_keys=True)
+                == json.dumps(reader[name][section], sort_keys=True),
                 f"Mismatch in {name}, {section}",
             )
     # Never export headers, IDs, digests, tokens, payloads or message content.
-    last = python["events"]
+    last = baseline["events"]
     return {
         "matched": True,
         "backend_sha256": source,
         "chat_write_sha256": writer,
-        "requests_per_stack": len(python),
-        "statuses": Counter(s["status"] for s in python.values()),
+        "chat_write_impl": "go",
+        "chat_read_modes": ["off", "both"],
+        "requests_per_stack": len(baseline),
+        "statuses": Counter(s["status"] for s in baseline.values()),
         "messages": len(last["messages"]),
         "events": len(last["events"]),
         "outbox": Counter(row["kind"] for row in last["outbox"]),

@@ -1,13 +1,13 @@
 # Базы сервисов SimpleChat
 
-В [Compose](../backend/compose.yaml) семь рабочих баз одного кластера PostgreSQL 18. У каждой базы свой владелец изменений. В домене Chat опциональные процессы Chat Read и Chat Write используют ту же `chat_db` с отдельными логинами. Отдельная служебная база `simplechat` хранит реестр `simplechat_databases`. При отказе узла PostgreSQL останавливаются все семь баз.
+В [Compose](../backend/compose.yaml) семь рабочих баз одного кластера PostgreSQL 18. У каждой базы свой владелец изменений. В домене Chat обязательный Chat Write и опциональный Chat Read используют ту же `chat_db` с отдельными логинами. Отдельная служебная база `simplechat` хранит реестр `simplechat_databases`. При отказе узла PostgreSQL останавливаются все семь баз.
 
 | База и логин | Приложение | Что хранит и изменяет |
 |---|---|---|
 | `identity_db` · `sc_identity` | Identity | Аккаунты, приватные данные, исходные профили, владельцы и резервы имён в `username_claims`, история в `username_history`, приглашения, сессии, билеты, факторы, восстановление и безопасность. Изменения профиля, отзыв сессии и команды push попадают в outbox |
 | `chat_db` · `sc_chat` | Chat | Чаты, участники, блокировки, сообщения, реакции, права на файлы, курсоры, журнал и копия профилей `chat_profiles`. Собственные outbox и inbox |
 | `chat_db` · `sc_chat_read` | Chat Read, опционально | Только `SELECT` по [списку таблиц](../backend/src/simplechat/bootstrap/databases.py) для снимков Inbox, истории, контекста, событий и источников пересылки. Приглашения, история членства, очереди и история миграций закрыты |
-| `chat_db` · `sc_chat_write` | Chat Write, опционально | Операции над сообщениями, реакциями, привязками медиа, журналом и проекцией профилей. Для outbox разрешена только вставка согласованных типов событий |
+| `chat_db` · `sc_chat_write` | Chat Write | Операции над сообщениями, реакциями, привязками медиа, журналом и проекцией профилей. Для outbox разрешена только вставка согласованных типов событий |
 | `media_db` · `sc_media` | Media | Задания проверки, обработки и удаления, inbox команд и outbox результатов |
 | `notifications_db` · `sc_notifications` | Notifications | Привязка устройств, попытки APNs и inbox. Сессии и видимость сообщения проверяются через HTTP |
 | `realtime_db` · `sc_realtime` | Presence | Последний подтверждённый визит в `account_presence`. Временные подключения живут в Redis |
@@ -37,7 +37,7 @@ simplechat_compose exec -T db psql -X -U simplechat -d chat_db -c 'TABLE simplec
 
 Если задан `SIMPLECHAT_CHAT_READ_PASSWORD` из 32 случайных байт в шестнадцатеричном виде, мигратор при обработке Chat также настраивает логин `sc_chat_read`. Это относится к первому запуску, обновлению и восстановлению. Без пароля мигратор пропускает этот шаг и сохраняет ранее выданные права. В реестре и архиве остаются семь баз, история схемы единая. При входе читателя в `chat_db` PostgreSQL задаёт `simplechat.service=chat-read` и `default_transaction_read_only=on`. Даже при отключении этого параметра права SQL запрещают запись и `SELECT FOR UPDATE`. При старте Chat Read проверяет логин, метку сервиса, базу и фактические права доступа.
 
-Для [Chat Write](backend-migration.md#пилот-chat-write) задание `SIMPLECHAT_CHAT_WRITE_PASSWORD` включает выпуск роли `sc_chat_write` мигратором. Отдельная роль нужна при восстановлении только для запуска Go. [Миграция 0008](../backend/migrations/services/chat/0008_chat_write.sql) работает и без неё. Приложение при подключении проверяет имя роли, БД, метку сервиса и [эффективные права](../backend/chat-write-go/internal/server/grants.sql). Триггеры медиа и уведомлений продолжают проверять `simplechat.service=chat`, а отличить подключения Go в `pg_stat_activity` позволяет `application_name=chat-write`.
+Для [Chat Write](backend-migration.md#chat-write) мигратор при создании, обновлении и восстановлении `chat_db` требует `SIMPLECHAT_CHAT_WRITE_PASSWORD` и выдаёт роль `sc_chat_write` с ограниченными правами. Приложение при подключении проверяет имя роли, БД, метку сервиса и [эффективные права](../backend/chat-write-go/internal/server/grants.sql). Триггеры медиа и уведомлений продолжают проверять `simplechat.service=chat`, а отличить подключения Go в `pg_stat_activity` позволяет `application_name=chat-write`.
 
 При вставке из Go PostgreSQL задаёт `service_outbox.owner=sc_chat`. Права на столбцы и политика RLS запрещают Go изменять это поле, читать очередь, удалять публикации и добавлять произвольные типы команд. После переключения и отката проверяйте очередь под ролью `sc_chat`. Нет отдельной очереди, схемы миграций или архива для `chat-write`.
 

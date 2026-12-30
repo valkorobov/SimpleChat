@@ -297,8 +297,6 @@ def capture(archive):
         *COMPOSE,
         "--profile",
         "chat-read",
-        "--profile",
-        "chat-write",
         "ps",
         "--status",
         "running",

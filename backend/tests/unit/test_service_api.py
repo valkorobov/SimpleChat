@@ -57,6 +57,13 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
         assert route_owner("GET", path) == "file-delivery"
         assert "get" not in combined.setdefault(path, {})
         combined[path]["get"] = file_contract[path]["get"]
+    # The five Go commands have schema declarations only. No Python service
+    # should expose them, even if a legacy gateway tries to send them to Chat.
+    for path, methods in _operations(contract).items():
+        for method, operation in methods.items():
+            if route_owner(method.upper(), path) == "chat-write":
+                assert method not in combined.setdefault(path, {})
+                combined[path][method] = operation
     assert combined == _operations(contract)
     assert set(combined["/v1/notifications/web"]) == {"get", "put", "delete"}
     assert set(combined["/v1/calls/{call_id}/presented"]) == {"post"}
@@ -94,28 +101,24 @@ def test_gateway_can_move_only_four_queries_from_chat_to_go() -> None:
         assert route_owner(method.upper(), path) == "chat"
 
 
-@pytest.mark.parametrize("send", ["chat", "chat-write"])
-@pytest.mark.parametrize("actions", ["chat", "chat-write"])
-def test_gateway_moves_only_the_selected_message_writes(send, actions):
-    writes = {
-        ("POST", "/v1/chats/{chat_id}/messages"): send,
-        ("PATCH", "/v1/messages/{message_id}"): actions,
-        ("DELETE", "/v1/messages/{message_id}"): actions,
-        ("PUT", "/v1/messages/{message_id}/reactions/{emoji_id}"): actions,
-        ("DELETE", "/v1/messages/{message_id}/reactions/{emoji_id}"): actions,
+def test_only_go_owns_all_five_message_commands():
+    expected = {
+        ("POST", "/v1/chats/{chat_id}/messages"),
+        ("PATCH", "/v1/messages/{message_id}"),
+        ("DELETE", "/v1/messages/{message_id}"),
+        ("PUT", "/v1/messages/{message_id}/reactions/{emoji_id}"),
+        ("DELETE", "/v1/messages/{message_id}/reactions/{emoji_id}"),
     }
-    found = set()
-    for path, methods in openapi.contract()["paths"].items():
-        for verb in methods:
-            method = verb.upper()
-            owner = route_owner(method, path, chat_write=send, chat_actions=actions)
-            if (method, path) in writes:
-                found.add((method, path))
-                assert writes[method, path] == owner
-            else:
-                assert owner == route_owner(method, path)
-    assert found == writes.keys()
-    assert route_owner("GET", "/internal/admission", chat_write=send) is None
+    for reader in ("chat", "chat-read"):
+        found = {
+            (verb.upper(), path)
+            for path, methods in openapi.contract()["paths"].items()
+            for verb in methods
+            if route_owner(verb.upper(), path, chat_read=reader) == "chat-write"
+        }
+        assert found == expected
+    assert route_owner("GET", "/internal/admission") is None
+    assert route_owner("GET", "/internal/diagnostics") is None
 
 
 async def test_chat_rejects_reader_login_or_wrong_database_binding() -> None:
@@ -205,7 +208,7 @@ async def test_private_endpoints_require_internal_credentials(
             assert (await client.post(path, json={}, headers=headers)).status_code == 403
 
 
-async def test_chat_rejects_duplicate_credentials_and_fails_closed_on_identity_outage(
+async def test_chat_read_rejects_duplicate_credentials_and_cannot_handle_writes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     resolve = AsyncMock(side_effect=AppError("service_unavailable", 503))
@@ -222,12 +225,13 @@ async def test_chat_rejects_duplicate_credentials_and_fails_closed_on_identity_o
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api), base_url="http://test"
     ) as client:
+        assert (await client.post(path, headers=headers, json=body)).status_code == 405
         for duplicate in headers[-2:]:
-            response = await client.post(path, headers=[*headers, duplicate], json=body)
+            response = await client.get(path, headers=[*headers, duplicate])
             assert response.status_code == 401
             assert response.json() == {"code": "invalid_session"}
         resolve.assert_not_awaited()
-        response = await client.post(path, headers=headers, json=body)
+        response = await client.get(path, headers=headers)
         resolve.assert_awaited_once()
         assert response.status_code == 503
         assert response.json() == {"code": "service_unavailable"}
@@ -370,22 +374,16 @@ async def test_service_credentials_are_limited_to_specific_operations(
             assert response.status_code == (422 if token == "c" else 403)
 
 
-@pytest.mark.parametrize("owner", ["SIMPLECHAT_CHAT_WRITE_OWNER", "SIMPLECHAT_CHAT_ACTIONS_OWNER"])
-def test_chat_write_listener_reserves_one_connection_only_in_chat(monkeypatch, owner):
+def test_chat_write_listener_reserves_one_connection_only_in_chat(monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
-    monkeypatch.setenv("SIMPLECHAT_CHAT_WRITE_OWNER", "chat")
-    monkeypatch.setenv("SIMPLECHAT_CHAT_ACTIONS_OWNER", "chat")
     monkeypatch.delenv("SIMPLECHAT_CHAT_POOL_SIZE", raising=False)
-    assert not Settings.from_env("chat").chat_write_enabled
-    assert Settings.from_env("chat").chat_pool_size == 15
-    monkeypatch.setenv(owner, "chat-write")
-    monkeypatch.setenv("SIMPLECHAT_CHAT_POOL_SIZE", "7")
-    chat = Settings.from_env("chat")
-    assert chat.chat_write_enabled and chat.chat_pool_size == 7
+    assert Settings.from_env("chat").chat_pool_size == 7
+    monkeypatch.setenv("SIMPLECHAT_CHAT_POOL_SIZE", "2")
+    assert Settings.from_env("chat").chat_pool_size == 2
     monkeypatch.setenv("SIMPLECHAT_CHAT_POOL_SIZE", "1")
     with pytest.raises(ValueError, match="SIMPLECHAT_CHAT_POOL_SIZE"):
         Settings.from_env("chat")
-    assert not Settings.from_env("media").chat_write_enabled
+    assert Settings.from_env("media").chat_pool_size == 15
 
 
 async def test_chat_write_listener_reconciles_on_connect_and_reconnect(monkeypatch):

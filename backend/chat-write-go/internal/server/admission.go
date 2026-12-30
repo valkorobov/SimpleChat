@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"simplechat/chat-write/internal/write"
 )
 
 type admission struct {
@@ -38,6 +40,9 @@ func (a *admission) enter(ctx context.Context) bool {
 			return false
 		}
 		start := time.Now()
+		if values := write.Timings(ctx); values != nil {
+			defer func() { values["wait"] = time.Since(start).Microseconds() }()
+		}
 		a.waited.Add(1)
 		timer := time.NewTimer(10 * time.Second)
 		defer timer.Stop()

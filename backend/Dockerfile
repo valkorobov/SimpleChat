@@ -1,4 +1,5 @@
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS dev
+COPY --from=writer /usr/local/bin/chat-write /usr/local/bin/chat-write
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg poppler-utils util-linux \
     && rm -rf /var/lib/apt/lists/*
 

@@ -62,7 +62,9 @@ Inbox получает актуальные счётчики у Chat при пе
 
 Восстановление сохраняет задания Media, таблицу обработанных событий `service_inbox` и ожидающие публикации записи `service_outbox`. Вместе с сессиями удаляются команды push и события отзыва сессий из outbox. Для стенда с микросервисами подготовьте отдельные Kafka с пустыми топиками и Redis без активных подключений. Подключение к брокеру исходной системы может привести к повторной обработке старых команд или публикации событий стенда в рабочие топики.
 
-`pg_dump` запускается с `--no-owner --no-acl`. После успешной проверки объектов и до старта сервисов примените права заново на целевой БД. Для этого используйте **отдельный кластер PostgreSQL**. Команда меняет пароли ролей во всём кластере. Задайте `SIMPLECHAT_DATABASE_URL` владельца таблиц с правом создания ролей и переменные `SIMPLECHAT_IDENTITY_PASSWORD`, `SIMPLECHAT_CHAT_PASSWORD`, `SIMPLECHAT_REALTIME_PASSWORD`, `SIMPLECHAT_NOTIFICATIONS_PASSWORD`, `SIMPLECHAT_MEDIA_PASSWORD`, `SIMPLECHAT_PROFILE_PASSWORD`, `SIMPLECHAT_INBOX_PASSWORD` из секретов целевого стенда. После успешной проверки в чистом кластере переименуйте каждую базу `simplechat_restore_drill_<сервис>` в `<сервис>_db`, оставив служебную базу `simplechat` пустой. Не заменяйте существующие базы. Задайте URL служебной базы и из каталога `backend` выполните `.venv/bin/python -m simplechat.bootstrap.databases --restore` для сверки историй и выдачи прав. Для старых одиночных архивов переименуйте восстановленную БД в `simplechat` в отдельном кластере, примените `.venv/bin/alembic upgrade head` и запустите `.venv/bin/python -m simplechat.bootstrap.databases --split`. Проверьте, что `sc_notifications` читает `push_jobs`, а подключение к `chat_db` завершается отказом. Все последующие запуски мигратора выполняются без `--restore` и `--split`.
+`pg_dump` запускается с `--no-owner --no-acl`. После успешной проверки объектов и до старта сервисов примените права заново на целевой БД. Для этого используйте **отдельный кластер PostgreSQL**. Команда меняет пароли ролей во всём кластере. Задайте `SIMPLECHAT_DATABASE_URL` владельца таблиц с правом создания ролей и переменные `SIMPLECHAT_IDENTITY_PASSWORD`, `SIMPLECHAT_CHAT_PASSWORD`, `SIMPLECHAT_CHAT_WRITE_PASSWORD`, `SIMPLECHAT_REALTIME_PASSWORD`, `SIMPLECHAT_NOTIFICATIONS_PASSWORD`, `SIMPLECHAT_MEDIA_PASSWORD`, `SIMPLECHAT_PROFILE_PASSWORD`, `SIMPLECHAT_INBOX_PASSWORD` из секретов целевого стенда. После успешной проверки в чистом кластере переименуйте каждую базу `simplechat_restore_drill_<сервис>` в `<сервис>_db`, оставив служебную базу `simplechat` пустой. Не заменяйте существующие базы. Задайте URL служебной базы и из каталога `backend` выполните `.venv/bin/python -m simplechat.bootstrap.databases --restore` для сверки историй и выдачи прав. Для старых одиночных архивов переименуйте восстановленную БД в `simplechat` в отдельном кластере, примените `.venv/bin/alembic upgrade head` и запустите `.venv/bin/python -m simplechat.bootstrap.databases --split`. Проверьте, что `sc_notifications` читает `push_jobs`, а подключение к `chat_db` завершается отказом. Все последующие запуски мигратора выполняются без `--restore` и `--split`.
+
+Chat Write на Go обязателен. Мигратор выдаёт логину `sc_chat_write` ограниченные права в `chat_db`. Отдельного дампа для него нет. Перед открытием входа дождитесь успешной проверки прав при запуске Chat Write и статуса `healthy`. Ключи `SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY` и `SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY` у Identity и Chat Write должны совпадать попарно.
 
 Если планируете запускать Chat Read, перед `--restore` или `--split` передайте мигратору также `SIMPLECHAT_CHAT_READ_PASSWORD` из секретов целевого стенда. У [читателя](../../docs/databases.md) отдельный логин `sc_chat_read` в той же `chat_db`. Состав архива остаётся прежним. Перед открытием входа проверьте, что этот логин читает `messages`, а запросы к `service_outbox` и запись в `messages` завершаются отказом.
 
@@ -75,11 +77,11 @@ docker compose -p simplechat -f backend/compose.yaml build minio
 backend/.venv/bin/python ops/backup/drill.py --load --api
 ```
 
-Учение воспроизводит переход от пяти к семи базам, проверяет привязки ролей, запреты на подключение к другим базам и пересборку каталогов Chat и Profile и очистку счётчиков Inbox при восстановлении. Флаг `--load` добавляет 100 199 синтетических сообщений в проверку переноса и логической копии. Флаг `--api` дополнительно запускает Redis и ClamAV и проверяет восстановление из архивов всех трёх составов, включая проверку прав через API на отдельной небольшой выборке. Скрипт создаёт временные PostgreSQL и MinIO, генерирует ключи, открывает случайные порты только на loopback и останавливает свои контейнеры при выходе. Не совмещайте учение с нагрузочным прогоном при ограниченной памяти Docker.
+Учение воспроизводит переход от пяти к семи базам, проверяет привязки ролей, запреты на подключение к другим базам и пересборку каталогов Chat и Profile и очистку счётчиков Inbox при восстановлении. Флаг `--load` добавляет 100 199 синтетических сообщений в проверку переноса и логической копии. С флагом `--api` сначала запускаются Redis и ClamAV и проверяется восстановление из архивов всех трёх составов на небольшой выборке. Для сборки Chat Write в интеграционных тестах нужен Go из [go.mod](../../backend/chat-write-go/go.mod). Тесты API создают и удаляют собственную `chat_db` и роли до начала миграций. Скрипт создаёт временные PostgreSQL и MinIO, генерирует ключи, открывает случайные порты только на loopback и останавливает свои контейнеры при выходе. Не совмещайте учение с нагрузочным прогоном при ограниченной памяти Docker.
 
 ### Запуск теста на подготовленном стенде
 
-Используйте выделенные PostgreSQL с правом создания БД, Redis, MinIO с созданием тестовых бакетов и ClamAV. В дополнение к указанным переменным задайте `SIMPLECHAT_TEST_DATABASE_URL` для создания одноразовых БД, `SIMPLECHAT_TEST_REDIS_URL` для Realtime и `SIMPLECHAT_CLAMAV_HOST` для проверки файлов. Сценарий сам создаёт случайные ключи и временные каталоги.
+Используйте чистый локальный PostgreSQL с правом создания БД и ролей, Redis, MinIO с созданием тестовых бакетов и ClamAV. Укажите адрес PostgreSQL с хостом `127.0.0.1` и путём `/postgres`. В кластере должны отсутствовать `chat_db` и роли `sc_chat`, `sc_chat_write`, `sc_chat_read`. В дополнение к указанным переменным задайте `SIMPLECHAT_TEST_DATABASE_URL` для создания одноразовых БД, `SIMPLECHAT_TEST_REDIS_URL` для Realtime и `SIMPLECHAT_CLAMAV_HOST` для проверки файлов. Сценарий сам создаёт случайные ключи и временные каталоги.
 
 ```sh
 cd backend
@@ -99,10 +101,10 @@ SIMPLECHAT_TEST_RESTORE=1 .venv/bin/pytest -q -s tests/integration/test_disaster
 ```sh
 simplechat_compose() { docker compose --project-directory backend -f backend/compose.yaml "$@"; }
 ./simplechat prepare-env
-simplechat_compose build migrate minio storage-init file-delivery calls
+simplechat_compose build migrate minio storage-init file-delivery calls chat-write
 simplechat_compose stop web api
 # После завершения активных заданий и проверки очередей
-simplechat_compose --profile chat-read stop identity chat chat-read realtime calls presence media notifications file-delivery profile inbox
+simplechat_compose --profile chat-read stop identity chat chat-write chat-read realtime calls presence media notifications file-delivery profile inbox
 snapshot="$HOME/Library/Application Support/SimpleChat/cutover/$(date -u +%Y%m%dT%H%M%SZ)"
 key="$HOME/.config/simplechat/cutover.key"
 backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
@@ -115,13 +117,13 @@ backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
 | Общая база на ревизии 0018, разделение ещё не проводилось | `./simplechat split-databases` |
 | В реестре уже есть пять, шесть или семь владельцев | `simplechat_compose run --rm -T --no-deps migrate` |
 
-При обновлении с пяти баз оставшиеся в служебной базе старые таблицы не требуют повторного переноса. Проверьте совпадение исходных данных **до запуска писателей**. Затем запустите десять приложений при закрытом шлюзе. Задание `storage-init` подготовит отдельные права для загрузки и выдачи объектов. [Проверка чтения](../check-cutover.py) запускается на хосте. Она проверяет членство и историю под ролью Chat и через закрытый канал передаёт разрешённые ключи в [одноразовый контейнер проверки](../file-delivery-probe.compose.yaml). Он читает первый байт каждого объекта и превью с теми же правами MinIO, что и File Delivery. Для проверки самого Go-сервиса после открытия шлюза скачайте тестовое вложение через приложение.
+При обновлении с пяти баз оставшиеся в служебной базе старые таблицы не требуют повторного переноса. Проверьте совпадение исходных данных **до запуска писателей**. Затем запустите одиннадцать обязательных приложений при закрытом шлюзе. Задание `storage-init` подготовит отдельные права для загрузки и выдачи объектов. [Проверка чтения](../check-cutover.py) запускается на хосте. Она проверяет членство и историю под ролью Chat и через закрытый канал передаёт разрешённые ключи в [одноразовый контейнер проверки](../file-delivery-probe.compose.yaml). Он читает первый байт каждого объекта и превью с теми же правами MinIO, что и File Delivery. Для проверки самого Go-сервиса после открытия шлюза скачайте тестовое вложение через приложение.
 
 ```sh
 backend/.venv/bin/python ops/backup/cutover.py compare "$snapshot" --key "$key"
 simplechat_compose exec -T db psql -X -U simplechat -d simplechat -c 'TABLE simplechat_databases'
 # При работающем Collector задайте SIMPLECHAT_OTLP_ENDPOINT=http://collector:4318
-simplechat_compose up -d --wait identity chat realtime calls presence media notifications file-delivery profile inbox
+simplechat_compose up -d --wait identity chat chat-write realtime calls presence media notifications file-delivery profile inbox
 # Если хотя бы один маршрут назначен Chat Read
 # simplechat_compose --profile chat-read up -d --wait --build chat-read
 backend/.venv/bin/python ops/check-cutover.py

@@ -416,21 +416,20 @@ async def test_outbox_rolls_back_with_message(
     engine: AsyncEngine,
     api: httpx.AsyncClient,
     users: tuple[Session, Session],
-    monkeypatch: pytest.MonkeyPatch,
+    chat_admin,
     database: Database,
 ) -> None:
-    from simplechat.bootstrap.journal import ServiceJournal
-
     alice, boris = users
     chat = await open_direct(api, alice, boris)
     await put(api, boris)
 
-    async def fail(*args: object, **kwargs: object) -> None:
-        raise RuntimeError("forced rollback")
-
-    monkeypatch.setattr(ServiceJournal, "append", fail)
-    with pytest.raises(RuntimeError, match="forced rollback"):
-        await send_for_read(api, alice, chat)
+    async with test_api.fail_after_journal_insert(chat_admin):
+        response = await api.post(
+            f"chats/{chat['chat_id']}/messages",
+            headers=membership(alice, chat),
+            json=command("hello"),
+        )
+        assert response.status_code == 503 and response.json() == {"code": "service_unavailable"}
     async with database.begin() as db:
         assert await db.scalar(text("SELECT count(*) FROM push_jobs")) == 0
     async with engine.connect() as chat:

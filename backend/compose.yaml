@@ -106,10 +106,7 @@ services:
       <<: [*rpc, *objects]
       SIMPLECHAT_SERVICE: chat
       WEB_CONCURRENCY: ${SIMPLECHAT_CHAT_WORKERS:-1}
-      SIMPLECHAT_CHAT_POOL_SIZE: ${SIMPLECHAT_CHAT_POOL_SIZE:-15}
-      SIMPLECHAT_CHAT_WRITE_OWNER: ${SIMPLECHAT_CHAT_WRITE_OWNER:-chat}
-      SIMPLECHAT_CHAT_ACTIONS_OWNER: ${SIMPLECHAT_CHAT_ACTIONS_OWNER:-chat}
-      SIMPLECHAT_CHAT_SEND_CONCURRENCY: ${SIMPLECHAT_CHAT_SEND_CONCURRENCY:-0}
+      SIMPLECHAT_CHAT_POOL_SIZE: ${SIMPLECHAT_CHAT_POOL_SIZE:-7}
       SIMPLECHAT_CHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_CHAT_PROFILE_RPC_KEY:-}
       SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
       SIMPLECHAT_FORWARDING: ${SIMPLECHAT_FORWARDING:-0}
@@ -151,7 +148,6 @@ services:
       SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
 
   chat-write:
-    profiles: [chat-write]
     build: {context: ., dockerfile: chat-write-go/Dockerfile}
     image: ${COMPOSE_PROJECT_NAME:-simplechat}-chat-write-go:local
     pull_policy: never
@@ -356,20 +352,9 @@ services:
           chat|chat-read) ;;
           *) echo "Invalid SIMPLECHAT_CHAT_READ_OWNER" >&2; exit 1 ;;
         esac
-        for owner in "$$SIMPLECHAT_CHAT_WRITE_OWNER" "$$SIMPLECHAT_CHAT_ACTIONS_OWNER"; do
-          case "$$owner" in
-            chat|chat-write) ;;
-            *) echo "Invalid Chat Write owner" >&2; exit 1 ;;
-          esac
-        done
-        if [ "$$SIMPLECHAT_CHAT_WRITE_OWNER" = chat-write ] || [ "$$SIMPLECHAT_CHAT_ACTIONS_OWNER" = chat-write ]; then
-          wget -qO- -T 3 http://chat-write:8000/health >/dev/null
-        fi
         exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       SIMPLECHAT_CHAT_READ_OWNER: ${SIMPLECHAT_CHAT_READ_OWNER:-chat}
-      SIMPLECHAT_CHAT_WRITE_OWNER: ${SIMPLECHAT_CHAT_WRITE_OWNER:-chat}
-      SIMPLECHAT_CHAT_ACTIONS_OWNER: ${SIMPLECHAT_CHAT_ACTIONS_OWNER:-chat}
       SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-profile}
       SIMPLECHAT_INBOX_OWNER: ${SIMPLECHAT_INBOX_OWNER:-inbox}
       SIMPLECHAT_FILES_OWNER: ${SIMPLECHAT_FILES_OWNER:-file-delivery}
@@ -377,7 +362,7 @@ services:
       identity: {condition: service_healthy}
       chat: {condition: service_healthy}
       chat-read: {condition: service_healthy, required: false}
-      chat-write: {condition: service_healthy, required: false}
+      chat-write: {condition: service_healthy}
       notifications: {condition: service_healthy}
       media: {condition: service_healthy}
       realtime: {condition: service_healthy}
@@ -408,25 +393,47 @@ services:
     ports:
       - "127.0.0.1:${SIMPLECHAT_WEB_PORT:-8443}:8443"
 
+  # The writer checks for chat_db and fixed login names. Keep the tests
+  # completely separate from the application's database cluster.
+  test-db:
+    profiles: [dev]
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: simplechat
+      POSTGRES_PASSWORD: local-dev-only
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "simplechat", "-d", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
   dev:
     profiles: [dev]
     networks: [default, events]
-    build: {context: ., target: dev}
+    build:
+      context: .
+      target: dev
+      additional_contexts:
+        writer: service:chat-write
     working_dir: /app
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
       UV_LINK_MODE: copy
       UV_PYTHON_DOWNLOADS: never
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
-      SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/simplechat
+      SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/postgres
+      SIMPLECHAT_TEST_CHAT_WRITE_GO: /usr/local/bin/chat-write
     volumes:
       - .:/app
       - ../contracts:/contracts:ro
       - ../ops/backup:/ops/backup:ro
+      - ../ops/load:/ops/load:ro
       - devtools:/opt/venv
       - devcache:/root/.cache/uv
     depends_on:
-      db:
+      test-db:
         condition: service_healthy
     command: ["uv", "run", "--frozen", "pytest", "-q"]
 

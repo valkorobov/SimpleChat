@@ -31,6 +31,8 @@ class OptionsTests(unittest.TestCase):
             limited = Stack(None)
             self.assertEqual(limited.env["SIMPLECHAT_CHAT_WORKERS"], "2")
             self.assertEqual(limited.env["SIMPLECHAT_CHAT_SEND_CONCURRENCY"], "4")
+            self.assertEqual(limited.env["SIMPLECHAT_CHAT_POOL_SIZE"], "3")
+            self.assertEqual(limited.pool_limits, {"chat": 6, "chat-write": 8})
             os.environ["LOAD_CHAT_SEND_CONCURRENCY"] = "-1"
             with self.assertRaises(ValueError):
                 Stack(None)

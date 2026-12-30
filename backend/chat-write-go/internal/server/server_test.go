@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"simplechat/chat-read/probe"
 	"simplechat/chat-read/shared"
 	"simplechat/chat-write/internal/write"
 )
@@ -224,5 +225,91 @@ func TestIncompleteProfilesNeverReachPostgres(t *testing.T) {
 	s := &Server{identity: resolver, profileKey: key}
 	if err = s.refresh(t.Context(), []string{id}); !errors.Is(err, unavailable) {
 		t.Errorf("incomplete snapshot: %v", err)
+	}
+}
+
+func TestSendFailsClosedOnAmbiguousCredentialsAndIdentityOutage(t *testing.T) {
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer identity.Close()
+	resolver, err := shared.NewResolver(identity.URL, strings.Repeat("a", 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.Close()
+	s := &Server{identity: resolver, admission: newAdmission(1)}
+	handler := s.Handler()
+	for _, duplicate := range []string{"Authorization", "X-Session-Id", ""} {
+		req := httptest.NewRequest("POST", "/v1/chats/"+id+"/messages", strings.NewReader(`{"kind":"text","client_message_id":"`+id+`","text":"test"}`))
+		req.Header.Set("X-Membership-Id", id)
+		req.Header.Set("X-SimpleChat-Client", "ios")
+		req.Header.Set("X-Session-Id", id)
+		req.Header.Set("Authorization", "Bearer test")
+		status, code := 503, "service_unavailable"
+		if duplicate != "" {
+			req.Header.Add(duplicate, req.Header.Get(duplicate))
+			status, code = 401, "invalid_session"
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != status || rec.Body.String() != `{"code":"`+code+`"}` ||
+			rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("duplicate %q: %d %s", duplicate, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestDiagnosticSend(t *testing.T) {
+	const trace = "00112233445566778899aabbccddeeff"
+	for _, mode := range []string{"0", "1"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("SIMPLECHAT_INBOX_DIAGNOSTICS", mode)
+			expected := ""
+			if mode == "1" {
+				expected = trace
+			}
+			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/internal/resolve" || r.Header.Get("X-Load-Trace") != expected {
+					t.Error("unexpected Identity trace")
+				}
+				w.WriteHeader(401)
+				w.Write([]byte(`{"code":"invalid_session"}`))
+			}))
+			defer service.Close()
+			resolver, err := shared.NewResolver(service.URL, strings.Repeat("a", 32), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resolver.Close()
+			s := &Server{identity: resolver, admission: newAdmission(1), diagnostics: probe.New()}
+			handler := s.Handler()
+			r := httptest.NewRequest("POST", "/v1/chats/"+id+"/messages", strings.NewReader(`{"text":"private body"}`))
+			r.Header.Set("X-Load-Trace", trace)
+			r.Header.Set("X-Session-Id", id)
+			r.Header.Set("X-SimpleChat-Client", "ios")
+			r.Header.Set("Authorization", "Bearer private-token")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			if rec.Code != 401 || rec.Body.String() != `{"code":"invalid_session"}` || rec.Header().Get("X-Load-Trace") != "" {
+				t.Fatal("diagnostics changed the public response")
+			}
+			rec = httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", "/internal/diagnostics", nil))
+			if mode == "0" {
+				if rec.Code != 404 {
+					t.Fatal("diagnostic endpoint enabled by default")
+				}
+				return
+			}
+			var data map[string]map[string]int64
+			if json.Unmarshal(rec.Body.Bytes(), &data) != nil || len(data) != 1 || strings.Contains(rec.Body.String(), "private") {
+				t.Fatal("unexpected diagnostic payload")
+			}
+			row := data[trace]
+			if row["identity"] <= 0 || row["total"] < row["identity"] || row["execute"] != 0 {
+				t.Fatal(row)
+			}
+		})
 	}
 }

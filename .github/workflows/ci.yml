@@ -86,7 +86,7 @@ jobs:
     env:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/simplechat
       SIMPLECHAT_TEST_REDIS_URL: redis://127.0.0.1:6379/15
-      SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/simplechat
+      SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/postgres
     defaults:
       run:
         shell: bash
@@ -110,40 +110,26 @@ jobs:
           ruff format --check
           ruff check
           mypy
-      # The Go fixture creates chat_db and sc_chat_read. Run it on the fresh
-      # service before the split migrations reserve those names.
-      - name: Compare Go Chat Read with the original Chat routes on the same PostgreSQL commits
+      # Integration tests create chat_db and the fixed service logins on a
+      # clean cluster. Only provision the persistent roles after pytest.
+      - name: Build Chat Write for every API test and verify PostgreSQL concurrency
         env:
           GOTOOLCHAIN: go1.27.1
-          SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/postgres
+        run: |
+          CGO_ENABLED=0 go -C chat-write-go build -mod=readonly -o "$RUNNER_TEMP/chat-write" ./cmd/chat-write
+          echo "SIMPLECHAT_TEST_CHAT_WRITE_GO=$RUNNER_TEMP/chat-write" >> "$GITHUB_ENV"
+          SIMPLECHAT_TEST_WRITE_POSTGRES=1 go -C chat-write-go test -race -count=1 ./internal/write
+      - name: Exercise Go Chat Write with Go Chat Read
+        env:
+          GOTOOLCHAIN: go1.27.1
           SIMPLECHAT_TEST_CHAT_READ_GO: ${{ runner.temp }}/chat-read
         run: |
           CGO_ENABLED=0 go -C chat-read-go build -mod=readonly -o "$SIMPLECHAT_TEST_CHAT_READ_GO" ./cmd/chat-read
           pytest -q -rs --tb=no tests/integration/test_chat_read.py tests/integration/test_inbox_v2.py \
             tests/integration/test_message_actions.py tests/integration/test_message_replies.py \
             tests/integration/test_forwarding.py tests/integration/test_read_receipts.py \
-            tests/integration/test_api.py::test_event_page_uses_one_snapshot_during_a_concurrent_send
-      - name: Verify Go writes, Python rollback and PostgreSQL concurrency
-        env:
-          GOTOOLCHAIN: go1.27.1
-          SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/postgres
-          SIMPLECHAT_TEST_CHAT_READ_GO: ${{ runner.temp }}/chat-read
-          SIMPLECHAT_TEST_CHAT_WRITE_GO: ${{ runner.temp }}/chat-write
-          SIMPLECHAT_FORWARDING: '1'
-        run: |
-          CGO_ENABLED=0 go -C chat-write-go build -mod=readonly -o "$SIMPLECHAT_TEST_CHAT_WRITE_GO" ./cmd/chat-write
-          SIMPLECHAT_TEST_WRITE_POSTGRES=1 go -C chat-write-go test -race -count=1 ./internal/write
-          pytest -q -rs --tb=no tests/integration/test_chat_write.py tests/integration/test_api.py tests/integration/test_groups.py tests/integration/test_forwarding.py \
-            tests/integration/test_message_actions.py tests/integration/test_message_replies.py \
-            tests/integration/test_saved_messages.py tests/integration/test_read_receipts.py
-      - name: Upgrade the legacy database, split it and rerun service migrations
-        run: |
-          for owner in IDENTITY CHAT MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do
-            export "SIMPLECHAT_${owner}_PASSWORD=$(openssl rand -hex 32)"
-          done
-          alembic upgrade head
-          python -m simplechat.bootstrap.databases --split
-          python -m simplechat.bootstrap.databases
+            tests/integration/test_chat_write.py tests/integration/test_saved_messages.py \
+            tests/integration/test_groups.py tests/integration/test_api.py
       - name: Verify the checked-in OpenAPI contract
         run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
       - name: Test container resource measurements
@@ -153,6 +139,14 @@ jobs:
         run: |
           pytest -q --tb=no --ignore=tests/integration/test_media.py \
             --junitxml="$RUNNER_TEMP/pytest.xml"
+      - name: Upgrade the legacy database, split it and rerun service migrations
+        run: |
+          for owner in IDENTITY CHAT CHAT_WRITE MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do
+            export "SIMPLECHAT_${owner}_PASSWORD=$(openssl rand -hex 32)"
+          done
+          alembic upgrade head
+          python -m simplechat.bootstrap.databases --split
+          python -m simplechat.bootstrap.databases
       - name: Strip exception details and captured output from failed test reports
         if: failure() && steps.pytest.outcome == 'failure'
         id: redact
@@ -258,15 +252,6 @@ jobs:
         run: |
           ./simplechat backend-up
           ./simplechat check-services --chat-read both
-      - name: Exercise Go Chat Write with both Go read routes
-        env:
-          SIMPLECHAT_CHAT_READ_OWNER: chat-read
-          SIMPLECHAT_INBOX_SNAPSHOT_OWNER: chat-read
-          SIMPLECHAT_CHAT_WRITE_OWNER: chat-write
-          SIMPLECHAT_CHAT_ACTIONS_OWNER: chat-write
-        run: |
-          ./simplechat backend-up
-          ./simplechat check-services --chat-read both --chat-write all
       - name: Exercise Calls and Realtime with the pilot enabled
         env:
           SIMPLECHAT_CALLS: '1'
@@ -295,4 +280,4 @@ jobs:
           pnpm --dir client run test:e2e --browser=chromium webPush.spec.ts --grep 'Групповой звонок доступен'
       - name: Stop the disposable stack
         if: always()
-        run: docker compose -f backend/compose.yaml --profile chat-read --profile chat-write down --volumes --remove-orphans
+        run: docker compose -f backend/compose.yaml --profile chat-read --profile dev down --volumes --remove-orphans

@@ -146,10 +146,10 @@ func (o *operation) lockChats(both bool) error {
 			FROM direct_chats WHERE chat_id=$1`, o.ChatID)
 		b.Queue("SELECT id FROM chats WHERE id=$1 FOR UPDATE", o.ChatID)
 	}
-	if err := o.tx.SendBatch(o.ctx, b).Close(); err != nil {
+	if err := o.tx.SendBatch(o.stage("lock_chats"), b).Close(); err != nil {
 		return err
 	}
-	mid, role, group, blocked, err := shared.Access(o.ctx, o.tx, o.Actor, o.ChatID)
+	mid, role, group, blocked, err := shared.Access(o.stage("access"), o.tx, o.Actor, o.ChatID)
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,13 @@ func (o *operation) lockChats(both bool) error {
 func (o *operation) view(status int) error {
 	if o.probe != nil {
 		start := time.Now()
-		defer func() { o.probe.view.Add(time.Since(start).Microseconds()) }()
+		defer func() {
+			us := time.Since(start).Microseconds()
+			o.probe.view.Add(us)
+			if values := Timings(o.ctx); values != nil {
+				values["view"] += us
+			}
+		}()
 	}
 	message, err := shared.MessageWithAccess(o.ctx, o.tx, o.Actor, o.ChatID, o.MessageID, o.access.role, o.access.group, o.access.blocked)
 	if err != nil {
@@ -183,14 +189,14 @@ func (o *operation) advance(reveal bool) (int64, error) {
 		query = `WITH reveal AS (UPDATE memberships SET hidden=false WHERE chat_id=$1 AND hidden) ` + advance
 	}
 	var seq int64
-	err := o.tx.QueryRow(o.ctx, query, o.ChatID).Scan(&seq)
+	err := o.tx.QueryRow(o.stage("advance"), query, o.ChatID).Scan(&seq)
 	return seq, err
 }
 
 func (o *operation) changed(seq int64, event string, status int) error {
 	// NOTIFY becomes visible at COMMIT. The durable queue, not the signal,
 	// is authoritative if the publisher or listener is down.
-	_, err := o.tx.Exec(o.ctx, `
+	_, err := o.tx.Exec(o.stage("journal"), `
 		WITH journal AS (
 			INSERT INTO chat_events(chat_id,seq,kind,entity_id) VALUES ($1,$2,$3::text,$4)
 		), hint AS (

@@ -64,7 +64,7 @@ def _routes():
 ROUTES = tuple(_routes())
 
 
-def route_owner(method, path, *, chat_read="chat", chat_write="chat", chat_actions="chat"):
+def route_owner(method, path, *, chat_read="chat"):
     for owner, required, patterns in ROUTES:
         if required and method not in required:
             continue
@@ -72,10 +72,8 @@ def route_owner(method, path, *, chat_read="chat", chat_write="chat", chat_actio
             if patterns.search(path):
                 if owner in ("chat-read-get", "chat-read-post"):
                     return chat_read
-                if owner == "chat-write":
-                    return chat_write
                 if owner in ("chat-actions", "chat-reactions"):
-                    return chat_actions
+                    return "chat-write"
                 return owner
         elif any(fnmatchcase(path, pattern) for pattern in patterns):
             return owner
@@ -88,6 +86,7 @@ class Cluster:
     engines: dict[str, AsyncEngine]
     go_reader_url: str | None = field(default=None, repr=False)
 
+    # Only the read-only verification of the second, restored DB lacks a writer.
     go_writer_url: str | None = field(default=None, repr=False)
 
     def config(self, owner):
@@ -150,15 +149,12 @@ class Gateway(FastAPI):
         self.broker = broker
         self.cluster = cluster
         self.chat_read = os.environ["SIMPLECHAT_CHAT_READ_OWNER"]
-        self.chat_write = self.chat_actions = "chat-write" if cluster.go_writer_url else "chat"
 
     async def __call__(self, scope, receive, send):
         owner = route_owner(
             scope.get("method", "GET"),
             scope["path"],
             chat_read=self.chat_read,
-            chat_write=self.chat_write,
-            chat_actions=self.chat_actions,
         )
         # Compose exercises the separate File Delivery server.
         if owner == "file-delivery":

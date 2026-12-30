@@ -37,16 +37,13 @@ async def forwarding_disabled(app, monkeypatch):
     # A running Go process cannot see changes to the parent environment.
     with monkeypatch.context() as patch:
         patch.delenv("SIMPLECHAT_FORWARDING", raising=False)
-        if app.cluster.go_writer_url:
-            async with go_service(
-                app.cluster.go_writer_url,
-                app.cluster.settings.web_origin,
-                app.apps["identity"],
-                writer=True,
-            ) as service:
-                patch.setitem(app.apps, "chat-write", service)
-                yield
-        else:
+        async with go_service(
+            app.cluster.go_writer_url,
+            app.cluster.settings.web_origin,
+            app.apps["identity"],
+            writer=True,
+        ) as service:
+            patch.setitem(app.apps, "chat-write", service)
             yield
 
 

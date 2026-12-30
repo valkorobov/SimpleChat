@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"simplechat/chat-read/internal/query"
+	"simplechat/chat-read/probe"
 )
 
 type endpoint struct {
@@ -130,6 +131,9 @@ func (r *Resolver) attempt(ctx context.Context, dest endpoint, payload []byte) (
 	}
 	req.Header.Set("X-Internal-Token", dest.token)
 	req.Header.Set("Content-Type", "application/json")
+	if id := probe.TraceID(ctx); id != "" && dest.path == "/internal/resolve" {
+		req.Header.Set("X-Load-Trace", id)
+	}
 	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(req.Header))
 	resp, err := r.client.Do(req)
 	if err != nil {

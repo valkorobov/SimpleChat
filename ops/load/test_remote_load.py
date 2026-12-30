@@ -14,41 +14,48 @@ from fixture import Stack
 
 
 class RemoteTests(unittest.IsolatedAsyncioTestCase):
-    async def test_writer_ownership_pool_and_container_identity(self):
-        with patch.dict(os.environ, {}, clear=True):
-            os.environ["LOAD_CHAT_READ"] = "both"
-            os.environ["SIMPLECHAT_CHAT_WRITE_PASSWORD"] = "live"
-            for mode, send, actions in (
-                ("off", "chat", "chat"),
-                ("send", "chat-write", "chat"),
-                ("all", "chat-write", "chat-write"),
-            ):
-                os.environ["LOAD_CHAT_WRITE"] = mode
+    async def test_writer_is_always_go_and_has_isolated_credentials(self):
+        for mode, budget in (("off", 15), ("both", 30)):
+            with patch.dict(os.environ, {"LOAD_CHAT_READ": mode}, clear=True):
+                keys = (
+                    "SIMPLECHAT_CHAT_WRITE_PASSWORD",
+                    "SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY",
+                    "SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY",
+                )
+                os.environ.update(dict.fromkeys(keys, "live"))
                 stack = Stack(None)
-                self.assertEqual(sum(stack.pool_limits.values()), 30)
-                self.assertEqual("chat-write" in stack.command, mode != "off")
-                self.assertNotEqual(stack.env.get("SIMPLECHAT_CHAT_WRITE_PASSWORD"), "live")
-                self.assertEqual(stack.env["SIMPLECHAT_CHAT_WRITE_OWNER"], send)
-                self.assertEqual(stack.env["SIMPLECHAT_CHAT_ACTIONS_OWNER"], actions)
-                services = "chat\nchat-read\napi" + ("\nchat-write" if mode != "off" else "")
-                stack.compose = AsyncMock(side_effect=[services, send, actions, "container"])
-                with patch(
-                    "read_metrics.inspect", side_effect=["id /usr/local/bin/chat-write", "id"]
-                ):
-                    await stack.verify_writer()
-                if mode != "off":
-                    self.assertEqual(len(stack.writer_source), 64)
-                    self.assertEqual(stack.writer_image, "id")
-                    stack.compose = AsyncMock(side_effect=[services, send, actions, "container"])
-                    with patch("read_metrics.inspect", side_effect=["id uvicorn", "id"]):
-                        with self.assertRaises(RuntimeError):
-                            await stack.verify_writer()
-                stack.compose = AsyncMock(side_effect=[services, "wrong"])
-                with self.assertRaises(RuntimeError):
-                    await stack.verify_writer()
-            os.environ["LOAD_CHAT_WRITE"] = "unknown"
-            with self.assertRaises(ValueError):
-                Stack(None)
+            self.assertEqual(sum(stack.pool_limits.values()), budget)
+            self.assertEqual(stack.env["SIMPLECHAT_CHAT_POOL_SIZE"], "7")
+            self.assertEqual(stack.env["SIMPLECHAT_CHAT_WRITE_POOL_SIZE"], "8")
+            self.assertNotIn("chat-write", stack.command)
+            secrets = {stack.env[key] for key in keys}
+            self.assertEqual(len(secrets), 3)
+            self.assertNotIn("live", secrets)
+            self.assertEqual(len(stack.writer_source), 64)
+            stack.compose = AsyncMock(side_effect=["container", "7", "8", "0"])
+            with patch("read_metrics.inspect", side_effect=["id /usr/local/bin/chat-write", "id"]):
+                await stack.verify_writer()
+            self.assertEqual(stack.writer_image, "id")
+            stack.compose = AsyncMock(side_effect=["container", "15"])
+            with (
+                patch("read_metrics.inspect", side_effect=["id /usr/local/bin/chat-write", "id"]),
+                self.assertRaisesRegex(RuntimeError, "CHAT_POOL_SIZE"),
+            ):
+                await stack.verify_writer()
+
+    async def test_missing_extra_or_incorrect_writer_fails_verification(self):
+        stack = Stack(None)
+        for containers in ("", "one\ntwo"):
+            stack.compose = AsyncMock(return_value=containers)
+            with self.assertRaises(RuntimeError):
+                await stack.verify_writer()
+        stack.compose = AsyncMock(return_value="container")
+        for actual in ("id uvicorn", "different /usr/local/bin/chat-write"):
+            with (
+                patch("read_metrics.inspect", side_effect=[actual, "id"]),
+                self.assertRaises(RuntimeError),
+            ):
+                await stack.verify_writer()
 
     async def test_only_explicit_owner_controls_cross_the_fixture_boundary(self):
         for mode, public, snapshot in (

@@ -3,8 +3,8 @@
 Run from the backend directory with
 docker compose exec -T identity python - < ../ops/check-services.py
 Add --media after the dash once ClamAV has downloaded its signatures.
-Add --chat-read [both|public|snapshot|off] or --chat-write [all|send|actions|off]
-to exercise the expected routing. With --traces verify the actual HTTP owners.
+Go Chat Write is always checked. Add --chat-read [both|public|snapshot|off]
+to exercise read routing. With --traces verify the actual HTTP owners.
 """
 
 import argparse
@@ -50,11 +50,8 @@ async def register(api: httpx.AsyncClient, code: str) -> tuple[Headers, str]:
     return headers, session["profile"]["account_id"]
 
 
-async def check_trace(
-    trace_id: str, forbidden: list[str], *, reader_enabled: bool, write_mode: str | None
-) -> None:
+async def check_trace(trace_id: str, forbidden: list[str], *, reader_enabled: bool) -> None:
     """Check all three signals through the same Grafana read path used by a developer."""
-    sender = "chat-write" if write_mode in ("send", "all") else "chat"
     async with (
         httpx.AsyncClient(
             base_url="http://grafana:3000/api/datasources/proxy/uid/", trust_env=False
@@ -93,7 +90,7 @@ async def check_trace(
                 raise RuntimeError("Missing Kafka span link")
             logs = await grafana.get(
                 "loki/loki/api/v1/query_range",
-                params={"query": f'{{service_name="{sender}"}} | trace_id="{trace_id}"'},
+                params={"query": f'{{service_name="chat-write"}} | trace_id="{trace_id}"'},
             )
             metrics = await grafana.get(
                 "prometheus/api/v1/query",
@@ -103,7 +100,7 @@ async def check_trace(
             rates = await grafana.get(
                 "tempo/api/metrics/query_range",
                 params={
-                    "q": f'{{resource.service.name="{sender}"}} | rate()',
+                    "q": '{resource.service.name="chat-write"} | rate()',
                     "start": now - 180,
                     "end": now,
                     "step": "10s",
@@ -119,6 +116,7 @@ async def check_trace(
             expected = {
                 "identity",
                 "chat",
+                "chat-write",
                 "realtime",
                 "calls",
                 "media",
@@ -130,13 +128,27 @@ async def check_trace(
             }
             if reader_enabled:
                 expected.add("chat-read")
-            if write_mode not in (None, "off"):
-                expected.add("chat-write")
             if expected <= {row["metric"]["job"].removeprefix("simplechat/") for row in count}:
                 print(
                     f"Grafana trace, TraceQL metrics, Loki correlation and {len(expected)} services passed"
                 )
                 return
+
+
+@asynccontextmanager
+async def check_write_routing(api: httpx.AsyncClient) -> AsyncIterator[None]:
+    """Count the send and retry, edit and conflict, reaction pair, and deletion."""
+    counters = "http://chat-write:8000/internal/admission"
+    before = (await api.get(counters)).raise_for_status().json()
+    yield
+    after = (await api.get(counters)).raise_for_status().json()
+    if (
+        after["instance"] != before["instance"]
+        or after["admitted"] - before["admitted"] != 2
+        or after["actions"] - before["actions"] != 5
+    ):
+        raise RuntimeError("Unexpected Chat Write routing or concurrent changes")
+    print("Go Chat Write handled send, retry and all five action requests")
 
 
 async def check_messages(
@@ -146,7 +158,6 @@ async def check_messages(
     chat_id: str,
     traces: bool,
     chat_read: str | None,
-    chat_write: str | None,
 ) -> None:
     path = f"chats/{chat_id}"
     ticket = (await api.post("sessions/ws-tickets", headers=reader)).raise_for_status().json()
@@ -189,7 +200,6 @@ async def check_messages(
                 sender["X-Session-Id"],
             ],
             reader_enabled=chat_read not in (None, "off"),
-            write_mode=chat_write,
         )
 
     events = (await api.get(path + "/events?after=0", headers=reader)).raise_for_status()
@@ -247,12 +257,11 @@ async def check_messages(
     if state["unread_count"] or peer["read_receipts"] != expected:
         raise RuntimeError("Read acknowledgement was not recorded")
     print("Registration, direct chat, send/retry, WebSocket, delta and read receipt passed")
-    if chat_write is not None:
-        await check_actions(api, sender, chat_write, response, traces)
+    await check_actions(api, sender, response, traces)
 
 
 async def check_actions(
-    api: httpx.AsyncClient, sender: Headers, mode: str, created: httpx.Response, traces: bool
+    api: httpx.AsyncClient, sender: Headers, created: httpx.Response, traces: bool
 ) -> None:
     message = created.json()
     path = "messages/" + message["message_id"]
@@ -281,8 +290,6 @@ async def check_actions(
     if not delete.json().get("deleted_at") or delete.json()["text"]:
         raise RuntimeError("Missing deletion marker")
     if traces:
-        send = "chat-write" if mode in ("send", "all") else "chat"
-        actions = "chat-write" if mode in ("actions", "all") else "chat"
         forbidden = [
             message["chat_id"],
             message["message_id"],
@@ -292,14 +299,14 @@ async def check_actions(
             sender["X-Session-Id"],
         ]
         async with asyncio.TaskGroup() as jobs:
-            for response, owner, route in (
-                (created, send, "POST /v1/chats/{chat_id}/messages"),
-                (edit, actions, "PATCH /v1/messages/{message_id}"),
-                (delete, actions, "DELETE /v1/messages/{message_id}"),
-                (put, actions, "PUT /v1/messages/{message_id}/reactions/{emoji_id}"),
-                (remove, actions, "DELETE /v1/messages/{message_id}/reactions/{emoji_id}"),
+            for response, route in (
+                (created, "POST /v1/chats/{chat_id}/messages"),
+                (edit, "PATCH /v1/messages/{message_id}"),
+                (delete, "DELETE /v1/messages/{message_id}"),
+                (put, "PUT /v1/messages/{message_id}/reactions/{emoji_id}"),
+                (remove, "DELETE /v1/messages/{message_id}/reactions/{emoji_id}"),
             ):
-                expected = {(owner, route), ("identity", "POST /internal/resolve")}
+                expected = {("chat-write", route), ("identity", "POST /internal/resolve")}
                 jobs.create_task(check_route_trace(response, forbidden, expected))
     print("Edit, conflict, reactions and deletion passed")
 
@@ -474,14 +481,11 @@ async def main(
     traces: bool,
     calls: bool,
     chat_read: str | None,
-    chat_write: str | None,
 ) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
-        services = {"chat"}
+        services = {"chat", "chat-write"}
         if chat_read not in (None, "off"):
             services.add("chat-read")
-        if chat_write not in (None, "off"):
-            services.add("chat-write")
         for service in services:
             health = await api.get(f"http://{service}:8000/health")
             if health.raise_for_status().json().get("service") != service:
@@ -528,20 +532,8 @@ async def main(
         response = await api.post("chats/direct", headers=sender, json={"account_id": peer})
         chat = response.raise_for_status().json()
         sender["X-Membership-Id"] = chat["membership_id"]
-        counters = "http://chat-write:8000/internal/admission"
-        if "chat-write" in services:
-            before = (await api.get(counters)).raise_for_status().json()
-        await check_messages(api, sender, reader, chat["chat_id"], traces, chat_read, chat_write)
-        if "chat-write" in services:
-            after = (await api.get(counters)).raise_for_status().json()
-            if (
-                after["instance"] != before["instance"]
-                or after["admitted"] - before["admitted"]
-                != (2 if chat_write in ("send", "all") else 0)
-                or after["actions"] - before["actions"]
-                != (5 if chat_write in ("actions", "all") else 0)
-            ):
-                raise RuntimeError(f"Unexpected Chat Write routing in {chat_write} mode")
+        async with check_write_routing(api):
+            await check_messages(api, sender, reader, chat["chat_id"], traces, chat_read)
         if calls:
             await check_calls(api, sender, reader, chat["chat_id"])
         if media:
@@ -574,13 +566,6 @@ if __name__ == "__main__":
         help="Exercise Chat Read and check routing against the selected mode",
     )
     parser.add_argument(
-        "--chat-write",
-        nargs="?",
-        const="all",
-        choices=("off", "send", "actions", "all"),
-        help="Exercise Chat Write and check routing against the selected mode",
-    )
-    parser.add_argument(
         "--traces", action="store_true", help="Verify Grafana and all three signals"
     )
     options = parser.parse_args()
@@ -591,6 +576,5 @@ if __name__ == "__main__":
             options.traces,
             options.calls,
             options.chat_read,
-            options.chat_write,
         )
     )

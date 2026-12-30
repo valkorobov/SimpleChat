@@ -8,8 +8,6 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from simplechat.bootstrap.journal import ServiceJournal
-from simplechat.shared.errors import AppError
 from tests.integration import test_api
 from tests.integration.test_api import auth, open_direct
 
@@ -18,7 +16,7 @@ LOAD_DIR = Path(__file__).resolve().parents[3] / "ops" / "load"
 api, admin, users = test_api.api, test_api.admin, test_api.users
 
 
-async def test_recover_before_and_after_commit(app, api, cluster, users, monkeypatch):
+async def test_recover_before_and_after_commit(app, api, cluster, users, monkeypatch, chat_admin):
     monkeypatch.syspath_prepend(str(LOAD_DIR))
     from run import Load
     from send_audit import reconcile, replay
@@ -38,12 +36,6 @@ async def test_recover_before_and_after_commit(app, api, cluster, users, monkeyp
             raise httpx.ReadTimeout("Lost response after commit")
         return response
 
-    original = ServiceJournal.append
-
-    async def rollback(*args, **kwargs):
-        await original(*args, **kwargs)
-        raise AppError("service_unavailable", 503)
-
     async with (
         httpx.AsyncClient(
             base_url="https://chat.test",
@@ -57,8 +49,7 @@ async def test_recover_before_and_after_commit(app, api, cluster, users, monkeyp
         pushes = text("SELECT count(*) FROM service_inbox WHERE consumer='notifications.v1'")
         before = await notifications.scalar(pushes)
         load = Load(client, data, None, None)
-        with monkeypatch.context() as patch:
-            patch.setattr(ServiceJournal, "append", rollback)
+        async with test_api.fail_after_journal_insert(chat_admin):
             await load.send("private", 0, 0, perf_counter())
         await load.send("private", 1, 0, perf_counter())
         assert not load.accepted

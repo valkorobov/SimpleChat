@@ -17,6 +17,7 @@ import (
 
 	"simplechat/chat-read/internal/observe"
 	"simplechat/chat-read/internal/query"
+	"simplechat/chat-read/probe"
 )
 
 //go:embed grants.sql
@@ -27,6 +28,7 @@ type Server struct {
 	identity         *Resolver
 	origin, inboxKey string
 	monitor          *observe.Monitor
+	diagnostics      *probe.Store
 }
 
 func env(key, fallback string) string {
@@ -66,6 +68,10 @@ func New(ctx context.Context, monitor *observe.Monitor) (*Server, error) {
 	cfg.MaxConns = 15
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.AfterConnect = verifyReader
+	diagnostics := probe.New()
+	if diagnostics != nil {
+		cfg.ConnConfig.Tracer = query.Diagnostics{}
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, errors.New("cannot initialize Chat Read pool")
@@ -74,7 +80,7 @@ func New(ctx context.Context, monitor *observe.Monitor) (*Server, error) {
 		pool.Close()
 		return nil, errors.New("cannot verify Chat Read database")
 	}
-	return &Server{pool: pool, identity: resolver, origin: strings.TrimSuffix(origin, "/"), inboxKey: key, monitor: monitor}, nil
+	return &Server{pool: pool, identity: resolver, origin: strings.TrimSuffix(origin, "/"), inboxKey: key, monitor: monitor, diagnostics: diagnostics}, nil
 }
 
 func (s *Server) Close() {
@@ -87,17 +93,18 @@ type public func(*http.Request, string, string) (read, error)
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.diagnostics.Register(mux)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		respond(w, query.Record{"service": "chat-read"}, s.pool.Ping(ctx))
 	})
-	mux.HandleFunc("GET /v1/chats/{chat_id}/messages", s.public(history))
+	mux.HandleFunc("GET /v1/chats/{chat_id}/messages", s.measure(s.public(history)))
 	mux.HandleFunc("GET /v1/chats/{chat_id}/messages/{message_id}/context", s.public(messageContext))
 	mux.HandleFunc("GET /v1/chats/{chat_id}/events", s.public(events))
 	mux.HandleFunc("POST /v1/chats/{chat_id}/forward-origins", s.public(origins))
-	mux.HandleFunc("POST /internal/inbox/snapshot", s.private(false))
-	mux.HandleFunc("POST /internal/inbox/snapshot-v2", s.private(true))
+	mux.HandleFunc("POST /internal/inbox/snapshot", s.measure(s.private(false)))
+	mux.HandleFunc("POST /internal/inbox/snapshot-v2", s.measure(s.private(true)))
 	return s.monitor.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -116,7 +123,9 @@ func (s *Server) public(parse public) http.HandlerFunc {
 			respond(w, nil, err)
 			return
 		}
+		done := measureStage(w, "identity")
 		actor, err := s.identity.ResolveSession(r.Context(), input)
+		done()
 		if err != nil {
 			respond(w, nil, err)
 			return
@@ -138,7 +147,9 @@ func (s *Server) private(v2 bool) http.HandlerFunc {
 			respond(w, nil, query.Fail(403, "forbidden"))
 			return
 		}
+		done := measureStage(w, "decode")
 		op, err := snapshot(r, v2)
+		done()
 		s.execute(w, r, op, err)
 	}
 }
@@ -153,7 +164,9 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, op read, err er
 	var result any
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err = pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+		done := measureStage(w, "query")
 		result, err = op(ctx, tx)
+		done()
 		return err
 	})
 	var publicErr *query.Error
@@ -164,6 +177,7 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, op read, err er
 }
 
 func respond(w http.ResponseWriter, result any, err error) {
+	done := measureStage(w, "encode")
 	status := 200
 	var body []byte
 	if err == nil {
@@ -177,7 +191,14 @@ func respond(w http.ResponseWriter, result any, err error) {
 		status = e.Status
 		body, _ = json.Marshal(query.Record{"code": e.Code})
 	}
+	done()
+	done = measureStage(w, "write")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(body)
+	n, _ := w.Write(body)
+	done()
+	if out, ok := w.(*measuredResponse); ok {
+		out.values["response_bytes"] = int64(n)
+		out.values["status"] = int64(status)
+	}
 }

@@ -25,7 +25,7 @@ func (o *operation) receipt() (bool, error) {
 		FROM (VALUES(1)) anchor
 		LEFT JOIN messages m ON m.sender_id=$1 AND m.client_message_id=$2
 		LEFT JOIN media_assets a ON a.owner_id=$1 AND a.forward_key=$2`, o.Actor, o.ClientID)
-	results := o.tx.SendBatch(o.ctx, b)
+	results := o.tx.SendBatch(o.stage("receipt"), b)
 	defer results.Close()
 	if _, err := results.Exec(); err != nil {
 		return false, err
@@ -102,7 +102,7 @@ func (o *operation) send() error {
 	if err != nil {
 		return err
 	}
-	tag, err := o.tx.Exec(o.ctx, `
+	tag, err := o.tx.Exec(o.stage("insert"), `
 		INSERT INTO messages (
 			id, chat_id, sender_id, client_message_id, submission_digest, reply_to_message_id,
 			forward_author, origin_chat, origin_message, origin_title, kind, asset_id,

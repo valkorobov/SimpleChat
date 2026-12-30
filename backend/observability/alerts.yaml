@@ -48,6 +48,7 @@ groups:
         expr: |
           absent(simplechat_service_up{job="simplechat/identity"} == 1) or
           absent(simplechat_service_up{job="simplechat/chat"} == 1) or
+          absent(simplechat_service_up{job="simplechat/chat-write"} == 1) or
           absent(simplechat_service_up{job="simplechat/media"} == 1) or
           absent(simplechat_service_up{job="simplechat/realtime"} == 1) or
           absent(simplechat_service_up{job="simplechat/calls"} == 1) or

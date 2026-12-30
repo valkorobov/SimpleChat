@@ -38,7 +38,6 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
             read_mode="off",
             read_impl=None,
             reader_source=None,
-            write_mode="all",
             writer_source="go",
             writer_image="image",
             pool_limits={"chat": 7, "chat-write": 8},
@@ -52,6 +51,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         report = await load.report(db, True, stack)
         self.assertEqual(list(violations(report)), [])
         self.assertEqual(report["chat_write"], "all")
+        self.assertEqual(report["chat_write_impl"], "go")
         self.assertEqual(report["chat_write_sha256"], "go")
         self.assertEqual(report["scheduled"], 380)
 
@@ -63,10 +63,9 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
             read_mode="off",
             read_impl=None,
             reader_source=None,
-            write_mode="off",
-            writer_source=None,
-            writer_image=None,
-            pool_limits={"chat": 30},
+            writer_source="go",
+            writer_image="image",
+            pool_limits={"chat": 6, "chat-write": 8},
             send_concurrency=4,
             chat_workers=2,
             ratio=None,

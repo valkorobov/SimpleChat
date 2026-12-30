@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"simplechat/chat-read/probe"
 	"simplechat/chat-read/shared"
 	"simplechat/chat-write/internal/write"
 )
@@ -31,6 +32,7 @@ type Server struct {
 	monitor            *shared.Monitor
 	admission          *admission
 	engine             write.Engine
+	diagnostics        *probe.Store
 }
 
 func env(key, fallback string) string {
@@ -81,10 +83,11 @@ func New(ctx context.Context, monitor *shared.Monitor) (*Server, error) {
 	cfg.MaxConns = int32(maxConn)
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.ConnConfig.RuntimeParams["application_name"] = "chat-write"
-	var probe *write.Probe
-	if os.Getenv("SIMPLECHAT_INBOX_DIAGNOSTICS") == "1" {
-		probe = &write.Probe{}
-		cfg.ConnConfig.Tracer = probe
+	diagnostics := probe.New()
+	var tracer *write.Probe
+	if diagnostics != nil {
+		tracer = &write.Probe{}
+		cfg.ConnConfig.Tracer = tracer
 	}
 	cfg.AfterConnect = verifyWriter
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -96,7 +99,8 @@ func New(ctx context.Context, monitor *shared.Monitor) (*Server, error) {
 		return nil, errors.New("cannot verify Chat Write database")
 	}
 	s := &Server{pool: pool, identity: resolver, profileKey: profile, origin: origin, monitor: monitor, admission: newAdmission(slots)}
-	s.engine = write.Engine{Pool: pool, Refresh: s.refresh, Probe: probe}
+	s.diagnostics = diagnostics
+	s.engine = write.Engine{Pool: pool, Refresh: s.refresh, Probe: tracer}
 	return s, nil
 }
 
@@ -104,6 +108,7 @@ func (s *Server) Close() { s.identity.Close(); s.pool.Close() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.diagnostics.Register(mux)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -134,6 +139,17 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) mutation(op string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		var values map[string]int64
+		if id := s.diagnostics.Trace(r); op == "send" && id != "" {
+			start := time.Now()
+			ctx, timings := write.WithTimings(probe.WithTrace(r.Context(), id))
+			r = r.WithContext(ctx)
+			values = timings
+			defer func() {
+				values["total"] = time.Since(start).Microseconds()
+				s.diagnostics.Put(id, values)
+			}()
+		}
 		body, err := readFields(r, op)
 		if err != nil {
 			respond(w, 0, nil, err)
@@ -150,7 +166,11 @@ func (s *Server) mutation(op string) http.HandlerFunc {
 		}
 		start := time.Now()
 		actor, err := s.identity.Authenticate(r, s.origin)
-		s.admission.identityUS.Add(time.Since(start).Microseconds())
+		identity := time.Since(start).Microseconds()
+		s.admission.identityUS.Add(identity)
+		if values != nil {
+			values["identity"] = identity
+		}
 		if err != nil {
 			respond(w, 0, nil, err)
 			return
@@ -164,7 +184,11 @@ func (s *Server) mutation(op string) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		status, result, err := s.engine.Execute(ctx, cmd)
-		s.admission.executeUS.Add(time.Since(start).Microseconds())
+		execute := time.Since(start).Microseconds()
+		s.admission.executeUS.Add(execute)
+		if values != nil {
+			values["execute"] = execute
+		}
 		var public *shared.Error
 		if err != nil && !errors.As(err, &public) {
 			s.monitor.Failure(ctx, "postgres")
