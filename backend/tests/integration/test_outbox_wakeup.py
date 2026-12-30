@@ -97,3 +97,44 @@ async def test_publisher_reconciles_commits_without_local_hints(engine, monkeypa
             await worker
     producer.send.assert_awaited_once()
     producer.stop.assert_awaited_once()
+
+
+async def test_chat_write_listener_requires_commit_and_resubscribes(engine, monkeypatch):
+    ready = asyncio.Event()
+    listeners = []
+    connect = transport.asyncpg.connect
+
+    async def observe(*args, **kwargs):
+        conn = await connect(*args, **kwargs)
+        if kwargs.get("server_settings", {}).get("application_name") == "chat-write-listener":
+            listeners.append(conn)
+        return conn
+
+    monkeypatch.setattr(transport.asyncpg, "connect", observe)
+    monkeypatch.setattr(transport.dead_letters, "jitter", lambda _: 0)
+    listener = asyncio.create_task(
+        transport._listen_chat_write(engine.url.render_as_string(hide_password=False), ready)
+    )
+    notify = text("SELECT pg_notify('chat_write_outbox','')")
+    try:
+        async with asyncio.timeout(5):
+            for attempt in (1, 2):
+                # The first wake on each connection reconciles missed commits.
+                await ready.wait()
+                assert len(listeners) == attempt
+                ready.clear()
+                async with engine.begin() as writer:
+                    await writer.execute(notify)
+                    await writer.rollback()
+                async with engine.begin() as writer:
+                    await writer.execute(notify)
+                    assert not ready.is_set()
+                await ready.wait()
+                ready.clear()
+                if attempt == 1:
+                    listeners[0].terminate()
+    finally:
+        listener.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await listener
+    assert all(conn.is_closed() for conn in listeners)

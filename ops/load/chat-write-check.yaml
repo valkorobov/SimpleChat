@@ -1,0 +1,5 @@
+# Observe COMMIT only in the functional test. The benchmark and normal
+# deployment keep PostgreSQL's standard settings.
+services:
+  db:
+    command: ["postgres", "-c", "track_commit_timestamp=on"]

@@ -105,14 +105,16 @@ def create_app(config: Settings) -> FastAPI:
     service = config.service
     observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
     owner = DATABASES[service]
+    listen_url = config.database_url if service == "chat" and config.chat_write_enabled else None
+    # Reserve one connection per Chat worker for cross-process commit hints.
+    budget = config.chat_pool_size - int(bool(listen_url)) if service == "chat" else 15
     engine = (
-        # Two Chat processes and Chat + Chat Read both allow up to 30 connections.
         create_async_engine(
             config.database_url,
             pool_pre_ping=True,
             hide_parameters=True,
-            pool_size=5,
-            max_overflow=10,
+            pool_size=min(5, budget),
+            max_overflow=max(0, budget - 5),
         )
         if owner
         else None
@@ -176,7 +178,7 @@ def create_app(config: Settings) -> FastAPI:
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
-                    workers.append(group.create_task(transport.publish(database)))
+                    workers.append(group.create_task(transport.publish(database, listen_url)))
                 if service in {"identity", "chat"}:
                     from simplechat.bootstrap.maintenance import _purge, _purge_journal
 

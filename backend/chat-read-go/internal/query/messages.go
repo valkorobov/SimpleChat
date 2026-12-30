@@ -159,3 +159,28 @@ func Context(ctx context.Context, tx pgx.Tx, actor, chat, message string) (any, 
 		"items": items, "has_before": hasBefore, "has_after": len(after) > radius,
 	}, nil
 }
+
+// CurrentAccess supplies the same visibility and moderation flags to the
+// writer. A write must already hold the conversation lock.
+func CurrentAccess(ctx context.Context, tx pgx.Tx, actor, chat string) (string, string, bool, bool, error) {
+	a, err := authorizeRead(ctx, tx, actor, chat, false)
+	return a.membership, a.role, a.group, a.blocked, err
+}
+
+// MessageWithAccess serializes one mutation result before its transaction
+// commits. The caller has already checked membership under the chat lock.
+func MessageWithAccess(ctx context.Context, tx pgx.Tx, actor, chat, message, role string, group, blocked bool) (any, error) {
+	access := messageAccess{role: role, group: group, blocked: blocked}
+	rows, err := readMessages(ctx, tx, messageSelect+"AND id=$2", chat, message)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 {
+		return nil, Fail(404, "message_not_found")
+	}
+	views, err := messageViews(ctx, tx, actor, chat, access, rows)
+	if err != nil {
+		return nil, err
+	}
+	return views[0], nil
+}

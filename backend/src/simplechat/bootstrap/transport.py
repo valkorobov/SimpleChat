@@ -13,6 +13,7 @@ from itertools import chain
 from typing import Any, cast
 from uuid import UUID
 
+import asyncpg
 import httpx
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from fastapi import Request
@@ -81,6 +82,7 @@ _SHARED = {
         *_CLIENTS.values(),
         "FILES_IDENTITY_RPC_KEY",
         "CHAT_READ_IDENTITY_RPC_KEY",
+        "CHAT_WRITE_IDENTITY_RPC_KEY",
     ),
     "/internal/security-preview": ("INBOX_IDENTITY_RPC_KEY",),
     # Old Realtime may own presence during a rollback.
@@ -98,11 +100,15 @@ def _token(name: str) -> str:
 async def internal_auth(request: Request) -> None:
     values = request.headers.getlist("x-internal-token")
     path = request.scope["path"]
-    keys = (
-        (_SCOPED[path][1],)
-        if path in _SCOPED and path not in _SHARED
-        else ("INTERNAL_TOKEN", *_SHARED.get(path, ()))
-    )
+    keys: tuple[str, ...]
+    if path == "/internal/profiles/snapshot":
+        # This scoped operation has two clients. The general service token
+        # remains invalid, unlike legacy operations in _SHARED.
+        keys = (_SCOPED[path][1], "CHAT_WRITE_PROFILE_RPC_KEY")
+    elif path in _SCOPED and path not in _SHARED:
+        keys = (_SCOPED[path][1],)
+    else:
+        keys = ("INTERNAL_TOKEN", *_SHARED.get(path, ()))
     if len(values) == 1:
         for name in keys:
             expected = os.getenv("SIMPLECHAT_" + name, "")
@@ -413,8 +419,44 @@ def _outbox_wakeup(database: Database) -> asyncio.Event:
     return ready
 
 
-async def publish(database: Database) -> None:
+async def _listen_chat_write(url: str, ready: asyncio.Event) -> None:
+    """Translate Go commit hints to the publisher's local wakeup event."""
+    dsn = url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    delay = 1
+    while True:
+        closed = asyncio.Event()
+        try:
+            conn = await asyncpg.connect(
+                dsn, timeout=5, server_settings={"application_name": "chat-write-listener"}
+            )
+            try:
+                conn.add_termination_listener(lambda _, event=closed: event.set())
+                await conn.add_listener("chat_write_outbox", lambda *_: ready.set())
+                # Check immediately for commits missed during (re)connection.
+                ready.set()
+                delay = 1
+                await closed.wait()
+            finally:
+                conn.terminate()
+        except Exception as error:
+            # The normal 500 ms poll remains active while LISTEN is unavailable.
+            telemetry.failure("chat.outbox.listen", error)
+            logger.warning("Chat outbox listener failed (%s), retrying", type(error).__name__)
+        await asyncio.sleep(dead_letters.jitter(delay))
+        delay = min(delay * 2, 15)
+
+
+async def publish(database: Database, listen_url: str | None = None) -> None:
     ready = _outbox_wakeup(database)
+    if listen_url is None:
+        await _publish(database, ready)
+        return
+    async with asyncio.TaskGroup() as group:
+        group.create_task(_listen_chat_write(listen_url, ready))
+        group.create_task(_publish(database, ready))
+
+
+async def _publish(database: Database, ready: asyncio.Event) -> None:
     delay = 1
     while True:
         try:

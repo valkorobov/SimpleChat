@@ -159,8 +159,10 @@ async def expect_failure(coroutine, reason: str) -> None:
         raise RuntimeError(f"Missing guard: {reason}")
 
 
-async def verify_role(owner: str, port: int, *, reader: bool = False):
-    login_name = "chat_read" if reader else owner
+async def verify_role(owner: str, port: int, *, login_name: str | None = None):
+    login_name = login_name or owner
+    reader = login_name == "chat_read"
+    writer = login_name == "chat_write"
 
     async def login(db):
         return await asyncpg.connect(
@@ -175,10 +177,15 @@ async def verify_role(owner: str, port: int, *, reader: bool = False):
     try:
         require(
             await db.fetchval("SELECT current_setting('simplechat.service')")
-            == login_name.replace("_", "-"),
+            == ("chat-read" if reader else owner),
             "Invalid role binding",
         )
-        for table in databases.CHAT_READ_TABLES if reader else tables(owner):
+        readable = tables(owner)
+        if reader:
+            readable = databases.CHAT_READ_TABLES
+        if writer:
+            readable = databases.CHAT_WRITE_TABLES
+        for table in readable:
             await db.fetchval("SELECT 1 FROM " + table + " LIMIT 1")
         for other in ["simplechat", *(s + "_db" for s in TABLES if s != owner)]:
             try:
@@ -211,6 +218,27 @@ async def verify_role(owner: str, port: int, *, reader: bool = False):
                 except asyncpg.InsufficientPrivilegeError:
                     continue
                 raise RuntimeError(f"Unexpected Chat Read permission: {statement}")
+        elif writer:
+            sql = ROOT / "backend/chat-write-go/internal/server/grants.sql"
+            require(await db.fetchval(sql.read_text()), "Unexpected Chat Write grants")
+            for statement in (
+                "UPDATE memberships SET role='admin' WHERE false",
+                "UPDATE chats SET title='test' WHERE false",
+                "DELETE FROM messages WHERE false",
+                "SELECT * FROM service_outbox LIMIT 1",
+                "DELETE FROM service_outbox WHERE false",
+                "SELECT * FROM service_inbox LIMIT 1",
+                "INSERT INTO service_outbox(owner,topic,key,kind,payload) VALUES "
+                "('sc_chat_write','chat.events.v1',gen_random_uuid(),'chat.changed','{}')",
+                "INSERT INTO service_outbox(topic,key,kind,payload) VALUES "
+                "('chat.events.v1',gen_random_uuid(),'push.message','{}')",
+                "CREATE TEMP TABLE extra(id int)",
+            ):
+                try:
+                    await db.execute(statement)
+                except asyncpg.InsufficientPrivilegeError:
+                    continue
+                raise RuntimeError(f"Unexpected Chat Write permission: {statement}")
         elif owner == "chat":
             require(
                 await db.fetchval("SELECT count(*) FROM service_outbox") == 1,
@@ -230,6 +258,41 @@ async def verify_role(owner: str, port: int, *, reader: bool = False):
                 raise RuntimeError("Cross-owner inbox write")
     finally:
         await db.close()
+
+
+async def verify_chat_outbox():
+    """Run real triggers as the writer and verify the existing publisher sees all rows."""
+    async with connect("chat_db") as db:
+        await db.execute("""
+            BEGIN;
+            INSERT INTO chats(id,kind,created_at) VALUES ('00000000-0000-0000-0000-000000000001','group',now());
+            INSERT INTO memberships(id,account_id,chat_id)
+                VALUES(gen_random_uuid(),gen_random_uuid(),'00000000-0000-0000-0000-000000000001');
+            SET LOCAL ROLE sc_chat_write;
+            SET LOCAL simplechat.service='chat';
+            SET LOCAL simplechat.traceparent='writer-test';
+            SELECT 1 FROM chats WHERE id='00000000-0000-0000-0000-000000000001' FOR UPDATE;
+            INSERT INTO messages(id,chat_id,sender_id,client_message_id,submission_digest,
+                                 kind,text,created_seq,updated_seq,content_version,created_at)
+                VALUES(gen_random_uuid(),'00000000-0000-0000-0000-000000000001',gen_random_uuid(),
+                       gen_random_uuid(),sha256('message'::bytea),'text','test',1,1,1,now());
+            INSERT INTO service_outbox(topic,key,kind,payload)
+                VALUES('chat.events.v1',gen_random_uuid(),'chat.changed','{}');
+            INSERT INTO media_assets(id,upload_id,owner_id,name,kind,size,mime,status,created_at,
+                                     available_at,content_size,has_preview,input_removed,removed,copy_from)
+                VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'test','file',4,'text/plain',
+                       'pending',now(),now(),4,false,false,false,gen_random_uuid());
+            UPDATE media_assets SET status='processing' WHERE name='test' AND copy_from IS NOT NULL;
+            SET LOCAL ROLE sc_chat;
+        """)
+        kinds = await db.fetch(
+            "SELECT kind FROM service_outbox WHERE traceparent='writer-test' ORDER BY kind"
+        )
+        require(
+            [row[0] for row in kinds] == ["chat.changed", "media.copy", "push.message"],
+            "Wrong publisher or missing Chat Write trigger",
+        )
+        await db.execute("ROLLBACK")
 
 
 async def run(port: int, root: Path, load: bool):
@@ -261,6 +324,12 @@ async def run(port: int, root: Path, load: bool):
     initial = root / "initial"
     (initial / "identity").mkdir(parents=True)
     for name in databases.LEGACY_TABLES:
+        if name == "chat":
+            (initial / name).mkdir()
+            for script in (databases.SCHEMAS / name).glob("*.sql"):
+                if script.name < "0008":
+                    (initial / name / script.name).symlink_to(script.resolve())
+            continue
         if name == "notifications":
             (initial / name).mkdir()
         relative = (
@@ -325,14 +394,23 @@ async def run(port: int, root: Path, load: bool):
     await migrate()
     async with connect() as db:
         require(
-            await db.fetchval("SELECT to_regrole('sc_chat_read') IS NULL"),
-            "The optional Chat Read login should not exist yet",
+            await db.fetchval(
+                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_chat_write') IS NULL"
+            ),
+            "Optional Chat logins should not exist yet",
         )
     os.environ["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
+    os.environ["SIMPLECHAT_CHAT_WRITE_PASSWORD"] = secrets.token_hex(32)
     await migrate()
     async with connect("chat_db") as db:
         await db.execute("GRANT UPDATE ON messages TO sc_chat_read")
         await db.execute("GRANT SELECT ON service_outbox TO sc_chat_read")
+        await db.execute("GRANT INSERT(owner) ON service_outbox TO sc_chat_write")
+        writer_check = ROOT / "backend/chat-write-go/internal/server/grants.sql"
+        require(
+            not await db.fetchval(writer_check.read_text()),
+            "Chat Write unexpectedly controls outbox ownership",
+        )
         require(
             not await db.fetchval(databases.CHAT_READ_GRANTS_SQL),
             "Unexpected grants passed the startup check",
@@ -365,10 +443,12 @@ async def run(port: int, root: Path, load: bool):
         """)
     for owner in TABLES:
         await verify_role(owner, port)
-    await verify_role("chat", port, reader=True)
+    await verify_role("chat", port, login_name="chat_read")
+    await verify_role("chat", port, login_name="chat_write")
+    await verify_chat_outbox()
     print(
-        f"Upgrade from five databases, {len(TABLES) * (len(TABLES) + 1)} denied connections, "
-        "read-only Chat Read, mailboxes and restart verified"
+        f"Upgrade from five databases, {len(TABLES) * (len(TABLES) + 2)} denied connections, "
+        "Chat Read/Write grants, mailboxes and restart verified"
     )
 
     assets = [uuid4(), uuid4()]

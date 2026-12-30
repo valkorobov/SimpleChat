@@ -68,6 +68,7 @@ services:
       SIMPLECHAT_IDENTITY_PASSWORD: ${SIMPLECHAT_IDENTITY_PASSWORD:-}
       SIMPLECHAT_CHAT_PASSWORD: ${SIMPLECHAT_CHAT_PASSWORD:-}
       SIMPLECHAT_CHAT_READ_PASSWORD: ${SIMPLECHAT_CHAT_READ_PASSWORD:-}
+      SIMPLECHAT_CHAT_WRITE_PASSWORD: ${SIMPLECHAT_CHAT_WRITE_PASSWORD:-}
       SIMPLECHAT_NOTIFICATIONS_PASSWORD: ${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}
       SIMPLECHAT_REALTIME_PASSWORD: ${SIMPLECHAT_REALTIME_PASSWORD:-}
       SIMPLECHAT_MEDIA_PASSWORD: ${SIMPLECHAT_MEDIA_PASSWORD:-}
@@ -88,6 +89,8 @@ services:
       SIMPLECHAT_FILES_IDENTITY_RPC_KEY: ${SIMPLECHAT_FILES_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_INBOX_IDENTITY_RPC_KEY: ${SIMPLECHAT_INBOX_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY: ${SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY:-}
       SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY: ${SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_identity:${SIMPLECHAT_IDENTITY_PASSWORD:-}@db/identity_db
@@ -103,6 +106,9 @@ services:
       <<: [*rpc, *objects]
       SIMPLECHAT_SERVICE: chat
       WEB_CONCURRENCY: ${SIMPLECHAT_CHAT_WORKERS:-1}
+      SIMPLECHAT_CHAT_POOL_SIZE: ${SIMPLECHAT_CHAT_POOL_SIZE:-15}
+      SIMPLECHAT_CHAT_WRITE_OWNER: ${SIMPLECHAT_CHAT_WRITE_OWNER:-chat}
+      SIMPLECHAT_CHAT_ACTIONS_OWNER: ${SIMPLECHAT_CHAT_ACTIONS_OWNER:-chat}
       SIMPLECHAT_CHAT_SEND_CONCURRENCY: ${SIMPLECHAT_CHAT_SEND_CONCURRENCY:-0}
       SIMPLECHAT_CHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_CHAT_PROFILE_RPC_KEY:-}
       SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
@@ -143,6 +149,33 @@ services:
       SIMPLECHAT_DATABASE_URL: postgresql://sc_chat_read:${SIMPLECHAT_CHAT_READ_PASSWORD:-}@db/chat_db
       SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
+
+  chat-write:
+    profiles: [chat-write]
+    build: {context: ., dockerfile: chat-write-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-chat-write-go:local
+    pull_policy: never
+    networks: [default, telemetry]
+    labels:
+      com.simplechat.chat-write.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/chat-write", "-healthcheck"]
+    stop_grace_period: 35s
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      identity: {condition: service_healthy}
+    environment:
+      <<: *http-env
+      SIMPLECHAT_SERVICE: chat-write
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_chat_write:${SIMPLECHAT_CHAT_WRITE_PASSWORD:-}@db/chat_db
+      SIMPLECHAT_CHAT_WRITE_POOL_SIZE: ${SIMPLECHAT_CHAT_WRITE_POOL_SIZE:-8}
+      SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY: ${SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY:-}
+      SIMPLECHAT_CHAT_SEND_CONCURRENCY: ${SIMPLECHAT_CHAT_SEND_CONCURRENCY:-0}
+      SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
+      SIMPLECHAT_FORWARDING: ${SIMPLECHAT_FORWARDING:-0}
+      SIMPLECHAT_VOICE_MESSAGES: ${SIMPLECHAT_VOICE_MESSAGES:-0}
 
   storage-init:
     build: {context: ., dockerfile: Dockerfile.minio, target: provision}
@@ -323,9 +356,20 @@ services:
           chat|chat-read) ;;
           *) echo "Invalid SIMPLECHAT_CHAT_READ_OWNER" >&2; exit 1 ;;
         esac
+        for owner in "$$SIMPLECHAT_CHAT_WRITE_OWNER" "$$SIMPLECHAT_CHAT_ACTIONS_OWNER"; do
+          case "$$owner" in
+            chat|chat-write) ;;
+            *) echo "Invalid Chat Write owner" >&2; exit 1 ;;
+          esac
+        done
+        if [ "$$SIMPLECHAT_CHAT_WRITE_OWNER" = chat-write ] || [ "$$SIMPLECHAT_CHAT_ACTIONS_OWNER" = chat-write ]; then
+          wget -qO- -T 3 http://chat-write:8000/health >/dev/null
+        fi
         exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       SIMPLECHAT_CHAT_READ_OWNER: ${SIMPLECHAT_CHAT_READ_OWNER:-chat}
+      SIMPLECHAT_CHAT_WRITE_OWNER: ${SIMPLECHAT_CHAT_WRITE_OWNER:-chat}
+      SIMPLECHAT_CHAT_ACTIONS_OWNER: ${SIMPLECHAT_CHAT_ACTIONS_OWNER:-chat}
       SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-profile}
       SIMPLECHAT_INBOX_OWNER: ${SIMPLECHAT_INBOX_OWNER:-inbox}
       SIMPLECHAT_FILES_OWNER: ${SIMPLECHAT_FILES_OWNER:-file-delivery}
@@ -333,6 +377,7 @@ services:
       identity: {condition: service_healthy}
       chat: {condition: service_healthy}
       chat-read: {condition: service_healthy, required: false}
+      chat-write: {condition: service_healthy, required: false}
       notifications: {condition: service_healthy}
       media: {condition: service_healthy}
       realtime: {condition: service_healthy}

@@ -1,0 +1,5858 @@
+{
+  "config": {
+    "backend_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+    "host": "Linux-6.12.47-20250916.v8.5.el9-aarch64-with-glibc2.34",
+    "generator": "ssh",
+    "chat_workers": 1,
+    "chat_send_concurrency": 4,
+    "seconds": 15,
+    "modes": [
+      "v1"
+    ],
+    "cases": [
+      "private",
+      "write",
+      "combined"
+    ],
+    "messages_per_second": [
+      10,
+      15
+    ],
+    "strict": true,
+    "publication": "normal",
+    "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de"
+  },
+  "medians": {
+    "go": {
+      "private_10": {
+        "schedule_p50_ms": 1.18,
+        "schedule_p95_ms": 1.27,
+        "send_p50_ms": 53.54,
+        "send_p95_ms": 106.82,
+        "reader_pss_mib": 20.07,
+        "chat_total_pss_mib": 157.58,
+        "reader_cpu_s": 0.004021,
+        "reader_cpu_s_per_1000": 0.027,
+        "chat_total_cpu_s_per_1000": 29.214,
+        "stack_cpu_s_per_1000": 186.756,
+        "host_busy_pct": 61.92,
+        "postgres_peak": 8,
+        "admission_waited": 0,
+        "writer_pss_mib": 21.71,
+        "writer_cpu_s": 1.566951,
+        "writer_cpu_s_per_1000": 10.446,
+        "stack_cpu_to_response_s_per_1000": 185.377,
+        "drain_s": 0.002,
+        "schedule_p99_ms": 1.32,
+        "send_p99_ms": 119.17
+      },
+      "private_15": {
+        "schedule_p50_ms": 1.15,
+        "schedule_p95_ms": 1.29,
+        "send_p50_ms": 79.59,
+        "send_p95_ms": 1496.89,
+        "reader_pss_mib": 20.07,
+        "chat_total_pss_mib": 158.75,
+        "reader_cpu_s": 0.00282,
+        "reader_cpu_s_per_1000": 0.013,
+        "chat_total_cpu_s_per_1000": 28.294,
+        "stack_cpu_s_per_1000": 162.273,
+        "host_busy_pct": 76.95,
+        "postgres_peak": 10,
+        "admission_waited": 33,
+        "writer_pss_mib": 22.66,
+        "writer_cpu_s": 2.587427,
+        "writer_cpu_s_per_1000": 11.5,
+        "stack_cpu_to_response_s_per_1000": 160.199,
+        "drain_s": 0.003,
+        "schedule_p99_ms": 1.31,
+        "send_p99_ms": 1796.12
+      },
+      "write_10": {
+        "schedule_p50_ms": 1.2,
+        "schedule_p95_ms": 1.32,
+        "send_p50_ms": 57.14,
+        "send_p95_ms": 113.49,
+        "reader_pss_mib": 20.07,
+        "chat_total_pss_mib": 159.4,
+        "reader_cpu_s": 0.105969,
+        "reader_cpu_s_per_1000": 0.706,
+        "chat_total_cpu_s_per_1000": 35.398,
+        "stack_cpu_s_per_1000": 173.614,
+        "host_busy_pct": 61.68,
+        "postgres_peak": 10,
+        "admission_waited": 0,
+        "writer_pss_mib": 22.82,
+        "writer_cpu_s": 1.648985,
+        "writer_cpu_s_per_1000": 10.993,
+        "stack_cpu_to_response_s_per_1000": 172.711,
+        "drain_s": 0.005,
+        "schedule_p99_ms": 1.35,
+        "send_p99_ms": 146.28
+      },
+      "write_15": {
+        "schedule_p50_ms": 1.13,
+        "schedule_p95_ms": 1.25,
+        "send_p50_ms": 76.6,
+        "send_p95_ms": 154.38,
+        "reader_pss_mib": 20.07,
+        "chat_total_pss_mib": 159.24,
+        "reader_cpu_s": 0.003203,
+        "reader_cpu_s_per_1000": 0.014,
+        "chat_total_cpu_s_per_1000": 30.89,
+        "stack_cpu_s_per_1000": 158.73,
+        "host_busy_pct": 75.83,
+        "postgres_peak": 10,
+        "admission_waited": 0,
+        "writer_pss_mib": 22.72,
+        "writer_cpu_s": 2.328608,
+        "writer_cpu_s_per_1000": 10.349,
+        "stack_cpu_to_response_s_per_1000": 156.674,
+        "drain_s": 0.517,
+        "schedule_p99_ms": 1.32,
+        "send_p99_ms": 217.83
+      },
+      "combined_10": {
+        "schedule_p50_ms": 1.16,
+        "schedule_p95_ms": 1.26,
+        "history_p50_ms": 131.34,
+        "history_p95_ms": 419.06,
+        "search_p50_ms": 140.87,
+        "search_p95_ms": 620.24,
+        "send_p50_ms": 106.71,
+        "send_p95_ms": 505.62,
+        "list_p50_ms": 545.15,
+        "list_p95_ms": 1447.88,
+        "reader_pss_mib": 22.16,
+        "chat_total_pss_mib": 161.78,
+        "reader_cpu_s": 0.763601,
+        "reader_cpu_s_per_1000": 5.091,
+        "chat_total_cpu_s_per_1000": 38.541,
+        "stack_cpu_s_per_1000": 238.184,
+        "host_busy_pct": 78.56,
+        "postgres_peak": 10,
+        "admission_waited": 13,
+        "writer_pss_mib": 22.8,
+        "writer_cpu_s": 1.77976,
+        "writer_cpu_s_per_1000": 11.865,
+        "stack_cpu_to_response_s_per_1000": 237.567,
+        "drain_s": 0.005,
+        "schedule_p99_ms": 1.32,
+        "history_p99_ms": 419.06,
+        "search_p99_ms": 894.58,
+        "send_p99_ms": 648.33,
+        "list_p99_ms": 1447.88
+      },
+      "combined_15": {
+        "schedule_p50_ms": 1.12,
+        "schedule_p95_ms": 1.29,
+        "history_p50_ms": 140.85,
+        "history_p95_ms": 366.51,
+        "send_p50_ms": 124.62,
+        "send_p95_ms": 550.34,
+        "search_p50_ms": 154.8,
+        "search_p95_ms": 698.39,
+        "list_p50_ms": 509.81,
+        "list_p95_ms": 1050.26,
+        "reader_pss_mib": 22.05,
+        "chat_total_pss_mib": 161.75,
+        "reader_cpu_s": 0.726344,
+        "reader_cpu_s_per_1000": 3.228,
+        "chat_total_cpu_s_per_1000": 33.353,
+        "stack_cpu_s_per_1000": 179.91,
+        "host_busy_pct": 83.55,
+        "postgres_peak": 11,
+        "admission_waited": 41,
+        "writer_pss_mib": 23.06,
+        "writer_cpu_s": 2.413247,
+        "writer_cpu_s_per_1000": 10.726,
+        "stack_cpu_to_response_s_per_1000": 178.381,
+        "drain_s": 0.518,
+        "schedule_p99_ms": 1.48,
+        "history_p99_ms": 366.51,
+        "send_p99_ms": 648.03,
+        "search_p99_ms": 1044.55,
+        "list_p99_ms": 1050.26
+      }
+    },
+    "python": {
+      "private_10": {
+        "schedule_p50_ms": 1.17,
+        "schedule_p95_ms": 1.22,
+        "send_p50_ms": 115.49,
+        "send_p95_ms": 340.71,
+        "reader_pss_mib": 20.06,
+        "chat_total_pss_mib": 138.02,
+        "reader_cpu_s": 0.108021,
+        "reader_cpu_s_per_1000": 0.72,
+        "chat_total_cpu_s_per_1000": 59.588,
+        "stack_cpu_s_per_1000": 225.233,
+        "host_busy_pct": 73.66,
+        "postgres_peak": 6,
+        "admission_waited": 3,
+        "writer_pss_mib": 117.96,
+        "writer_cpu_s": 8.830666,
+        "writer_cpu_s_per_1000": 58.871,
+        "stack_cpu_to_response_s_per_1000": 224.167,
+        "drain_s": 0.003,
+        "schedule_p99_ms": 1.24,
+        "send_p99_ms": 471.38
+      },
+      "private_15": {
+        "schedule_p50_ms": 1.14,
+        "schedule_p95_ms": 1.27,
+        "send_p50_ms": 153.3,
+        "send_p95_ms": 404.67,
+        "reader_pss_mib": 20.06,
+        "chat_total_pss_mib": 138.19,
+        "reader_cpu_s": 0.001481,
+        "reader_cpu_s_per_1000": 0.007,
+        "chat_total_cpu_s_per_1000": 50.406,
+        "stack_cpu_s_per_1000": 170.736,
+        "host_busy_pct": 80.39,
+        "postgres_peak": 6,
+        "admission_waited": 45,
+        "writer_pss_mib": 118.2,
+        "writer_cpu_s": 11.299901,
+        "writer_cpu_s_per_1000": 50.222,
+        "stack_cpu_to_response_s_per_1000": 169.349,
+        "drain_s": 0.003,
+        "schedule_p99_ms": 1.34,
+        "send_p99_ms": 556.9
+      },
+      "write_10": {
+        "schedule_p50_ms": 0.81,
+        "schedule_p95_ms": 1.21,
+        "send_p50_ms": 101.32,
+        "send_p95_ms": 243.2,
+        "reader_pss_mib": 20.08,
+        "chat_total_pss_mib": 138.47,
+        "reader_cpu_s": 0.092906,
+        "reader_cpu_s_per_1000": 0.619,
+        "chat_total_cpu_s_per_1000": 59.849,
+        "stack_cpu_s_per_1000": 191.769,
+        "host_busy_pct": 65.84,
+        "postgres_peak": 6,
+        "admission_waited": 1,
+        "writer_pss_mib": 118.39,
+        "writer_cpu_s": 8.88449,
+        "writer_cpu_s_per_1000": 59.23,
+        "stack_cpu_to_response_s_per_1000": 190.09,
+        "drain_s": 0.003,
+        "schedule_p99_ms": 1.24,
+        "send_p99_ms": 312.2
+      },
+      "write_15": {
+        "schedule_p50_ms": 0.94,
+        "schedule_p95_ms": 1.24,
+        "send_p50_ms": 191.27,
+        "send_p95_ms": 380.87,
+        "reader_pss_mib": 20.09,
+        "chat_total_pss_mib": 138.67,
+        "reader_cpu_s": 0.003405,
+        "reader_cpu_s_per_1000": 0.015,
+        "chat_total_cpu_s_per_1000": 53.182,
+        "stack_cpu_s_per_1000": 173.578,
+        "host_busy_pct": 80.98,
+        "postgres_peak": 7,
+        "admission_waited": 52,
+        "writer_pss_mib": 118.67,
+        "writer_cpu_s": 11.962316,
+        "writer_cpu_s_per_1000": 53.166,
+        "stack_cpu_to_response_s_per_1000": 169.597,
+        "drain_s": 0.516,
+        "schedule_p99_ms": 1.31,
+        "send_p99_ms": 429.97
+      },
+      "combined_10": {
+        "schedule_p50_ms": 0.86,
+        "schedule_p95_ms": 1.21,
+        "history_p50_ms": 105.32,
+        "history_p95_ms": 194.34,
+        "search_p50_ms": 114.81,
+        "search_p95_ms": 215.53,
+        "send_p50_ms": 165.33,
+        "send_p95_ms": 391.95,
+        "list_p50_ms": 446.1,
+        "list_p95_ms": 641.25,
+        "reader_pss_mib": 22.1,
+        "chat_total_pss_mib": 140.79,
+        "reader_cpu_s": 0.693606,
+        "reader_cpu_s_per_1000": 4.624,
+        "chat_total_cpu_s_per_1000": 63.528,
+        "stack_cpu_s_per_1000": 256.772,
+        "host_busy_pct": 81.87,
+        "postgres_peak": 7,
+        "admission_waited": 8,
+        "writer_pss_mib": 118.65,
+        "writer_cpu_s": 8.83556,
+        "writer_cpu_s_per_1000": 58.904,
+        "stack_cpu_to_response_s_per_1000": 250.988,
+        "drain_s": 0.513,
+        "schedule_p99_ms": 1.39,
+        "history_p99_ms": 194.34,
+        "search_p99_ms": 281.27,
+        "send_p99_ms": 504.18,
+        "list_p99_ms": 641.25
+      },
+      "combined_15": {
+        "schedule_p50_ms": 0.89,
+        "schedule_p95_ms": 1.21,
+        "history_p50_ms": 136.93,
+        "history_p95_ms": 238.43,
+        "search_p50_ms": 138.49,
+        "search_p95_ms": 273.52,
+        "send_p50_ms": 471.38,
+        "send_p95_ms": 770.96,
+        "list_p50_ms": 483.91,
+        "list_p95_ms": 640.02,
+        "reader_pss_mib": 22.3,
+        "chat_total_pss_mib": 141.32,
+        "reader_cpu_s": 0.691024,
+        "reader_cpu_s_per_1000": 3.071,
+        "chat_total_cpu_s_per_1000": 53.523,
+        "stack_cpu_s_per_1000": 188.504,
+        "host_busy_pct": 86.04,
+        "postgres_peak": 7,
+        "admission_waited": 177,
+        "writer_pss_mib": 118.9,
+        "writer_cpu_s": 11.317094,
+        "writer_cpu_s_per_1000": 50.298,
+        "stack_cpu_to_response_s_per_1000": 186.219,
+        "drain_s": 0.517,
+        "schedule_p99_ms": 1.3,
+        "history_p99_ms": 238.43,
+        "search_p99_ms": 397.54,
+        "send_p99_ms": 877.96,
+        "list_p99_ms": 640.02
+      }
+    }
+  },
+  "runs": [
+    {
+      "started_utc": "2026-12-30T06:42:30.293702+00:00",
+      "finished_utc": "2026-12-30T06:49:05.332899+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 19.59,
+        "p95": 29.19,
+        "p99": 29.19,
+        "p100": 29.19
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 12.14,
+        "inbox": 9045
+      },
+      "windows": {
+        "private_10": {
+          "metrics": {
+            "schedule_p50_ms": 0.44,
+            "schedule_p95_ms": 1.21,
+            "send_p50_ms": 112.59,
+            "send_p95_ms": 342.25,
+            "reader_pss_mib": 20.06,
+            "chat_total_pss_mib": 138.02,
+            "reader_cpu_s": 0.108021,
+            "reader_cpu_s_per_1000": 0.72,
+            "chat_total_cpu_s_per_1000": 59.588,
+            "stack_cpu_s_per_1000": 229.159,
+            "host_busy_pct": 73.66,
+            "postgres_peak": 6,
+            "admission_waited": 3,
+            "writer_pss_mib": 117.96,
+            "writer_cpu_s": 8.830186,
+            "writer_cpu_s_per_1000": 58.868,
+            "stack_cpu_to_response_s_per_1000": 227.261,
+            "drain_s": 0.005,
+            "schedule_p99_ms": 1.24,
+            "send_p99_ms": 471.38
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.093,
+          "until_drained_s": 15.337,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1485033472,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 73.66,
+            "cpu0_khz": [
+              1400000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 144.66,
+            "p95": 241.07,
+            "p99": 241.07,
+            "p100": 241.07
+          },
+          "generator_cpu_s": 0.24402,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.612948,
+            "calls": 0.148971,
+            "chat": 8.830186,
+            "chat-read": 0.108021,
+            "db": 4.439061,
+            "file-delivery": 0.07461,
+            "identity": 2.790583,
+            "inbox": 0.04292,
+            "kafka": 11.721981,
+            "media": 0.478203,
+            "minio": 0.01256,
+            "notifications": 2.937615,
+            "presence": 0.046927,
+            "profile": 0.140408,
+            "realtime": 1.214403,
+            "redis": 0.171111,
+            "web": 0.603416
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.75,
+              "pss_end_mib": 117.96,
+              "pss_peak_mib": 117.97,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.05,
+              "pss_end_mib": 20.06,
+              "pss_peak_mib": 20.06,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.81,
+              "pss_end_mib": 81.81,
+              "pss_peak_mib": 81.81,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.39,
+              "pss_end_mib": 96.41,
+              "pss_peak_mib": 96.41,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 3,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 3,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 150
+        },
+        "private_15": {
+          "metrics": {
+            "schedule_p50_ms": 0.42,
+            "schedule_p95_ms": 1.14,
+            "send_p50_ms": 153.3,
+            "send_p95_ms": 367.74,
+            "reader_pss_mib": 20.06,
+            "chat_total_pss_mib": 138.18,
+            "reader_cpu_s": 0.001358,
+            "reader_cpu_s_per_1000": 0.006,
+            "chat_total_cpu_s_per_1000": 50.406,
+            "stack_cpu_s_per_1000": 170.736,
+            "host_busy_pct": 77.19,
+            "postgres_peak": 6,
+            "admission_waited": 34,
+            "writer_pss_mib": 118.12,
+            "writer_cpu_s": 11.339891,
+            "writer_cpu_s_per_1000": 50.4,
+            "stack_cpu_to_response_s_per_1000": 169.531,
+            "drain_s": 0.003,
+            "schedule_p99_ms": 1.22,
+            "send_p99_ms": 1334.82
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 16.266,
+          "until_drained_s": 16.362,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1448857600,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 77.19,
+            "cpu0_khz": [
+              1400000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 128.53,
+            "p95": 259.31,
+            "p99": 259.31,
+            "p100": 259.31
+          },
+          "generator_cpu_s": 0.362873,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.914624,
+            "calls": 0.137781,
+            "chat": 11.339891,
+            "chat-read": 0.001358,
+            "db": 5.266672,
+            "file-delivery": 0.001105,
+            "identity": 3.977376,
+            "inbox": 0.150306,
+            "kafka": 9.075243,
+            "media": 0.614519,
+            "minio": 0.13652,
+            "notifications": 3.543178,
+            "presence": 0.163862,
+            "profile": 0.244137,
+            "realtime": 1.697069,
+            "redis": 0.282544,
+            "web": 0.869327
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 117.96,
+              "pss_end_mib": 118.12,
+              "pss_peak_mib": 118.12,
+              "pss_samples": 17
+            },
+            "chat-read": {
+              "pss_start_mib": 20.06,
+              "pss_end_mib": 20.06,
+              "pss_peak_mib": 20.06,
+              "pss_samples": 17
+            },
+            "inbox": {
+              "pss_start_mib": 81.81,
+              "pss_end_mib": 81.81,
+              "pss_peak_mib": 81.81,
+              "pss_samples": 17
+            },
+            "identity": {
+              "pss_start_mib": 96.41,
+              "pss_end_mib": 96.44,
+              "pss_peak_mib": 96.44,
+              "pss_samples": 17
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 34,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 34,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 225
+        },
+        "write_10": {
+          "metrics": {
+            "schedule_p50_ms": 0.81,
+            "schedule_p95_ms": 1.19,
+            "send_p50_ms": 101.32,
+            "send_p95_ms": 243.2,
+            "reader_pss_mib": 20.08,
+            "chat_total_pss_mib": 138.47,
+            "reader_cpu_s": 0.088974,
+            "reader_cpu_s_per_1000": 0.593,
+            "chat_total_cpu_s_per_1000": 58.417,
+            "stack_cpu_s_per_1000": 183.396,
+            "host_busy_pct": 64.36,
+            "postgres_peak": 6,
+            "admission_waited": 0,
+            "writer_pss_mib": 118.39,
+            "writer_cpu_s": 8.673643,
+            "writer_cpu_s_per_1000": 57.824,
+            "stack_cpu_to_response_s_per_1000": 182.807,
+            "drain_s": 0.003,
+            "schedule_p99_ms": 1.24,
+            "send_p99_ms": 278.14
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.125,
+          "until_drained_s": 15.217,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1426235392,
+            "temperature_max_mC": 57939,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 64.36,
+            "cpu0_khz": [
+              1200000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 117.89,
+            "p95": 240.38,
+            "p99": 240.38,
+            "p100": 240.38
+          },
+          "generator_cpu_s": 0.23864,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.55459,
+            "calls": 0.03958,
+            "chat": 8.673643,
+            "chat-read": 0.088974,
+            "db": 4.229615,
+            "file-delivery": 0.081839,
+            "identity": 2.563488,
+            "inbox": 0.040624,
+            "kafka": 5.114175,
+            "media": 0.453323,
+            "minio": 0.2479,
+            "notifications": 3.138629,
+            "presence": 0.043842,
+            "profile": 0.24092,
+            "realtime": 1.26533,
+            "redis": 0.172263,
+            "web": 0.560623
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.12,
+              "pss_end_mib": 118.39,
+              "pss_peak_mib": 118.4,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.06,
+              "pss_end_mib": 20.08,
+              "pss_peak_mib": 20.08,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.81,
+              "pss_end_mib": 81.81,
+              "pss_peak_mib": 81.81,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.44,
+              "pss_end_mib": 96.44,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 1734
+        },
+        "write_15": {
+          "metrics": {
+            "schedule_p50_ms": 0.65,
+            "schedule_p95_ms": 1.22,
+            "send_p50_ms": 201.62,
+            "send_p95_ms": 380.87,
+            "reader_pss_mib": 20.09,
+            "chat_total_pss_mib": 138.76,
+            "reader_cpu_s": 0.003405,
+            "reader_cpu_s_per_1000": 0.015,
+            "chat_total_cpu_s_per_1000": 53.8,
+            "stack_cpu_s_per_1000": 176.083,
+            "host_busy_pct": 80.98,
+            "postgres_peak": 7,
+            "admission_waited": 65,
+            "writer_pss_mib": 118.67,
+            "writer_cpu_s": 12.101618,
+            "writer_cpu_s_per_1000": 53.785,
+            "stack_cpu_to_response_s_per_1000": 174.456,
+            "drain_s": 0.522,
+            "schedule_p99_ms": 1.28,
+            "send_p99_ms": 429.97
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.276,
+          "until_drained_s": 15.936,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1533878272,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 1,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 80.98,
+            "cpu0_khz": [
+              1200000,
+              1300000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 176.87,
+            "p95": 299.07,
+            "p99": 299.07,
+            "p100": 299.07
+          },
+          "generator_cpu_s": 0.319933,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 4,
+            "chat": 6,
+            "chat-read": 1,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 0.935585,
+            "calls": 0.135307,
+            "chat": 12.101618,
+            "chat-read": 0.003405,
+            "db": 6.198158,
+            "file-delivery": 0.001362,
+            "identity": 4.048577,
+            "inbox": 0.04441,
+            "kafka": 9.000967,
+            "media": 0.623392,
+            "minio": 0.090486,
+            "notifications": 3.57274,
+            "presence": 0.167778,
+            "profile": 0.145237,
+            "realtime": 1.387647,
+            "redis": 0.297867,
+            "web": 0.864044
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.39,
+              "pss_end_mib": 118.67,
+              "pss_peak_mib": 118.67,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.08,
+              "pss_end_mib": 20.09,
+              "pss_peak_mib": 20.09,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.81,
+              "pss_end_mib": 81.81,
+              "pss_peak_mib": 81.81,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.44,
+              "pss_end_mib": 96.44,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 65,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 65,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 2601
+        },
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 0.86,
+            "schedule_p95_ms": 1.21,
+            "history_p50_ms": 124.55,
+            "history_p95_ms": 312.42,
+            "search_p50_ms": 121.86,
+            "search_p95_ms": 259.11,
+            "send_p50_ms": 192.91,
+            "send_p95_ms": 543.57,
+            "list_p50_ms": 483.2,
+            "list_p95_ms": 966.61,
+            "reader_pss_mib": 22.18,
+            "chat_total_pss_mib": 140.83,
+            "reader_cpu_s": 0.733379,
+            "reader_cpu_s_per_1000": 4.889,
+            "chat_total_cpu_s_per_1000": 63.077,
+            "stack_cpu_s_per_1000": 256.945,
+            "host_busy_pct": 84.35,
+            "postgres_peak": 7,
+            "admission_waited": 34,
+            "writer_pss_mib": 118.65,
+            "writer_cpu_s": 8.728235,
+            "writer_cpu_s_per_1000": 58.188,
+            "stack_cpu_to_response_s_per_1000": 254.617,
+            "drain_s": 0.513,
+            "schedule_p99_ms": 1.39,
+            "history_p99_ms": 312.42,
+            "search_p99_ms": 462.12,
+            "send_p99_ms": 631.07,
+            "list_p99_ms": 966.61
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.127,
+          "until_drained_s": 15.728,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1502699520,
+            "temperature_max_mC": 59400,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 84.35,
+            "cpu0_khz": [
+              1300000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 242.99,
+            "p95": 571.48,
+            "p99": 571.48,
+            "p100": 571.48
+          },
+          "generator_cpu_s": 0.363223,
+          "outbox_end": {
+            "pending": 4,
+            "oldest_seconds": 0.193966
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 2,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 0.945682,
+            "calls": 0.042646,
+            "chat": 8.728235,
+            "chat-read": 0.733379,
+            "db": 6.380311,
+            "file-delivery": 0.086392,
+            "identity": 5.488353,
+            "inbox": 2.060368,
+            "kafka": 6.528652,
+            "media": 0.616575,
+            "minio": 0.082651,
+            "notifications": 2.868715,
+            "presence": 0.159499,
+            "profile": 1.475319,
+            "realtime": 1.13181,
+            "redis": 0.173448,
+            "web": 1.03972
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.67,
+              "pss_end_mib": 118.65,
+              "pss_peak_mib": 118.67,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.09,
+              "pss_end_mib": 22.18,
+              "pss_peak_mib": 22.26,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.81,
+              "pss_end_mib": 82.24,
+              "pss_peak_mib": 82.24,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.44,
+              "pss_end_mib": 96.6,
+              "pss_peak_mib": 96.6,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 34,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 34,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 1734
+        },
+        "combined_15": {
+          "metrics": {
+            "schedule_p50_ms": 0.78,
+            "schedule_p95_ms": 1.21,
+            "history_p50_ms": 120.74,
+            "history_p95_ms": 238.43,
+            "search_p50_ms": 138.49,
+            "search_p95_ms": 261.41,
+            "send_p50_ms": 334.1,
+            "send_p95_ms": 770.96,
+            "list_p50_ms": 451.72,
+            "list_p95_ms": 640.02,
+            "reader_pss_mib": 22.45,
+            "chat_total_pss_mib": 141.32,
+            "reader_cpu_s": 0.725514,
+            "reader_cpu_s_per_1000": 3.225,
+            "chat_total_cpu_s_per_1000": 53.523,
+            "stack_cpu_s_per_1000": 188.504,
+            "host_busy_pct": 86.04,
+            "postgres_peak": 7,
+            "admission_waited": 155,
+            "writer_pss_mib": 118.87,
+            "writer_cpu_s": 11.317094,
+            "writer_cpu_s_per_1000": 50.298,
+            "stack_cpu_to_response_s_per_1000": 186.219,
+            "drain_s": 0.517,
+            "schedule_p99_ms": 1.31,
+            "history_p99_ms": 238.43,
+            "search_p99_ms": 397.54,
+            "send_p99_ms": 813.85,
+            "list_p99_ms": 640.02
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 225
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.545,
+          "until_drained_s": 16.225,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1481576448,
+            "temperature_max_mC": 59400,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 86.04,
+            "cpu0_khz": [
+              1400000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 282.92,
+            "p95": 888.25,
+            "p99": 888.25,
+            "p100": 888.25
+          },
+          "generator_cpu_s": 0.486607,
+          "outbox_end": {
+            "pending": 106,
+            "oldest_seconds": 0.234248
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 2,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 1.299836,
+            "calls": 0.136632,
+            "chat": 11.317094,
+            "chat-read": 0.725514,
+            "db": 7.084712,
+            "file-delivery": 0.055874,
+            "identity": 6.390742,
+            "inbox": 1.700413,
+            "kafka": 5.805257,
+            "media": 0.497296,
+            "minio": 0.013099,
+            "notifications": 3.142549,
+            "presence": 0.048234,
+            "profile": 1.350151,
+            "realtime": 1.205875,
+            "redis": 0.289667,
+            "web": 1.350531
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.65,
+              "pss_end_mib": 118.87,
+              "pss_peak_mib": 118.87,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 22.18,
+              "pss_end_mib": 22.45,
+              "pss_peak_mib": 22.47,
+              "pss_samples": 17
+            },
+            "inbox": {
+              "pss_start_mib": 82.24,
+              "pss_end_mib": 82.25,
+              "pss_peak_mib": 82.25,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.6,
+              "pss_end_mib": 96.74,
+              "pss_peak_mib": 96.75,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 155,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 155,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 2601
+        }
+      },
+      "chat_write_impl": "python",
+      "chat_write_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+      "chat_write": "off",
+      "chat_pool_limits": {
+        "chat": 15,
+        "chat-read": 15
+      },
+      "warmup": [
+        {
+          "history": {
+            "200": 1
+          },
+          "list": {
+            "200": 1
+          }
+        }
+      ]
+    },
+    {
+      "started_utc": "2026-12-30T06:49:07.743748+00:00",
+      "finished_utc": "2026-12-30T06:56:14.918992+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 23.49,
+        "p95": 79.33,
+        "p99": 79.33,
+        "p100": 79.33
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 11.31,
+        "inbox": 9045
+      },
+      "windows": {
+        "private_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.17,
+            "schedule_p95_ms": 1.27,
+            "send_p50_ms": 53.54,
+            "send_p95_ms": 106.82,
+            "reader_pss_mib": 19.89,
+            "chat_total_pss_mib": 157.58,
+            "reader_cpu_s": 0.004021,
+            "reader_cpu_s_per_1000": 0.027,
+            "chat_total_cpu_s_per_1000": 29.214,
+            "stack_cpu_s_per_1000": 186.756,
+            "host_busy_pct": 61.92,
+            "postgres_peak": 8,
+            "admission_waited": 0,
+            "writer_pss_mib": 21.71,
+            "writer_cpu_s": 1.566951,
+            "writer_cpu_s_per_1000": 10.446,
+            "stack_cpu_to_response_s_per_1000": 185.377,
+            "drain_s": 0.002,
+            "schedule_p99_ms": 1.33,
+            "send_p99_ms": 119.17
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.103,
+          "until_drained_s": 15.273,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1433264128,
+            "temperature_max_mC": 57939,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 61.92,
+            "cpu0_khz": [
+              1300000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 60.54,
+            "p95": 88.7,
+            "p99": 88.7,
+            "p100": 88.7
+          },
+          "generator_cpu_s": 0.31646,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 2,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 8
+          },
+          "cpu_until_drained_s": {
+            "api": 0.536659,
+            "calls": 0.040261,
+            "chat": 2.811104,
+            "chat-read": 0.004021,
+            "chat-write": 1.566951,
+            "db": 3.954923,
+            "file-delivery": 0.001318,
+            "identity": 2.613598,
+            "inbox": 0.042458,
+            "kafka": 10.275186,
+            "media": 0.482447,
+            "minio": 0.25618,
+            "notifications": 3.255958,
+            "presence": 0.048134,
+            "profile": 0.143422,
+            "realtime": 1.270224,
+            "redis": 0.167807,
+            "web": 0.542807
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.82,
+              "pss_end_mib": 115.98,
+              "pss_peak_mib": 115.98,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.89,
+              "pss_end_mib": 19.89,
+              "pss_peak_mib": 19.89,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 17.64,
+              "pss_end_mib": 21.71,
+              "pss_peak_mib": 21.71,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.38,
+              "pss_end_mib": 96.38,
+              "pss_peak_mib": 96.39,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 3514696,
+              "identity": 3376376,
+              "wait": 0
+            }
+          },
+          "notifications": 150
+        },
+        "private_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.18,
+            "schedule_p95_ms": 1.3,
+            "send_p50_ms": 148.77,
+            "send_p95_ms": 1338.06,
+            "reader_pss_mib": 19.9,
+            "chat_total_pss_mib": 158.86,
+            "reader_cpu_s": 0.119564,
+            "reader_cpu_s_per_1000": 0.531,
+            "chat_total_cpu_s_per_1000": 27.23,
+            "stack_cpu_s_per_1000": 160.851,
+            "host_busy_pct": 81.01,
+            "postgres_peak": 10,
+            "admission_waited": 106,
+            "writer_pss_mib": 22.94,
+            "writer_cpu_s": 2.589726,
+            "writer_cpu_s_per_1000": 11.51,
+            "stack_cpu_to_response_s_per_1000": 159.961,
+            "drain_s": 0.003,
+            "schedule_p99_ms": 1.34,
+            "send_p99_ms": 1701.11
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.612,
+          "until_drained_s": 15.726,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1473396736,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 81.01,
+            "cpu0_khz": [
+              1200000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 124.31,
+            "p95": 1070.99,
+            "p99": 1070.99,
+            "p100": 1070.99
+          },
+          "generator_cpu_s": 0.70209,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 6,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 1.049924,
+            "calls": 0.161959,
+            "chat": 3.417478,
+            "chat-read": 0.119564,
+            "chat-write": 2.589726,
+            "db": 6.22201,
+            "file-delivery": 0.105087,
+            "identity": 4.213723,
+            "inbox": 0.170195,
+            "kafka": 10.622229,
+            "media": 0.609091,
+            "minio": 0.078972,
+            "notifications": 3.173731,
+            "presence": 0.16508,
+            "profile": 0.244278,
+            "realtime": 1.750553,
+            "redis": 0.285897,
+            "web": 1.211935
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.98,
+              "pss_end_mib": 116.02,
+              "pss_peak_mib": 116.02,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.89,
+              "pss_end_mib": 19.9,
+              "pss_peak_mib": 19.9,
+              "pss_samples": 17
+            },
+            "chat-write": {
+              "pss_start_mib": 21.71,
+              "pss_end_mib": 22.94,
+              "pss_peak_mib": 22.94,
+              "pss_samples": 17
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.38,
+              "pss_end_mib": 96.52,
+              "pss_peak_mib": 96.54,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 106,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 106,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 22718591,
+              "identity": 14697547,
+              "wait": 65304453
+            }
+          },
+          "notifications": 225
+        },
+        "write_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.19,
+            "schedule_p95_ms": 1.3,
+            "send_p50_ms": 61.31,
+            "send_p95_ms": 116.08,
+            "reader_pss_mib": 19.9,
+            "chat_total_pss_mib": 159.5,
+            "reader_cpu_s": 0.089135,
+            "reader_cpu_s_per_1000": 0.594,
+            "chat_total_cpu_s_per_1000": 34.693,
+            "stack_cpu_s_per_1000": 165.28,
+            "host_busy_pct": 60.23,
+            "postgres_peak": 10,
+            "admission_waited": 0,
+            "writer_pss_mib": 23.12,
+            "writer_cpu_s": 1.574241,
+            "writer_cpu_s_per_1000": 10.495,
+            "stack_cpu_to_response_s_per_1000": 163.774,
+            "drain_s": 0.005,
+            "schedule_p99_ms": 1.34,
+            "send_p99_ms": 146.28
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.132,
+          "until_drained_s": 15.305,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1493241856,
+            "temperature_max_mC": 57939,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 60.23,
+            "cpu0_khz": [
+              1200000,
+              1100000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 60.55,
+            "p95": 83.81,
+            "p99": 83.81,
+            "p100": 83.81
+          },
+          "generator_cpu_s": 0.37783,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 0.549912,
+            "calls": 0.040976,
+            "chat": 3.540508,
+            "chat-read": 0.089135,
+            "chat-write": 1.574241,
+            "db": 4.241174,
+            "file-delivery": 0.086559,
+            "identity": 2.664323,
+            "inbox": 0.050891,
+            "kafka": 5.517508,
+            "media": 0.579139,
+            "minio": 0.012403,
+            "notifications": 3.493005,
+            "presence": 0.0451,
+            "profile": 0.246595,
+            "realtime": 1.317715,
+            "redis": 0.178591,
+            "web": 0.56424
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.02,
+              "pss_end_mib": 116.48,
+              "pss_peak_mib": 116.48,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.9,
+              "pss_end_mib": 19.9,
+              "pss_peak_mib": 19.9,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.95,
+              "pss_end_mib": 23.12,
+              "pss_peak_mib": 23.12,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.52,
+              "pss_end_mib": 96.52,
+              "pss_peak_mib": 96.53,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 4103792,
+              "identity": 3484297,
+              "wait": 0
+            }
+          },
+          "notifications": 1734
+        },
+        "write_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.15,
+            "schedule_p95_ms": 1.24,
+            "send_p50_ms": 75.45,
+            "send_p95_ms": 138.42,
+            "reader_pss_mib": 19.9,
+            "chat_total_pss_mib": 159.24,
+            "reader_cpu_s": 0.002475,
+            "reader_cpu_s_per_1000": 0.011,
+            "chat_total_cpu_s_per_1000": 30.89,
+            "stack_cpu_s_per_1000": 158.73,
+            "host_busy_pct": 73.08,
+            "postgres_peak": 10,
+            "admission_waited": 0,
+            "writer_pss_mib": 22.79,
+            "writer_cpu_s": 2.31634,
+            "writer_cpu_s_per_1000": 10.295,
+            "stack_cpu_to_response_s_per_1000": 156.674,
+            "drain_s": 1.017,
+            "schedule_p99_ms": 1.28,
+            "send_p99_ms": 165.94
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 225,
+          "elapsed_s": 15.15,
+          "until_drained_s": 16.263,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1460846592,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 73.08,
+            "cpu0_khz": [
+              1200000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 79.75,
+            "p95": 122.98,
+            "p99": 122.98,
+            "p100": 122.98
+          },
+          "generator_cpu_s": 0.476146,
+          "outbox_end": {
+            "pending": 2,
+            "oldest_seconds": 0.095848
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 0.865145,
+            "calls": 0.043256,
+            "chat": 4.631328,
+            "chat-read": 0.002475,
+            "chat-write": 2.31634,
+            "db": 6.089103,
+            "file-delivery": 0.00154,
+            "identity": 3.789135,
+            "inbox": 0.042765,
+            "kafka": 10.199251,
+            "media": 0.493944,
+            "minio": 0.172956,
+            "notifications": 4.111747,
+            "presence": 0.046063,
+            "profile": 0.146959,
+            "realtime": 1.637192,
+            "redis": 0.296697,
+            "web": 0.828388
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.48,
+              "pss_end_mib": 116.55,
+              "pss_peak_mib": 116.55,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.9,
+              "pss_end_mib": 19.9,
+              "pss_peak_mib": 19.9,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 23.14,
+              "pss_end_mib": 22.79,
+              "pss_peak_mib": 23.23,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.52,
+              "pss_end_mib": 96.52,
+              "pss_peak_mib": 96.52,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 8457069,
+              "identity": 5917662,
+              "wait": 0
+            }
+          },
+          "notifications": 2601
+        },
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.18,
+            "schedule_p95_ms": 1.28,
+            "history_p50_ms": 197.92,
+            "history_p95_ms": 419.06,
+            "search_p50_ms": 159.25,
+            "search_p95_ms": 655.96,
+            "send_p50_ms": 151.77,
+            "send_p95_ms": 540.51,
+            "list_p50_ms": 663.47,
+            "list_p95_ms": 2534.71,
+            "reader_pss_mib": 22.16,
+            "chat_total_pss_mib": 161.78,
+            "reader_cpu_s": 0.763601,
+            "reader_cpu_s_per_1000": 5.091,
+            "chat_total_cpu_s_per_1000": 38.541,
+            "stack_cpu_s_per_1000": 239.489,
+            "host_busy_pct": 82.9,
+            "postgres_peak": 11,
+            "admission_waited": 23,
+            "writer_pss_mib": 23.02,
+            "writer_cpu_s": 1.795755,
+            "writer_cpu_s_per_1000": 11.972,
+            "stack_cpu_to_response_s_per_1000": 238.921,
+            "drain_s": 0.005,
+            "schedule_p99_ms": 1.34,
+            "history_p99_ms": 419.06,
+            "search_p99_ms": 894.58,
+            "send_p99_ms": 648.33,
+            "list_p99_ms": 2534.71
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.082,
+          "until_drained_s": 15.169,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1470935040,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 82.9,
+            "cpu0_khz": [
+              1200000,
+              1500000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 157.09,
+            "p95": 342.37,
+            "p99": 342.37,
+            "p100": 342.37
+          },
+          "generator_cpu_s": 0.629613,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 7,
+            "chat": 5,
+            "chat-read": 2,
+            "chat_total": 11
+          },
+          "cpu_until_drained_s": {
+            "api": 1.017077,
+            "calls": 0.156522,
+            "chat": 3.221776,
+            "chat-read": 0.763601,
+            "chat-write": 1.795755,
+            "db": 7.789374,
+            "file-delivery": 0.086754,
+            "identity": 5.728157,
+            "inbox": 2.097805,
+            "kafka": 5.905914,
+            "media": 0.607321,
+            "minio": 0.064821,
+            "notifications": 2.474243,
+            "presence": 0.161307,
+            "profile": 1.556925,
+            "realtime": 1.174909,
+            "redis": 0.236048,
+            "web": 1.084996
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.55,
+              "pss_end_mib": 116.6,
+              "pss_peak_mib": 116.6,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.9,
+              "pss_end_mib": 22.16,
+              "pss_peak_mib": 22.2,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.79,
+              "pss_end_mib": 23.02,
+              "pss_peak_mib": 23.14,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 82.39,
+              "pss_peak_mib": 82.39,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.52,
+              "pss_end_mib": 96.93,
+              "pss_peak_mib": 96.95,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 23,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 23,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 12384630,
+              "identity": 14603703,
+              "wait": 2043648
+            }
+          },
+          "notifications": 1734
+        },
+        "combined_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.05,
+            "schedule_p95_ms": 1.29,
+            "history_p50_ms": 140.85,
+            "history_p95_ms": 166.5,
+            "send_p50_ms": 96.55,
+            "send_p95_ms": 177.39,
+            "search_p50_ms": 129.45,
+            "search_p95_ms": 215.34,
+            "list_p50_ms": 461.57,
+            "list_p95_ms": 575.72,
+            "reader_pss_mib": 22.05,
+            "chat_total_pss_mib": 161.75,
+            "reader_cpu_s": 0.643128,
+            "reader_cpu_s_per_1000": 2.858,
+            "chat_total_cpu_s_per_1000": 33.353,
+            "stack_cpu_s_per_1000": 179.91,
+            "host_busy_pct": 83.55,
+            "postgres_peak": 11,
+            "admission_waited": 1,
+            "writer_pss_mib": 23.06,
+            "writer_cpu_s": 2.411666,
+            "writer_cpu_s_per_1000": 10.719,
+            "stack_cpu_to_response_s_per_1000": 178.381,
+            "drain_s": 0.514,
+            "schedule_p99_ms": 1.48,
+            "history_p99_ms": 166.5,
+            "send_p99_ms": 295.99,
+            "search_p99_ms": 227.06,
+            "list_p99_ms": 575.72
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "send": {
+              "201": 225
+            },
+            "search": {
+              "200": 60
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_list": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.085,
+          "until_drained_s": 15.697,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1478975488,
+            "temperature_max_mC": 59400,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 83.55,
+            "cpu0_khz": [
+              1300000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 104.08,
+            "p95": 159.1,
+            "p99": 159.1,
+            "p100": 159.1
+          },
+          "generator_cpu_s": 0.678729,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 2,
+            "chat_total": 11
+          },
+          "cpu_until_drained_s": {
+            "api": 1.145382,
+            "calls": 0.041648,
+            "chat": 4.449616,
+            "chat-read": 0.643128,
+            "chat-write": 2.411666,
+            "db": 7.307408,
+            "file-delivery": 0.001214,
+            "identity": 6.429364,
+            "inbox": 1.739157,
+            "kafka": 7.386741,
+            "media": 0.476636,
+            "minio": 0.012728,
+            "notifications": 3.900276,
+            "presence": 0.046551,
+            "profile": 1.419138,
+            "realtime": 1.553366,
+            "redis": 0.210177,
+            "web": 1.305566
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.61,
+              "pss_end_mib": 116.64,
+              "pss_peak_mib": 116.64,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 22.16,
+              "pss_end_mib": 22.05,
+              "pss_peak_mib": 22.59,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 23.02,
+              "pss_end_mib": 23.06,
+              "pss_peak_mib": 23.11,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 82.39,
+              "pss_end_mib": 82.39,
+              "pss_peak_mib": 82.39,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.93,
+              "pss_end_mib": 96.93,
+              "pss_peak_mib": 96.94,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 1,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 1,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 10834604,
+              "identity": 9222053,
+              "wait": 27570
+            }
+          },
+          "notifications": 2601
+        }
+      },
+      "chat_write_impl": "go",
+      "chat_write_sha256": "b1ac8468481103fb88de163b418bcae069bab22fa28cc211ac47ac14a83fa301",
+      "chat_write": "all",
+      "chat_pool_limits": {
+        "chat": 7,
+        "chat-read": 15,
+        "chat-write": 8
+      },
+      "chat_write_image": "sha256:5eef3b167ec566e1181f3e319478957b12a8ebc71e87218723e913c5898f3d80",
+      "warmup": [
+        {
+          "history": {
+            "200": 1
+          },
+          "list": {
+            "200": 1
+          }
+        }
+      ]
+    },
+    {
+      "started_utc": "2026-12-30T06:56:34.421230+00:00",
+      "finished_utc": "2026-12-30T07:03:40.027860+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 21.75,
+        "p95": 30.73,
+        "p99": 30.73,
+        "p100": 30.73
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 12.23,
+        "inbox": 9045
+      },
+      "windows": {
+        "private_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.18,
+            "schedule_p95_ms": 1.28,
+            "send_p50_ms": 49.97,
+            "send_p95_ms": 101.06,
+            "reader_pss_mib": 20.07,
+            "chat_total_pss_mib": 157.39,
+            "reader_cpu_s": 0.002969,
+            "reader_cpu_s_per_1000": 0.02,
+            "chat_total_cpu_s_per_1000": 28.178,
+            "stack_cpu_s_per_1000": 183.096,
+            "host_busy_pct": 61.01,
+            "postgres_peak": 7,
+            "admission_waited": 0,
+            "writer_pss_mib": 21.38,
+            "writer_cpu_s": 1.509732,
+            "writer_cpu_s_per_1000": 10.065,
+            "stack_cpu_to_response_s_per_1000": 181.978,
+            "drain_s": 0.003,
+            "schedule_p99_ms": 1.32,
+            "send_p99_ms": 116.62
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.07,
+          "until_drained_s": 15.231,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1433993216,
+            "temperature_max_mC": 57939,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 61.01,
+            "cpu0_khz": [
+              1300000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 55.85,
+            "p95": 113.82,
+            "p99": 113.82,
+            "p100": 113.82
+          },
+          "generator_cpu_s": 0.388253,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 2,
+            "identity": 3,
+            "chat": 4,
+            "chat-read": 1,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 0.522485,
+            "calls": 0.039539,
+            "chat": 2.714066,
+            "chat-read": 0.002969,
+            "chat-write": 1.509732,
+            "db": 3.827953,
+            "file-delivery": 0.001386,
+            "identity": 2.536582,
+            "inbox": 0.039928,
+            "kafka": 10.287737,
+            "media": 0.455721,
+            "minio": 0.226456,
+            "notifications": 3.108703,
+            "presence": 0.044352,
+            "profile": 0.13333,
+            "realtime": 1.345576,
+            "redis": 0.16091,
+            "web": 0.507009
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.77,
+              "pss_end_mib": 115.94,
+              "pss_peak_mib": 115.94,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 20.07,
+              "pss_peak_mib": 20.07,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 17.58,
+              "pss_end_mib": 21.38,
+              "pss_peak_mib": 21.38,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.77,
+              "pss_end_mib": 81.77,
+              "pss_peak_mib": 81.77,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.38,
+              "pss_end_mib": 96.39,
+              "pss_peak_mib": 96.39,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 3486609,
+              "identity": 3288784,
+              "wait": 0
+            }
+          },
+          "notifications": 150
+        },
+        "private_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.15,
+            "schedule_p95_ms": 1.29,
+            "send_p50_ms": 79.59,
+            "send_p95_ms": 1496.89,
+            "reader_pss_mib": 20.07,
+            "chat_total_pss_mib": 158.27,
+            "reader_cpu_s": 0.001964,
+            "reader_cpu_s_per_1000": 0.009,
+            "chat_total_cpu_s_per_1000": 29.35,
+            "stack_cpu_s_per_1000": 166.241,
+            "host_busy_pct": 76.95,
+            "postgres_peak": 9,
+            "admission_waited": 13,
+            "writer_pss_mib": 22.2,
+            "writer_cpu_s": 2.584031,
+            "writer_cpu_s_per_1000": 11.485,
+            "stack_cpu_to_response_s_per_1000": 165.649,
+            "drain_s": 0.002,
+            "schedule_p99_ms": 1.31,
+            "send_p99_ms": 1847.24
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 16.429,
+          "until_drained_s": 16.531,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1549541376,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 76.95,
+            "cpu0_khz": [
+              1200000,
+              1300000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 67.29,
+            "p95": 1856.36,
+            "p99": 1856.36,
+            "p100": 1856.36
+          },
+          "generator_cpu_s": 0.564822,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 3,
+            "chat": 4,
+            "chat-read": 1,
+            "chat_total": 9
+          },
+          "cpu_until_drained_s": {
+            "api": 0.967281,
+            "calls": 0.171562,
+            "chat": 4.017812,
+            "chat-read": 0.001964,
+            "chat-write": 2.584031,
+            "db": 6.121582,
+            "file-delivery": 0.00128,
+            "identity": 3.964691,
+            "inbox": 0.157042,
+            "kafka": 11.203534,
+            "media": 0.513558,
+            "minio": 0.09081,
+            "notifications": 4.09364,
+            "presence": 0.187319,
+            "profile": 0.263957,
+            "realtime": 1.827646,
+            "redis": 0.279257,
+            "web": 0.957314
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.95,
+              "pss_end_mib": 116.0,
+              "pss_peak_mib": 116.0,
+              "pss_samples": 17
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 20.07,
+              "pss_peak_mib": 20.07,
+              "pss_samples": 17
+            },
+            "chat-write": {
+              "pss_start_mib": 21.38,
+              "pss_end_mib": 22.2,
+              "pss_peak_mib": 22.32,
+              "pss_samples": 17
+            },
+            "inbox": {
+              "pss_start_mib": 81.77,
+              "pss_end_mib": 81.77,
+              "pss_peak_mib": 81.77,
+              "pss_samples": 17
+            },
+            "identity": {
+              "pss_start_mib": 96.39,
+              "pss_end_mib": 96.45,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 17
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 13,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 13,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 15861490,
+              "identity": 7505378,
+              "wait": 14796330
+            }
+          },
+          "notifications": 225
+        },
+        "write_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.2,
+            "schedule_p95_ms": 1.32,
+            "send_p50_ms": 57.14,
+            "send_p95_ms": 110.05,
+            "reader_pss_mib": 20.07,
+            "chat_total_pss_mib": 159.16,
+            "reader_cpu_s": 0.105969,
+            "reader_cpu_s_per_1000": 0.706,
+            "chat_total_cpu_s_per_1000": 35.881,
+            "stack_cpu_s_per_1000": 183.029,
+            "host_busy_pct": 61.68,
+            "postgres_peak": 9,
+            "admission_waited": 0,
+            "writer_pss_mib": 22.6,
+            "writer_cpu_s": 1.675891,
+            "writer_cpu_s_per_1000": 11.173,
+            "stack_cpu_to_response_s_per_1000": 182.01,
+            "drain_s": 0.005,
+            "schedule_p99_ms": 1.39,
+            "send_p99_ms": 145.98
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.066,
+          "until_drained_s": 15.172,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1537806336,
+            "temperature_max_mC": 57452,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 61.68,
+            "cpu0_khz": [
+              1300000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 51.33,
+            "p95": 111.6,
+            "p99": 111.6,
+            "p100": 111.6
+          },
+          "generator_cpu_s": 0.380897,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 4,
+            "chat": 4,
+            "chat-read": 1,
+            "chat_total": 9
+          },
+          "cpu_until_drained_s": {
+            "api": 0.545779,
+            "calls": 0.132491,
+            "chat": 3.60033,
+            "chat-read": 0.105969,
+            "chat-write": 1.675891,
+            "db": 4.2993,
+            "file-delivery": 0.073785,
+            "identity": 2.833133,
+            "inbox": 0.105413,
+            "kafka": 7.73041,
+            "media": 0.574918,
+            "minio": 0.011456,
+            "notifications": 3.512203,
+            "presence": 0.045783,
+            "profile": 0.231364,
+            "realtime": 1.217949,
+            "redis": 0.177727,
+            "web": 0.58046
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.99,
+              "pss_end_mib": 116.49,
+              "pss_peak_mib": 116.49,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 20.07,
+              "pss_peak_mib": 20.07,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.21,
+              "pss_end_mib": 22.6,
+              "pss_peak_mib": 22.6,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.77,
+              "pss_end_mib": 81.77,
+              "pss_peak_mib": 81.77,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.45,
+              "pss_end_mib": 96.45,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 3855724,
+              "identity": 3590543,
+              "wait": 0
+            }
+          },
+          "notifications": 1734
+        },
+        "write_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.12,
+            "schedule_p95_ms": 1.25,
+            "send_p50_ms": 76.6,
+            "send_p95_ms": 161.85,
+            "reader_pss_mib": 20.07,
+            "chat_total_pss_mib": 159.22,
+            "reader_cpu_s": 0.003203,
+            "reader_cpu_s_per_1000": 0.014,
+            "chat_total_cpu_s_per_1000": 30.386,
+            "stack_cpu_s_per_1000": 147.695,
+            "host_busy_pct": 75.83,
+            "postgres_peak": 9,
+            "admission_waited": 0,
+            "writer_pss_mib": 22.62,
+            "writer_cpu_s": 2.328608,
+            "writer_cpu_s_per_1000": 10.349,
+            "stack_cpu_to_response_s_per_1000": 146.357,
+            "drain_s": 0.005,
+            "schedule_p99_ms": 1.51,
+            "send_p99_ms": 217.83
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 225,
+          "elapsed_s": 15.17,
+          "until_drained_s": 15.284,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1524457472,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 75.83,
+            "cpu0_khz": [
+              1200000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 69.17,
+            "p95": 177.23,
+            "p99": 177.23,
+            "p100": 177.23
+          },
+          "generator_cpu_s": 0.489453,
+          "outbox_end": {
+            "pending": 2,
+            "oldest_seconds": 0.080075
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 4,
+            "chat": 4,
+            "chat-read": 1,
+            "chat_total": 9
+          },
+          "cpu_until_drained_s": {
+            "api": 0.786044,
+            "calls": 0.039818,
+            "chat": 4.504949,
+            "chat-read": 0.003203,
+            "chat-write": 2.328608,
+            "db": 5.933958,
+            "file-delivery": 0.001039,
+            "identity": 3.737581,
+            "inbox": 0.04067,
+            "kafka": 8.099842,
+            "media": 0.472512,
+            "minio": 0.103428,
+            "notifications": 4.127681,
+            "presence": 0.044712,
+            "profile": 0.139878,
+            "realtime": 1.743418,
+            "redis": 0.306654,
+            "web": 0.817384
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.49,
+              "pss_end_mib": 116.53,
+              "pss_peak_mib": 116.53,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 20.07,
+              "pss_peak_mib": 20.07,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.61,
+              "pss_end_mib": 22.62,
+              "pss_peak_mib": 22.82,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.77,
+              "pss_end_mib": 81.77,
+              "pss_peak_mib": 81.77,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.45,
+              "pss_end_mib": 96.45,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 8855914,
+              "identity": 6856262,
+              "wait": 0
+            }
+          },
+          "notifications": 2601
+        },
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.13,
+            "schedule_p95_ms": 1.25,
+            "search_p50_ms": 140.87,
+            "search_p95_ms": 620.24,
+            "send_p50_ms": 106.71,
+            "send_p95_ms": 505.62,
+            "history_p50_ms": 131.34,
+            "history_p95_ms": 477.35,
+            "list_p50_ms": 545.15,
+            "list_p95_ms": 1447.88,
+            "reader_pss_mib": 22.41,
+            "chat_total_pss_mib": 161.78,
+            "reader_cpu_s": 0.800101,
+            "reader_cpu_s_per_1000": 5.334,
+            "chat_total_cpu_s_per_1000": 39.247,
+            "stack_cpu_s_per_1000": 238.184,
+            "host_busy_pct": 78.56,
+            "postgres_peak": 10,
+            "admission_waited": 13,
+            "writer_pss_mib": 22.8,
+            "writer_cpu_s": 1.77976,
+            "writer_cpu_s_per_1000": 11.865,
+            "stack_cpu_to_response_s_per_1000": 237.567,
+            "drain_s": 0.005,
+            "schedule_p99_ms": 1.32,
+            "search_p99_ms": 939.98,
+            "send_p99_ms": 721.96,
+            "history_p99_ms": 477.35,
+            "list_p99_ms": 1447.88
+          },
+          "operations": {
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 150
+            },
+            "history": {
+              "200": 15
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.064,
+          "until_drained_s": 15.153,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1485430784,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 78.56,
+            "cpu0_khz": [
+              1200000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 117.48,
+            "p95": 868.04,
+            "p99": 868.04,
+            "p100": 868.04
+          },
+          "generator_cpu_s": 0.633719,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 9,
+            "chat": 4,
+            "chat-read": 2,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 1.014695,
+            "calls": 0.173351,
+            "chat": 3.307239,
+            "chat-read": 0.800101,
+            "chat-write": 1.77976,
+            "db": 6.926453,
+            "file-delivery": 0.103229,
+            "identity": 5.463212,
+            "inbox": 2.070042,
+            "kafka": 6.447923,
+            "media": 0.600021,
+            "minio": 0.068069,
+            "notifications": 2.782305,
+            "presence": 0.162967,
+            "profile": 1.55934,
+            "realtime": 1.117407,
+            "redis": 0.238849,
+            "web": 1.112703
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.53,
+              "pss_end_mib": 116.57,
+              "pss_peak_mib": 116.57,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 22.41,
+              "pss_peak_mib": 22.49,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.62,
+              "pss_end_mib": 22.8,
+              "pss_peak_mib": 22.88,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.77,
+              "pss_end_mib": 82.2,
+              "pss_peak_mib": 82.2,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.45,
+              "pss_end_mib": 96.88,
+              "pss_peak_mib": 96.89,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 13,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 13,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 8695991,
+              "identity": 11123298,
+              "wait": 2647583
+            }
+          },
+          "notifications": 1734
+        },
+        "combined_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.15,
+            "schedule_p95_ms": 1.28,
+            "history_p50_ms": 305.91,
+            "history_p95_ms": 955.35,
+            "send_p50_ms": 970.07,
+            "send_p95_ms": 2113.04,
+            "search_p50_ms": 339.38,
+            "search_p95_ms": 826.26,
+            "list_p50_ms": 1315.59,
+            "list_p95_ms": 3483.96,
+            "reader_pss_mib": 22.24,
+            "chat_total_pss_mib": 162.17,
+            "reader_cpu_s": 0.726344,
+            "reader_cpu_s_per_1000": 3.228,
+            "chat_total_cpu_s_per_1000": 30.822,
+            "stack_cpu_s_per_1000": 193.324,
+            "host_busy_pct": 94.49,
+            "postgres_peak": 11,
+            "admission_waited": 173,
+            "writer_pss_mib": 23.36,
+            "writer_cpu_s": 2.413247,
+            "writer_cpu_s_per_1000": 10.726,
+            "stack_cpu_to_response_s_per_1000": 190.881,
+            "drain_s": 0.518,
+            "schedule_p99_ms": 1.35,
+            "history_p99_ms": 955.35,
+            "send_p99_ms": 2299.34,
+            "search_p99_ms": 1350.99,
+            "list_p99_ms": 3483.96
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "send": {
+              "201": 225
+            },
+            "search": {
+              "200": 60
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1,
+            "slow_history": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.818,
+          "until_drained_s": 16.474,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1464430592,
+            "temperature_max_mC": 60861,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 94.49,
+            "cpu0_khz": [
+              1200000,
+              1500000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 845.01,
+            "p95": 2166.15,
+            "p99": 2166.15,
+            "p100": 2166.15
+          },
+          "generator_cpu_s": 1.175606,
+          "outbox_end": {
+            "pending": 112,
+            "oldest_seconds": 0.318989
+          },
+          "postgres_peak": {
+            "inbox": 2,
+            "chat-write": 4,
+            "identity": 8,
+            "chat": 4,
+            "chat-read": 3,
+            "chat_total": 11
+          },
+          "cpu_until_drained_s": {
+            "api": 1.379671,
+            "calls": 0.044906,
+            "chat": 3.795401,
+            "chat-read": 0.726344,
+            "chat-write": 2.413247,
+            "db": 10.363159,
+            "file-delivery": 0.001154,
+            "identity": 7.26451,
+            "inbox": 1.855095,
+            "kafka": 6.874283,
+            "media": 0.605556,
+            "minio": 0.013129,
+            "notifications": 2.575079,
+            "presence": 0.050438,
+            "profile": 1.50937,
+            "realtime": 1.494969,
+            "redis": 0.214006,
+            "web": 2.317681
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.57,
+              "pss_end_mib": 116.57,
+              "pss_peak_mib": 116.58,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 22.41,
+              "pss_end_mib": 22.24,
+              "pss_peak_mib": 23.3,
+              "pss_samples": 17
+            },
+            "chat-write": {
+              "pss_start_mib": 22.8,
+              "pss_end_mib": 23.36,
+              "pss_peak_mib": 23.36,
+              "pss_samples": 17
+            },
+            "inbox": {
+              "pss_start_mib": 82.2,
+              "pss_end_mib": 82.52,
+              "pss_peak_mib": 82.52,
+              "pss_samples": 17
+            },
+            "identity": {
+              "pss_start_mib": 96.88,
+              "pss_end_mib": 96.99,
+              "pss_peak_mib": 97.05,
+              "pss_samples": 17
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 173,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 173,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 21812230,
+              "identity": 31395267,
+              "wait": 184731185
+            }
+          },
+          "notifications": 2601
+        }
+      },
+      "chat_write_impl": "go",
+      "chat_write_sha256": "b1ac8468481103fb88de163b418bcae069bab22fa28cc211ac47ac14a83fa301",
+      "chat_write": "all",
+      "chat_pool_limits": {
+        "chat": 7,
+        "chat-read": 15,
+        "chat-write": 8
+      },
+      "chat_write_image": "sha256:85d091726282e4dcb553310b807cf3f47b068b430c89fc2c1ac4a361a1cd55be",
+      "warmup": [
+        {
+          "history": {
+            "200": 1
+          },
+          "list": {
+            "200": 1
+          }
+        }
+      ]
+    },
+    {
+      "started_utc": "2026-12-30T07:03:42.310445+00:00",
+      "finished_utc": "2026-12-30T07:10:34.385667+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 17.44,
+        "p95": 24.72,
+        "p99": 24.72,
+        "p100": 24.72
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 11.78,
+        "inbox": 9045
+      },
+      "windows": {
+        "private_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.17,
+            "schedule_p95_ms": 1.22,
+            "send_p50_ms": 126.29,
+            "send_p95_ms": 256.03,
+            "reader_pss_mib": 19.99,
+            "chat_total_pss_mib": 137.95,
+            "reader_cpu_s": 0.003283,
+            "reader_cpu_s_per_1000": 0.022,
+            "chat_total_cpu_s_per_1000": 58.893,
+            "stack_cpu_s_per_1000": 225.233,
+            "host_busy_pct": 75.93,
+            "postgres_peak": 6,
+            "admission_waited": 2,
+            "writer_pss_mib": 117.96,
+            "writer_cpu_s": 8.830666,
+            "writer_cpu_s_per_1000": 58.871,
+            "stack_cpu_to_response_s_per_1000": 224.167,
+            "drain_s": 0.002,
+            "schedule_p99_ms": 1.23,
+            "send_p99_ms": 415.75
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.102,
+          "until_drained_s": 15.245,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1390751744,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 75.93,
+            "cpu0_khz": [
+              1400000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 130.9,
+            "p95": 212.93,
+            "p99": 212.93,
+            "p100": 212.93
+          },
+          "generator_cpu_s": 0.366006,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.585466,
+            "calls": 0.042119,
+            "chat": 8.830666,
+            "chat-read": 0.003283,
+            "db": 4.317009,
+            "file-delivery": 0.001006,
+            "identity": 2.777817,
+            "inbox": 0.042552,
+            "kafka": 11.212098,
+            "media": 0.493707,
+            "minio": 0.36661,
+            "notifications": 2.812313,
+            "presence": 0.047247,
+            "profile": 0.140914,
+            "realtime": 1.246332,
+            "redis": 0.259928,
+            "web": 0.605912
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.75,
+              "pss_end_mib": 117.96,
+              "pss_peak_mib": 117.97,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.99,
+              "pss_end_mib": 19.99,
+              "pss_peak_mib": 19.99,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.79,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.79,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.42,
+              "pss_end_mib": 96.43,
+              "pss_peak_mib": 96.44,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 2,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 2,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 150
+        },
+        "private_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.14,
+            "schedule_p95_ms": 1.27,
+            "send_p50_ms": 148.95,
+            "send_p95_ms": 404.67,
+            "reader_pss_mib": 19.99,
+            "chat_total_pss_mib": 138.19,
+            "reader_cpu_s": 0.10312,
+            "reader_cpu_s_per_1000": 0.458,
+            "chat_total_cpu_s_per_1000": 50.68,
+            "stack_cpu_s_per_1000": 170.978,
+            "host_busy_pct": 80.39,
+            "postgres_peak": 6,
+            "admission_waited": 45,
+            "writer_pss_mib": 118.2,
+            "writer_cpu_s": 11.299901,
+            "writer_cpu_s_per_1000": 50.222,
+            "stack_cpu_to_response_s_per_1000": 169.349,
+            "drain_s": 0.004,
+            "schedule_p99_ms": 1.34,
+            "send_p99_ms": 447.52
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.225,
+          "until_drained_s": 15.358,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1504018432,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 80.39,
+            "cpu0_khz": [
+              1200000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 159.09,
+            "p95": 362.17,
+            "p99": 362.17,
+            "p100": 362.17
+          },
+          "generator_cpu_s": 0.551558,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.92504,
+            "calls": 0.133533,
+            "chat": 11.299901,
+            "chat-read": 0.10312,
+            "db": 5.578509,
+            "file-delivery": 0.081119,
+            "identity": 4.047515,
+            "inbox": 0.15789,
+            "kafka": 8.599806,
+            "media": 0.619311,
+            "minio": 0.013005,
+            "notifications": 3.727769,
+            "presence": 0.182464,
+            "profile": 0.254603,
+            "realtime": 1.662011,
+            "redis": 0.203739,
+            "web": 0.880819
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 117.96,
+              "pss_end_mib": 118.2,
+              "pss_peak_mib": 118.2,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.99,
+              "pss_end_mib": 19.99,
+              "pss_peak_mib": 19.99,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.43,
+              "pss_end_mib": 96.43,
+              "pss_peak_mib": 96.44,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 45,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 45,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 225
+        },
+        "write_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.15,
+            "schedule_p95_ms": 1.21,
+            "send_p50_ms": 135.51,
+            "send_p95_ms": 337.5,
+            "reader_pss_mib": 20.0,
+            "chat_total_pss_mib": 138.4,
+            "reader_cpu_s": 0.092906,
+            "reader_cpu_s_per_1000": 0.619,
+            "chat_total_cpu_s_per_1000": 59.849,
+            "stack_cpu_s_per_1000": 194.994,
+            "host_busy_pct": 66.53,
+            "postgres_peak": 6,
+            "admission_waited": 1,
+            "writer_pss_mib": 118.4,
+            "writer_cpu_s": 8.88449,
+            "writer_cpu_s_per_1000": 59.23,
+            "stack_cpu_to_response_s_per_1000": 194.044,
+            "drain_s": 0.003,
+            "schedule_p99_ms": 1.22,
+            "send_p99_ms": 523.15
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.255,
+          "until_drained_s": 15.353,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1519656960,
+            "temperature_max_mC": 57939,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 66.53,
+            "cpu0_khz": [
+              1200000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 134.75,
+            "p95": 287.18,
+            "p99": 287.18,
+            "p100": 287.18
+          },
+          "generator_cpu_s": 0.363759,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.573965,
+            "calls": 0.039957,
+            "chat": 8.88449,
+            "chat-read": 0.092906,
+            "db": 4.226342,
+            "file-delivery": 0.001493,
+            "identity": 2.6328,
+            "inbox": 0.04086,
+            "kafka": 6.543414,
+            "media": 0.447129,
+            "minio": 0.034693,
+            "notifications": 3.263141,
+            "presence": 0.044511,
+            "profile": 0.242081,
+            "realtime": 1.309923,
+            "redis": 0.267644,
+            "web": 0.603786
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.2,
+              "pss_end_mib": 118.4,
+              "pss_peak_mib": 118.4,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 19.99,
+              "pss_end_mib": 20.0,
+              "pss_peak_mib": 20.0,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.43,
+              "pss_end_mib": 96.43,
+              "pss_peak_mib": 96.44,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 1,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 1,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 1734
+        },
+        "write_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.08,
+            "schedule_p95_ms": 1.24,
+            "send_p50_ms": 178.6,
+            "send_p95_ms": 435.31,
+            "reader_pss_mib": 20.0,
+            "chat_total_pss_mib": 138.67,
+            "reader_cpu_s": 0.002379,
+            "reader_cpu_s_per_1000": 0.011,
+            "chat_total_cpu_s_per_1000": 52.01,
+            "stack_cpu_s_per_1000": 168.774,
+            "host_busy_pct": 81.03,
+            "postgres_peak": 7,
+            "admission_waited": 52,
+            "writer_pss_mib": 118.67,
+            "writer_cpu_s": 11.699906,
+            "writer_cpu_s_per_1000": 52.0,
+            "stack_cpu_to_response_s_per_1000": 166.571,
+            "drain_s": 0.511,
+            "schedule_p99_ms": 1.31,
+            "send_p99_ms": 513.53
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.155,
+          "until_drained_s": 15.838,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1518784512,
+            "temperature_max_mC": 59887,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 81.03,
+            "cpu0_khz": [
+              1200000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 159.88,
+            "p95": 388.34,
+            "p99": 388.34,
+            "p100": 388.34
+          },
+          "generator_cpu_s": 0.517834,
+          "outbox_end": {
+            "pending": 8,
+            "oldest_seconds": 0.310454
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 6,
+            "chat-read": 1,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 0.885197,
+            "calls": 0.141461,
+            "chat": 11.699906,
+            "chat-read": 0.002379,
+            "db": 6.275701,
+            "file-delivery": 0.001301,
+            "identity": 3.951751,
+            "inbox": 0.149687,
+            "kafka": 7.553417,
+            "media": 0.58746,
+            "minio": 0.143294,
+            "notifications": 3.752427,
+            "presence": 0.157779,
+            "profile": 0.13873,
+            "realtime": 1.376951,
+            "redis": 0.278691,
+            "web": 0.878014
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.4,
+              "pss_end_mib": 118.67,
+              "pss_peak_mib": 118.67,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.0,
+              "pss_end_mib": 20.0,
+              "pss_peak_mib": 20.0,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.43,
+              "pss_end_mib": 96.47,
+              "pss_peak_mib": 96.48,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 52,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 52,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 2601
+        },
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.05,
+            "schedule_p95_ms": 1.19,
+            "history_p50_ms": 84.85,
+            "history_p95_ms": 178.77,
+            "search_p50_ms": 112.48,
+            "search_p95_ms": 190.24,
+            "send_p50_ms": 150.95,
+            "send_p95_ms": 391.95,
+            "list_p50_ms": 392.75,
+            "list_p95_ms": 641.25,
+            "reader_pss_mib": 22.1,
+            "chat_total_pss_mib": 140.79,
+            "reader_cpu_s": 0.684575,
+            "reader_cpu_s_per_1000": 4.564,
+            "chat_total_cpu_s_per_1000": 64.953,
+            "stack_cpu_s_per_1000": 256.772,
+            "host_busy_pct": 79.99,
+            "postgres_peak": 6,
+            "admission_waited": 8,
+            "writer_pss_mib": 118.69,
+            "writer_cpu_s": 9.058327,
+            "writer_cpu_s_per_1000": 60.389,
+            "stack_cpu_to_response_s_per_1000": 248.751,
+            "drain_s": 0.525,
+            "schedule_p99_ms": 1.25,
+            "history_p99_ms": 178.77,
+            "search_p99_ms": 281.27,
+            "send_p99_ms": 495.71,
+            "list_p99_ms": 641.25
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.334,
+          "until_drained_s": 16.002,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1502973952,
+            "temperature_max_mC": 59400,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 79.99,
+            "cpu0_khz": [
+              1400000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 204.18,
+            "p95": 334.77,
+            "p99": 334.77,
+            "p100": 334.77
+          },
+          "generator_cpu_s": 0.537144,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.929435,
+            "calls": 0.042512,
+            "chat": 9.058327,
+            "chat-read": 0.684575,
+            "db": 6.484793,
+            "file-delivery": 0.065661,
+            "identity": 5.41071,
+            "inbox": 2.023475,
+            "kafka": 5.87949,
+            "media": 0.619508,
+            "minio": 0.012676,
+            "notifications": 3.216433,
+            "presence": 0.162141,
+            "profile": 1.500109,
+            "realtime": 1.195091,
+            "redis": 0.177912,
+            "web": 1.052997
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.67,
+              "pss_end_mib": 118.69,
+              "pss_peak_mib": 118.7,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.0,
+              "pss_end_mib": 22.1,
+              "pss_peak_mib": 22.3,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 82.14,
+              "pss_peak_mib": 82.14,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.47,
+              "pss_end_mib": 96.51,
+              "pss_peak_mib": 96.52,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 8,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 8,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 1734
+        },
+        "combined_15": {
+          "metrics": {
+            "schedule_p50_ms": 0.89,
+            "schedule_p95_ms": 1.2,
+            "history_p50_ms": 136.93,
+            "history_p95_ms": 392.07,
+            "search_p50_ms": 178.52,
+            "search_p95_ms": 423.65,
+            "send_p50_ms": 1546.83,
+            "send_p95_ms": 2327.33,
+            "list_p50_ms": 550.84,
+            "list_p95_ms": 1151.66,
+            "reader_pss_mib": 22.3,
+            "chat_total_pss_mib": 141.94,
+            "reader_cpu_s": 0.645235,
+            "reader_cpu_s_per_1000": 2.868,
+            "chat_total_cpu_s_per_1000": 54.157,
+            "stack_cpu_s_per_1000": 198.897,
+            "host_busy_pct": 87.18,
+            "postgres_peak": 6,
+            "admission_waited": 177,
+            "writer_pss_mib": 119.64,
+            "writer_cpu_s": 11.539987,
+            "writer_cpu_s_per_1000": 51.289,
+            "stack_cpu_to_response_s_per_1000": 196.737,
+            "drain_s": 0.518,
+            "schedule_p99_ms": 1.28,
+            "history_p99_ms": 392.07,
+            "search_p99_ms": 595.75,
+            "send_p99_ms": 2438.26,
+            "list_p99_ms": 1151.66
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 225
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 16.774,
+          "until_drained_s": 17.404,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1492721664,
+            "temperature_max_mC": 61348,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 87.18,
+            "cpu0_khz": [
+              1400000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 874.83,
+            "p95": 2262.44,
+            "p99": 2262.44,
+            "p100": 2262.44
+          },
+          "generator_cpu_s": 1.01235,
+          "outbox_end": {
+            "pending": 108,
+            "oldest_seconds": 0.315675
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 1.378103,
+            "calls": 0.04636,
+            "chat": 11.539987,
+            "chat-read": 0.645235,
+            "db": 7.431543,
+            "file-delivery": 0.001074,
+            "identity": 6.495392,
+            "inbox": 1.719811,
+            "kafka": 6.444351,
+            "media": 0.54022,
+            "minio": 0.090766,
+            "notifications": 3.112772,
+            "presence": 0.050988,
+            "profile": 1.424043,
+            "realtime": 1.244268,
+            "redis": 0.299222,
+            "web": 2.287693
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.69,
+              "pss_end_mib": 119.64,
+              "pss_peak_mib": 119.64,
+              "pss_samples": 18
+            },
+            "chat-read": {
+              "pss_start_mib": 22.1,
+              "pss_end_mib": 22.3,
+              "pss_peak_mib": 22.53,
+              "pss_samples": 18
+            },
+            "inbox": {
+              "pss_start_mib": 82.14,
+              "pss_end_mib": 82.26,
+              "pss_peak_mib": 82.27,
+              "pss_samples": 18
+            },
+            "identity": {
+              "pss_start_mib": 96.51,
+              "pss_end_mib": 96.71,
+              "pss_peak_mib": 96.72,
+              "pss_samples": 18
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 177,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 177,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 2601
+        }
+      },
+      "chat_write_impl": "python",
+      "chat_write_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+      "chat_write": "off",
+      "chat_pool_limits": {
+        "chat": 15,
+        "chat-read": 15
+      },
+      "warmup": [
+        {
+          "history": {
+            "200": 1
+          },
+          "list": {
+            "200": 1
+          }
+        }
+      ]
+    },
+    {
+      "started_utc": "2026-12-30T07:10:37.016179+00:00",
+      "finished_utc": "2026-12-30T07:17:05.273911+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 16.31,
+        "p95": 21.23,
+        "p99": 21.23,
+        "p100": 21.23
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 12.01,
+        "inbox": 9045
+      },
+      "windows": {
+        "private_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.22,
+            "schedule_p95_ms": 1.36,
+            "send_p50_ms": 115.49,
+            "send_p95_ms": 340.71,
+            "reader_pss_mib": 20.1,
+            "chat_total_pss_mib": 138.08,
+            "reader_cpu_s": 0.108974,
+            "reader_cpu_s_per_1000": 0.726,
+            "chat_total_cpu_s_per_1000": 59.77,
+            "stack_cpu_s_per_1000": 222.755,
+            "host_busy_pct": 71.58,
+            "postgres_peak": 6,
+            "admission_waited": 8,
+            "writer_pss_mib": 117.98,
+            "writer_cpu_s": 8.856496,
+            "writer_cpu_s_per_1000": 59.043,
+            "stack_cpu_to_response_s_per_1000": 221.784,
+            "drain_s": 0.003,
+            "schedule_p99_ms": 1.36,
+            "send_p99_ms": 573.75
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.155,
+          "until_drained_s": 15.3,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1430245376,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 71.58,
+            "cpu0_khz": [
+              1300000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 153.41,
+            "p95": 494.7,
+            "p99": 494.7,
+            "p100": 494.7
+          },
+          "generator_cpu_s": 0.425177,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.703038,
+            "calls": 0.041992,
+            "chat": 8.856496,
+            "chat-read": 0.108974,
+            "db": 4.313487,
+            "file-delivery": 0.076247,
+            "identity": 2.741683,
+            "inbox": 0.042083,
+            "kafka": 10.857595,
+            "media": 0.461545,
+            "minio": 0.082849,
+            "notifications": 2.828982,
+            "presence": 0.04784,
+            "profile": 0.143511,
+            "realtime": 1.226816,
+            "redis": 0.259312,
+            "web": 0.620858
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.78,
+              "pss_end_mib": 117.98,
+              "pss_peak_mib": 117.98,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.09,
+              "pss_end_mib": 20.1,
+              "pss_peak_mib": 20.1,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.8,
+              "pss_end_mib": 81.8,
+              "pss_peak_mib": 81.8,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.55,
+              "pss_end_mib": 96.57,
+              "pss_peak_mib": 96.57,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 8,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 8,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 150
+        },
+        "private_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.18,
+            "schedule_p95_ms": 1.35,
+            "send_p50_ms": 166.8,
+            "send_p95_ms": 505.11,
+            "reader_pss_mib": 20.1,
+            "chat_total_pss_mib": 138.33,
+            "reader_cpu_s": 0.001481,
+            "reader_cpu_s_per_1000": 0.007,
+            "chat_total_cpu_s_per_1000": 49.486,
+            "stack_cpu_s_per_1000": 165.782,
+            "host_busy_pct": 81.06,
+            "postgres_peak": 6,
+            "admission_waited": 58,
+            "writer_pss_mib": 118.23,
+            "writer_cpu_s": 11.132925,
+            "writer_cpu_s_per_1000": 49.48,
+            "stack_cpu_to_response_s_per_1000": 164.867,
+            "drain_s": 0.002,
+            "schedule_p99_ms": 1.39,
+            "send_p99_ms": 556.9
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.082,
+          "until_drained_s": 15.167,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1399050240,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 81.06,
+            "cpu0_khz": [
+              1300000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 163.07,
+            "p95": 404.69,
+            "p99": 404.69,
+            "p100": 404.69
+          },
+          "generator_cpu_s": 0.589629,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.893382,
+            "calls": 0.156293,
+            "chat": 11.132925,
+            "chat-read": 0.001481,
+            "db": 5.190113,
+            "file-delivery": 0.001198,
+            "identity": 3.950759,
+            "inbox": 0.159994,
+            "kafka": 8.627017,
+            "media": 0.571524,
+            "minio": 0.05626,
+            "notifications": 3.483893,
+            "presence": 0.165689,
+            "profile": 0.24862,
+            "realtime": 1.579168,
+            "redis": 0.20121,
+            "web": 0.8814
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 117.98,
+              "pss_end_mib": 118.23,
+              "pss_peak_mib": 118.24,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.1,
+              "pss_end_mib": 20.1,
+              "pss_peak_mib": 20.1,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.8,
+              "pss_end_mib": 81.8,
+              "pss_peak_mib": 81.8,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.57,
+              "pss_end_mib": 96.58,
+              "pss_peak_mib": 96.58,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 58,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 58,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 225
+        },
+        "write_10": {
+          "metrics": {
+            "schedule_p50_ms": 0.8,
+            "schedule_p95_ms": 1.23,
+            "send_p50_ms": 99.16,
+            "send_p95_ms": 220.07,
+            "reader_pss_mib": 20.11,
+            "chat_total_pss_mib": 138.5,
+            "reader_cpu_s": 0.097975,
+            "reader_cpu_s_per_1000": 0.653,
+            "chat_total_cpu_s_per_1000": 59.917,
+            "stack_cpu_s_per_1000": 191.769,
+            "host_busy_pct": 65.84,
+            "postgres_peak": 6,
+            "admission_waited": 1,
+            "writer_pss_mib": 118.39,
+            "writer_cpu_s": 8.889531,
+            "writer_cpu_s_per_1000": 59.264,
+            "stack_cpu_to_response_s_per_1000": 190.09,
+            "drain_s": 0.009,
+            "schedule_p99_ms": 1.28,
+            "send_p99_ms": 312.2
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.079,
+          "until_drained_s": 15.23,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1391439872,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 65.84,
+            "cpu0_khz": [
+              1300000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 121.12,
+            "p95": 280.32,
+            "p99": 280.32,
+            "p100": 280.32
+          },
+          "generator_cpu_s": 0.269367,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.587153,
+            "calls": 0.039835,
+            "chat": 8.889531,
+            "chat-read": 0.097975,
+            "db": 4.25403,
+            "file-delivery": 0.069323,
+            "identity": 2.642833,
+            "inbox": 0.038777,
+            "kafka": 5.805799,
+            "media": 0.442464,
+            "minio": 0.241124,
+            "notifications": 3.423171,
+            "presence": 0.044894,
+            "profile": 0.243019,
+            "realtime": 1.17507,
+            "redis": 0.172729,
+            "web": 0.597634
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.23,
+              "pss_end_mib": 118.39,
+              "pss_peak_mib": 118.39,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.1,
+              "pss_end_mib": 20.11,
+              "pss_peak_mib": 20.11,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.8,
+              "pss_end_mib": 81.8,
+              "pss_peak_mib": 81.8,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.58,
+              "pss_end_mib": 96.58,
+              "pss_peak_mib": 96.58,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 1,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 1,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 1734
+        },
+        "write_15": {
+          "metrics": {
+            "schedule_p50_ms": 0.94,
+            "schedule_p95_ms": 1.25,
+            "send_p50_ms": 191.27,
+            "send_p95_ms": 342.32,
+            "reader_pss_mib": 20.12,
+            "chat_total_pss_mib": 138.66,
+            "reader_cpu_s": 0.00354,
+            "reader_cpu_s_per_1000": 0.016,
+            "chat_total_cpu_s_per_1000": 53.182,
+            "stack_cpu_s_per_1000": 173.578,
+            "host_busy_pct": 79.06,
+            "postgres_peak": 6,
+            "admission_waited": 48,
+            "writer_pss_mib": 118.54,
+            "writer_cpu_s": 11.962316,
+            "writer_cpu_s_per_1000": 53.166,
+            "stack_cpu_to_response_s_per_1000": 169.597,
+            "drain_s": 0.516,
+            "schedule_p99_ms": 1.31,
+            "send_p99_ms": 390.12
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.305,
+          "until_drained_s": 15.983,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1555054592,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 79.06,
+            "cpu0_khz": [
+              1200000,
+              1300000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 154.22,
+            "p95": 311.96,
+            "p99": 311.96,
+            "p100": 311.96
+          },
+          "generator_cpu_s": 0.360709,
+          "outbox_end": {
+            "pending": 108,
+            "oldest_seconds": 0.313869
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 6
+          },
+          "cpu_until_drained_s": {
+            "api": 0.945165,
+            "calls": 0.043246,
+            "chat": 11.962316,
+            "chat-read": 0.00354,
+            "db": 5.96891,
+            "file-delivery": 0.000963,
+            "identity": 4.017228,
+            "inbox": 0.043894,
+            "kafka": 8.973855,
+            "media": 0.62429,
+            "minio": 0.093019,
+            "notifications": 3.513054,
+            "presence": 0.163812,
+            "profile": 0.151632,
+            "realtime": 1.349949,
+            "redis": 0.291466,
+            "web": 0.908665
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.39,
+              "pss_end_mib": 118.54,
+              "pss_peak_mib": 118.55,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.11,
+              "pss_end_mib": 20.12,
+              "pss_peak_mib": 20.12,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.8,
+              "pss_end_mib": 81.8,
+              "pss_peak_mib": 81.8,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.58,
+              "pss_end_mib": 96.58,
+              "pss_peak_mib": 96.58,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 48,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 48,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 2601
+        },
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 0.67,
+            "schedule_p95_ms": 1.33,
+            "history_p50_ms": 105.32,
+            "history_p95_ms": 194.34,
+            "search_p50_ms": 114.81,
+            "search_p95_ms": 215.53,
+            "send_p50_ms": 165.33,
+            "send_p95_ms": 365.61,
+            "list_p50_ms": 446.1,
+            "list_p95_ms": 620.39,
+            "reader_pss_mib": 21.95,
+            "chat_total_pss_mib": 140.56,
+            "reader_cpu_s": 0.693606,
+            "reader_cpu_s_per_1000": 4.624,
+            "chat_total_cpu_s_per_1000": 63.528,
+            "stack_cpu_s_per_1000": 252.662,
+            "host_busy_pct": 81.87,
+            "postgres_peak": 7,
+            "admission_waited": 6,
+            "writer_pss_mib": 118.61,
+            "writer_cpu_s": 8.83556,
+            "writer_cpu_s_per_1000": 58.904,
+            "stack_cpu_to_response_s_per_1000": 250.988,
+            "drain_s": 0.513,
+            "schedule_p99_ms": 2.24,
+            "history_p99_ms": 194.34,
+            "search_p99_ms": 269.77,
+            "send_p99_ms": 504.18,
+            "list_p99_ms": 620.39
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.143,
+          "until_drained_s": 15.742,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1553498112,
+            "temperature_max_mC": 59887,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 81.87,
+            "cpu0_khz": [
+              1300000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 192.11,
+            "p95": 374.9,
+            "p99": 374.9,
+            "p100": 374.9
+          },
+          "generator_cpu_s": 0.412475,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 6,
+            "chat-read": 1,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 0.961145,
+            "calls": 0.158073,
+            "chat": 8.83556,
+            "chat-read": 0.693606,
+            "db": 6.357052,
+            "file-delivery": 0.068723,
+            "identity": 5.462382,
+            "inbox": 2.061896,
+            "kafka": 5.821787,
+            "media": 0.578112,
+            "minio": 0.011163,
+            "notifications": 2.913094,
+            "presence": 0.152491,
+            "profile": 1.490957,
+            "realtime": 1.142955,
+            "redis": 0.174044,
+            "web": 1.016332
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.55,
+              "pss_end_mib": 118.61,
+              "pss_peak_mib": 118.61,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.12,
+              "pss_end_mib": 21.95,
+              "pss_peak_mib": 22.53,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.8,
+              "pss_end_mib": 82.17,
+              "pss_peak_mib": 82.17,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.58,
+              "pss_end_mib": 96.67,
+              "pss_peak_mib": 96.7,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 6,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 6,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 1734
+        },
+        "combined_15": {
+          "metrics": {
+            "schedule_p50_ms": 0.96,
+            "schedule_p95_ms": 1.25,
+            "history_p50_ms": 139.0,
+            "history_p95_ms": 212.27,
+            "search_p50_ms": 131.45,
+            "search_p95_ms": 273.52,
+            "send_p50_ms": 471.38,
+            "send_p95_ms": 767.25,
+            "list_p50_ms": 483.91,
+            "list_p95_ms": 609.71,
+            "reader_pss_mib": 21.96,
+            "chat_total_pss_mib": 140.86,
+            "reader_cpu_s": 0.691024,
+            "reader_cpu_s_per_1000": 3.071,
+            "chat_total_cpu_s_per_1000": 52.286,
+            "stack_cpu_s_per_1000": 185.208,
+            "host_busy_pct": 85.24,
+            "postgres_peak": 7,
+            "admission_waited": 214,
+            "writer_pss_mib": 118.9,
+            "writer_cpu_s": 11.073368,
+            "writer_cpu_s_per_1000": 49.215,
+            "stack_cpu_to_response_s_per_1000": 183.521,
+            "drain_s": 0.514,
+            "schedule_p99_ms": 1.3,
+            "history_p99_ms": 212.27,
+            "search_p99_ms": 329.59,
+            "send_p99_ms": 877.96,
+            "list_p99_ms": 609.71
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "send": {
+              "201": 225
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.365,
+          "until_drained_s": 15.999,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1537355776,
+            "temperature_max_mC": 60861,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 85.24,
+            "cpu0_khz": [
+              1400000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 367.2,
+            "p95": 698.69,
+            "p99": 698.69,
+            "p100": 698.69
+          },
+          "generator_cpu_s": 0.541478,
+          "outbox_end": {
+            "pending": 10,
+            "oldest_seconds": 0.272715
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "identity": 5,
+            "chat": 6,
+            "chat-read": 1,
+            "chat_total": 7
+          },
+          "cpu_until_drained_s": {
+            "api": 1.196568,
+            "calls": 0.040443,
+            "chat": 11.073368,
+            "chat-read": 0.691024,
+            "db": 7.587263,
+            "file-delivery": 0.06519,
+            "identity": 6.360465,
+            "inbox": 1.663002,
+            "kafka": 5.231086,
+            "media": 0.468953,
+            "minio": 0.078243,
+            "notifications": 2.985692,
+            "presence": 0.045942,
+            "profile": 1.351712,
+            "realtime": 1.1805,
+            "redis": 0.28436,
+            "web": 1.367879
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 118.6,
+              "pss_end_mib": 118.9,
+              "pss_peak_mib": 118.91,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 21.95,
+              "pss_end_mib": 21.96,
+              "pss_peak_mib": 22.62,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 82.17,
+              "pss_end_mib": 82.27,
+              "pss_peak_mib": 82.27,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.67,
+              "pss_end_mib": 96.72,
+              "pss_peak_mib": 96.73,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 214,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 214,
+                "rejected": 0
+              }
+            ]
+          },
+          "notifications": 2601
+        }
+      },
+      "chat_write_impl": "python",
+      "chat_write_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+      "chat_write": "off",
+      "chat_pool_limits": {
+        "chat": 15,
+        "chat-read": 15
+      },
+      "warmup": [
+        {
+          "history": {
+            "200": 1
+          },
+          "list": {
+            "200": 1
+          }
+        }
+      ]
+    },
+    {
+      "started_utc": "2026-12-30T07:17:07.953778+00:00",
+      "finished_utc": "2026-12-30T07:24:24.487986+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 20.16,
+        "p95": 32.8,
+        "p99": 32.8,
+        "p100": 32.8
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 11.34,
+        "inbox": 9045
+      },
+      "windows": {
+        "private_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.18,
+            "schedule_p95_ms": 1.21,
+            "send_p50_ms": 55.27,
+            "send_p95_ms": 134.24,
+            "reader_pss_mib": 20.07,
+            "chat_total_pss_mib": 158.11,
+            "reader_cpu_s": 0.109052,
+            "reader_cpu_s_per_1000": 0.727,
+            "chat_total_cpu_s_per_1000": 31.181,
+            "stack_cpu_s_per_1000": 194.977,
+            "host_busy_pct": 66.99,
+            "postgres_peak": 8,
+            "admission_waited": 0,
+            "writer_pss_mib": 22.07,
+            "writer_cpu_s": 1.592313,
+            "writer_cpu_s_per_1000": 10.615,
+            "stack_cpu_to_response_s_per_1000": 193.964,
+            "drain_s": 0.002,
+            "schedule_p99_ms": 1.25,
+            "send_p99_ms": 171.09
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.072,
+          "until_drained_s": 15.227,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1477353472,
+            "temperature_max_mC": 57939,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 66.99,
+            "cpu0_khz": [
+              1400000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 93.25,
+            "p95": 426.3,
+            "p99": 426.3,
+            "p100": 426.3
+          },
+          "generator_cpu_s": 0.367949,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 2,
+            "identity": 3,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 8
+          },
+          "cpu_until_drained_s": {
+            "api": 0.55263,
+            "calls": 0.04134,
+            "chat": 2.975801,
+            "chat-read": 0.109052,
+            "chat-write": 1.592313,
+            "db": 4.08319,
+            "file-delivery": 0.065001,
+            "identity": 2.794705,
+            "inbox": 0.040473,
+            "kafka": 10.714349,
+            "media": 0.593813,
+            "minio": 0.21131,
+            "notifications": 3.160312,
+            "presence": 0.046745,
+            "profile": 0.139873,
+            "realtime": 1.413482,
+            "redis": 0.163216,
+            "web": 0.548876
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.81,
+              "pss_end_mib": 115.97,
+              "pss_peak_mib": 115.97,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.06,
+              "pss_end_mib": 20.07,
+              "pss_peak_mib": 20.07,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 17.86,
+              "pss_end_mib": 22.07,
+              "pss_peak_mib": 22.07,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.41,
+              "pss_end_mib": 96.42,
+              "pss_peak_mib": 96.43,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 4267135,
+              "identity": 4059269,
+              "wait": 0
+            }
+          },
+          "notifications": 150
+        },
+        "private_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.02,
+            "schedule_p95_ms": 1.29,
+            "send_p50_ms": 79.49,
+            "send_p95_ms": 1510.33,
+            "reader_pss_mib": 20.07,
+            "chat_total_pss_mib": 158.75,
+            "reader_cpu_s": 0.00282,
+            "reader_cpu_s_per_1000": 0.013,
+            "chat_total_cpu_s_per_1000": 28.294,
+            "stack_cpu_s_per_1000": 162.273,
+            "host_busy_pct": 75.94,
+            "postgres_peak": 10,
+            "admission_waited": 33,
+            "writer_pss_mib": 22.66,
+            "writer_cpu_s": 2.587427,
+            "writer_cpu_s_per_1000": 11.5,
+            "stack_cpu_to_response_s_per_1000": 160.199,
+            "drain_s": 0.509,
+            "schedule_p99_ms": 1.3,
+            "send_p99_ms": 1796.12
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {
+            "slow_send": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 16.174,
+          "until_drained_s": 16.809,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1512263680,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 75.94,
+            "cpu0_khz": [
+              1300000,
+              1300000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 74.56,
+            "p95": 407.71,
+            "p99": 407.71,
+            "p100": 407.71
+          },
+          "generator_cpu_s": 0.600197,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 0.966611,
+            "calls": 0.166104,
+            "chat": 3.775869,
+            "chat-read": 0.00282,
+            "chat-write": 2.587427,
+            "db": 5.999588,
+            "file-delivery": 0.001029,
+            "identity": 3.951202,
+            "inbox": 0.158811,
+            "kafka": 10.920065,
+            "media": 0.535762,
+            "minio": 0.092285,
+            "notifications": 3.855105,
+            "presence": 0.169315,
+            "profile": 0.264862,
+            "realtime": 1.775404,
+            "redis": 0.274367,
+            "web": 1.014746
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 115.97,
+              "pss_end_mib": 116.02,
+              "pss_peak_mib": 116.02,
+              "pss_samples": 17
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 20.07,
+              "pss_peak_mib": 20.07,
+              "pss_samples": 17
+            },
+            "chat-write": {
+              "pss_start_mib": 22.11,
+              "pss_end_mib": 22.66,
+              "pss_peak_mib": 22.66,
+              "pss_samples": 17
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 17
+            },
+            "identity": {
+              "pss_start_mib": 96.42,
+              "pss_end_mib": 96.45,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 17
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 33,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 33,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 17092451,
+              "identity": 8328719,
+              "wait": 23139524
+            }
+          },
+          "notifications": 225
+        },
+        "write_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.22,
+            "schedule_p95_ms": 1.32,
+            "send_p50_ms": 55.58,
+            "send_p95_ms": 113.49,
+            "reader_pss_mib": 20.08,
+            "chat_total_pss_mib": 159.4,
+            "reader_cpu_s": 0.112366,
+            "reader_cpu_s_per_1000": 0.749,
+            "chat_total_cpu_s_per_1000": 35.398,
+            "stack_cpu_s_per_1000": 173.614,
+            "host_busy_pct": 63.02,
+            "postgres_peak": 10,
+            "admission_waited": 0,
+            "writer_pss_mib": 22.82,
+            "writer_cpu_s": 1.648985,
+            "writer_cpu_s_per_1000": 10.993,
+            "stack_cpu_to_response_s_per_1000": 172.711,
+            "drain_s": 0.004,
+            "schedule_p99_ms": 1.35,
+            "send_p99_ms": 173.59
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 150,
+          "elapsed_s": 15.07,
+          "until_drained_s": 15.17,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1502498816,
+            "temperature_max_mC": 58426,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 63.02,
+            "cpu0_khz": [
+              1200000,
+              1200000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 56.51,
+            "p95": 129.73,
+            "p99": 129.73,
+            "p100": 129.73
+          },
+          "generator_cpu_s": 0.398163,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 0.594674,
+            "calls": 0.154317,
+            "chat": 3.548403,
+            "chat-read": 0.112366,
+            "chat-write": 1.648985,
+            "db": 4.197395,
+            "file-delivery": 0.074166,
+            "identity": 2.764814,
+            "inbox": 0.154844,
+            "kafka": 6.187415,
+            "media": 0.596842,
+            "minio": 0.085884,
+            "notifications": 3.440682,
+            "presence": 0.156849,
+            "profile": 0.238714,
+            "realtime": 1.331549,
+            "redis": 0.178879,
+            "web": 0.575363
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.02,
+              "pss_end_mib": 116.5,
+              "pss_peak_mib": 116.5,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.07,
+              "pss_end_mib": 20.08,
+              "pss_peak_mib": 20.08,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.67,
+              "pss_end_mib": 22.82,
+              "pss_peak_mib": 22.88,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.44,
+              "pss_end_mib": 96.44,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 3786630,
+              "identity": 3602575,
+              "wait": 0
+            }
+          },
+          "notifications": 1734
+        },
+        "write_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.13,
+            "schedule_p95_ms": 1.31,
+            "send_p50_ms": 79.81,
+            "send_p95_ms": 154.38,
+            "reader_pss_mib": 20.08,
+            "chat_total_pss_mib": 159.34,
+            "reader_cpu_s": 0.003398,
+            "reader_cpu_s_per_1000": 0.015,
+            "chat_total_cpu_s_per_1000": 31.408,
+            "stack_cpu_s_per_1000": 164.73,
+            "host_busy_pct": 79.45,
+            "postgres_peak": 10,
+            "admission_waited": 1,
+            "writer_pss_mib": 22.72,
+            "writer_cpu_s": 2.416456,
+            "writer_cpu_s_per_1000": 10.74,
+            "stack_cpu_to_response_s_per_1000": 160.844,
+            "drain_s": 0.517,
+            "schedule_p99_ms": 1.32,
+            "send_p99_ms": 220.78
+          },
+          "operations": {
+            "send": {
+              "201": 225
+            },
+            "retry": {
+              "200": 15
+            }
+          },
+          "errors": {},
+          "confirmed": 225,
+          "elapsed_s": 15.163,
+          "until_drained_s": 15.872,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1488523264,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 79.45,
+            "cpu0_khz": [
+              1200000,
+              1300000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 84.11,
+            "p95": 258.4,
+            "p99": 258.4,
+            "p100": 258.4
+          },
+          "generator_cpu_s": 0.557014,
+          "outbox_end": {
+            "pending": 108,
+            "oldest_seconds": 0.332726
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 0.793123,
+            "calls": 0.043454,
+            "chat": 4.646984,
+            "chat-read": 0.003398,
+            "chat-write": 2.416456,
+            "db": 6.39596,
+            "file-delivery": 0.001461,
+            "identity": 3.922945,
+            "inbox": 0.044197,
+            "kafka": 11.05463,
+            "media": 0.504539,
+            "minio": 0.014749,
+            "notifications": 4.245211,
+            "presence": 0.047784,
+            "profile": 0.147724,
+            "realtime": 1.728984,
+            "redis": 0.213997,
+            "web": 0.838659
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.5,
+              "pss_end_mib": 116.54,
+              "pss_peak_mib": 116.54,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.08,
+              "pss_end_mib": 20.08,
+              "pss_peak_mib": 20.08,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.82,
+              "pss_end_mib": 22.72,
+              "pss_peak_mib": 22.94,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 81.78,
+              "pss_peak_mib": 81.78,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.44,
+              "pss_end_mib": 96.44,
+              "pss_peak_mib": 96.45,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 1,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 1,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 9048538,
+              "identity": 6720914,
+              "wait": 30765
+            }
+          },
+          "notifications": 2601
+        },
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.16,
+            "schedule_p95_ms": 1.26,
+            "send_p50_ms": 93.52,
+            "send_p95_ms": 227.6,
+            "history_p50_ms": 108.5,
+            "history_p95_ms": 220.75,
+            "search_p50_ms": 116.61,
+            "search_p95_ms": 258.31,
+            "list_p50_ms": 516.39,
+            "list_p95_ms": 952.12,
+            "reader_pss_mib": 22.05,
+            "chat_total_pss_mib": 161.41,
+            "reader_cpu_s": 0.606303,
+            "reader_cpu_s_per_1000": 4.042,
+            "chat_total_cpu_s_per_1000": 36.795,
+            "stack_cpu_s_per_1000": 218.39,
+            "host_busy_pct": 73.51,
+            "postgres_peak": 10,
+            "admission_waited": 0,
+            "writer_pss_mib": 22.79,
+            "writer_cpu_s": 1.711768,
+            "writer_cpu_s_per_1000": 11.412,
+            "stack_cpu_to_response_s_per_1000": 216.981,
+            "drain_s": 0.514,
+            "schedule_p99_ms": 1.28,
+            "send_p99_ms": 251.39,
+            "history_p99_ms": 220.75,
+            "search_p99_ms": 287.23,
+            "list_p99_ms": 952.12
+          },
+          "operations": {
+            "send": {
+              "201": 150
+            },
+            "history": {
+              "200": 15
+            },
+            "search": {
+              "200": 60
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_list": 1
+          },
+          "confirmed": 150,
+          "elapsed_s": 15.049,
+          "until_drained_s": 15.652,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1499631616,
+            "temperature_max_mC": 58913,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 73.51,
+            "cpu0_khz": [
+              1300000,
+              1300000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 93.24,
+            "p95": 267.49,
+            "p99": 267.49,
+            "p100": 267.49
+          },
+          "generator_cpu_s": 0.583632,
+          "outbox_end": {
+            "pending": 0,
+            "oldest_seconds": 0.0
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 4,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 0.953542,
+            "calls": 0.155295,
+            "chat": 3.201167,
+            "chat-read": 0.606303,
+            "chat-write": 1.711768,
+            "db": 6.190555,
+            "file-delivery": 0.001323,
+            "identity": 5.107063,
+            "inbox": 2.067031,
+            "kafka": 5.501965,
+            "media": 0.470976,
+            "minio": 0.087407,
+            "notifications": 2.729836,
+            "presence": 0.166568,
+            "profile": 1.46084,
+            "realtime": 1.106907,
+            "redis": 0.240011,
+            "web": 0.999949
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.54,
+              "pss_end_mib": 116.57,
+              "pss_peak_mib": 116.57,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 20.1,
+              "pss_end_mib": 22.05,
+              "pss_peak_mib": 22.05,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.73,
+              "pss_end_mib": 22.79,
+              "pss_peak_mib": 23.0,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 81.78,
+              "pss_end_mib": 82.14,
+              "pss_peak_mib": 82.14,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.44,
+              "pss_end_mib": 96.53,
+              "pss_peak_mib": 96.53,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 165,
+                "waited": 0,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 7725791,
+              "identity": 5881033,
+              "wait": 0
+            }
+          },
+          "notifications": 1734
+        },
+        "combined_15": {
+          "metrics": {
+            "schedule_p50_ms": 1.12,
+            "schedule_p95_ms": 1.35,
+            "history_p50_ms": 128.57,
+            "history_p95_ms": 366.51,
+            "send_p50_ms": 124.62,
+            "send_p95_ms": 550.34,
+            "search_p50_ms": 154.8,
+            "search_p95_ms": 698.39,
+            "list_p50_ms": 509.81,
+            "list_p95_ms": 1050.26,
+            "reader_pss_mib": 22.04,
+            "chat_total_pss_mib": 161.55,
+            "reader_cpu_s": 0.736611,
+            "reader_cpu_s_per_1000": 3.274,
+            "chat_total_cpu_s_per_1000": 33.411,
+            "stack_cpu_s_per_1000": 172.477,
+            "host_busy_pct": 83.01,
+            "postgres_peak": 10,
+            "admission_waited": 41,
+            "writer_pss_mib": 22.9,
+            "writer_cpu_s": 2.49526,
+            "writer_cpu_s_per_1000": 11.09,
+            "stack_cpu_to_response_s_per_1000": 170.325,
+            "drain_s": 0.521,
+            "schedule_p99_ms": 1.5,
+            "history_p99_ms": 366.51,
+            "send_p99_ms": 648.03,
+            "search_p99_ms": 1044.55,
+            "list_p99_ms": 1050.26
+          },
+          "operations": {
+            "history": {
+              "200": 15
+            },
+            "send": {
+              "201": 225
+            },
+            "search": {
+              "200": 60
+            },
+            "retry": {
+              "200": 15
+            },
+            "list": {
+              "200": 15
+            },
+            "denied": {
+              "404": 6
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 225,
+          "elapsed_s": 15.177,
+          "until_drained_s": 15.823,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1457127424,
+            "temperature_max_mC": 59400,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 83.01,
+            "cpu0_khz": [
+              1100000,
+              1400000
+            ],
+            "pi_throttled_flags": null
+          },
+          "retry_ms": {
+            "n": 15,
+            "p50": 129.11,
+            "p95": 577.82,
+            "p99": 577.82,
+            "p100": 577.82
+          },
+          "generator_cpu_s": 0.890043,
+          "outbox_end": {
+            "pending": 2,
+            "oldest_seconds": 0.089219
+          },
+          "postgres_peak": {
+            "inbox": 1,
+            "chat-write": 4,
+            "identity": 8,
+            "chat": 5,
+            "chat-read": 1,
+            "chat_total": 10
+          },
+          "cpu_until_drained_s": {
+            "api": 1.215971,
+            "calls": 0.042835,
+            "chat": 4.285506,
+            "chat-read": 0.736611,
+            "chat-write": 2.49526,
+            "db": 7.480166,
+            "file-delivery": 0.071166,
+            "identity": 6.642388,
+            "inbox": 1.919762,
+            "kafka": 5.317767,
+            "media": 0.609162,
+            "minio": 0.013385,
+            "notifications": 3.209769,
+            "presence": 0.047787,
+            "profile": 1.550173,
+            "realtime": 1.625056,
+            "redis": 0.210135,
+            "web": 1.334402
+          },
+          "pss_mib": {
+            "chat": {
+              "pss_start_mib": 116.57,
+              "pss_end_mib": 116.61,
+              "pss_peak_mib": 116.61,
+              "pss_samples": 16
+            },
+            "chat-read": {
+              "pss_start_mib": 22.05,
+              "pss_end_mib": 22.04,
+              "pss_peak_mib": 22.24,
+              "pss_samples": 16
+            },
+            "chat-write": {
+              "pss_start_mib": 22.79,
+              "pss_end_mib": 22.9,
+              "pss_peak_mib": 22.9,
+              "pss_samples": 16
+            },
+            "inbox": {
+              "pss_start_mib": 82.14,
+              "pss_end_mib": 82.27,
+              "pss_peak_mib": 82.27,
+              "pss_samples": 16
+            },
+            "identity": {
+              "pss_start_mib": 96.53,
+              "pss_end_mib": 96.9,
+              "pss_peak_mib": 96.93,
+              "pss_samples": 16
+            }
+          },
+          "admission": {
+            "admitted": 240,
+            "waited": 41,
+            "rejected": 0,
+            "workers": [
+              {
+                "admitted": 240,
+                "waited": 41,
+                "rejected": 0
+              }
+            ],
+            "actions": 0,
+            "timings_us": {
+              "execute": 13186090,
+              "identity": 15452383,
+              "wait": 7657074
+            }
+          },
+          "notifications": 2601
+        }
+      },
+      "chat_write_impl": "go",
+      "chat_write_sha256": "b1ac8468481103fb88de163b418bcae069bab22fa28cc211ac47ac14a83fa301",
+      "chat_write": "all",
+      "chat_pool_limits": {
+        "chat": 7,
+        "chat-read": 15,
+        "chat-write": 8
+      },
+      "chat_write_image": "sha256:ddadc0357d4f68a7b5db5345f367e33c3e8e1cc60840c5cb87b5cd11de4f3854",
+      "warmup": [
+        {
+          "history": {
+            "200": 1
+          },
+          "list": {
+            "200": 1
+          }
+        }
+      ]
+    }
+  ]
+}

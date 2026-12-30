@@ -37,6 +37,18 @@
 		method POST
 		path_regexp chatReadPost ^/v1/chats/[^/]+/forward-origins$
 	}
+	@chat-write {
+		method POST
+		path_regexp chatWrite ^/v1/chats/[^/]+/messages$
+	}
+	@chat-actions {
+		method PATCH DELETE
+		path_regexp chatActions ^/v1/messages/[^/]+$
+	}
+	@chat-reactions {
+		method PUT DELETE
+		path_regexp chatReactions ^/v1/messages/[^/]+/reactions/[^/]+$
+	}
 	@notifications path /v1/notifications/*
 	@chat path /v1/chats/* /v1/messages/* /v1/group-invites /v1/group-invites/* /v1/blocks /v1/blocks/* /v1/me/avatar /v1/sticker-packs /v1/stickers/* /v1/uploads /v1/uploads/*
 	handle @calls {
@@ -75,6 +87,21 @@
 			import python_post_transport
 		}
 	}
+	handle @chat-write {
+		reverse_proxy {$SIMPLECHAT_CHAT_WRITE_OWNER:chat}:8000 {
+			import python_post_transport
+		}
+	}
+	handle @chat-actions {
+		reverse_proxy {$SIMPLECHAT_CHAT_ACTIONS_OWNER:chat}:8000 {
+			import python_post_transport
+		}
+	}
+	handle @chat-reactions {
+		reverse_proxy {$SIMPLECHAT_CHAT_ACTIONS_OWNER:chat}:8000 {
+			import python_post_transport
+		}
+	}
 	handle @chat {
 		reverse_proxy chat:8000 {
 			import python_post_transport
@@ -83,6 +110,9 @@
 	handle_errors {
 		respond @chat-read-get 503
 		respond @chat-read-post 503
+		respond @chat-write 503
+		respond @chat-actions 503
+		respond @chat-reactions 503
 		respond @calls 503
 		respond @presence 503
 		respond "{err.status_code}" {err.status_code}

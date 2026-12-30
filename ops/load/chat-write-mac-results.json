@@ -1,0 +1,1118 @@
+{
+  "full": {
+    "queues": {
+      "outbox": 0,
+      "lag": {
+        "chat-media": 0,
+        "chat.profiles.v1": 0,
+        "media": 0,
+        "notifications.v1": 0,
+        "profile.directory.v1": 0,
+        "realtime.v1": 0
+      },
+      "seconds": 1.33,
+      "inbox": 255340
+    },
+    "sampled_peaks": null,
+    "postgres": "18.7",
+    "revision": {
+      "identity": "0004_service_invites.sql",
+      "chat": "0008_chat_write.sql",
+      "media": "0001_initial.sql",
+      "notifications": "0006_call_activities.sql",
+      "realtime": "0001_initial.sql",
+      "profile": "0002_username_ownership.sql",
+      "inbox": "0001_initial.sql"
+    },
+    "database_bytes": 188694329,
+    "architecture": "compose",
+    "trace_ratio": null,
+    "finished_utc": "2026-12-30T07:34:27.082401+00:00",
+    "smoke": false,
+    "backend_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+    "chat_send_concurrency": 4,
+    "chat_workers": 1,
+    "chat_read": "both",
+    "chat_read_impl": "go",
+    "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+    "chat_write": "all",
+    "chat_write_sha256": "40cdb7b9c3e8f5667d3643fb6798d6396f77298e8adfb44594951ffbb43c3b85",
+    "chat_write_image": "sha256:9d21ca62bd95a174046481c54d7d0e13aa2a8228204955b60c949538e8ebe879",
+    "chat_pool_limits": {
+      "chat": 7,
+      "chat-read": 15,
+      "chat-write": 8
+    },
+    "python": "3.13.15",
+    "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "wss": 300,
+    "presence": true,
+    "typing": false,
+    "typing_pairs": 0,
+    "typing_received": 0,
+    "pongs": 28780,
+    "frames": 275040,
+    "denied": 386,
+    "retries": 965,
+    "accepted": 21700,
+    "send_audit": {
+      "pushes": 255340,
+      "written": 21700,
+      "confirmed": 21700,
+      "by_status": {
+        "201 confirmed": 21700
+      }
+    },
+    "delivered": 21700,
+    "planned": 21700,
+    "scheduled": 21700,
+    "rows": 121899,
+    "http": {
+      "200": 25215,
+      "201": 21700,
+      "404": 386
+    },
+    "operations": {
+      "ticket": {
+        "200": 300
+      },
+      "history": {
+        "200": 965
+      },
+      "send": {
+        "201": 21700
+      },
+      "retry": {
+        "200": 965
+      },
+      "events": {
+        "200": 21720
+      },
+      "list": {
+        "200": 965
+      },
+      "denied": {
+        "404": 386
+      },
+      "presence": {
+        "200": 300
+      }
+    },
+    "errors": {},
+    "response_bytes": {
+      "warmup.history": {
+        "n": 5,
+        "p50": 26989,
+        "p95": 27159,
+        "p99": 27159,
+        "p100": 27159
+      },
+      "warmup.list": {
+        "n": 5,
+        "p50": 156456,
+        "p95": 156456,
+        "p99": 156456,
+        "p100": 156456
+      },
+      "steady.history": {
+        "n": 900,
+        "p50": 27056,
+        "p95": 27106,
+        "p99": 27106,
+        "p100": 27106
+      },
+      "steady.list": {
+        "n": 900,
+        "p50": 156682,
+        "p95": 156683,
+        "p99": 156683,
+        "p100": 156683
+      },
+      "burst.history": {
+        "n": 60,
+        "p50": 27006,
+        "p95": 27073,
+        "p99": 27101,
+        "p100": 27101
+      },
+      "burst.list": {
+        "n": 60,
+        "p50": 156681,
+        "p95": 156681,
+        "p99": 156683,
+        "p100": 156683
+      }
+    },
+    "milliseconds": {
+      "loopback_http": {
+        "n": 30,
+        "p50": 1.06,
+        "p95": 1.74,
+        "p99": 20.66,
+        "p100": 20.66
+      },
+      "warmup.schedule": {
+        "n": 100,
+        "p50": 1.12,
+        "p95": 1.25,
+        "p99": 1.29,
+        "p100": 1.32
+      },
+      "warmup.history": {
+        "n": 5,
+        "p50": 5.59,
+        "p95": 13.65,
+        "p99": 13.65,
+        "p100": 13.65
+      },
+      "warmup.send": {
+        "n": 100,
+        "p50": 6.53,
+        "p95": 8.05,
+        "p99": 12.74,
+        "p100": 15.2
+      },
+      "warmup.list": {
+        "n": 5,
+        "p50": 28.07,
+        "p95": 81.45,
+        "p99": 81.45,
+        "p100": 81.45
+      },
+      "warmup.elapsed": {
+        "n": 1,
+        "p50": 5000.53,
+        "p95": 5000.53,
+        "p99": 5000.53,
+        "p100": 5000.53
+      },
+      "catchup_100": {
+        "n": 20,
+        "p50": 11.96,
+        "p95": 42.99,
+        "p99": 46.16,
+        "p100": 46.16
+      },
+      "steady.schedule": {
+        "n": 18000,
+        "p50": 1.22,
+        "p95": 1.33,
+        "p99": 1.42,
+        "p100": 4.91
+      },
+      "steady.history": {
+        "n": 900,
+        "p50": 6.2,
+        "p95": 8.1,
+        "p99": 8.98,
+        "p100": 20.27
+      },
+      "steady.send": {
+        "n": 18000,
+        "p50": 5.64,
+        "p95": 7.58,
+        "p99": 8.72,
+        "p100": 24.78
+      },
+      "steady.list": {
+        "n": 900,
+        "p50": 19.77,
+        "p95": 23.22,
+        "p99": 33.16,
+        "p100": 50.08
+      },
+      "reconciliation": {
+        "n": 1,
+        "p50": 55007.83,
+        "p95": 55007.83,
+        "p99": 55007.83,
+        "p100": 55007.83
+      },
+      "steady.elapsed": {
+        "n": 1,
+        "p50": 900000.19,
+        "p95": 900000.19,
+        "p99": 900000.19,
+        "p100": 900000.19
+      },
+      "burst.schedule": {
+        "n": 3600,
+        "p50": 0.32,
+        "p95": 1.13,
+        "p99": 1.34,
+        "p100": 5.58
+      },
+      "burst.send": {
+        "n": 3600,
+        "p50": 4.34,
+        "p95": 6.97,
+        "p99": 9.51,
+        "p100": 30.68
+      },
+      "burst.history": {
+        "n": 60,
+        "p50": 5.34,
+        "p95": 8.14,
+        "p99": 8.42,
+        "p100": 8.42
+      },
+      "burst.list": {
+        "n": 60,
+        "p50": 20.23,
+        "p95": 22.24,
+        "p99": 25.88,
+        "p100": 25.88
+      },
+      "burst.elapsed": {
+        "n": 1,
+        "p50": 60000.49,
+        "p95": 60000.49,
+        "p99": 60000.49,
+        "p100": 60000.49
+      },
+      "presence": {
+        "n": 300,
+        "p50": 32.63,
+        "p95": 56.97,
+        "p99": 62.64,
+        "p100": 67.47
+      },
+      "warmup.display": {
+        "n": 100,
+        "p50": 27.9,
+        "p95": 33.96,
+        "p99": 39.23,
+        "p100": 68.16
+      },
+      "steady.display": {
+        "n": 18000,
+        "p50": 19.66,
+        "p95": 28.87,
+        "p99": 33.04,
+        "p100": 100.75
+      },
+      "burst.display": {
+        "n": 3600,
+        "p50": 16.65,
+        "p95": 26.61,
+        "p99": 36.66,
+        "p100": 80.56
+      }
+    },
+    "complete": true,
+    "fetch_wait_ms": null,
+    "inbox_mode": "v1",
+    "idle_seconds": 0
+  },
+  "downloads": {
+    "chat_workers": 1,
+    "chat_write": "all",
+    "chat_write_sha256": "40cdb7b9c3e8f5667d3643fb6798d6396f77298e8adfb44594951ffbb43c3b85",
+    "chat_read": "both",
+    "chat_read_impl": "go",
+    "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+    "chat_send_concurrency": 4,
+    "finished_utc": "2026-12-30T07:36:33.011264+00:00",
+    "backend_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+    "inbox_mode": "v1",
+    "file_delivery": {
+      "implementation": "go",
+      "image_id": "sha256:2349a5ebe04bb8e6ef0bf925e8494d9fb494060e70f44f94b600573066d8fb49",
+      "platform": "linux/arm64",
+      "source_sha256": "3e3c264bcaa64488f2ceb9b99aacd25bee702abf07190169452fda849d048725"
+    },
+    "list_comparison_ms": {
+      "list_200": {
+        "inbox_before": {
+          "n": 40,
+          "p50": 13.56,
+          "p95": 14.7,
+          "p99": 35.18,
+          "p100": 35.18
+        },
+        "chat": {
+          "n": 40,
+          "p50": 24.38,
+          "p95": 29.43,
+          "p99": 62.07,
+          "p100": 62.07
+        },
+        "inbox_after": {
+          "n": 40,
+          "p50": 13.21,
+          "p95": 14.75,
+          "p99": 38.65,
+          "p100": 38.65
+        },
+        "inbox_combined": {
+          "n": 80,
+          "p50": 13.44,
+          "p95": 14.75,
+          "p99": 38.65,
+          "p100": 38.65
+        },
+        "inbox_minus_chat_ms": {
+          "p50": -10.94,
+          "p95": -14.68
+        }
+      },
+      "backlog_100000": {
+        "inbox_before": {
+          "n": 40,
+          "p50": 6.52,
+          "p95": 7.83,
+          "p99": 8.31,
+          "p100": 8.31
+        },
+        "chat": {
+          "n": 40,
+          "p50": 15.7,
+          "p95": 19.01,
+          "p99": 20.88,
+          "p100": 20.88
+        },
+        "inbox_after": {
+          "n": 40,
+          "p50": 6.66,
+          "p95": 8.04,
+          "p99": 8.35,
+          "p100": 8.35
+        },
+        "inbox_combined": {
+          "n": 80,
+          "p50": 6.58,
+          "p95": 8.02,
+          "p99": 8.35,
+          "p100": 8.35
+        },
+        "inbox_minus_chat_ms": {
+          "p50": -9.12,
+          "p95": -10.99
+        }
+      }
+    },
+    "parallel_downloads": 3,
+    "idle_seconds": 0,
+    "host": {
+      "system": "Darwin",
+      "release": "27.3.0",
+      "logical_cpus": 18,
+      "machine": "arm64"
+    },
+    "phase_seconds": 15,
+    "messages_per_second": 20,
+    "searches_per_second": 4,
+    "rss_sample_ms": 50,
+    "phases": {
+      "baseline": {
+        "elapsed_seconds": 15.002,
+        "host_metrics": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        },
+        "downloaded_mib": 0,
+        "verified_downloads": 0,
+        "download_mib_per_second": 0.0,
+        "cpu": {
+          "seconds": {
+            "api": 0.160624,
+            "calls": 0.010015,
+            "chat": 0.619854,
+            "chat-read": 0.077559,
+            "chat-write": 0.358332,
+            "db": 0.871079,
+            "file-delivery": 0.000507,
+            "identity": 0.715729,
+            "inbox": 0.137643,
+            "kafka": 2.011403,
+            "media": 0.05665,
+            "minio": 0.002095,
+            "notifications": 0.617217,
+            "presence": 0.011109,
+            "profile": 0.156936,
+            "realtime": 0.226837,
+            "redis": 0.032324,
+            "web": 0.173546
+          },
+          "stack_seconds": 6.239459,
+          "seconds_per_gib": {
+            "file-delivery": null,
+            "stack": null
+          }
+        },
+        "rss": {
+          "chat": {
+            "start_mib": 142.68,
+            "peak_mib": 143.2,
+            "samples": 297,
+            "pss_start_mib": 118.25,
+            "pss_end_mib": 118.79,
+            "pss_peak_mib": 118.8,
+            "pss_samples": 16
+          },
+          "chat-read": {
+            "start_mib": 23.5,
+            "peak_mib": 24.02,
+            "samples": 298,
+            "pss_start_mib": 23.49,
+            "pss_end_mib": 23.54,
+            "pss_peak_mib": 23.99,
+            "pss_samples": 16
+          },
+          "chat-write": {
+            "start_mib": 17.84,
+            "peak_mib": 22.03,
+            "samples": 298,
+            "pss_start_mib": 17.84,
+            "pss_end_mib": 22.02,
+            "pss_peak_mib": 22.02,
+            "pss_samples": 16
+          },
+          "file-delivery": {
+            "start_mib": 15.97,
+            "peak_mib": 15.97,
+            "samples": 297,
+            "pss_start_mib": 15.96,
+            "pss_end_mib": 15.96,
+            "pss_peak_mib": 15.96,
+            "pss_samples": 16
+          }
+        },
+        "milliseconds": {
+          "first_byte": {
+            "n": 0
+          },
+          "download": {
+            "n": 0
+          },
+          "send": {
+            "n": 300,
+            "p50": 6.66,
+            "p95": 8.73,
+            "p99": 11.73,
+            "p100": 28.73
+          },
+          "list": {
+            "n": 15,
+            "p50": 22.26,
+            "p95": 42.91,
+            "p99": 42.91,
+            "p100": 42.91
+          },
+          "history": {
+            "n": 15,
+            "p50": 7.2,
+            "p95": 13.9,
+            "p99": 13.9,
+            "p100": 13.9
+          },
+          "search": {
+            "n": 60,
+            "p50": 8.83,
+            "p95": 11.53,
+            "p99": 14.54,
+            "p100": 14.54
+          }
+        }
+      },
+      "10_mib": {
+        "elapsed_seconds": 15.022,
+        "host_metrics": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        },
+        "downloaded_mib": 3780,
+        "verified_downloads": 378,
+        "download_mib_per_second": 251.627,
+        "cpu": {
+          "seconds": {
+            "api": 2.5201,
+            "calls": 0.02543,
+            "chat": 1.629528,
+            "chat-read": 0.112931,
+            "chat-write": 0.503881,
+            "db": 1.528168,
+            "file-delivery": 2.028636,
+            "identity": 1.639984,
+            "inbox": 0.177283,
+            "kafka": 1.913281,
+            "media": 0.095061,
+            "minio": 2.664106,
+            "notifications": 0.853025,
+            "presence": 0.02574,
+            "profile": 0.186692,
+            "realtime": 0.304782,
+            "redis": 0.051197,
+            "web": 3.583815
+          },
+          "stack_seconds": 19.84364,
+          "seconds_per_gib": {
+            "file-delivery": 0.5496,
+            "stack": 5.3756
+          }
+        },
+        "rss": {
+          "chat": {
+            "start_mib": 143.2,
+            "peak_mib": 143.56,
+            "samples": 300,
+            "pss_start_mib": 118.79,
+            "pss_end_mib": 119.14,
+            "pss_peak_mib": 119.15,
+            "pss_samples": 16
+          },
+          "chat-read": {
+            "start_mib": 23.55,
+            "peak_mib": 24.43,
+            "samples": 300,
+            "pss_start_mib": 23.54,
+            "pss_end_mib": 23.9,
+            "pss_peak_mib": 24.43,
+            "pss_samples": 16
+          },
+          "chat-write": {
+            "start_mib": 22.03,
+            "peak_mib": 22.17,
+            "samples": 300,
+            "pss_start_mib": 22.02,
+            "pss_end_mib": 21.88,
+            "pss_peak_mib": 22.02,
+            "pss_samples": 16
+          },
+          "file-delivery": {
+            "start_mib": 15.97,
+            "peak_mib": 21.66,
+            "samples": 300,
+            "pss_start_mib": 15.96,
+            "pss_end_mib": 20.98,
+            "pss_peak_mib": 21.31,
+            "pss_samples": 16
+          }
+        },
+        "milliseconds": {
+          "first_byte": {
+            "n": 378,
+            "p50": 11.04,
+            "p95": 21.29,
+            "p99": 27.74,
+            "p100": 41.95
+          },
+          "download": {
+            "n": 378,
+            "p50": 121.14,
+            "p95": 153.0,
+            "p99": 170.12,
+            "p100": 186.85
+          },
+          "send": {
+            "n": 300,
+            "p50": 9.85,
+            "p95": 18.39,
+            "p99": 24.57,
+            "p100": 26.95
+          },
+          "list": {
+            "n": 15,
+            "p50": 29.71,
+            "p95": 43.04,
+            "p99": 43.04,
+            "p100": 43.04
+          },
+          "history": {
+            "n": 15,
+            "p50": 11.47,
+            "p95": 39.93,
+            "p99": 39.93,
+            "p100": 39.93
+          },
+          "search": {
+            "n": 60,
+            "p50": 12.92,
+            "p95": 20.99,
+            "p99": 25.81,
+            "p100": 25.81
+          }
+        }
+      },
+      "100_mib": {
+        "elapsed_seconds": 15.328,
+        "host_metrics": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        },
+        "downloaded_mib": 4800,
+        "verified_downloads": 48,
+        "download_mib_per_second": 313.157,
+        "cpu": {
+          "seconds": {
+            "api": 2.026062,
+            "calls": 0.012838,
+            "chat": 0.991017,
+            "chat-read": 0.102264,
+            "chat-write": 0.55618,
+            "db": 1.295976,
+            "file-delivery": 1.618251,
+            "identity": 1.076358,
+            "inbox": 0.171117,
+            "kafka": 1.671447,
+            "media": 0.081238,
+            "minio": 2.591156,
+            "notifications": 0.844339,
+            "presence": 0.013627,
+            "profile": 0.207282,
+            "realtime": 0.295616,
+            "redis": 0.039881,
+            "web": 3.000565
+          },
+          "stack_seconds": 16.595214,
+          "seconds_per_gib": {
+            "file-delivery": 0.3452,
+            "stack": 3.5403
+          }
+        },
+        "rss": {
+          "chat": {
+            "start_mib": 143.56,
+            "peak_mib": 143.61,
+            "samples": 306,
+            "pss_start_mib": 119.14,
+            "pss_end_mib": 119.19,
+            "pss_peak_mib": 119.19,
+            "pss_samples": 17
+          },
+          "chat-read": {
+            "start_mib": 23.9,
+            "peak_mib": 24.36,
+            "samples": 306,
+            "pss_start_mib": 23.9,
+            "pss_end_mib": 24.26,
+            "pss_peak_mib": 24.35,
+            "pss_samples": 17
+          },
+          "chat-write": {
+            "start_mib": 21.88,
+            "peak_mib": 22.4,
+            "samples": 306,
+            "pss_start_mib": 21.88,
+            "pss_end_mib": 22.25,
+            "pss_peak_mib": 22.36,
+            "pss_samples": 17
+          },
+          "file-delivery": {
+            "start_mib": 20.99,
+            "peak_mib": 21.31,
+            "samples": 306,
+            "pss_start_mib": 20.98,
+            "pss_end_mib": 21.01,
+            "pss_peak_mib": 21.31,
+            "pss_samples": 17
+          }
+        },
+        "milliseconds": {
+          "first_byte": {
+            "n": 48,
+            "p50": 10.61,
+            "p95": 35.63,
+            "p99": 39.97,
+            "p100": 39.97
+          },
+          "download": {
+            "n": 48,
+            "p50": 948.44,
+            "p95": 1027.95,
+            "p99": 1074.22,
+            "p100": 1074.22
+          },
+          "send": {
+            "n": 300,
+            "p50": 9.39,
+            "p95": 14.91,
+            "p99": 20.16,
+            "p100": 26.91
+          },
+          "list": {
+            "n": 15,
+            "p50": 29.13,
+            "p95": 41.96,
+            "p99": 41.96,
+            "p100": 41.96
+          },
+          "history": {
+            "n": 15,
+            "p50": 12.57,
+            "p95": 18.84,
+            "p99": 18.84,
+            "p100": 18.84
+          },
+          "search": {
+            "n": 60,
+            "p50": 12.42,
+            "p95": 20.65,
+            "p99": 35.17,
+            "p100": 35.17
+          }
+        }
+      }
+    },
+    "peak_rss_delta_100_minus_10_mib": {
+      "chat": 0.05,
+      "chat-read": -0.07,
+      "chat-write": 0.23,
+      "file-delivery": -0.35
+    },
+    "checks": {
+      "same_lists": true,
+      "s3_permissions": true,
+      "file_rollback_and_grant_removal": true,
+      "s3_outage_and_recovery": true,
+      "nonmember_denied": true,
+      "avatar_lookup_route": true,
+      "below_full_payload_growth": true
+    },
+    "queues": {
+      "outbox": 0,
+      "lag": {
+        "chat-media": 0,
+        "chat.profiles.v1": 0,
+        "media": 0,
+        "notifications.v1": 0,
+        "profile.directory.v1": 0,
+        "realtime.v1": 0
+      },
+      "seconds": 1.16,
+      "inbox": 9813
+    }
+  },
+  "contract": {
+    "backend_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+    "chat_write_sha256": "40cdb7b9c3e8f5667d3643fb6798d6396f77298e8adfb44594951ffbb43c3b85",
+    "checks": [
+      {
+        "send": "chat-write",
+        "actions": "chat-write",
+        "host": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        }
+      },
+      {
+        "send": "chat-write",
+        "actions": "chat",
+        "host": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        }
+      },
+      {
+        "send": "chat",
+        "actions": "chat-write",
+        "host": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        }
+      },
+      {
+        "send": "chat",
+        "actions": "chat",
+        "host": {
+          "mem_available_min_bytes": null,
+          "temperature_max_mC": null,
+          "pswpin_pages": null,
+          "pswpout_pages": null
+        }
+      }
+    ],
+    "wss": {
+      "commit_to_outbox_ack_ms": 10.02,
+      "commit_to_observation_ms": 38.84,
+      "clock_probe_rtt_ms": 0.25,
+      "send_to_hint_ms": 49.53,
+      "response_to_observation_ms": 37.68
+    },
+    "wss_python": {
+      "commit_to_outbox_ack_ms": 4.76,
+      "commit_to_observation_ms": 12.83,
+      "clock_probe_rtt_ms": 0.22,
+      "send_to_hint_ms": 28.76,
+      "response_to_observation_ms": 10.46
+    },
+    "mixed": {
+      "host": {
+        "mem_available_min_bytes": null,
+        "temperature_max_mC": null,
+        "pswpin_pages": null,
+        "pswpout_pages": null
+      }
+    },
+    "interrupted": {
+      "identity": 503,
+      "database": 503,
+      "process": 503,
+      "replay": [
+        200,
+        200
+      ],
+      "host": {
+        "mem_available_min_bytes": null,
+        "temperature_max_mC": null,
+        "pswpin_pages": null,
+        "pswpout_pages": null
+      }
+    },
+    "publisher": {
+      "ack_before_restart": true,
+      "inbox_rows_after_replay": 1
+    },
+    "queues": {
+      "outbox": 0,
+      "lag": {
+        "chat-media": 0,
+        "chat.profiles.v1": 0,
+        "media": 0,
+        "notifications.v1": 0,
+        "profile.directory.v1": 0,
+        "realtime.v1": 0
+      },
+      "seconds": 1.13,
+      "inbox": 422
+    },
+    "milliseconds": {
+      "chat-write.text.201": {
+        "n": 4,
+        "p50": 6.76,
+        "p95": 11.81,
+        "p99": 11.81,
+        "p100": 11.81
+      },
+      "chat-write.photo.201": {
+        "n": 1,
+        "p50": 7.2,
+        "p95": 7.2,
+        "p99": 7.2,
+        "p100": 7.2
+      },
+      "chat-write.video.201": {
+        "n": 1,
+        "p50": 5.89,
+        "p95": 5.89,
+        "p99": 5.89,
+        "p100": 5.89
+      },
+      "chat-write.voice.201": {
+        "n": 1,
+        "p50": 5.7,
+        "p95": 5.7,
+        "p99": 5.7,
+        "p100": 5.7
+      },
+      "chat-write.sticker.201": {
+        "n": 1,
+        "p50": 4.97,
+        "p95": 4.97,
+        "p99": 4.97,
+        "p100": 4.97
+      },
+      "chat-write.forward.202": {
+        "n": 1,
+        "p50": 9.81,
+        "p95": 9.81,
+        "p99": 9.81,
+        "p100": 9.81
+      },
+      "chat-write.text.409": {
+        "n": 1,
+        "p50": 5.81,
+        "p95": 5.81,
+        "p99": 5.81,
+        "p100": 5.81
+      },
+      "chat.text.201": {
+        "n": 5,
+        "p50": 15.23,
+        "p95": 18.25,
+        "p99": 18.25,
+        "p100": 18.25
+      },
+      "chat.photo.200": {
+        "n": 1,
+        "p50": 9.59,
+        "p95": 9.59,
+        "p99": 9.59,
+        "p100": 9.59
+      },
+      "chat.video.200": {
+        "n": 1,
+        "p50": 11.47,
+        "p95": 11.47,
+        "p99": 11.47,
+        "p100": 11.47
+      },
+      "chat.voice.200": {
+        "n": 1,
+        "p50": 9.62,
+        "p95": 9.62,
+        "p99": 9.62,
+        "p100": 9.62
+      },
+      "chat.text.200": {
+        "n": 4,
+        "p50": 5.34,
+        "p95": 16.01,
+        "p99": 16.01,
+        "p100": 16.01
+      },
+      "chat.sticker.200": {
+        "n": 1,
+        "p50": 8.98,
+        "p95": 8.98,
+        "p99": 8.98,
+        "p100": 8.98
+      },
+      "chat.forward.201": {
+        "n": 1,
+        "p50": 17.55,
+        "p95": 17.55,
+        "p99": 17.55,
+        "p100": 17.55
+      },
+      "chat.forward.200": {
+        "n": 1,
+        "p50": 10.81,
+        "p95": 10.81,
+        "p99": 10.81,
+        "p100": 10.81
+      },
+      "chat.photo.201": {
+        "n": 1,
+        "p50": 13.05,
+        "p95": 13.05,
+        "p99": 13.05,
+        "p100": 13.05
+      },
+      "chat.video.201": {
+        "n": 1,
+        "p50": 15.04,
+        "p95": 15.04,
+        "p99": 15.04,
+        "p100": 15.04
+      },
+      "chat.voice.201": {
+        "n": 1,
+        "p50": 10.65,
+        "p95": 10.65,
+        "p99": 10.65,
+        "p100": 10.65
+      },
+      "chat.sticker.201": {
+        "n": 1,
+        "p50": 8.19,
+        "p95": 8.19,
+        "p99": 8.19,
+        "p100": 8.19
+      },
+      "chat.forward.202": {
+        "n": 1,
+        "p50": 25.61,
+        "p95": 25.61,
+        "p99": 25.61,
+        "p100": 25.61
+      },
+      "chat.text.409": {
+        "n": 1,
+        "p50": 9.86,
+        "p95": 9.86,
+        "p99": 9.86,
+        "p100": 9.86
+      },
+      "chat-write.photo.200": {
+        "n": 1,
+        "p50": 6.25,
+        "p95": 6.25,
+        "p99": 6.25,
+        "p100": 6.25
+      },
+      "chat-write.video.200": {
+        "n": 1,
+        "p50": 3.44,
+        "p95": 3.44,
+        "p99": 3.44,
+        "p100": 3.44
+      },
+      "chat-write.voice.200": {
+        "n": 1,
+        "p50": 3.21,
+        "p95": 3.21,
+        "p99": 3.21,
+        "p100": 3.21
+      },
+      "chat-write.text.200": {
+        "n": 4,
+        "p50": 3.53,
+        "p95": 12.33,
+        "p99": 12.33,
+        "p100": 12.33
+      },
+      "chat-write.sticker.200": {
+        "n": 1,
+        "p50": 3.42,
+        "p95": 3.42,
+        "p99": 3.42,
+        "p100": 3.42
+      },
+      "chat-write.forward.201": {
+        "n": 1,
+        "p50": 4.78,
+        "p95": 4.78,
+        "p99": 4.78,
+        "p100": 4.78
+      },
+      "chat-write.forward.200": {
+        "n": 1,
+        "p50": 3.89,
+        "p95": 3.89,
+        "p99": 3.89,
+        "p100": 3.89
+      },
+      "chat-write.text.503": {
+        "n": 5,
+        "p50": 98.84,
+        "p95": 603.07,
+        "p99": 603.07,
+        "p100": 603.07
+      }
+    }
+  },
+  "parity": {
+    "matched": true,
+    "backend_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+    "chat_write_sha256": "40cdb7b9c3e8f5667d3643fb6798d6396f77298e8adfb44594951ffbb43c3b85",
+    "requests_per_stack": 25,
+    "statuses": {
+      "401": 1,
+      "403": 3,
+      "404": 1,
+      "409": 4,
+      "422": 1,
+      "201": 2,
+      "200": 13
+    },
+    "messages": 2,
+    "events": 6,
+    "outbox": {
+      "push.message": 2,
+      "chat.changed": 6
+    }
+  }
+}

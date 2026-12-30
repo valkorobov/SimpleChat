@@ -1,0 +1,864 @@
+{
+  "started_utc": "2026-12-30T07:37:13.905271+00:00",
+  "finished_utc": "2026-12-30T07:44:36.384803+00:00",
+  "host": "Linux-6.12.47-20250916.v8.5.el9-aarch64-with-glibc2.34",
+  "chat_read_impl": "go",
+  "chat_write_impl": "go",
+  "chat_pool_limits": {
+    "chat": 7,
+    "chat-read": 15,
+    "chat-write": 8
+  },
+  "backend_sha256": "25d47c95a8565c29f062815ece6c8b3a8d9792495c24028c160364c4cd1e8d70",
+  "chat_read_sha256": "8a03bcb9e6c1a56164980e5d570f895749e44c91a52a768ad664d711f28e86de",
+  "chat_write_sha256": "770d4466dbfb98fbe36a316ca2dec1fbca4df107e81f7911a7ca9d237c1ab9ce",
+  "chat_send_concurrency": 4,
+  "chat_workers": 1,
+  "modes": [
+    "v1"
+  ],
+  "publication": "normal",
+  "strict": true,
+  "diagnostics": true,
+  "seconds": 15,
+  "queues": {
+    "outbox": 0,
+    "lag": {
+      "chat-media": 0,
+      "chat.profiles.v1": 0,
+      "media": 0,
+      "notifications.v1": 0,
+      "profile.directory.v1": 0,
+      "realtime.v1": 0
+    },
+    "seconds": 14.15,
+    "inbox": 7236
+  },
+  "accepted": 900,
+  "written": 900,
+  "complete": true,
+  "passed": false,
+  "runs": [
+    {
+      "case": "single",
+      "rate": 10,
+      "scheduled": 150,
+      "operations": {
+        "send": {
+          "201": 150
+        },
+        "retry": {
+          "200": 15
+        }
+      },
+      "errors": {},
+      "send_audit": {
+        "pushes": 150,
+        "written": 150,
+        "confirmed": 150,
+        "by_status": {
+          "201 confirmed": 150
+        }
+      },
+      "admission": {
+        "admitted": 165,
+        "waited": 0,
+        "rejected": 0,
+        "workers": [
+          {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0
+          }
+        ],
+        "actions": 0,
+        "timings_us": {
+          "batch": 1213403,
+          "commit": 1268711,
+          "execute": 5917409,
+          "identity": 4970771,
+          "pool_acquire": 444279,
+          "pool_empty_wait": 443722,
+          "sql": 3032827,
+          "view": 330692,
+          "wait": 0
+        }
+      },
+      "reference": {
+        "running": 19,
+        "healthy": 17,
+        "unchanged": true
+      },
+      "host": {
+        "mem_available_min_bytes": 1496588288,
+        "temperature_max_mC": 58426,
+        "pswpin_pages": 0,
+        "pswpout_pages": 0,
+        "cpu_busy_pct": 73.27,
+        "cpu0_khz": [
+          1200000,
+          1200000
+        ],
+        "pi_throttled_flags": null
+      },
+      "outbox_end": {
+        "pending": 0,
+        "oldest_seconds": 0.0
+      },
+      "postgres_peak": {
+        "inbox": 1,
+        "chat-write": 3,
+        "identity": 3,
+        "chat": 4,
+        "chat-read": 1,
+        "chat_total": 8
+      },
+      "drain": {
+        "seconds": 0.002,
+        "notifications": 150
+      },
+      "milliseconds": {
+        "schedule": {
+          "n": 150,
+          "p50": 1.24,
+          "p95": 1.35,
+          "p99": 1.44,
+          "p100": 1.74
+        },
+        "send": {
+          "n": 150,
+          "p50": 80.32,
+          "p95": 151.17,
+          "p99": 280.18,
+          "p100": 516.62
+        }
+      },
+      "writer_pg_samples": {
+        "idle in transaction Client.ClientRead": 7,
+        "blocked": 3,
+        "oldest_transaction_s": 0.120946,
+        "idle in transaction running": 2,
+        "active running": 8,
+        "active IO.WalSync": 5,
+        "active Lock.advisory": 3,
+        "active IO.WalWrite": 1
+      }
+    },
+    {
+      "case": "private",
+      "rate": 10,
+      "scheduled": 150,
+      "operations": {
+        "send": {
+          "201": 150
+        },
+        "retry": {
+          "200": 15
+        }
+      },
+      "errors": {},
+      "send_audit": {
+        "pushes": 150,
+        "written": 150,
+        "confirmed": 150,
+        "by_status": {
+          "201 confirmed": 150
+        }
+      },
+      "admission": {
+        "admitted": 165,
+        "waited": 0,
+        "rejected": 0,
+        "workers": [
+          {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0
+          }
+        ],
+        "actions": 0,
+        "timings_us": {
+          "batch": 547098,
+          "commit": 1387326,
+          "execute": 3932822,
+          "identity": 3796663,
+          "pool_acquire": 626,
+          "pool_empty_wait": 0,
+          "sql": 1950939,
+          "view": 251121,
+          "wait": 0
+        }
+      },
+      "reference": {
+        "running": 19,
+        "healthy": 17,
+        "unchanged": true
+      },
+      "host": {
+        "mem_available_min_bytes": 1455611904,
+        "temperature_max_mC": 56965,
+        "pswpin_pages": 0,
+        "pswpout_pages": 0,
+        "cpu_busy_pct": 60.81,
+        "cpu0_khz": [
+          1200000,
+          1100000
+        ],
+        "pi_throttled_flags": null
+      },
+      "outbox_end": {
+        "pending": 0,
+        "oldest_seconds": 0.0
+      },
+      "postgres_peak": {
+        "inbox": 1,
+        "chat-write": 3,
+        "identity": 3,
+        "chat": 4,
+        "chat-read": 1,
+        "chat_total": 8
+      },
+      "drain": {
+        "seconds": 0.003,
+        "notifications": 300
+      },
+      "milliseconds": {
+        "schedule": {
+          "n": 150,
+          "p50": 1.3,
+          "p95": 1.39,
+          "p99": 1.44,
+          "p100": 1.8
+        },
+        "send": {
+          "n": 150,
+          "p50": 57.78,
+          "p95": 121.19,
+          "p99": 163.73,
+          "p100": 233.21
+        }
+      },
+      "writer_pg_samples": {
+        "idle in transaction Client.ClientRead": 3,
+        "blocked": 0,
+        "oldest_transaction_s": 0.060712,
+        "active running": 8,
+        "active LWLock.WALWrite": 1,
+        "active IO.WalWrite": 4,
+        "active IO.WalSync": 2,
+        "idle in transaction running": 1
+      }
+    },
+    {
+      "case": "list",
+      "rate": 10,
+      "scheduled": 150,
+      "operations": {
+        "send": {
+          "201": 150
+        },
+        "retry": {
+          "200": 15
+        },
+        "list": {
+          "200": 15
+        }
+      },
+      "errors": {
+        "slow_list": 1
+      },
+      "send_audit": {
+        "pushes": 1734,
+        "written": 150,
+        "confirmed": 150,
+        "by_status": {
+          "201 confirmed": 150
+        }
+      },
+      "admission": {
+        "admitted": 165,
+        "waited": 0,
+        "rejected": 0,
+        "workers": [
+          {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0
+          }
+        ],
+        "actions": 0,
+        "timings_us": {
+          "batch": 778701,
+          "commit": 2098226,
+          "execute": 6454384,
+          "identity": 5991680,
+          "pool_acquire": 580,
+          "pool_empty_wait": 0,
+          "sql": 3514310,
+          "view": 444824,
+          "wait": 0
+        }
+      },
+      "reference": {
+        "running": 19,
+        "healthy": 17,
+        "unchanged": true
+      },
+      "host": {
+        "mem_available_min_bytes": 1484206080,
+        "temperature_max_mC": 58913,
+        "pswpin_pages": 0,
+        "pswpout_pages": 0,
+        "cpu_busy_pct": 76.92,
+        "cpu0_khz": [
+          1100000,
+          1200000
+        ],
+        "pi_throttled_flags": null
+      },
+      "outbox_end": {
+        "pending": 0,
+        "oldest_seconds": 0.0
+      },
+      "postgres_peak": {
+        "inbox": 1,
+        "chat-write": 3,
+        "identity": 3,
+        "chat": 4,
+        "chat-read": 1,
+        "chat_total": 8
+      },
+      "drain": {
+        "seconds": 0.004,
+        "notifications": 2034
+      },
+      "milliseconds": {
+        "schedule": {
+          "n": 150,
+          "p50": 1.28,
+          "p95": 1.39,
+          "p99": 1.42,
+          "p100": 1.45
+        },
+        "send": {
+          "n": 150,
+          "p50": 89.52,
+          "p95": 210.11,
+          "p99": 261.36,
+          "p100": 371.79
+        },
+        "list": {
+          "n": 15,
+          "p50": 398.17,
+          "p95": 1439.06,
+          "p99": 1439.06,
+          "p100": 1439.06
+        }
+      },
+      "writer_pg_samples": {
+        "active running": 9,
+        "blocked": 1,
+        "oldest_transaction_s": 0.105698,
+        "idle in transaction Client.ClientRead": 7,
+        "idle in transaction running": 7,
+        "active IO.WalWrite": 1,
+        "active Client.ClientRead": 2,
+        "active IO.WalSync": 4,
+        "active LWLock.WALWrite": 1,
+        "active Lock.object": 1
+      },
+      "inbox": {
+        "list.resolve": {
+          "n": 15,
+          "sum": 0.7948953
+        },
+        "list.dependencies": {
+          "n": 15,
+          "sum": 0.8475894
+        },
+        "list.acquire": {
+          "n": 18,
+          "sum": 0.1359745
+        },
+        "list.handler.sql": {
+          "n": 18,
+          "sum": 0.1206763
+        },
+        "list_total": {
+          "n": 15,
+          "sum": 2.9780034
+        },
+        "list_response_bytes": {
+          "n": 15,
+          "sum": 2443471
+        },
+        "chat": {
+          "n": 15,
+          "sum": 3.2200151
+        },
+        "decode": {
+          "n": 15,
+          "sum": 0.8985235
+        },
+        "list.commit": {
+          "n": 3,
+          "sum": 0.0470275
+        },
+        "cache_write": {
+          "n": 15,
+          "sum": 0.195016
+        },
+        "sort": {
+          "n": 15,
+          "sum": 0.0637307
+        },
+        "list.handler": {
+          "n": 15,
+          "sum": 5.7296298
+        },
+        "list.http.200": {
+          "n": 15,
+          "sum": 7.1443922
+        },
+        "list.render": {
+          "n": 15,
+          "sum": 0.567173
+        }
+      }
+    },
+    {
+      "case": "history",
+      "rate": 10,
+      "scheduled": 150,
+      "operations": {
+        "history": {
+          "200": 15
+        },
+        "send": {
+          "201": 150
+        },
+        "retry": {
+          "200": 15
+        }
+      },
+      "errors": {},
+      "send_audit": {
+        "pushes": 1734,
+        "written": 150,
+        "confirmed": 150,
+        "by_status": {
+          "201 confirmed": 150
+        }
+      },
+      "admission": {
+        "admitted": 165,
+        "waited": 0,
+        "rejected": 0,
+        "workers": [
+          {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0
+          }
+        ],
+        "actions": 0,
+        "timings_us": {
+          "batch": 671280,
+          "commit": 2269134,
+          "execute": 5795220,
+          "identity": 5026236,
+          "pool_acquire": 592,
+          "pool_empty_wait": 0,
+          "sql": 2787012,
+          "view": 333646,
+          "wait": 0
+        }
+      },
+      "reference": {
+        "running": 19,
+        "healthy": 17,
+        "unchanged": true
+      },
+      "host": {
+        "mem_available_min_bytes": 1440505856,
+        "temperature_max_mC": 57452,
+        "pswpin_pages": 0,
+        "pswpout_pages": 0,
+        "cpu_busy_pct": 70.24,
+        "cpu0_khz": [
+          1100000,
+          1300000
+        ],
+        "pi_throttled_flags": null
+      },
+      "outbox_end": {
+        "pending": 0,
+        "oldest_seconds": 0.0
+      },
+      "postgres_peak": {
+        "inbox": 1,
+        "chat-write": 3,
+        "identity": 4,
+        "chat": 4,
+        "chat-read": 1,
+        "chat_total": 8
+      },
+      "drain": {
+        "seconds": 0.004,
+        "notifications": 3768
+      },
+      "milliseconds": {
+        "schedule": {
+          "n": 150,
+          "p50": 1.27,
+          "p95": 1.38,
+          "p99": 1.43,
+          "p100": 2.22
+        },
+        "history": {
+          "n": 15,
+          "p50": 81.43,
+          "p95": 254.6,
+          "p99": 254.6,
+          "p100": 254.6
+        },
+        "send": {
+          "n": 150,
+          "p50": 78.74,
+          "p95": 168.4,
+          "p99": 211.12,
+          "p100": 273.98
+        }
+      },
+      "writer_pg_samples": {
+        "active running": 8,
+        "blocked": 0,
+        "oldest_transaction_s": 0.084491,
+        "active IO.WalWrite": 3,
+        "idle in transaction Client.ClientRead": 5,
+        "active LWLock.WALWrite": 4,
+        "active IO.WalSync": 4,
+        "idle in transaction running": 1
+      }
+    },
+    {
+      "case": "search",
+      "rate": 10,
+      "scheduled": 150,
+      "operations": {
+        "send": {
+          "201": 150
+        },
+        "search": {
+          "200": 60
+        },
+        "retry": {
+          "200": 15
+        }
+      },
+      "errors": {},
+      "send_audit": {
+        "pushes": 1734,
+        "written": 150,
+        "confirmed": 150,
+        "by_status": {
+          "201 confirmed": 150
+        }
+      },
+      "admission": {
+        "admitted": 165,
+        "waited": 1,
+        "rejected": 0,
+        "workers": [
+          {
+            "admitted": 165,
+            "waited": 1,
+            "rejected": 0
+          }
+        ],
+        "actions": 0,
+        "timings_us": {
+          "batch": 793225,
+          "commit": 3288331,
+          "execute": 7266051,
+          "identity": 5222691,
+          "pool_acquire": 137100,
+          "pool_empty_wait": 136476,
+          "sql": 3072438,
+          "view": 345934,
+          "wait": 8211
+        }
+      },
+      "reference": {
+        "running": 19,
+        "healthy": 17,
+        "unchanged": true
+      },
+      "host": {
+        "mem_available_min_bytes": 1444683776,
+        "temperature_max_mC": 58426,
+        "pswpin_pages": 0,
+        "pswpout_pages": 0,
+        "cpu_busy_pct": 68.99,
+        "cpu0_khz": [
+          1100000,
+          1200000
+        ],
+        "pi_throttled_flags": null
+      },
+      "outbox_end": {
+        "pending": 0,
+        "oldest_seconds": 0.0
+      },
+      "postgres_peak": {
+        "inbox": 1,
+        "chat-write": 4,
+        "identity": 4,
+        "chat": 4,
+        "chat-read": 1,
+        "chat_total": 9
+      },
+      "drain": {
+        "seconds": 0.008,
+        "notifications": 5502
+      },
+      "milliseconds": {
+        "schedule": {
+          "n": 150,
+          "p50": 1.24,
+          "p95": 1.41,
+          "p99": 1.48,
+          "p100": 2.11
+        },
+        "send": {
+          "n": 150,
+          "p50": 87.14,
+          "p95": 221.71,
+          "p99": 396.79,
+          "p100": 439.89
+        },
+        "search": {
+          "n": 60,
+          "p50": 104.54,
+          "p95": 190.54,
+          "p99": 270.21,
+          "p100": 270.21
+        }
+      },
+      "writer_pg_samples": {
+        "active IO.WalSync": 5,
+        "blocked": 1,
+        "oldest_transaction_s": 0.161524,
+        "active running": 10,
+        "idle in transaction Client.ClientRead": 6,
+        "idle in transaction running": 1,
+        "active LWLock.WALWrite": 3,
+        "active Lock.object": 1,
+        "idle in transaction IO.WalWrite": 2,
+        "active IO.DataFileExtend": 1,
+        "active IO.WalWrite": 4,
+        "active Client.ClientRead": 2
+      }
+    },
+    {
+      "case": "combined",
+      "rate": 10,
+      "scheduled": 150,
+      "operations": {
+        "search": {
+          "200": 60
+        },
+        "history": {
+          "200": 15
+        },
+        "send": {
+          "201": 150
+        },
+        "retry": {
+          "200": 15
+        },
+        "list": {
+          "200": 15
+        },
+        "denied": {
+          "404": 6
+        }
+      },
+      "errors": {
+        "slow_list": 1
+      },
+      "send_audit": {
+        "pushes": 1734,
+        "written": 150,
+        "confirmed": 150,
+        "by_status": {
+          "201 confirmed": 150
+        }
+      },
+      "admission": {
+        "admitted": 165,
+        "waited": 0,
+        "rejected": 0,
+        "workers": [
+          {
+            "admitted": 165,
+            "waited": 0,
+            "rejected": 0
+          }
+        ],
+        "actions": 0,
+        "timings_us": {
+          "batch": 903174,
+          "commit": 2601463,
+          "execute": 7596957,
+          "identity": 9056872,
+          "pool_acquire": 632,
+          "pool_empty_wait": 0,
+          "sql": 4015849,
+          "view": 491873,
+          "wait": 0
+        }
+      },
+      "reference": {
+        "running": 19,
+        "healthy": 17,
+        "unchanged": true
+      },
+      "host": {
+        "mem_available_min_bytes": 1440215040,
+        "temperature_max_mC": 58426,
+        "pswpin_pages": 0,
+        "pswpout_pages": 0,
+        "cpu_busy_pct": 78.79,
+        "cpu0_khz": [
+          1100000,
+          1200000
+        ],
+        "pi_throttled_flags": null
+      },
+      "outbox_end": {
+        "pending": 0,
+        "oldest_seconds": 0.0
+      },
+      "postgres_peak": {
+        "inbox": 1,
+        "chat-write": 4,
+        "identity": 5,
+        "chat": 4,
+        "chat-read": 1,
+        "chat_total": 9
+      },
+      "drain": {
+        "seconds": 0.006,
+        "notifications": 7236
+      },
+      "milliseconds": {
+        "schedule": {
+          "n": 150,
+          "p50": 1.26,
+          "p95": 1.41,
+          "p99": 1.48,
+          "p100": 1.84
+        },
+        "search": {
+          "n": 60,
+          "p50": 141.76,
+          "p95": 346.13,
+          "p99": 484.03,
+          "p100": 484.03
+        },
+        "history": {
+          "n": 15,
+          "p50": 115.94,
+          "p95": 214.19,
+          "p99": 214.19,
+          "p100": 214.19
+        },
+        "send": {
+          "n": 150,
+          "p50": 103.54,
+          "p95": 288.6,
+          "p99": 364.95,
+          "p100": 490.52
+        },
+        "list": {
+          "n": 15,
+          "p50": 406.24,
+          "p95": 926.68,
+          "p99": 926.68,
+          "p100": 926.68
+        }
+      },
+      "writer_pg_samples": {
+        "active running": 15,
+        "blocked": 1,
+        "oldest_transaction_s": 0.108325,
+        "idle in transaction Client.ClientRead": 4,
+        "idle in transaction IO.WalWrite": 1,
+        "idle in transaction running": 6,
+        "active LWLock.WALWrite": 2,
+        "active Lock.object": 1,
+        "active IO.WalSync": 3,
+        "active IO.WalWrite": 1
+      },
+      "inbox": {
+        "list.resolve": {
+          "n": 15,
+          "sum": 1.3413375
+        },
+        "list.dependencies": {
+          "n": 15,
+          "sum": 1.3887068
+        },
+        "list.acquire": {
+          "n": 18,
+          "sum": 0.1216132
+        },
+        "list.handler.sql": {
+          "n": 18,
+          "sum": 0.1352709
+        },
+        "list_total": {
+          "n": 15,
+          "sum": 1.6961813
+        },
+        "list_response_bytes": {
+          "n": 15,
+          "sum": 2443531
+        },
+        "chat": {
+          "n": 15,
+          "sum": 1.9515415
+        },
+        "decode": {
+          "n": 15,
+          "sum": 0.3237168
+        },
+        "list.commit": {
+          "n": 3,
+          "sum": 0.018797
+        },
+        "cache_write": {
+          "n": 15,
+          "sum": 0.1153472
+        },
+        "sort": {
+          "n": 15,
+          "sum": 0.0510532
+        },
+        "list.handler": {
+          "n": 15,
+          "sum": 4.6079305
+        },
+        "list.http.200": {
+          "n": 15,
+          "sum": 6.4942768
+        },
+        "list.render": {
+          "n": 15,
+          "sum": 0.4976395
+        }
+      }
+    }
+  ]
+}

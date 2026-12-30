@@ -24,7 +24,7 @@ from tests.integration.stack import Cluster, gateway
 @pytest.fixture
 async def settings() -> AsyncIterator[Settings]:
     source = os.environ.get("SIMPLECHAT_TEST_DATABASE_URL")
-    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
+    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO") or os.getenv("SIMPLECHAT_TEST_CHAT_WRITE_GO")
     if go and not (source and os.getenv("SIMPLECHAT_TEST_REDIS_URL")):
         pytest.fail(
             "The Go comparison requires SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL"
@@ -48,9 +48,9 @@ async def settings() -> AsyncIterator[Settings]:
     try:
         if go and await admin.fetchval("""
             SELECT EXISTS(SELECT FROM pg_database WHERE datname='chat_db')
-                OR EXISTS(SELECT FROM pg_roles WHERE rolname='sc_chat_read')
+                OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('sc_chat_read','sc_chat_write','sc_chat'))
         """):
-            pytest.fail("Refusing to reuse chat_db or sc_chat_read on the Go test server")
+            pytest.fail("Refusing to reuse chat_db or Chat logins on the Go test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         try:
             await admin.execute(f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC')
@@ -91,22 +91,28 @@ async def legacy_engine(settings: Settings, alembic_config: Config) -> AsyncIter
 
 
 @pytest.fixture
-async def cluster(settings: Settings):
+async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
     server = make_url(settings.database_url)
     name = server.database
     admin = await asyncpg.connect(
         server.set(drivername="postgresql").render_as_string(hide_password=False)
     )
     instances = {}
-    go_reader_url = None
-    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
+    go_reader_url = go_writer_url = None
+    read = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
+    write = os.getenv("SIMPLECHAT_TEST_CHAT_WRITE_GO")
+    go = read or write
     try:
         async with AsyncExitStack() as stack:
             if go:
                 # Create first so even concurrent test runs cannot reuse another
                 # login. Drop the role last, after all database grants are gone.
-                await admin.execute("CREATE ROLE sc_chat_read LOGIN")
-                stack.push_async_callback(admin.execute, "DROP ROLE sc_chat_read")
+                roles = ["sc_chat_read"] if read else []
+                if write:
+                    roles.extend(["sc_chat_write", "sc_chat"])
+                for role in roles:
+                    await admin.execute(f"CREATE ROLE {role} LOGIN")
+                    stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
             for owner in databases.TABLES:
                 db = f"{name}_{owner}"
                 if owner == "chat" and go:
@@ -121,12 +127,24 @@ async def cluster(settings: Settings):
                 try:
                     async with conn.transaction():
                         await databases._schema(conn, owner, False)
-                        if owner == "chat" and go:
+                        if owner == "chat" and read:
                             password = secrets.token_hex(32)
                             await databases._grant_chat_read(conn, password)
                             go_reader_url = address.set(
                                 drivername="postgresql", username="sc_chat_read", password=password
                             ).render_as_string(hide_password=False)
+                        if owner == "chat" and write:
+                            password = secrets.token_hex(32)
+                            await databases._grant_chat_write(conn, password)
+                            go_writer_url = address.set(
+                                drivername="postgresql", username="sc_chat_write", password=password
+                            ).render_as_string(hide_password=False)
+                            # Use the real publisher login so RLS and trigger ownership
+                            # are exercised by the same broker as the Python writer.
+                            password = secrets.token_hex(32)
+                            monkeypatch.setenv("SIMPLECHAT_CHAT_PASSWORD", password)
+                            await databases._grant(conn, "chat")
+                            address = address.set(username="sc_chat", password=password)
                 finally:
                     await conn.close()
                 await admin.execute(
@@ -135,9 +153,21 @@ async def cluster(settings: Settings):
                 engine = create_async_engine(address, hide_parameters=True)
                 stack.push_async_callback(engine.dispose)
                 instances[owner] = engine
-            yield Cluster(settings, instances, go_reader_url)
+            yield Cluster(settings, instances, go_reader_url, go_writer_url)
     finally:
         await admin.close()
+
+
+@pytest.fixture
+async def chat_admin(settings: Settings, cluster: Cluster):
+    """Only for fault injection in the DB just provisioned by this fixture."""
+    database = cluster.engines["chat"].url.database
+    url = make_url(settings.database_url).set(drivername="postgresql", database=database)
+    conn = await asyncpg.connect(url.render_as_string(hide_password=False))
+    try:
+        yield conn
+    finally:
+        await conn.close()
 
 
 @pytest.fixture

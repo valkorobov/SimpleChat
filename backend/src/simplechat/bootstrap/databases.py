@@ -50,7 +50,19 @@ TABLES = {
 }
 OUTBOX = {"identity", "chat", "media"}
 INBOX = {"chat", "media", "notifications", "profile"}
-# This is a second login for chat_db, never a migration or backup owner.
+# Additional logins for chat_db, never migration or backup owners.
+CHAT_WRITE_TABLES = (
+    "chats",
+    "direct_chats",
+    "memberships",
+    "user_blocks",
+    "chat_profiles",
+    "messages",
+    "message_reactions",
+    "media_assets",
+    "chat_events",
+    "chat_event_floors",
+)
 CHAT_READ_TABLES = (
     "chats",
     "direct_chats",
@@ -281,6 +293,27 @@ async def _grant_chat_read(conn: asyncpg.Connection, password: str) -> None:
     require(await conn.fetchval(CHAT_READ_GRANTS_SQL), "Unexpected grants for sc_chat_read")
 
 
+async def _grant_chat_write(conn: asyncpg.Connection, password: str) -> None:
+    # The marker drives both existing outbox triggers. The distinct login
+    # may enqueue changes, but never consume or acknowledge the shared queue.
+    await _login(conn, "chat", "chat_db", "sc_chat_write", password)
+    await conn.execute(f"""
+        REVOKE ALL ON DATABASE chat_db FROM sc_chat_write;
+        REVOKE ALL ON SCHEMA public FROM sc_chat_write;
+        REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sc_chat_write;
+        REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM sc_chat_write;
+        GRANT CONNECT ON DATABASE chat_db TO sc_chat_write;
+        GRANT USAGE ON SCHEMA public TO sc_chat_write;
+        GRANT SELECT ON {", ".join(CHAT_WRITE_TABLES)} TO sc_chat_write;
+        GRANT INSERT, UPDATE ON chat_profiles, messages, media_assets TO sc_chat_write;
+        GRANT INSERT, DELETE ON message_reactions TO sc_chat_write;
+        GRANT INSERT ON chat_events TO sc_chat_write;
+        GRANT UPDATE(last_event_seq) ON chats TO sc_chat_write;
+        GRANT UPDATE(hidden) ON memberships TO sc_chat_write;
+        GRANT INSERT(topic, key, kind, payload) ON service_outbox TO sc_chat_write;
+    """)
+
+
 async def _transfer(
     source: asyncpg.Connection, target: asyncpg.Connection, name: str, table: str, *, resume: bool
 ) -> None:
@@ -404,6 +437,12 @@ async def migrate(
         require(not split or (legacy and not registered), "Expected an unsplit source database")
         require(not restore or (not legacy and not registered), "Restore requires a fresh cluster")
         reader_password = os.getenv("SIMPLECHAT_CHAT_READ_PASSWORD") if "chat" in names else None
+        writer_password = os.getenv("SIMPLECHAT_CHAT_WRITE_PASSWORD") if "chat" in names else None
+        if writer_password:
+            require(
+                re.fullmatch("[0-9a-f]{64}", writer_password),
+                "Invalid login configuration for chat-write",
+            )
         if reader_password:
             require(
                 re.fullmatch("[0-9a-f]{64}", reader_password),
@@ -442,6 +481,8 @@ async def migrate(
                     await _grant(conn, name)
                     if name == "chat" and reader_password:
                         await _grant_chat_read(conn, reader_password)
+                    if name == "chat" and writer_password:
+                        await _grant_chat_write(conn, writer_password)
                     await admin.execute(
                         "INSERT INTO simplechat_databases(service) VALUES ($1) ON CONFLICT DO NOTHING",
                         name,
@@ -452,6 +493,8 @@ async def migrate(
             logins = {f"sc_{name}": name for name in names}
             if reader_password:
                 logins["sc_chat_read"] = "chat"
+            if writer_password:
+                logins["sc_chat_write"] = "chat"
             for role, name in logins.items():
                 await admin.execute(f"REVOKE CONNECT ON DATABASE simplechat FROM {role}")
                 require(

@@ -30,13 +30,17 @@ class ReadsTests(unittest.IsolatedAsyncioTestCase):
                     read_mode="off",
                     read_impl=None,
                     reader_source=None,
+                    pool_limits={"chat": 7, "chat-write": 8},
+                    write_mode="send",
+                    writer_source="go",
                     chat_workers=1,
                     send_concurrency=0,
                 ),
             )
 
         @asynccontextmanager
-        async def observers(stack):
+        async def observers(stack, *, memory_roles):
+            self.assertEqual(memory_roles, ("chat", "chat-write", READER))
             yield None
 
         async def interrupted(snapshot, load, label, directory_ids, options, file, *, measured):
@@ -66,6 +70,7 @@ class ReadsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["interrupted_phase"], "baseline")
             self.assertEqual(report["scheduled"], 300)
             self.assertEqual(report["accepted"], 0)
+            self.assertEqual(report["chat_write"], "send")
             self.assertEqual(report["operations_since_warmup"]["list"], {"503": 1})
             self.assertEqual(report["phases"]["baseline"]["milliseconds"]["send"]["n"], 0)
 

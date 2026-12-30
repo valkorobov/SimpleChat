@@ -102,7 +102,8 @@ async def probe_database(stack, result):
                        extract(epoch FROM clock_timestamp() - xact_start)::float AS age
                 FROM pg_stat_activity
                 WHERE datname IN ('chat_db', 'identity_db')
-                  AND usename IN ('sc_chat', 'sc_chat_read', 'sc_identity') AND state <> 'idle'
+                  AND usename IN ('sc_chat', 'sc_chat_read', 'sc_chat_write', 'sc_identity')
+                  AND state <> 'idle'
             """)
             observations["samples"] += 1
             for row in rows:

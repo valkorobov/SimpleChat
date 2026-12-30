@@ -519,6 +519,12 @@ async def measure(options, report):
     ):
         reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
+        report["chat_write"] = stack.write_mode
+        report["chat_pool_limits"] = stack.pool_limits
+        report["chat_write_impl"] = "python" if stack.write_mode == "off" else "go"
+        report["chat_write_sha256"] = stack.writer_source or stack.source
+        if stack.writer_image:
+            report["chat_write_image"] = stack.writer_image
         if stack.read_mode != "off":
             report["chat_read_impl"] = stack.read_impl
             report["chat_read_sha256"] = stack.reader_source
@@ -532,7 +538,7 @@ async def measure(options, report):
         await extend_sessions(stack)
         if options.remote_generator:
             report["latency_401_ms"] = await remote_load.initialize(stack, endpoint, data, profiles)
-        elif options.guard_simplechat:
+        else:
             report["latency_401_ms"] = await remote_load.latency(http)
         trigger = await db.fetchval("SELECT current_setting('simplechat.service', true)")
         require(trigger != "chat", "The seed connection must bypass message fan-out")
@@ -551,9 +557,7 @@ async def measure(options, report):
             print(f"Round {pair}, {mode}: {', '.join(cases)}", flush=True)
             await switch(stack, mode, bool(report["runs"]))
             await extend_sessions(stack)
-            roles = ("chat", "inbox", "identity") + (
-                ("chat-read",) if stack.read_mode != "off" else ()
-            )
+            roles = (*stack.pool_limits, "inbox", "identity")
             async with observers(stack, memory_roles=roles) as snapshot:
 
                 async def run(case, reads=None, *, pair=pair, mode=mode, rate=None):
@@ -571,8 +575,7 @@ async def measure(options, report):
                     save(report, options.output)
                     try:
                         result["settle"] = await settle(stack, target, result)
-                        if not options.diagnostics:
-                            counters = await admission.counters(stack)
+                        counters = await admission.capture(stack, options.diagnostics)
                         async with (
                             publication(db, options.publication),
                             window(
@@ -603,10 +606,19 @@ async def measure(options, report):
                             target = await finish_writes(
                                 stack, load, result, timeline, options.recover
                             )
-                        if not options.diagnostics:
-                            result["admission"] = admission.delta(
-                                counters, await admission.counters(stack)
+                        if not options.diagnostics or stack.write_mode != "off":
+                            gate = result["admission"] = admission.measurement(
+                                counters, await admission.capture(stack, options.diagnostics)
                             )
+                            if gate and not options.recover and "scheduled" in result:
+                                # Count actual requests on the selected owner, even when
+                                # the gateway variables appear to be configured correctly.
+                                actual = load.result()["operations"]
+                                attempted = sum(
+                                    sum(actual.get(op, {}).values()) for op in ("send", "retry")
+                                )
+                                if gate["admitted"] + gate["rejected"] != attempted:
+                                    load.errors["admission_count_mismatch"] += 1
                         if options.remote_generator:
                             for boundary in (result, *result["offered"], result["until_drained"]):
                                 cpu = boundary["cpu"]

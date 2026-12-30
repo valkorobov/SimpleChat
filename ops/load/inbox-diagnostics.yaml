@@ -8,5 +8,8 @@ x-measured: &measured
 
 services:
   chat: *measured
+  chat-write:
+    environment:
+      SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
   inbox: *measured
   identity: *measured

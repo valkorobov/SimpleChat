@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import websockets
+from admission import capture, measurement
 from fixture import HERE, add_inbox_mode, environment, verify_inbox_mode
 from reads import READER, download, seed_files
 
@@ -283,6 +284,42 @@ async def outages(stack, db, data, tls, endpoint, legacy, legacy_inbox):
         async with socket() as ws:
             await wait_hint(ws, await send())
         print("Kafka outbox, Redis disconnect, HTTP catch-up and WSS reconnect passed", flush=True)
+
+        if stack.write_mode != "off":
+            # Chat Write must commit and replay a send while the only outbox
+            # publisher is down. Neither row may land in a writer-only mailbox.
+            before = await capture(stack, diagnostics=True)
+            async with stopped(stack, "chat"):
+                message = await send()
+                pending = await db.fetch(
+                    """
+                    SELECT owner, kind, event_id FROM service_outbox
+                     WHERE payload->>'entity_id'=$1 OR payload->>'message_id'=$1
+                    """,
+                    message["message_id"],
+                )
+                require(
+                    len(pending) == 2
+                    and {row["kind"] for row in pending} == {"chat.changed", "push.message"}
+                    and all(row["owner"] == "sc_chat" for row in pending),
+                    "Missing or misrouted outbox records while Chat was stopped",
+                )
+            after = await capture(stack, diagnostics=True)
+            require(measurement(before, after)["admitted"] == 2, "Wrong sender during outage")
+            push = next(row["event_id"] for row in pending if row["kind"] == "push.message")
+            await until(
+                lambda: stack.databases["notifications"].fetchval(
+                    "SELECT EXISTS(SELECT FROM service_inbox WHERE consumer='notifications.v1' AND event_id=$1)",
+                    push,
+                )
+            )
+            await until(
+                lambda: db.fetchval(
+                    "SELECT NOT EXISTS(SELECT FROM service_outbox WHERE event_id=ANY($1::uuid[]))",
+                    [row["event_id"] for row in pending],
+                )
+            )
+            print("Go send, retry and pending events survived Python publisher restart", flush=True)
 
         async def read(route, user=reader):
             return (await api.get(route, headers=user)).raise_for_status().json()

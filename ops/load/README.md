@@ -349,6 +349,71 @@ backend/.venv/bin/python ops/load/inbox.py --cases combined --modes v1 \
 
 При ненулевом лимите свободный слот нужен только для `POST /v1/chats/{chat_id}/messages`. Запросы ждут до проверки сессии, без открытой транзакции. Одновременно могут ждать до 128 запросов на процесс, время ожидания ограничено 10 секундами. Если места нет или время истекло, Chat возвращает 503 до записи. Проверка сессии после допуска имеет прежний бюджет 4 секунды. Время в очереди входит в задержку отправки, поэтому проверяйте p95 и фактическую частоту даже при отсутствии ошибок.
 
+## Сравнение Chat Write
+
+Для [пилота](../../docs/chat-write-go-plan.md) подготовьте отдельный каталог на Pi с исходниками, Docker Compose и Python из окружения `backend`. Оставьте рабочую установку в отдельном проекте. С MacBook запускайте [генератор](remote_load.py) с проверкой TLS. Нужен SSH с пробросом локального порта. Обе стороны используют одинаковые сценарии и версии файлов. Значение `--root` указывает на тестовую копию. `--guard-simplechat` требует здоровую запущенную установку с именами контейнеров `simplechat-*`. На выделенном пустом хосте этот параметр не применяется.
+
+`LOAD_CHAT_WRITE=off` оставляет оба набора операций в Python. `send` переводит только POST, `all` также переводит правки, удаления и реакции. При обеих реализациях чтения обслуживает Go, Inbox работает в режиме v1. В сумме у Chat и Chat Write 15 соединений с БД, включая подписку PostgreSQL. У читателя ещё 15. Включение подтверждается образом контейнера, выбранными маршрутами и разностью счётчиков приёма реальных запросов.
+
+```sh
+export LOAD_CHAT_READ=both LOAD_CHAT_WORKERS=1 LOAD_CHAT_SEND_CONCURRENCY=4
+export PI_TEST_ROOT=/path/to/isolated/SimpleChat
+measure_chat_write() {
+  implementation=$1
+  report=$2
+  shift 2
+  LOAD_CHAT_WRITE="$implementation" backend/.venv/bin/python ops/load/remote_load.py \
+    --ssh raspberry-global --root "$PI_TEST_ROOT" --guard-simplechat \
+    --modes v1 --strict --output "$report" "$@"
+}
+measure_chat_write off /tmp/A1.json --cases private,write,combined \
+  --messages-per-second 5,10 --seconds 15 --idle-seconds 90
+measure_chat_write all /tmp/B1.json --cases private,write,combined \
+  --messages-per-second 5,10 --seconds 15 --idle-seconds 90
+```
+
+Разбирайте каждую попытку перед продолжением. Код возврата 1 с `complete=true` возможен при превышении порога задержки. Перед повышением частоты проверьте состояние хоста и отсутствие потерь. При сбое защиты остановите серию. Для трёх пар повторите сравнение, чередуя порядок AB, BA, AB. Дополнительные частоты указывайте через `--messages-per-second`. Минутное окно запускайте отдельной командой с `--cases combined --messages-per-second 10 --seconds 60`. Для проверки пяти минут при 20/с сначала пройдите короткую приёмку. Режимы `--recover` и `--diagnostics` предназначены для отдельных прогонов.
+
+```sh
+backend/.venv/bin/python ops/load/compare_chat_write.py \
+  /tmp/A1.json /tmp/B1.json \
+  --output /tmp/write-pilot.json
+```
+
+[Сверка](compare_chat_write.py) проверяет совместимость данных, число подтверждений, повторов и фоновых операций, отставание потребителей и бюджет БД. Для CPU учитывается время до обработки очередей. В `chat_total` входят `chat`, `chat-write` и `chat-read`, включая Python после переключения. При сравнении памяти используйте PSS. Метрики одного HTTP-обработчика не учитывают оставшиеся в Python задачи.
+
+В [основной серии](REPORT.md#chat-write-на-go) использованы отдельные файлы и одинаковый прогрев истории и списка без дополнительных 90 с простоя. Для каждого запуска выберите очередную пару аргументов `off A1`, `all B1`, `all B2`, `off A2`, `off A3`, `all B3`. Шаги запускайте по одному, после проверки предыдущего окна. Пример первого шага и отдельной минутной пары приведён ниже.
+
+```sh
+measure_chat_write off /tmp/A1-main.json --cases private,write,combined \
+  --messages-per-second 10,15 --seconds 15 --idle-seconds 0
+# После остальных пяти запусков
+backend/.venv/bin/python ops/load/compare_chat_write.py \
+  /tmp/A1-main.json /tmp/B1-main.json /tmp/B2-main.json /tmp/A2-main.json \
+  /tmp/A3-main.json /tmp/B3-main.json --output /tmp/write-main.json
+
+measure_chat_write off /tmp/A-minute.json --cases combined \
+  --messages-per-second 10 --seconds 60 --idle-seconds 0
+measure_chat_write all /tmp/B-minute.json --cases combined \
+  --messages-per-second 10 --seconds 60 --idle-seconds 0
+backend/.venv/bin/python ops/load/compare_chat_write.py \
+  /tmp/A-minute.json /tmp/B-minute.json --output /tmp/write-minute.json
+```
+
+Диагностическая серия из [отчёта](REPORT.md#диагностика-задержек-go-на-pi) выполнялась отдельно. Для неё используется исходный JSON со срезами счётчиков. Парная сверка исключает режим диагностики из приёмочных результатов.
+
+```sh
+measure_chat_write all /tmp/write-diagnostic.json --diagnostics \
+  --cases single,private,list,history,search,combined \
+  --messages-per-second 10 --seconds 15 --idle-seconds 0
+```
+
+Для отдельного профилирования Go добавьте `--diagnostics` к одной команде замера. В `admission.timings_us` указаны суммы микросекунд за окно. `wait` — ожидание допуска, `identity` — проверка сессии, `execute` — обработка команды. Время получения соединений `pool_acquire` включает `pool_empty_wait`. Внутри `execute` измеряем отдельные запросы `sql`, пакеты `batch` с блокировками и `commit`. Построение представления сообщения `view` включает свои SQL-запросы. Складывать все эти показатели нельзя. Измерения пула и SQL могут включать проверку здоровья процесса. Сам запрос и параметры в отчёт не попадают.
+
+Для проверки переключения, отказа, WebSocket и разных видов сообщений на изолированном локальном стеке выполните `backend/.venv/bin/python ops/load/chat_write_check.py --output /tmp/chat-write-check.json`. [Этот сценарий](chat_write_check.py) создаёт свои контейнеры, проверяет четыре комбинации владельцев, копирование вложения и повтор после смены процесса. Только в своей временной БД он включает время фиксации транзакций, имитирует сбой PostgreSQL и прерывает издателя после подтверждения Kafka. Сессии и исходные данные в итоговый отчёт не входят.
+
+Для сверки отдельных чистых установок выполните `backend/.venv/bin/python ops/load/chat_write_parity.py --output /tmp/chat-write-parity.json`. [Сравнение через Caddy](chat_write_parity.py) создаёт тестовые аккаунты с одинаковыми ID, проверяет ответы Web и iOS и состояние таблиц после каждого запроса. Для фиксации состава очереди временно удерживается блокировка издателя в тестовой БД. Секреты и порты создаются заново в каждом проекте.
+
 ## Проверка Chat Read
 
 [План](../../docs/chat-read-api-plan.md), [порядок переключения](../../docs/backend-migration.md#пилот-chat-read) и [результаты](REPORT.md#chat-read-на-raspberry-pi-4b). Параметр стенда `LOAD_CHAT_READ` принимает `off` (обычная схема), `snapshot` (оба снимка Inbox), `public` (четыре публичных чтения) или `both`. Переменные `SIMPLECHAT_*` рабочей установки отбрасываются. Тест создаёт случайные пароли и отдельный проект, проверяет владельцев в контейнерах и снимает проект вместе с томами. Запускайте по одному стенду, учитывайте память Docker VM.

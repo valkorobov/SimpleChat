@@ -32,7 +32,7 @@ from simplechat.media.infrastructure.storage import Storage
 from simplechat.presence.infrastructure.redis_presence import RedisPresence
 from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
-from tests.integration.go_reader import go_reader
+from tests.integration.go_service import go_service
 
 
 def _routes():
@@ -47,7 +47,7 @@ def _routes():
             name, kind, *patterns = line.split()
             method = None
             if kind == "{":
-                _, method = next(lines).split()
+                _, *method = next(lines).split()
                 kind, *patterns = next(lines).split()
                 assert next(lines).strip() == "}"
             if kind == "path_regexp":
@@ -64,13 +64,19 @@ def _routes():
 ROUTES = tuple(_routes())
 
 
-def route_owner(method, path, *, chat_read="chat"):
+def route_owner(method, path, *, chat_read="chat", chat_write="chat", chat_actions="chat"):
     for owner, required, patterns in ROUTES:
-        if required and method != required:
+        if required and method not in required:
             continue
         if isinstance(patterns, re.Pattern):
             if patterns.search(path):
-                return chat_read if owner in ("chat-read-get", "chat-read-post") else owner
+                if owner in ("chat-read-get", "chat-read-post"):
+                    return chat_read
+                if owner == "chat-write":
+                    return chat_write
+                if owner in ("chat-actions", "chat-reactions"):
+                    return chat_actions
+                return owner
         elif any(fnmatchcase(path, pattern) for pattern in patterns):
             return owner
     return None
@@ -81,6 +87,8 @@ class Cluster:
     settings: Settings
     engines: dict[str, AsyncEngine]
     go_reader_url: str | None = field(default=None, repr=False)
+
+    go_writer_url: str | None = field(default=None, repr=False)
 
     def config(self, owner):
         binding = DATABASES[owner]
@@ -142,9 +150,16 @@ class Gateway(FastAPI):
         self.broker = broker
         self.cluster = cluster
         self.chat_read = os.environ["SIMPLECHAT_CHAT_READ_OWNER"]
+        self.chat_write = self.chat_actions = "chat-write" if cluster.go_writer_url else "chat"
 
     async def __call__(self, scope, receive, send):
-        owner = route_owner(scope.get("method", "GET"), scope["path"], chat_read=self.chat_read)
+        owner = route_owner(
+            scope.get("method", "GET"),
+            scope["path"],
+            chat_read=self.chat_read,
+            chat_write=self.chat_write,
+            chat_actions=self.chat_actions,
+        )
         # Compose exercises the separate File Delivery server.
         if owner == "file-delivery":
             owner = "chat"
@@ -189,6 +204,8 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_CALLS_CHAT_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CALLS_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY", secrets.token_hex(32))
+        patch.setenv("SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY", secrets.token_hex(32))
+        patch.setenv("SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY", secrets.token_hex(32))
         # Test configuration is independent of the operator's deployment flags.
         owner = "chat-read" if cluster.go_reader_url else "chat"
         patch.setenv("SIMPLECHAT_CHAT_READ_OWNER", owner)
@@ -256,7 +273,16 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             await stack.enter_async_context(service.router.lifespan_context(service))
         if cluster.go_reader_url:
             apps["chat-read"] = await stack.enter_async_context(
-                go_reader(cluster.go_reader_url, cluster.settings.web_origin, apps["identity"])
+                go_service(cluster.go_reader_url, cluster.settings.web_origin, apps["identity"])
+            )
+        if cluster.go_writer_url:
+            apps["chat-write"] = await stack.enter_async_context(
+                go_service(
+                    cluster.go_writer_url,
+                    cluster.settings.web_origin,
+                    apps["identity"],
+                    writer=True,
+                )
             )
         async with asyncio.timeout(5):
             expected = {group for group, (owner, _) in dead_letters.OWNERS.items() if owner in apps}

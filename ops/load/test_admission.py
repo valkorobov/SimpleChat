@@ -80,3 +80,36 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await admission.counters(stack), {})
         self.assertEqual(admission.delta({}, {}), {})
         stack.compose.assert_not_awaited()
+
+    async def test_go_window_does_not_count_preceding_requests_or_python(self):
+        async def capture(admitted):
+            sample = {
+                "instance": "unique",
+                "admitted": admitted,
+                "waited": 2,
+                "rejected": 0,
+                "actions": 2,
+                "timings_us": {"wait": 880, "execute": 30 * admitted},
+            }
+            stack = SimpleNamespace(
+                send_concurrency=4,
+                chat_workers=1,
+                write_mode="send",
+                compose=AsyncMock(side_effect=['{"worker":[0,0,0]}', json.dumps(sample)]),
+            )
+            result = await admission.capture(stack)
+            self.assertIn("chat-write", stack.compose.await_args.args)
+            self.assertNotIn("python", stack.compose.await_args.args)
+            return result
+
+        before, after = await capture(18), await capture(45)
+        result = admission.measurement(before, after)
+        self.assertEqual(result["admitted"], 27)
+        self.assertEqual(result["timings_us"], {"wait": 0, "execute": 810})
+        with self.assertRaises(RuntimeError):
+            admission.measurement(after, before)
+        py, go = after
+        with self.assertRaises(RuntimeError):
+            admission.measurement(before, (py, go | {"instance": "restart"}))
+        with self.assertRaises(RuntimeError):
+            admission.measurement(before, ({"worker": [1, 0, 0]}, go))

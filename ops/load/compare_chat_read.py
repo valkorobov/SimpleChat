@@ -68,7 +68,7 @@ def window(row):
         "reader_cpu_s_per_1000": round(reader * 1000 / n, 3),
         "chat_total_cpu_s_per_1000": usage["cpu_seconds_per_1000_confirmed"]["chat_total"],
         "stack_cpu_s_per_1000": usage["cpu_seconds_per_1000_confirmed"]["stack"],
-        "host_busy_pct": row["host"]["cpu_busy_pct"],
+        "host_busy_pct": row["host"].get("cpu_busy_pct"),
         "postgres_peak": row["postgres_peak"]["chat_total"],
         **({"admission_waited": row["admission"]["waited"]} if "admission" in row else {}),
     }
@@ -127,12 +127,13 @@ def summarize(report):
     return result
 
 
-def compare(reports):
+def compare_runs(reports, *, service, fields, summarize_run):
+    impl_key, source_key = service + "_impl", service + "_sha256"
     require(len(reports) >= 2 and len(reports) % 2 == 0, "Pass adjacent Python/Go pairs")
     require(len({r["started_utc"] for r in reports}) == len(reports), "Duplicate run")
     for a, b in zip(reports[::2], reports[1::2], strict=True):
         require(
-            {a["chat_read_impl"], b["chat_read_impl"]} == IMPLEMENTATIONS,
+            {a[impl_key], b[impl_key]} == IMPLEMENTATIONS,
             "Each pair must contain both implementations",
         )
         require(("idle" in a) == ("idle" in b), "Mismatched idle warmup")
@@ -140,7 +141,7 @@ def compare(reports):
             require(
                 abs(a["idle"]["seconds"] - b["idle"]["seconds"]) < 1, "Different idle durations"
             )
-    config = {k: reports[0][k] for k in COMMON}
+    config = {k: reports[0][k] for k in fields}
     for r in reports:
         require(
             r["complete"]
@@ -157,13 +158,13 @@ def compare(reports):
             and all(r[k] == v for k, v in config.items()),
             "Incompatible runs",
         )
-    runs = [summarize(r) for r in reports]
+    runs = [summarize_run(r) for r in reports]
     keys = runs[0]["windows"].keys()
     require(bool(keys) and all(r["windows"].keys() == keys for r in runs), "Different load windows")
     medians = {}
     for impl in sorted(IMPLEMENTATIONS):
-        group = [r for r in runs if r["chat_read_impl"] == impl]
-        require(len({r["chat_read_sha256"] for r in group}) == 1, "Reader source changed")
+        group = [r for r in runs if r[impl_key] == impl]
+        require(len({r[source_key] for r in group}) == 1, f"{service} source changed")
         medians[impl] = {}
         for key in keys:
             rows = [r["windows"][key] for r in runs]
@@ -173,8 +174,15 @@ def compare(reports):
             )
             samples = [r["windows"][key]["metrics"] for r in group]
             require(all(w.keys() == samples[0].keys() for w in samples), "Incomplete metrics")
-            medians[impl][key] = {k: median(w[k] for w in samples) for k in samples[0]}
+            medians[impl][key] = {
+                k: None if any(w[k] is None for w in samples) else median(w[k] for w in samples)
+                for k in samples[0]
+            }
     return {"config": config, "medians": medians, "runs": runs}
+
+
+def compare(reports):
+    return compare_runs(reports, service="chat_read", fields=COMMON, summarize_run=summarize)
 
 
 if __name__ == "__main__":

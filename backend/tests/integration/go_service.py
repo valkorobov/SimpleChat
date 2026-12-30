@@ -1,4 +1,4 @@
-"""Loopback HTTP bridge for SIMPLECHAT_TEST_CHAT_READ_GO, a local reader binary."""
+"""Loopback HTTP bridges for the local Chat Read and Chat Write binaries."""
 
 import asyncio
 import os
@@ -12,11 +12,13 @@ from starlette.responses import Response
 
 
 @asynccontextmanager
-async def _identity_url(identity):
-    # Expose just this RPC to the binary. Identity verifies the real per-service
+async def _identity_url(identity, writer):
+    # Expose only the required RPCs to the binary. Identity verifies the real per-service
     # key, session, activity and revocations in the same fixture as the writer.
     async def resolve(scope, receive, send):
-        if scope["path"] == "/internal/resolve":
+        if scope["path"] == "/internal/resolve" or (
+            writer and scope["path"] == "/internal/profiles/snapshot"
+        ):
             await identity(scope, receive, send)
         else:
             await Response(status_code=404)(scope, receive, send)
@@ -48,27 +50,31 @@ async def _identity_url(identity):
 
 
 @asynccontextmanager
-async def go_reader(database_url, web_origin, identity):
+async def go_service(database_url, web_origin, identity, *, writer=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         listen = f"127.0.0.1:{sock.getsockname()[1]}"
 
     async with (
-        _identity_url(identity) as identity_url,
+        _identity_url(identity, writer) as identity_url,
         httpx.AsyncClient(base_url=f"http://{listen}", trust_env=False) as client,
     ):
+        service = "chat-write" if writer else "chat-read"
+        prefix = service.replace("-", "_").upper()
+        keys = [
+            prefix + "_IDENTITY_RPC_KEY",
+            "CHAT_WRITE_PROFILE_RPC_KEY" if writer else "INBOX_RPC_KEY",
+        ]
         process = await asyncio.create_subprocess_exec(
-            os.environ["SIMPLECHAT_TEST_CHAT_READ_GO"],
+            os.environ[f"SIMPLECHAT_TEST_{prefix}_GO"],
             env={
-                "SIMPLECHAT_SERVICE": "chat-read",
+                "SIMPLECHAT_SERVICE": service,
                 "SIMPLECHAT_DATABASE_URL": database_url,
-                "SIMPLECHAT_CHAT_READ_LISTEN": listen,
+                f"SIMPLECHAT_{prefix}_LISTEN": listen,
                 "SIMPLECHAT_IDENTITY_URL": identity_url,
                 "SIMPLECHAT_WEB_ORIGIN": web_origin,
-                "SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY": os.environ[
-                    "SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"
-                ],
-                "SIMPLECHAT_INBOX_RPC_KEY": os.environ["SIMPLECHAT_INBOX_RPC_KEY"],
+                "SIMPLECHAT_FORWARDING": os.getenv("SIMPLECHAT_FORWARDING", "0"),
+                **{"SIMPLECHAT_" + key: os.environ["SIMPLECHAT_" + key] for key in keys},
             },
         )
         try:
@@ -76,14 +82,14 @@ async def go_reader(database_url, web_origin, identity):
                 while True:
                     if process.returncode is not None:
                         raise RuntimeError(
-                            f"Chat Read exited during startup ({process.returncode})"
+                            f"{service} exited during startup ({process.returncode})"
                         )
                     try:
                         health = await client.get("/health")
                     except httpx.ConnectError:
                         await asyncio.sleep(0.025)
                         continue
-                    assert health.raise_for_status().json() == {"service": "chat-read"}
+                    assert health.raise_for_status().json() == {"service": service}
                     break
 
             async def proxy(scope, receive, send):

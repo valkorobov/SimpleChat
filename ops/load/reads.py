@@ -385,6 +385,8 @@ async def measure(options):
         reader = await reader_metadata(stack)
         chat_config = {
             "chat_workers": stack.chat_workers,
+            "chat_write": stack.write_mode,
+            "chat_write_sha256": stack.writer_source or stack.source,
             "chat_read": stack.read_mode,
             "chat_read_impl": stack.read_impl,
             "chat_read_sha256": stack.reader_source,
@@ -406,7 +408,7 @@ async def measure(options):
         load = Load(http, data, tls, endpoint)
         await load.samples("warmup", 1)
         await download(http, load.headers[201], files[10])
-        async with observers(stack) as snapshot:
+        async with observers(stack, memory_roles=(*stack.pool_limits, READER)) as snapshot:
             phases = {}
             if options.idle_seconds:
                 phases["idle"] = await idle_phase(snapshot, options.idle_seconds)
@@ -446,7 +448,7 @@ async def measure(options):
         small, large = phases["10_mib"], phases["100_mib"]
         growth = {
             role: round(large["rss"][role]["peak_mib"] - small["rss"][role]["peak_mib"], 2)
-            for role in ("chat", READER)
+            for role in (*stack.pool_limits, READER)
         }
         return {
             **chat_config,

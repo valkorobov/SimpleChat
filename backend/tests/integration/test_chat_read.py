@@ -15,7 +15,7 @@ from simplechat.media.infrastructure.persistence.models import AssetRow
 from simplechat.shared.errors import AppError
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from tests.integration import test_api
-from tests.integration.go_reader import go_reader
+from tests.integration.go_service import go_service
 from tests.integration.test_api import auth, open_direct
 from tests.integration.test_forwarding import forward
 from tests.integration.test_groups import account, group, join, membership
@@ -34,13 +34,12 @@ def test_reader_grants_match_migration():
 
 
 @pytest.mark.skipif(not os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO"), reason="Go binary only")
-async def test_go_reader_refuses_extra_privileges(app, engine):
+async def test_go_reader_refuses_extra_privileges(app, chat_admin):
     # The first reader has started successfully with the normal grants. A fresh
     # process must refuse this exact DB once the read-only contract is broken.
-    async with engine.begin() as conn:
-        await conn.exec_driver_sql("GRANT TEMP ON DATABASE chat_db TO sc_chat_read")
-    with pytest.raises(RuntimeError, match="Chat Read exited during startup"):
-        async with go_reader(
+    await chat_admin.execute("GRANT TEMP ON DATABASE chat_db TO sc_chat_read")
+    with pytest.raises(RuntimeError, match="chat-read exited during startup"):
+        async with go_service(
             app.cluster.go_reader_url, app.cluster.settings.web_origin, app.apps["identity"]
         ):
             pytest.fail("Chat Read accepted TEMP privileges")

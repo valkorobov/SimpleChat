@@ -57,20 +57,25 @@ def pss():
 print("ready", flush=True)
 while sys.stdin.readline():
     servers = processes()
-    start_pss = pss()
+    samples = [pss()]
     start = peak = mib("status", "VmRSS")
     n = 1
     print("null", flush=True)
     while not select.select([sys.stdin], [], [], 0.05)[0]:
         peak = max(peak, mib("status", "VmRSS"))
         n += 1
+        if n % 20 == 0:
+            samples.append(pss())
     if not sys.stdin.readline():
         break
     peak = max(peak, mib("status", "VmRSS"))
     if servers != processes():
         raise RuntimeError("Service processes changed during sampling")
+    samples.append(pss())
     print(json.dumps({"start_mib": start, "peak_mib": peak, "samples": n + 1,
-                      "pss_start_mib": start_pss, "pss_end_mib": pss()}), flush=True)
+                      "pss_start_mib": samples[0], "pss_end_mib": samples[-1],
+                      "pss_peak_mib": None if None in samples else max(samples),
+                      "pss_samples": len(samples)}), flush=True)
 """
 
 
@@ -208,9 +213,9 @@ def cpu_metrics(before, after, downloaded_mib):
 
 
 def chat_usage(window):
-    """Combine the two cgroups at the same boundaries, including all Uvicorn children."""
+    """Combine all Chat cgroups at the same boundaries, including all Uvicorn children."""
     cpu = window["cpu"]["seconds"]
-    roles = [role for role in ("chat", "chat-read") if role in cpu]
+    roles = [role for role in ("chat", "chat-read", "chat-write") if role in cpu]
     if "chat" not in roles:
         raise ValueError("Missing Chat CPU counter")
     memory = window["memory"]

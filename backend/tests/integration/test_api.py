@@ -11,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from simplechat.bootstrap.journal import ServiceJournal
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from tests.socket_client import web_socket
 
@@ -199,7 +199,8 @@ async def test_reused_submission_across_chats_leaves_no_sequence_gap(
 async def test_rollback_after_journal_write(
     api: AsyncClient,
     users: tuple[Session, Session],
-    monkeypatch: pytest.MonkeyPatch,
+    chat_admin: Any,
+    app: Any,
     engine: AsyncEngine,
 ) -> None:
     alice, boris = users
@@ -207,16 +208,20 @@ async def test_rollback_after_journal_write(
     path = f"chats/{chat['chat_id']}/messages"
     headers = {**auth(alice), "X-Membership-Id": chat["membership_id"]}
     body = {"kind": "text", "text": "Текст", "client_message_id": str(uuid4())}
-    original = ServiceJournal.append
-
-    async def fail_after_append(*args: Any, **kwargs: Any) -> None:
-        await original(*args, **kwargs)
-        raise RuntimeError("forced rollback")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(ServiceJournal, "append", fail_after_append)
-        with pytest.raises(RuntimeError, match="forced rollback"):
+    # Inject after the journal insert in either binary, before COMMIT.
+    await chat_admin.execute("""
+        CREATE FUNCTION force_rollback() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'forced rollback'; END $$;
+        CREATE TRIGGER forced_failure AFTER INSERT ON chat_events
+        FOR EACH ROW EXECUTE FUNCTION force_rollback()
+    """)
+    if app.chat_write == "chat-write":
+        failed = await api.post(path, headers=headers, json=body)
+        assert failed.status_code == 503 and failed.json() == {"code": "service_unavailable"}
+    else:
+        with pytest.raises(DBAPIError, match="forced rollback"):
             await api.post(path, headers=headers, json=body)
+    await chat_admin.execute("DROP TRIGGER forced_failure ON chat_events")
     async with engine.connect() as conn:
         assert await conn.scalar(text("SELECT last_event_seq FROM chats")) == 0
         assert await conn.scalar(text("SELECT count(*) FROM messages")) == 0
@@ -425,37 +430,44 @@ async def test_event_pages_preserve_order_author_privacy_and_read_independence(
 
 
 async def test_event_page_uses_one_snapshot_during_a_concurrent_send(
-    api: AsyncClient, users: tuple[Session, Session], monkeypatch: pytest.MonkeyPatch
+    api: AsyncClient, users: tuple[Session, Session], chat_admin: Any
 ) -> None:
     alice, boris = users
     chat = await open_direct(api, alice, boris)
     peer = await open_direct(api, boris, alice)
     path = f"chats/{chat['chat_id']}/events"
     assert await send_for_read(api, alice, chat) == "1"
-    original = ServiceJournal.append
-    read: asyncio.Task[Response]
-
-    async def pause_writer(journal: ServiceJournal, *args: Any, **kwargs: Any) -> None:
-        nonlocal read
-        # Both readers fetch the chat watermark before the journal. Hold the
-        # writer's transaction open until PostgreSQL sees the pending page read.
-        await journal._session.execute(text("LOCK TABLE chat_events IN ACCESS EXCLUSIVE MODE"))
-        read = tasks.create_task(api.get(path, headers=auth(alice), params={"after": "0"}))
-        waiting = text("""
-            SELECT EXISTS (
-                SELECT FROM pg_locks WHERE relation='chat_events'::regclass
-                AND mode='AccessShareLock' AND NOT granted
-                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
-            )
-        """)
-        while not await journal._session.scalar(waiting):
-            assert not read.done(), "Event page did not wait for the journal"
-            await asyncio.sleep(0.01)
-        await original(journal, *args, **kwargs)
-
-    monkeypatch.setattr(ServiceJournal, "append", pause_writer)
+    # Hold the real writer after allocating the second sequence, then wait
+    # until the reader has its snapshot and is blocked on the journal.
+    await chat_admin.execute("""
+        CREATE FUNCTION pause_writer() RETURNS trigger LANGUAGE plpgsql
+        SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+        BEGIN
+            LOCK TABLE chat_events IN ACCESS EXCLUSIVE MODE;
+            PERFORM pg_advisory_xact_lock(927);
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER pause_writer AFTER INSERT ON chat_events
+        FOR EACH ROW EXECUTE FUNCTION pause_writer()
+    """)
     async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
-        assert await send_for_read(api, boris, peer) == "2"
+        async with chat_admin.transaction():
+            await chat_admin.execute("SELECT pg_advisory_xact_lock(927)")
+            writer = tasks.create_task(send_for_read(api, boris, peer))
+            while not await chat_admin.fetchval("""
+                SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+                  AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))
+            """):
+                assert not writer.done()
+                await asyncio.sleep(0.01)
+            read = tasks.create_task(api.get(path, headers=auth(alice), params={"after": "0"}))
+            while not await chat_admin.fetchval("""
+                SELECT EXISTS(SELECT FROM pg_locks WHERE relation='chat_events'::regclass
+                  AND mode='AccessShareLock' AND NOT granted)
+            """):
+                assert not read.done()
+                await asyncio.sleep(0.01)
+    assert writer.result() == "2"
     response = read.result()
     before = response.raise_for_status().json()
     assert before["next_after"] == before["last_event_seq"] == "1" and not before["has_more"]

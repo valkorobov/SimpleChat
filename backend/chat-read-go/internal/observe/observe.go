@@ -38,6 +38,10 @@ type Monitor struct {
 }
 
 func New(ctx context.Context) (*Monitor, error) {
+	return NewService(ctx, "chat-read")
+}
+
+func NewService(ctx context.Context, service string) (*Monitor, error) {
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" {
 		return nil, nil
 	}
@@ -49,7 +53,7 @@ func New(ctx context.Context) (*Monitor, error) {
 		}
 		ratio = v
 	}
-	res := resource.NewSchemaless(attribute.String("service.name", "chat-read"), attribute.String("service.namespace", "simplechat"))
+	res := resource.NewSchemaless(attribute.String("service.name", service), attribute.String("service.namespace", "simplechat"))
 	te, err := otlptracehttp.New(ctx, otlptracehttp.WithTimeout(2*time.Second))
 	if err != nil {
 		return nil, err
@@ -178,7 +182,7 @@ func (m *Monitor) Wrap(next http.Handler) http.Handler {
 				route = "unmatched"
 			}
 			method := r.Method
-			if method != "GET" && method != "POST" {
+			if method != "GET" && method != "POST" && method != "PUT" && method != "DELETE" && method != "PATCH" {
 				method = "_OTHER"
 			}
 			duration := time.Since(start).Seconds()

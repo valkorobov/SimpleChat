@@ -95,10 +95,11 @@ func checkTransport(r *http.Request, client, origin string) error {
 	if len(r.Header.Values("Authorization")) > 0 {
 		return invalidClient
 	}
-	if (r.Method == http.MethodPost && len(origins) == 0) || len(origins) > 1 || (len(origins) == 1 && origins[0] != origin) {
+	mutation := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+	if (mutation && len(origins) == 0) || len(origins) > 1 || (len(origins) == 1 && origins[0] != origin) {
 		return query.Fail(403, "invalid_origin")
 	}
-	if r.Method == http.MethodPost {
+	if mutation {
 		csrf := r.Header.Values("X-CSRF-Protection")
 		if len(csrf) != 1 || csrf[0] != "1" {
 			return query.Fail(403, "invalid_csrf")

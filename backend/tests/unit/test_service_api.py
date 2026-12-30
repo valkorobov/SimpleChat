@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -93,6 +94,30 @@ def test_gateway_can_move_only_four_queries_from_chat_to_go() -> None:
         assert route_owner(method.upper(), path) == "chat"
 
 
+@pytest.mark.parametrize("send", ["chat", "chat-write"])
+@pytest.mark.parametrize("actions", ["chat", "chat-write"])
+def test_gateway_moves_only_the_selected_message_writes(send, actions):
+    writes = {
+        ("POST", "/v1/chats/{chat_id}/messages"): send,
+        ("PATCH", "/v1/messages/{message_id}"): actions,
+        ("DELETE", "/v1/messages/{message_id}"): actions,
+        ("PUT", "/v1/messages/{message_id}/reactions/{emoji_id}"): actions,
+        ("DELETE", "/v1/messages/{message_id}/reactions/{emoji_id}"): actions,
+    }
+    found = set()
+    for path, methods in openapi.contract()["paths"].items():
+        for verb in methods:
+            method = verb.upper()
+            owner = route_owner(method, path, chat_write=send, chat_actions=actions)
+            if (method, path) in writes:
+                found.add((method, path))
+                assert writes[method, path] == owner
+            else:
+                assert owner == route_owner(method, path)
+    assert found == writes.keys()
+    assert route_owner("GET", "/internal/admission", chat_write=send) is None
+
+
 async def test_chat_rejects_reader_login_or_wrong_database_binding() -> None:
     database = MagicMock()
     session = database.return_value.__aenter__.return_value
@@ -101,6 +126,7 @@ async def test_chat_rejects_reader_login_or_wrong_database_binding() -> None:
     for login, db, service in (
         ("sc_chat_read", "chat_db", "chat-read"),
         ("sc_chat_read", "chat_db", "chat"),
+        ("sc_chat_write", "chat_db", "chat"),
         ("sc_chat", "chat_db", "chat-read"),
         ("sc_chat", "identity_db", "chat"),
     ):
@@ -209,7 +235,9 @@ async def test_chat_rejects_duplicate_credentials_and_fails_closed_on_identity_o
         assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
-@pytest.mark.parametrize("role", ["all", "api", "", "unknown", "file-delivery", "chat-read"])
+@pytest.mark.parametrize(
+    "role", ["all", "api", "", "unknown", "file-delivery", "chat-read", "chat-write"]
+)
 def test_invalid_role_never_exposes_a_combined_api(
     role: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -257,8 +285,10 @@ def test_keys_are_required_only_by_their_owner(
         assert bool(config.database_url) == (role not in {"realtime", "calls"})
 
 
-@pytest.mark.parametrize("key", ["FILES_IDENTITY_RPC_KEY", "CHAT_READ_IDENTITY_RPC_KEY"])
-async def test_reader_identity_key_only_authorizes_session_resolution(
+@pytest.mark.parametrize(
+    "key", ["FILES_IDENTITY_RPC_KEY", "CHAT_READ_IDENTITY_RPC_KEY", "CHAT_WRITE_IDENTITY_RPC_KEY"]
+)
+async def test_identity_key_only_authorizes_session_resolution(
     monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
@@ -271,6 +301,7 @@ async def test_reader_identity_key_only_authorizes_session_resolution(
         for path, token, status in (
             ("/internal/resolve", "b", 422),
             ("/internal/profiles", "b", 403),
+            ("/internal/profiles/snapshot", "b", 403),
             ("/internal/security-preview", "b", 403),
             ("/internal/push/session", "b", 403),
             ("/internal/resolve", "c", 403),
@@ -321,6 +352,7 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
         ("chat", "/internal/inbox/snapshot-v2", "INBOX_RPC_KEY"),
         ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),
         ("identity", "/internal/profiles/snapshot", "CHAT_PROFILE_RPC_KEY"),
+        ("identity", "/internal/profiles/snapshot", "CHAT_WRITE_PROFILE_RPC_KEY"),
     ],
 )
 async def test_service_credentials_are_limited_to_specific_operations(
@@ -336,3 +368,51 @@ async def test_service_credentials_are_limited_to_specific_operations(
         for token in ("a", "b", "c"):
             response = await client.post(path, json={}, headers={"X-Internal-Token": token * 64})
             assert response.status_code == (422 if token == "c" else 403)
+
+
+@pytest.mark.parametrize("owner", ["SIMPLECHAT_CHAT_WRITE_OWNER", "SIMPLECHAT_CHAT_ACTIONS_OWNER"])
+def test_chat_write_listener_reserves_one_connection_only_in_chat(monkeypatch, owner):
+    monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
+    monkeypatch.setenv("SIMPLECHAT_CHAT_WRITE_OWNER", "chat")
+    monkeypatch.setenv("SIMPLECHAT_CHAT_ACTIONS_OWNER", "chat")
+    monkeypatch.delenv("SIMPLECHAT_CHAT_POOL_SIZE", raising=False)
+    assert not Settings.from_env("chat").chat_write_enabled
+    assert Settings.from_env("chat").chat_pool_size == 15
+    monkeypatch.setenv(owner, "chat-write")
+    monkeypatch.setenv("SIMPLECHAT_CHAT_POOL_SIZE", "7")
+    chat = Settings.from_env("chat")
+    assert chat.chat_write_enabled and chat.chat_pool_size == 7
+    monkeypatch.setenv("SIMPLECHAT_CHAT_POOL_SIZE", "1")
+    with pytest.raises(ValueError, match="SIMPLECHAT_CHAT_POOL_SIZE"):
+        Settings.from_env("chat")
+    assert not Settings.from_env("media").chat_write_enabled
+
+
+async def test_chat_write_listener_reconciles_on_connect_and_reconnect(monkeypatch):
+    ready = asyncio.Event()
+    connections = [MagicMock(), MagicMock()]
+    for conn in connections:
+        conn.add_listener = AsyncMock()
+    connect = AsyncMock(side_effect=connections)
+    monkeypatch.setattr(transport.asyncpg, "connect", connect)
+    monkeypatch.setattr(transport.dead_letters, "jitter", lambda _: 0)
+    worker = asyncio.create_task(transport._listen_chat_write(CONFIG.database_url, ready))
+    try:
+        async with asyncio.timeout(2):
+            for conn in connections:
+                await ready.wait()
+                ready.clear()
+                channel, hint = conn.add_listener.await_args.args
+                assert channel == "chat_write_outbox"
+                hint(conn, 1, channel, "")
+                assert ready.is_set()
+                ready.clear()
+                if conn is connections[0]:
+                    conn.add_termination_listener.call_args.args[0](conn)
+    finally:
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+    assert connect.await_count == 2
+    for conn in connections:
+        conn.terminate.assert_called_once()

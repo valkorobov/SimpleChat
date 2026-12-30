@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+from idle import host as host_status
 from read_metrics import inspect
 
 
@@ -29,6 +30,12 @@ async def check(stack, baseline, result):
     host = result["host"]
     if now != baseline:
         raise RuntimeError("Reference application changed")
+    # Test the current firmware flag outside the load window. Historical
+    # throttling (bit 18) may predate the run by days and is not a stop signal.
+    flags = (await asyncio.to_thread(host_status)).get("pi_throttled_flags")
+    host["pi_throttled_flags"] = flags
+    if flags is not None and flags & 4:
+        raise RuntimeError("Host currently throttled")
     if (host["temperature_max_mC"] or 0) >= 75000:
         raise RuntimeError("Thermal safety threshold reached")
     if (host["pswpout_pages"] or 0) > 256 or (host["pswpin_pages"] or 0) > 256:
@@ -50,11 +57,11 @@ async def connections(stack, result):
     async def sample():
         rows = await conn.fetch("""
             SELECT usename, count(*) AS n FROM pg_stat_activity
-            WHERE usename IN ('sc_chat','sc_chat_read','sc_inbox','sc_identity')
+            WHERE usename IN ('sc_chat','sc_chat_read','sc_chat_write','sc_inbox','sc_identity')
             GROUP BY usename
         """)
         current = {row["usename"][3:].replace("_", "-"): row["n"] for row in rows}
-        current["chat_total"] = sum(current.get(k, 0) for k in ("chat", "chat-read"))
+        current["chat_total"] = sum(current.get(k, 0) for k in ("chat", "chat-read", "chat-write"))
         for key, value in current.items():
             peaks[key] = max(peaks.get(key, 0), value)
 

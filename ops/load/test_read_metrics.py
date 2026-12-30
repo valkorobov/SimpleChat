@@ -30,6 +30,12 @@ class CPUCostTests(unittest.TestCase):
         self.assertEqual(total["cpu_seconds_per_1000_confirmed"], {"chat_total": 30, "stack": 40})
         del row["cpu"]["seconds"]["chat-read"]
         self.assertEqual(metrics.chat_usage(row)["pss_end_mib"], 120.0)
+        row["cpu"]["seconds"]["chat-write"] = 0.3
+        row["until_drained"]["cpu"]["seconds"]["chat-write"] = 0.7
+        row["memory"]["chat-write"] = {"pss_start_mib": 8.5, "pss_end_mib": 12.5}
+        total = metrics.chat_usage(row)
+        self.assertEqual(total["pss_end_mib"], 132.5)
+        self.assertEqual(total["cpu_seconds_per_1000_confirmed"], {"chat_total": 27, "stack": 40})
 
     def test_seconds_and_normalization(self):
         before = {READER: 10, "db": 5}
@@ -117,6 +123,7 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(memory[role]["peak_mib"], 8)
                         self.assertEqual(memory[role]["pss_start_mib"], 4)
                         self.assertEqual(memory[role]["pss_end_mib"], 7)
+                        self.assertEqual(memory[role]["pss_peak_mib"], 7)
                         self.assertGreaterEqual(memory[role]["samples"], 2)
                     self.assertEqual(first, dict.fromkeys(("chat", READER, "db"), 56))
                     self.assertEqual(last, dict.fromkeys(first, 120))

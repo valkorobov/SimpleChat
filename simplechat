@@ -14,19 +14,28 @@ fi
 
 # Compose profiles must be selected before resolving optional dependencies.
 chat_read=0
-if [ -n "${SIMPLECHAT_CHAT_READ_OWNER:-}${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-}" ] ||
-   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ|INBOX_SNAPSHOT)_OWNER' backend/.env; }; then
-  chat_read=$(node -e '
+chat_write=0
+if [ -n "${SIMPLECHAT_CHAT_READ_OWNER:-}${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-}${SIMPLECHAT_CHAT_WRITE_OWNER:-}${SIMPLECHAT_CHAT_ACTIONS_OWNER:-}" ] ||
+   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ|INBOX_SNAPSHOT|CHAT_WRITE|CHAT_ACTIONS)_OWNER' backend/.env; }; then
+  selected_profiles=$(node -e '
     const fs = require("node:fs");
     const config = fs.existsSync("backend/.env") ? require("node:util").parseEnv(fs.readFileSync("backend/.env", "utf8")) : {};
-    const keys = ["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"];
-    console.log(keys.some(key => (process.env[key] ?? config[key]) === "chat-read") ? "1" : "0");
+    const owner = key => process.env[key] ?? config[key];
+    if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
+      console.log("chat-read");
+    if (["SIMPLECHAT_CHAT_WRITE_OWNER", "SIMPLECHAT_CHAT_ACTIONS_OWNER"].some(k => owner(k) === "chat-write"))
+      console.log("chat-write");
   ')
+  case "$selected_profiles" in *chat-read*) chat_read=1 ;; esac
+  case "$selected_profiles" in *chat-write*) chat_write=1 ;; esac
 fi
 
 compose() {
   if [ "$chat_read" = 1 ]; then
     set -- --profile chat-read "$@"
+  fi
+  if [ "$chat_write" = 1 ]; then
+    set -- --profile chat-write "$@"
   fi
   if [ "${SIMPLECHAT_GROUP_CALLS:-0}" = 1 ]; then
     set -- -f backend/livekit.compose.yaml "$@"
@@ -50,6 +59,7 @@ const configured = require("node:util").parseEnv(existing);
 const missing = [];
 for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHAT_PASSWORD",
                       "CHAT_READ_PASSWORD", "CHAT_READ_IDENTITY_RPC_KEY",
+                      "CHAT_WRITE_PASSWORD", "CHAT_WRITE_IDENTITY_RPC_KEY", "CHAT_WRITE_PROFILE_RPC_KEY",
                       "MEDIA_PASSWORD", "NOTIFICATIONS_PASSWORD", "REALTIME_PASSWORD",
                       "PROFILE_PASSWORD", "INBOX_PASSWORD", "PROFILE_DLQ_KEY",
                       "INBOX_RPC_KEY", "FILES_RPC_KEY", "PROFILE_RPC_KEY", "CHAT_PROFILE_RPC_KEY",
@@ -127,10 +137,12 @@ start_stack() {
   if [ "${SIMPLECHAT_GROUP_CALLS:-0}" = 1 ]; then
     set -- "$@" livekit
   fi
-  # The dependency is optional for deployments without this profile. When
-  # selected, explicitly wait for a healthy reader (even if api is running).
+  # Explicitly wait for selected optional services even if api is running.
   if [ "$chat_read" = 1 ]; then
     set -- "$@" chat-read
+  fi
+  if [ "$chat_write" = 1 ]; then
+    set -- "$@" chat-write
   fi
   compose up -d --wait --build "$@"
 }
@@ -185,7 +197,7 @@ case "${1:-up}" in
     prepare_env
     ;;
   split-databases)
-    if [ -n "$(compose --profile chat-read ps --status running -q web api identity chat chat-read realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
+    if [ -n "$(compose --profile chat-read --profile chat-write ps --status running -q web api identity chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
       echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
       exit 1
     fi
@@ -231,7 +243,7 @@ case "${1:-up}" in
     ;;
   observability-stop)
     export SIMPLECHAT_OTLP_ENDPOINT=""
-    running=$(compose ps --status running --services identity chat chat-read realtime calls media notifications presence file-delivery profile inbox)
+    running=$(compose ps --status running --services identity chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox)
     if [ -n "$running" ]; then
       # Only the selected Compose service names can occur here.
       compose up -d --wait --no-deps $running
@@ -288,10 +300,10 @@ case "${1:-up}" in
     done
     ;;
   down)
-    compose --profile events --profile observability --profile chat-read down
+    compose --profile events --profile observability --profile chat-read --profile chat-write down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--chat-write MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

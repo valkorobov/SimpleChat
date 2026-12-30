@@ -84,6 +84,58 @@ async def counters(stack):
     return data
 
 
+async def capture(stack, diagnostics=False):
+    # The Python profiler replaces the admission observer in diagnostic runs.
+    # In a regular Go run, also monitor Chat to catch accidental dual routing.
+    python = {} if diagnostics else await counters(stack)
+    if stack.write_mode == "off":
+        return python, None
+    go = json.loads(
+        await stack.compose(
+            "exec",
+            "-T",
+            "chat-write",
+            "wget",
+            "-qO-",
+            "-T",
+            "5",
+            "http://127.0.0.1:8000/internal/admission",
+        )
+    )
+    if not go.get("instance"):
+        raise RuntimeError("Missing Chat Write process identifier")
+    return python, go
+
+
+def measurement(start, end):
+    before, initial = start
+    after, final = end
+    py = delta(before, after)
+    if initial is None and final is None:
+        return py
+    if not initial or not final or initial["instance"] != final["instance"]:
+        raise RuntimeError("Chat Write restarted during the window")
+    if py and (py["admitted"] or py["rejected"]):
+        raise RuntimeError("POST reached Python while Chat Write owned sending")
+
+    def counts(values):
+        return {"chat-write": [values[key] for key in _FIELDS]}
+
+    go = delta(counts(initial), counts(final))
+    if "actions" in initial:
+        go["actions"] = final["actions"] - initial["actions"]
+        if go["actions"] < 0:
+            raise RuntimeError("Chat Write action counter reset")
+    if initial.get("timings_us") is not None:
+        timings = {
+            key: final["timings_us"][key] - value for key, value in initial["timings_us"].items()
+        }
+        if any(value < 0 for value in timings.values()):
+            raise RuntimeError("Chat Write timings reset")
+        go["timings_us"] = timings
+    return go
+
+
 def delta(before, after):
     if before.keys() != after.keys():
         raise RuntimeError("Chat admission workers changed during the window")

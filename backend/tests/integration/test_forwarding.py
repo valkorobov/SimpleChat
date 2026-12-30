@@ -1,9 +1,11 @@
 import asyncio
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import pytest
 
 from tests.integration import test_api
+from tests.integration.go_service import go_service
 from tests.integration.test_api import open_direct
 from tests.integration.test_groups import group, items, join, membership
 from tests.integration.test_message_actions import command, send
@@ -25,7 +27,30 @@ def forward(chat, row):
     )
 
 
-async def test_forward_privacy_replay_and_reforward(api, users, monkeypatch):
+@pytest.fixture(autouse=True)
+def forwarding(monkeypatch):
+    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+
+
+@asynccontextmanager
+async def forwarding_disabled(app, monkeypatch):
+    # A running Go process cannot see changes to the parent environment.
+    with monkeypatch.context() as patch:
+        patch.delenv("SIMPLECHAT_FORWARDING", raising=False)
+        if app.cluster.go_writer_url:
+            async with go_service(
+                app.cluster.go_writer_url,
+                app.cluster.settings.web_origin,
+                app.apps["identity"],
+                writer=True,
+            ) as service:
+                patch.setitem(app.apps, "chat-write", service)
+                yield
+        else:
+            yield
+
+
+async def test_forward_privacy_replay_and_reforward(app, api, users, monkeypatch):
     alice, bob = users
     source = await group(api, alice)
     target = await open_direct(api, alice, bob)
@@ -37,9 +62,8 @@ async def test_forward_privacy_replay_and_reforward(api, users, monkeypatch):
     async def publish(**changes):
         return await api.post(path + "messages", headers=owner, json=req | changes)
 
-    monkeypatch.delenv("SIMPLECHAT_FORWARDING", raising=False)
-    assert (await publish()).status_code == 403
-    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+    async with forwarding_disabled(app, monkeypatch):
+        assert (await publish()).status_code == 403
     assert (await publish(text="fake")).status_code == 422
     assert (await publish(source_content_version=2)).status_code == 409
     assert (await publish(source_membership_id=str(uuid4()))).status_code == 404
@@ -98,17 +122,14 @@ async def test_forward_privacy_replay_and_reforward(api, users, monkeypatch):
     ]
     await api.delete("messages/" + original["message_id"], headers=membership(alice, source))
     assert "message_id" not in (await origins(bob, peer))[0]
-    monkeypatch.delenv("SIMPLECHAT_FORWARDING")
-    assert (await publish()).json()["message_id"] == copy["message_id"]
-    await api.delete("messages/" + copy["message_id"], headers=owner)
-    assert "forwarded_from" not in (await publish()).json()
-    assert not await origins(alice, target)
+    async with forwarding_disabled(app, monkeypatch):
+        assert (await publish()).json()["message_id"] == copy["message_id"]
+        await api.delete("messages/" + copy["message_id"], headers=owner)
+        assert "forwarded_from" not in (await publish()).json()
+        assert not await origins(alice, target)
 
 
-async def test_direct_author_reply_and_simultaneous_opposite_forwards(
-    api, users, admin, monkeypatch
-):
-    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+async def test_direct_author_reply_and_simultaneous_opposite_forwards(api, users, admin):
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     peer = await open_direct(api, bob, alice)

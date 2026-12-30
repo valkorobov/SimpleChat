@@ -83,6 +83,28 @@ class Stack:
         if self.read_mode != "off":
             self.env["SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"] = secrets.token_hex(32)
             self.env["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
+        self.write_mode = os.getenv("LOAD_CHAT_WRITE", "off")
+        if self.write_mode not in ("off", "send", "all"):
+            raise ValueError("LOAD_CHAT_WRITE must be off, send or all")
+        self.env.update(
+            SIMPLECHAT_CHAT_WRITE_OWNER="chat" if self.write_mode == "off" else "chat-write",
+            SIMPLECHAT_CHAT_ACTIONS_OWNER="chat-write" if self.write_mode == "all" else "chat",
+        )
+        self.pool_limits = {"chat": 15 * self.chat_workers}
+        if self.read_mode != "off":
+            self.pool_limits["chat-read"] = 15
+        if self.write_mode != "off":
+            if self.chat_workers != 1:
+                raise ValueError("The Chat Write benchmark uses one Python worker")
+            # Keep the original 15 connections including Chat's LISTEN session.
+            self.pool_limits.update({"chat": 7, "chat-write": 8})
+            self.env.update(
+                SIMPLECHAT_CHAT_WRITE_POOL_SIZE="8",
+                SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY=secrets.token_hex(32),
+                SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY=secrets.token_hex(32),
+                SIMPLECHAT_CHAT_WRITE_PASSWORD=secrets.token_hex(32),
+            )
+        self.env["SIMPLECHAT_CHAT_POOL_SIZE"] = str(self.pool_limits["chat"] // self.chat_workers)
         for key in (
             "REFRESH_KEY",
             "PROFILE_PASSWORD",
@@ -127,7 +149,8 @@ class Stack:
         )
         if ratio is not None:
             self.env.update(
-                SIMPLECHAT_OTLP_ENDPOINT="http://collector:4318", SIMPLECHAT_TRACE_RATIO=str(ratio)
+                SIMPLECHAT_OTLP_ENDPOINT="http://collector:4318",
+                SIMPLECHAT_TRACE_RATIO=str(ratio),
             )
         self.command = [
             "docker",
@@ -162,6 +185,16 @@ class Stack:
                 ],
                 self.backend,
             )
+        self.writer_source = self.writer_image = None
+        if self.write_mode != "off":
+            self.command += ["--profile", "chat-write"]
+            # The writer imports shared response and session code from chat-read-go.
+            writer = self.backend / "chat-write-go"
+            files = [writer / "Dockerfile"]
+            for package in (writer, self.backend / "chat-read-go"):
+                files.extend([package / "go.mod", package / "go.sum", *package.rglob("*.sql")])
+                files.extend(p for p in package.rglob("*.go") if not p.name.endswith("_test.go"))
+            self.writer_source = source_digest(files, self.backend)
         root = self.backend / "file-delivery-go"
         self.delivery_source = source_digest(
             [
@@ -202,7 +235,12 @@ class Stack:
         container = await self.compose("ps", "--status", "running", "-q", "chat-read")
         actual = await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
         expected = await inspect(
-            self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-chat-read-go:local"
+            self,
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            f"{self.name}-chat-read-go:local",
         )
         if actual != f"{expected} /usr/local/bin/chat-read":
             raise RuntimeError("Unexpected Chat Read implementation")
@@ -218,6 +256,31 @@ class Stack:
             actual = await self.compose("exec", "-T", service, "printenv", key)
             if actual != self.env[key]:
                 raise RuntimeError(f"Unexpected {key} in {service}")
+
+    async def verify_writer(self):
+        from read_metrics import inspect
+
+        services = (await self.compose("ps", "--status", "running", "--services")).splitlines()
+        if ("chat-write" in services) != (self.write_mode != "off"):
+            raise RuntimeError("Unexpected Chat Write process configuration")
+        for key in ("SIMPLECHAT_CHAT_WRITE_OWNER", "SIMPLECHAT_CHAT_ACTIONS_OWNER"):
+            if await self.compose("exec", "-T", "api", "printenv", key) != self.env[key]:
+                raise RuntimeError(f"Unexpected {key} in api")
+        if self.write_mode == "off":
+            return
+        container = await self.compose("ps", "--status", "running", "-q", "chat-write")
+        actual = await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
+        expected = await inspect(
+            self,
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            f"{self.name}-chat-write-go:local",
+        )
+        if actual != f"{expected} /usr/local/bin/chat-write":
+            raise RuntimeError("Unexpected Chat Write implementation")
+        self.writer_image = expected
 
     async def port(self, name, number):
         address = await self.compose("port", name, str(number))
@@ -321,6 +384,7 @@ async def environment(
     inbox_mode=None,
     inbox_diagnostics=False,
     admission=False,
+    write_features=False,
 ):
     stack = Stack(ratio, backend=backend)
     if inbox_diagnostics and stack.chat_workers != 1:
@@ -351,6 +415,13 @@ async def environment(
         stack.env["SIMPLECHAT_CALLS"] = "1"
     if typing:
         stack.env["SIMPLECHAT_TYPING"] = "1"
+    if write_features:
+        stack.command += ["-f", str(HERE / "chat-write-check.yaml")]
+        stack.env.update(
+            SIMPLECHAT_FORWARDING="1",
+            SIMPLECHAT_VOICE_MESSAGES="1",
+            SIMPLECHAT_SAVED_MESSAGES="1",
+        )
     if fetch_wait_ms is not None:
         stack.env["SIMPLECHAT_KAFKA_FETCH_WAIT_MS"] = str(fetch_wait_ms)
     print("Creating", stack.name, flush=True)
@@ -362,6 +433,8 @@ async def environment(
         if stack.backend == BACKEND or stack.read_mode != "off":
             await stack.verify_readers()
             await stack.verify_read_image()
+        if stack.backend == BACKEND or stack.write_mode != "off":
+            await stack.verify_writer()
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
         certificate = await stack.compose(

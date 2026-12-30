@@ -182,3 +182,19 @@ func canonicalID(s string) bool {
 	id, err := uuid.Parse(s)
 	return err == nil && id.String() == s
 }
+
+// Authenticate validates transport credentials before resolving a session.
+func (r *Resolver) Authenticate(req *http.Request, origin string) (string, error) {
+	input, err := session(req, origin)
+	if err != nil {
+		return "", err
+	}
+	return r.ResolveSession(req.Context(), input)
+}
+
+// ProfileSnapshot always sends the separately scoped key to Identity's
+// snapshot endpoint. It never uses the session credential for this RPC.
+func (r *Resolver) ProfileSnapshot(ctx context.Context, key string, ids []string) ([]byte, error) {
+	dest := endpoint{"identity", r.identity.origin, "/internal/profiles/snapshot", key}
+	return r.post(ctx, dest, map[string][]string{"ids": ids}, true)
+}

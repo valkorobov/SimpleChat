@@ -509,12 +509,18 @@ async def test_voice_roundtrip_and_legacy_history(
     assert (await api.get(path + "/attachment", headers=auth(bob))).status_code == 404
 
 
+@pytest.fixture
+def forwarding_enabled(monkeypatch):
+    # Set this before the app fixture starts the writer process.
+    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+
+
+@pytest.mark.usefixtures("forwarding_enabled")
 @pytest.mark.parametrize("kind", ["photo", "file", "voice", "video"])
-async def test_forward_attachment_is_independent(objects, api, users, monkeypatch, kind):
-    from tests.integration.test_forwarding import forward
+async def test_forward_attachment_is_independent(objects, app, api, users, monkeypatch, kind):
+    from tests.integration.test_forwarding import forward, forwarding_disabled
     from tests.integration.test_message_actions import send
 
-    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
     alice, bob = users
     source = await group(api, alice)
     target = await group(api, alice)
@@ -543,9 +549,8 @@ async def test_forward_attachment_is_independent(objects, api, users, monkeypatc
 
     first = await publish()
     assert first.status_code == 202 and first.json()["status"] == "preparing"
-    monkeypatch.delenv("SIMPLECHAT_FORWARDING")
-    assert (await publish()).status_code == 403
-    monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
+    async with forwarding_disabled(app, monkeypatch):
+        assert (await publish()).status_code == 403
     conflict = await api.post(
         f"chats/{target['chat_id']}/messages",
         headers=membership(alice, target),
