@@ -1,5 +1,6 @@
 """Protect the disposable benchmark protocol and the reference host."""
 
+import asyncio
 import json
 import os
 import unittest
@@ -14,6 +15,38 @@ from fixture import Stack
 
 
 class RemoteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_storage_disconnect_cancels_coordinator_and_unwinds_fixture(self):
+        read_fd, write_fd = os.pipe()
+        os.close(write_fd)
+        cleaned = asyncio.Event()
+
+        async def coordinator():
+            async with remote_load.coordinator_guard():
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cleaned.set()
+
+        with (
+            os.fdopen(read_fd) as pipe,
+            patch("sys.stdin", pipe),
+            patch.dict(os.environ, {"SSH_CONNECTION": "test"}),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            async with asyncio.timeout(3):
+                await asyncio.create_task(coordinator())
+        self.assertTrue(cleaned.is_set())
+
+    async def test_lowest_roundtrip_bounds_clock_estimate(self):
+        with (
+            patch(
+                "remote_load.monotonic_ns",
+                side_effect=[i * 1000 for i in (0, 40, 50, 80, 90, 100, 120, 180, 190, 250)],
+            ),
+            patch("remote_load.request", side_effect=[10, 52, 89, 140, 212]),
+        ):
+            self.assertEqual(await remote_load.clock_offset(), {"rtt_us": 10, "offset_us": 6})
+
     async def test_writer_is_always_go_and_has_isolated_credentials(self):
         for mode, budget in (("off", 15), ("both", 30)):
             with patch.dict(os.environ, {"LOAD_CHAT_READ": mode}, clear=True):

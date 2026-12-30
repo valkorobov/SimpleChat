@@ -29,6 +29,7 @@ from read_metrics import chat_usage, host_window, identity_usage, observers
 from reads import directory, require
 from run import Load, summary
 from send_audit import reconcile, replay, wait_for_writers
+from storage_analysis import storage_window
 from window_metrics import Timeline
 
 MODES = ("v1", "v2", "v2-preview")
@@ -72,6 +73,9 @@ def parse_args(argv=None):
     )
     parser.add_argument("--remote-generator", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostics", action="store_true")
+    parser.add_argument("--storage", action="store_true", help="Storage control window")
+    parser.add_argument("--storage-diagnostics", action="store_true")
+    parser.add_argument("--storage-interval-ms", type=int, default=100, choices=(100, 200))
     parser.add_argument(
         "--publication",
         choices=("normal", "muted", "paused"),
@@ -101,6 +105,21 @@ def parse_args(argv=None):
         parser.error("Use 0–600 idle seconds")
     if args.remote_generator and (args.recover or {"capacity", "lists"} & set(args.cases)):
         parser.error("Use a local generator for recovery and list-only scenarios")
+    args.storage |= args.storage_diagnostics
+    if args.storage and (
+        args.storage_diagnostics != args.diagnostics
+        or (args.remote_generator and not args.guard_simplechat)
+        or not args.strict
+        or args.recover
+        or set(args.cases) - {"private", "write", "list", "combined"}
+        or args.modes != ["v1"]
+        or args.seconds > 60
+        or max(rates) > 10
+    ):
+        parser.error(
+            "Storage requires --strict, --guard-simplechat over SSH, normal v1 writes up to "
+            "10/s for at most 60s and either --storage or --storage-diagnostics --diagnostics"
+        )
     return args
 
 
@@ -274,9 +293,10 @@ async def window(stack, snapshot, result, detailed, traffic):
             "notifications": await received(stack) - result["settle"]["notifications"],
         }
 
+    if detailed or "storage" in result:
+        await asyncio.sleep(1.1)  # exclude warmup counters and the preceding window
     if detailed:
         traffic.diagnostics = True
-        await asyncio.sleep(1.1)  # exclude warmup counters and the preceding window
         counters = await diagnostics(stack)
     result["outbox_start"] = await outbox(db)
     before, _ = await snapshot()
@@ -286,7 +306,9 @@ async def window(stack, snapshot, result, detailed, traffic):
         async with (
             host_window() as metrics,
             host_guard.connections(stack, result),
-            probe_database(stack, result) if detailed else nullcontext(),
+            probe_database(stack, result)
+            if detailed and "storage" not in result
+            else nullcontext(),
             timeline.during(result, queues, detailed=detailed),
         ):
             yield timeline
@@ -311,15 +333,19 @@ async def window(stack, snapshot, result, detailed, traffic):
             result["requests_us"] = correlate(traffic, after | go)
 
 
-async def finish_writes(stack, load, result, timeline, recover):
+async def finish_writes(stack, load, result, timeline, recover, probe=None):
     db = stack.databases["chat"]
     if any(not isinstance(s.status, int) for s in load.sends):
         await wait_for_writers(db)
+    if probe:
+        await probe.snapshot("audit")
     audit, found = await reconcile(load, db)
     result["send_audit"] = audit
     before = result["settle"]["notifications"]
     target = before + audit["pushes"]
     result["notifications_pending"] = max(0, target - await received(stack))
+    if probe:
+        await probe.snapshot("drain")
     result["drain"] = await settle(stack, target, result)
     result["until_drained"] = await timeline.sample()
     if result["drain"]["notifications"] != target:
@@ -333,6 +359,10 @@ async def finish_writes(stack, load, result, timeline, recover):
 
 
 def save(report, output):
+    if "storage_meta" in report and report.get("generator") == "ssh":
+        # Return the in-memory report over the private pipe after cleanup. Writing
+        # the growing trace on the Pi would itself compete with PostgreSQL.
+        return
     output.write_text(json.dumps(report, indent=2) + "\n")
 
 
@@ -514,7 +544,17 @@ async def read_lists(load, case, samples, reference):
 
 async def measure(options, report):
     async with (
-        environment(None, inbox_mode=options.modes[0], inbox_diagnostics=options.diagnostics) as (
+        remote_load.coordinator_guard()
+        if options.remote_generator and options.storage
+        else nullcontext(),
+        environment(
+            None,
+            inbox_mode=options.modes[0],
+            inbox_diagnostics=options.diagnostics,
+            storage=options.storage,
+            guard_simplechat=options.guard_simplechat,
+            storage_diagnostics=options.storage_diagnostics,
+        ) as (
             db,
             data,
             tls,
@@ -525,7 +565,19 @@ async def measure(options, report):
             base_url="https://" + endpoint, verify=tls, timeout=30, trust_env=False
         ) as http,
     ):
-        reference_state = await host_guard.state(stack) if options.guard_simplechat else None
+        if options.storage:
+            reference_state = stack.reference_state
+            report["storage_meta"] = stack.storage_meta
+            require(
+                stack.send_concurrency == 4
+                and stack.chat_workers == 1
+                and stack.read_mode == "both"
+                and stack.session_mode in ("split", "go")
+                and stack.session_workload == "standard",
+                "Unexpected storage profile",
+            )
+        else:
+            reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
         report.update(writer_metadata(stack))
         report.update(stack.session_metadata)
@@ -549,7 +601,7 @@ async def measure(options, report):
             report["latency_401_ms"] = await remote_load.latency(http)
         trigger = await db.fetchval("SELECT current_setting('simplechat.service', true)")
         require(trigger != "chat", "The seed connection must bypass message fan-out")
-        if options.diagnostics:
+        if options.diagnostics and not options.storage:
             report["postgres_insert"] = await explain_writes(db)
         if options.publication == "muted":
             await db.execute("UPDATE memberships SET muted=true")
@@ -562,7 +614,8 @@ async def measure(options, report):
         target = 0
         for pair, mode, cases in schedule(options):
             print(f"Round {pair}, {mode}: {', '.join(cases)}", flush=True)
-            await switch(stack, mode, bool(report["runs"]))
+            # Storage rounds repeat v1 on the same warm project, including Inbox.
+            await switch(stack, mode, bool(report["runs"]) and not options.storage)
             await extend_sessions(stack)
             roles = (*stack.pool_limits, "inbox", "identity")
             if stack.session_mode == "go":
@@ -589,37 +642,44 @@ async def measure(options, report):
                             session_before = await session_metrics.counters(stack)
                         if activity:
                             marker = await session_metrics.reset_activity(stack, data[0])
-                        async with (
-                            host_guard.protect(stack, reference_state),
-                            publication(db, options.publication),
-                            window(
-                                stack,
-                                snapshot,
-                                result,
-                                options.diagnostics,
-                                load.traffic,
-                            ) as timeline,
-                        ):
-                            if case in CAPACITY:
-                                await capacity(load, case, reference)
-                            elif reads is not None:
-                                await read_lists(load, case, reads, reference)
-                            elif options.remote_generator:
-                                generator = await remote_load.generate(
-                                    load, case, options.seconds, rate, options.strict
+                        async with storage_window(options, stack, result, load) as probe:
+                            async with (
+                                host_guard.protect(
+                                    stack, None if options.storage else reference_state
+                                ),
+                                publication(db, options.publication),
+                                window(
+                                    stack,
+                                    snapshot,
+                                    result,
+                                    options.diagnostics,
+                                    load.traffic,
+                                ) as timeline,
+                            ):
+                                if probe:
+                                    await probe.snapshot("offer")
+                                if case in CAPACITY:
+                                    await capacity(load, case, reference)
+                                elif reads is not None:
+                                    await read_lists(load, case, reads, reference)
+                                elif options.remote_generator:
+                                    generator = await remote_load.generate(
+                                        load, case, options.seconds, rate, options.strict
+                                    )
+                                else:
+                                    await load.writes(
+                                        case,
+                                        options.seconds,
+                                        profiles,
+                                        rate,
+                                        strict=options.strict,
+                                    )
+                                if probe:
+                                    await probe.snapshot("responses")
+                            if "scheduled" in result:
+                                target = await finish_writes(
+                                    stack, load, result, timeline, options.recover, probe
                                 )
-                            else:
-                                await load.writes(
-                                    case,
-                                    options.seconds,
-                                    profiles,
-                                    rate,
-                                    strict=options.strict,
-                                )
-                        if "scheduled" in result:
-                            target = await finish_writes(
-                                stack, load, result, timeline, options.recover
-                            )
                         gate = result["admission"] = admission.measurement(
                             counters, await admission.capture(stack)
                         )
@@ -682,6 +742,12 @@ async def measure(options, report):
                             {name: row.get("p95") for name, row in result["milliseconds"].items()},
                             flush=True,
                         )
+                    if options.storage and set(result["errors"]) - {
+                        "slow_send",
+                        "slow_history",
+                        "slow_list",
+                    }:
+                        raise RuntimeError("Storage window failed integrity checks")
 
                 if cases == ["capacity"]:
                     for case in CAPACITY:
@@ -709,6 +775,8 @@ async def measure(options, report):
                         await warmup.samples("combined", 1)
                     check_warmup(report, warmup, pair, mode, "combined")
                     report.setdefault("warmup", []).append(warmup.result())
+                    if options.storage:
+                        await asyncio.sleep(10)
                     if options.idle_seconds and "idle" not in report:
                         idle = report["idle"] = {"settle": await settle(stack, target)}
                         async with (
@@ -735,7 +803,7 @@ async def measure(options, report):
                 report["queues"]["inbox"] == target,
                 "Notification count changed after drain",
             )
-        report["complete"] = True
+    report["complete"] = True
 
 
 def main():
@@ -759,7 +827,7 @@ def main():
     try:
         with observe_pool():
             asyncio.run(measure(options, report))
-    except (Exception, KeyboardInterrupt) as error:
+    except (Exception, KeyboardInterrupt, asyncio.CancelledError) as error:
         # A failed startup or teardown can occur outside any measured window.
         # Never copy raw subprocess or HTTP exception text to the report.
         report["complete"] = False

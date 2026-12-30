@@ -171,29 +171,34 @@ func TestBrowserMutationsNeedCSRFAndOrigin(t *testing.T) {
 func TestAdmission(t *testing.T) {
 	a := newAdmission(1)
 	ctx, cancel := context.WithCancel(t.Context())
-	if !a.enter(ctx) {
+	if !a.enter(ctx, nil) {
 		t.Fatal("initial slot")
 	}
 	cancel()
-	if a.enter(ctx) {
+	t.Setenv("SIMPLECHAT_STORAGE_DIAGNOSTICS", "1")
+	ctx, timings := write.WithTimings(ctx)
+	if a.enter(ctx, timings) {
 		t.Fatal("admitted a cancelled waiter")
 	}
+	if timings["admission_start_us"] <= 0 || timings["admitted_us"] != 0 || timings["released_us"] != 0 {
+		t.Fatal("marked a cancelled waiter as occupying a slot", timings)
+	}
 	a.waiting.Store(128)
-	if a.enter(t.Context()) {
+	if a.enter(t.Context(), nil) {
 		t.Fatal("queue full")
 	}
 	a.waiting.Store(0)
-	a.leave()
-	if !a.enter(t.Context()) {
+	a.leave(nil)
+	if !a.enter(t.Context(), nil) {
 		t.Fatal("slot leak")
 	}
-	a.leave()
+	a.leave(nil)
 	if a.admitted.Load() != 2 || a.rejected.Load() != 2 || a.waited.Load() != 1 {
 		t.Fatal(a.counters(map[string]int64{}))
 	}
 	off := newAdmission(0)
 	for range 130 {
-		if !off.enter(t.Context()) {
+		if !off.enter(t.Context(), nil) {
 			t.Fatal("limiter enabled")
 		}
 	}
@@ -262,9 +267,11 @@ func TestSendFailsClosedOnAmbiguousCredentialsAndIdentityOutage(t *testing.T) {
 
 func TestDiagnosticSend(t *testing.T) {
 	const trace = "00112233445566778899aabbccddeeff"
-	for _, mode := range []string{"0", "1"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, cfg := range []struct{ mode, storage string }{{"0", "0"}, {"0", "1"}, {"1", "0"}, {"1", "1"}} {
+		t.Run(cfg.mode+"-"+cfg.storage, func(t *testing.T) {
+			mode := cfg.mode
 			t.Setenv("SIMPLECHAT_INBOX_DIAGNOSTICS", mode)
+			t.Setenv("SIMPLECHAT_STORAGE_DIAGNOSTICS", cfg.storage)
 			expected := ""
 			if mode == "1" {
 				expected = trace
@@ -309,6 +316,16 @@ func TestDiagnosticSend(t *testing.T) {
 			row := data[trace]
 			if row["identity"] <= 0 || row["total"] < row["identity"] || row["execute"] != 0 {
 				t.Fatal(row)
+			}
+			for _, name := range []string{"admission_start_us", "admitted_us", "released_us", "commit_count"} {
+				if _, exists := row[name]; exists != (cfg.storage == "1") {
+					t.Fatal("unexpected storage diagnostics", row)
+				}
+			}
+			if cfg.storage == "1" && (row["admission_start_us"] <= 0 ||
+				row["admitted_us"] < row["admission_start_us"] || row["released_us"] < row["admitted_us"] ||
+				row["commit_count"] != 0) {
+				t.Fatal("incorrect admission interval", row)
 			}
 		})
 	}

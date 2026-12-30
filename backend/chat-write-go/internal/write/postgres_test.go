@@ -155,6 +155,30 @@ func TestPostgres(t *testing.T) {
 	runSQL(t, admin, `INSERT INTO chat_profiles(account_id,username,display_name,updated_at)
 		VALUES($1,'alice','Alice',now()),($2,'bob','Bob',now())`, a, b)
 
+	t.Run("storage_diagnostics", func(t *testing.T) {
+		t.Setenv("SIMPLECHAT_STORAGE_DIAGNOSTICS", "1")
+		ctx, values := WithTimings(t.Context())
+		conn, err := engine.Pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		var pid int64
+		start := monotonicUS()
+		for range 2 {
+			err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if values["commit_count"] != 2 || pid <= 0 || values["commit_0_pid"] != pid || values["commit_1_pid"] != pid ||
+			values["commit_0_ok"] != 1 || values["commit_1_ok"] != 1 || values["commit_0_start_us"] < start ||
+			values["commit_0_end_us"] > values["commit_1_start_us"] || values["commit_1_end_us"] > monotonicUS() {
+			t.Fatal("invalid COMMIT intervals", values)
+		}
+	})
 	t.Run("concurrent_receipts", func(t *testing.T) {
 		cmd := conversation(t, admin, "group")
 		type outcome struct {

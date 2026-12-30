@@ -156,11 +156,11 @@ func (s *Server) mutation(op string) http.HandlerFunc {
 			return
 		}
 		if op == "send" {
-			if !s.admission.enter(r.Context()) {
+			if !s.admission.enter(r.Context(), values) {
 				respond(w, 0, nil, unavailable)
 				return
 			}
-			defer s.admission.leave()
+			defer s.admission.leave(values)
 		} else {
 			s.admission.actions.Add(1)
 		}

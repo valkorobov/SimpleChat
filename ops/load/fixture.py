@@ -219,15 +219,20 @@ class Stack:
         )
 
     async def compose(self, *args):
-        process = await asyncio.to_thread(
-            subprocess.run,
-            [*self.command, *args],
-            cwd=self.backend,
-            env=self.env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
+        if getattr(self, "storage", False):
+            from storage_guard import run_compose
+
+            process = await run_compose(self, args)
+        else:
+            process = await asyncio.to_thread(
+                subprocess.run,
+                [*self.command, *args],
+                cwd=self.backend,
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
         if process.returncode:
             # Never include environment values or the rendered Compose config.
             detail = process.stderr.decode(errors="replace")[-1200:]
@@ -395,15 +400,23 @@ async def environment(
     inbox_mode=None,
     inbox_diagnostics=False,
     write_features=False,
+    storage=False,
+    guard_simplechat=False,
+    storage_diagnostics=False,
 ):
     stack = Stack(ratio, backend=backend)
-    stack.session_diagnostics = bool(inbox_diagnostics and stack.session_mode)
+    stack.storage = storage
+    if storage_diagnostics and not (storage and inbox_diagnostics):
+        raise ValueError("Storage diagnostics require a disposable diagnostic project")
+    stack.session_diagnostics = bool(inbox_diagnostics and stack.session_mode and not storage)
     if inbox_diagnostics and stack.chat_workers != 1:
         raise ValueError("In-process diagnostics require a single Chat worker")
     if inbox_mode:
         stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
     if inbox_diagnostics:
         stack.command += ["-f", str(HERE / "inbox-diagnostics.yaml")]
+    if storage_diagnostics:
+        stack.command += ["-f", str(HERE / "storage-diagnostics.yaml")]
     if group_calls:
         stack.command += ["-f", str(stack.backend / "livekit.compose.yaml")]
         stack.env.update(
@@ -434,7 +447,13 @@ async def environment(
     if fetch_wait_ms is not None:
         stack.env["SIMPLECHAT_KAFKA_FETCH_WAIT_MS"] = str(fetch_wait_ms)
     print("Creating", stack.name, flush=True)
-    try:
+    async with AsyncExitStack() as lifetime:
+        if storage:
+            import storage_guard
+
+            await lifetime.enter_async_context(storage_guard.project(stack, guard_simplechat))
+        else:
+            lifetime.push_async_callback(stack.compose, "down", "--volumes", "--rmi", "local")
         extra = ["collector", "prometheus"] if ratio is not None else []
         if stack.session_mode == "go":
             extra.append("session")
@@ -478,14 +497,13 @@ async def environment(
                 stack.databases[owner] = conn
             identity = stack.databases["identity"]
             chat = stack.databases["chat"]
+            if storage:
+                await storage_guard.verify_containers(stack, chat)
             if await identity.fetchval("SELECT EXISTS(SELECT FROM accounts)"):
                 raise RuntimeError("Expected an empty, disposable load database")
             print("Seeding isolated project", flush=True)
             data = await seed(identity, chat)
             yield chat, data, tls, endpoint, stack
-    finally:
-        # Never pass caller-selected project names, credentials or volume names to down.
-        await stack.compose("down", "--volumes", "--rmi", "local")
 
 
 async def seed(identity, db):

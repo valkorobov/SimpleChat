@@ -39,7 +39,7 @@ async def check(stack, baseline, result):
         raise RuntimeError("Host currently throttled")
     if (host["temperature_max_mC"] or 0) >= 75000:
         raise RuntimeError("Thermal safety threshold reached")
-    if (host["pswpout_pages"] or 0) > 256 or (host["pswpin_pages"] or 0) > 256:
+    if (host.get("pswpout_pages") or 0) > 256 or (host.get("pswpin_pages") or 0) > 256:
         raise RuntimeError("Swap safety threshold reached")
     if (
         host["mem_available_min_bytes"] is not None
@@ -49,7 +49,7 @@ async def check(stack, baseline, result):
 
 
 @asynccontextmanager
-async def protect(stack, baseline):
+async def protect(stack, baseline, *, resources=None):
     """Abort prolonged windows on the same conditions as the post-run guard."""
     if baseline is None:
         yield
@@ -58,6 +58,8 @@ async def protect(stack, baseline):
     before = swap_pages()
 
     async def verify():
+        if resources:
+            await resources()
         host = host_memory()
         pages = swap_pages()
         await check(
@@ -89,6 +91,9 @@ async def protect(stack, baseline):
             yield
         finally:
             done.set()
+    if resources:
+        # Also check the last partial interval following project teardown.
+        await verify()
 
 
 @asynccontextmanager

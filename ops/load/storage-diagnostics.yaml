@@ -1,0 +1,23 @@
+# Loaded only in the synthetic storage benchmark, after inbox-diagnostics.yaml.
+x-scratch: &scratch
+  # Python observers publish their ring snapshots by rename once per second.
+  # Keep those writes off the storage device under test.
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=16m,mode=1777
+services:
+  chat: *scratch
+  inbox: *scratch
+  identity: *scratch
+  profile: *scratch
+  db:
+    command:
+      - postgres
+      - -c
+      - track_io_timing=on
+      - -c
+      - track_wal_io_timing=on
+      - -c
+      - log_checkpoints=on
+  chat-write:
+    environment:
+      SIMPLECHAT_STORAGE_DIAGNOSTICS: "1"

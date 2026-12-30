@@ -349,6 +349,78 @@ backend/.venv/bin/python ops/load/inbox.py --cases combined --modes v1 \
 
 При ненулевом лимите свободный слот нужен только для `POST /v1/chats/{chat_id}/messages`. Запросы ждут до проверки сессии, без открытой транзакции. Одновременно могут ждать до 128 запросов на процесс, время ожидания ограничено 10 секундами. Если места нет или время истекло, Chat Write возвращает 503 до записи. Проверка сессии после допуска имеет прежний бюджет 4 секунды. Время в очереди входит в задержку отправки, поэтому проверяйте p95 и фактическую частоту даже при отсутствии ошибок.
 
+## PostgreSQL и диск на Raspberry Pi
+
+[План](../../docs/postgres-io-plan.md) · [Результаты](REPORT.md#postgresql-и-диск-на-raspberry-pi-4b) · [Данные](postgres-io-results.json)
+
+Используйте отдельную копию той же ревизии без рабочего `.env` на Linux с локальным Docker, Compose и окружением Python из `backend`. На сервере должен работать исправный проект `simplechat`. Проверьте `lsblk -e 7`, `findmnt` и `df -hi`. После копирования файлов дождитесь окончания записи. Во время серии не запускайте другие стенды. Измеряется физический диск с локальными томами Docker. Сценарий не меняет размещение данных.
+
+Запускайте команды из корня проекта на MacBook. Для локальной проверки без SSH можно использовать `backend/.venv/bin/python ops/load/inbox.py` с теми же переменными, сценарием и флагами нагрузки без `--guard-simplechat`. В Docker Desktop ядро контейнеров и часы Mac раздельные, сопоставление процессов в этом режиме отключено.
+
+```sh
+set -e
+export PI_TEST_ROOT=/path/to/isolated/SimpleChat
+export LOAD_CHAT_READ=both LOAD_CHAT_WORKERS=1 LOAD_CHAT_SEND_CONCURRENCY=4
+export LOAD_SESSION=go LOAD_SESSION_WORKLOAD=standard
+results=$(mktemp -d)
+ssh raspberry-global "cd '$PI_TEST_ROOT' && backend/.venv/bin/python ops/load/storage_probe.py" > "$results/quiet.json"
+
+measure_storage() {
+  name=$1
+  cases=$2
+  seconds=$3
+  shift 3
+  status=0
+  backend/.venv/bin/python ops/load/remote_load.py --ssh raspberry-global \
+    --root "$PI_TEST_ROOT" --guard-simplechat --strict --modes v1 --storage \
+    --cases "$cases" --seconds "$seconds" --messages-per-second "${STORAGE_RATES:-10}" \
+    --output "$results/$name.json" "$@" || status=$?
+  test "$status" -le 1
+  backend/.venv/bin/python ops/load/profile_storage.py "$results/$name.json" \
+    --output "$results/$name.check.json"
+}
+probe_storage() {
+  measure_storage "$@" --storage-diagnostics --diagnostics --storage-interval-ms "${PROBE_MS:-100}"
+}
+
+STORAGE_RATES=5,10 measure_storage scout write 15
+measure_storage plain1 write 25
+probe_storage probe1 write 25
+probe_storage probe2 write 25
+measure_storage plain2 write 25
+```
+
+Сначала сравните обе пары. При значимом влиянии наблюдения задайте `PROBE_MS=200` для локализации. Сравнивайте скорость на окнах без подробной диагностики. Для внешнего окружения Python передайте его абсолютный путь через `--python` и замените путь в команде фонового замера.
+
+```sh
+PROBE_MS=200
+probe_storage forward private,write,list,combined 25 --pairs 2
+probe_storage reverse combined,list,write,private 25 --pairs 2
+measure_storage control1 combined 60
+measure_storage control2 combined 60
+measure_storage control3 combined 60
+LOAD_SESSION=split measure_storage split combined 60
+backend/.venv/bin/python ops/load/profile_storage.py \
+  --background "$results/quiet.json" --pair plain1 probe1 --pair plain2 probe2 \
+  --output "$results/postgres-io-results.json" \
+  "$results"/{scout,plain1,probe1,probe2,plain2,forward,reverse,control1,control2,control3,split}.json
+```
+
+Сценарий проверяет рабочие контейнеры с начала подготовки до очистки. Он останавливается при перезапуске или сбое, температуре от 75 °C, обнаруженном троттлинге, доступной памяти менее 512 МиБ, более 256 страницах обмена в любом направлении или росте доступных счётчиков ошибок диска. Требуется минимум 4 ГиБ и 32 768 свободных inode до запуска. В работе сохраняется резерв в 2 ГиБ и 16 384 inode. Для каждого проекта проверяются путь к WAL, метки и тома. При разрыве SSH координатор отменяет прогон и пытается убрать только свой проект. Перед повтором проверьте `docker compose ls -a`, тома и сети с префиксом `sc-load-`.
+
+При превышении целевого p95 генератор возвращает код 1. В таком случае `profile_storage.py` сохраняет результат с `passed=false` и перечнем нарушений. Ошибки сверки, неполное окно, пропуск трассировки записи или нарушение темпа останавливают серию. После исправления причины повторите всю неполную пару. Сравнивайте только одинаковые сборки в одинаковой конфигурации.
+
+Если окно дошло до сверки отправок, но серия остановилась на неожиданном статусе, передайте этот файл отдельно через `--stopped`. Такой результат исключается из сравнений. Для отчёта от 30 декабря 2026 года последний шаг был следующим.
+
+```sh
+backend/.venv/bin/python ops/load/profile_storage.py \
+  --background "$results/quiet.json" --pair plain1 probe1 --pair plain2 probe2 \
+  --output "$results/postgres-io-results.json" --stopped "$results/control2.json" \
+  "$results"/{scout,plain1,probe1,probe2,plain2,forward,reverse,control1}.json
+```
+
+Подробные пробы включают измерение I/O в тестовом PostgreSQL 18 и таймеры Chat Write. Временные файлы Python остаются в tmpfs. Координатор использует PID и тестовые метки только в памяти, передаёт отчёт через SSH после очистки. Храните исходные отчёты вне репозитория. В сводке `p100` означает максимум, `above_300_ms` — количество ответов по статусу. В `phases` каждая фаза длится до следующей. `offer` включает подачу и ожидание ответов, `responses` — сбор итоговых счётчиков до сверки, `audit` — сверку, `drain` — ожидание outbox и уведомлений, `drained` — заключительные снимки. Полная проверка шести групп Kafka идёт после всех окон проекта. Счётчики PostgreSQL публикуются с задержкой. `through_tail` охватывает и служебную работу после ответов.
+
 ## Сравнение Session
 
 [План](../../docs/session-go-plan.md) · [Режимы и откат](../../docs/backend-migration.md#session) · [Результаты Pi 4B](REPORT.md#session-на-go)

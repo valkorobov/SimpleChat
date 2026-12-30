@@ -4,14 +4,16 @@ import argparse
 import asyncio
 import json
 import os
+import select
 import shlex
+import signal
 import socket
 import ssl
 import sys
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from time import perf_counter, process_time
+from time import monotonic_ns, perf_counter, process_time
 from uuid import UUID, uuid4
 
 import httpx
@@ -22,6 +24,50 @@ from send_audit import Send
 
 PREFIX = "SC-LOAD "
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=20"]
+
+
+@asynccontextmanager
+async def coordinator_guard():
+    """Unwind the disposable project even if the SSH pipe breaks during seed."""
+    if not os.getenv("SSH_CONNECTION") or sys.stdin.isatty():
+        raise RuntimeError("The coordinator requires a private SSH session")
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    poll = select.poll()
+    poll.register(sys.stdin.fileno(), select.POLLHUP | select.POLLERR)
+
+    def interrupt():
+        if not task.cancelling():
+            task.cancel()
+
+    async def watch():
+        while not poll.poll(0):  # noqa: ASYNC110 - watch hangup without consuming stdin
+            await asyncio.sleep(1)
+        interrupt()
+
+    signals = (signal.SIGHUP, signal.SIGTERM)
+    for sig in signals:
+        loop.add_signal_handler(sig, interrupt)
+    observer = asyncio.create_task(watch())
+    try:
+        yield
+    finally:
+        for sig in signals:
+            loop.remove_signal_handler(sig)
+        observer.cancel()
+        await asyncio.gather(observer, return_exceptions=True)
+
+
+async def clock_offset():
+    """Best RTT bounds the uncertainty of the client's timestamp on the Pi."""
+    estimates = []
+    for _ in range(5):
+        begin = monotonic_ns() // 1000
+        client = await request("clock", None)
+        end = monotonic_ns() // 1000
+        estimates.append((end - begin, (end + begin) // 2 - client))
+    rtt, offset = min(estimates)
+    return {"rtt_us": rtt, "offset_us": offset}
 
 
 async def request(kind, payload, budget=90):
@@ -69,6 +115,7 @@ async def generate(load, case, seconds, rate, strict):
     load.traffic.timings = reply.get("timings", {})
     load.errors.update(reply["result"]["errors"])
     load.remote_result = reply["result"]
+    load.generator_bounds = reply.get("bounds")
     if (
         len(load.sends) != seconds * rate
         or sum(bool(s.ack) for s in load.sends) != load.remote_result["accepted"]
@@ -156,6 +203,9 @@ async def serve(host, process, payload):
             kind, payload = json.loads(line[len(PREFIX) :])
             if kind == "report":
                 return payload
+            if kind == "clock":
+                reply = monotonic_ns() // 1000
+                continue
             load = DiagnosticLoad(*params)
             if kind == "warmup":
                 await load.samples("combined", 1)
@@ -165,6 +215,7 @@ async def serve(host, process, payload):
                 start = process_time()
                 await load.writes(case, seconds, profiles, rate, strict=strict)
                 reply = {
+                    "bounds": [round(load.traffic.begin * 1_000_000), monotonic_ns() // 1000],
                     "result": load.result(),
                     "sends": [asdict(s) for s in load.sends],
                     "traces": load.traffic.traces,
@@ -215,7 +266,7 @@ async def drive():
         remote,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        limit=16 * 1024 * 1024,
+        limit=64 * 1024 * 1024,
     )
     try:
         while line := await child.stdout.readline():

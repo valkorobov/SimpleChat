@@ -74,6 +74,7 @@ class Traffic:
     def report(self, sends):
         result = {
             "milliseconds_by_status": {k: summary(v) for k, v in self.durations.items()},
+            "above_300_ms": {k: sum(x > 0.3 for x in v) for k, v in self.durations.items()},
             "pool_wait_ms": {k: summary(v) for k, v in self.pool.items()},
         }
         if not sends:

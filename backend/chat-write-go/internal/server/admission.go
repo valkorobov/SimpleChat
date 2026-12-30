@@ -25,8 +25,10 @@ func newAdmission(n int) *admission {
 	return a
 }
 
-func (a *admission) enter(ctx context.Context) bool {
+func (a *admission) enter(ctx context.Context, values map[string]int64) bool {
+	write.MarkStorage(values, "admission_start_us")
 	if a.slots == nil {
+		write.MarkStorage(values, "admitted_us")
 		a.admitted.Add(1)
 		return true
 	}
@@ -40,7 +42,7 @@ func (a *admission) enter(ctx context.Context) bool {
 			return false
 		}
 		start := time.Now()
-		if values := write.Timings(ctx); values != nil {
+		if values != nil {
 			defer func() { values["wait"] = time.Since(start).Microseconds() }()
 		}
 		a.waited.Add(1)
@@ -57,11 +59,14 @@ func (a *admission) enter(ctx context.Context) bool {
 		}
 		a.waitUS.Add(time.Since(start).Microseconds())
 	}
+	write.MarkStorage(values, "admitted_us")
 	a.admitted.Add(1)
 	return true
 }
 
-func (a *admission) leave() {
+func (a *admission) leave(values map[string]int64) {
+	// Record just before releasing: the next waiter may run immediately.
+	write.MarkStorage(values, "released_us")
 	if a.slots != nil {
 		<-a.slots
 	}

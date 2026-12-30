@@ -125,6 +125,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [Session на Go](docs/session-go-plan.md) доступен как отдельный внутренний сервис. На Raspberry Pi 4B [сравнили три варианта](ops/load/REPORT.md#session-на-go), чтобы отделить эффект объединения двух запросов Inbox от переноса проверки сессий на Go. По умолчанию сессии проверяет Identity. [Переключение и откат](docs/backend-migration.md#session) выполняются без переноса пользовательских данных.
 
+В [профиле PostgreSQL на Raspberry Pi 4B](ops/load/REPORT.md#postgresql-и-диск-на-raspberry-pi-4b) создание сегмента WAL на SD задерживало COMMIT до 3,20 с и занимало все четыре места Chat Write. Во втором минутном контроле список чатов трижды вернул 503. По [плану](docs/postgres-io-plan.md) предстоит локализовать эти ошибки, повторить контрольную серию и при наличии SSD проверить размещение тестовых PostgreSQL и Kafka.
+
 Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). [После обновления с закрытой вкладкой](ops/load/REPORT.md#raspberry-pi-4b-с-закрытой-вкладкой) медиана CPU составила 31,18% одного ядра (−20,8% к исходной серии), число транзакций снизилось на 36,8%. [Цель по CPU](docs/resource-optimization-plan.md) достигнута.
 
 [Calls выделен в отдельный сервис на Python](docs/calls-service-plan.md). Он управляет звонками и сигнализацией WebRTC. Основное соединение с чатами и доставка `call.changed` остались в Realtime. [Замеры до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook) служат основанием для решения о Go.
