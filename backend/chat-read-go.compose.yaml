@@ -1,9 +1,0 @@
-# Opt-in replacement of only the read-only chat-read container.
-services:
-  chat-read:
-    build: ./chat-read-go
-    image: ${COMPOSE_PROJECT_NAME:-simplechat}-chat-read-go:local
-    labels:
-      com.simplechat.chat-read.impl: go
-    healthcheck:
-      test: ["CMD", "/usr/local/bin/chat-read", "-healthcheck"]

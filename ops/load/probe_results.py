@@ -7,6 +7,9 @@ from contextlib import asynccontextmanager
 from math import ceil
 from uuid import uuid4
 
+# Only these services run the Python probe from inbox-diagnostics.yaml.
+PROBED_ROLES = ("inbox", "chat", "identity")
+
 
 async def explain_writes(db):
     """Measure the real AFTER INSERT trigger before load, then roll back all probe rows."""
@@ -132,10 +135,7 @@ async def diagnostics(stack):
         raw = await stack.compose("exec", "-T", role, "cat", "/tmp/inbox-metrics.json")
         return role, json.loads(raw)
 
-    roles = ["chat", "inbox", "identity"]
-    if stack.read_mode != "off":
-        roles.append("chat-read")
-    return dict(await asyncio.gather(*(read(role) for role in roles)))
+    return dict(await asyncio.gather(*(read(role) for role in PROBED_ROLES)))
 
 
 def difference(before, after, traces=None):
@@ -191,7 +191,7 @@ def difference(before, after, traces=None):
         for trace, (operation, status) in traces.items():
             # Missing upstream evidence is distinct from a known timeout.
             chain = [f"{operation} {status}"]
-            for role in ("inbox", "chat", "chat-read", "identity"):
+            for role in PROBED_ROLES:
                 hop = after.get(role, {}).get("_traces", {}).get(trace)
                 if hop:
                     chain.append(f"{role} {hop}")

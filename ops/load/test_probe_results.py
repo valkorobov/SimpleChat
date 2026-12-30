@@ -13,22 +13,17 @@ import probe_results
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_only_enabled_readers_are_sampled_and_attributed(self):
+    async def test_python_probe_never_runs_in_the_go_reader(self):
         trace = "e" * 32
-
-        async def compose(*args):
-            role = args[2]
-            return json.dumps({"_traces": {trace: "200 handler"}} if role == "chat-read" else {})
-
         for mode in ("off", "snapshot", "public", "both"):
-            stack = SimpleNamespace(read_mode=mode, compose=compose)
+            stack = SimpleNamespace(read_mode=mode, compose=AsyncMock(return_value="{}"))
             after = await probe_results.diagnostics(stack)
-            self.assertEqual("chat-read" in after, mode != "off")
+            self.assertEqual(set(after), {"chat", "inbox", "identity"})
+            self.assertEqual(stack.compose.await_count, 3)
             report = probe_results.difference(
                 dict.fromkeys(after, {}), after, {trace: ("history", 200)}
             )
-            hop = "unknown" if mode == "off" else "chat-read 200 handler"
-            self.assertEqual(report["paths"], {f"history 200 / {hop}": 1})
+            self.assertEqual(report["paths"], {"history 200 / unknown": 1})
             self.assertNotIn(trace, json.dumps(report))
 
     async def test_read_metrics_distinguish_methods_and_hide_private_paths(self):

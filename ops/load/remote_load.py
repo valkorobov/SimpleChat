@@ -187,7 +187,6 @@ async def drive():
     command = [
         "env",
         f"LOAD_CHAT_READ={settings.read_mode}",
-        f"LOAD_CHAT_READ_IMPL={settings.read_impl}",
         f"LOAD_CHAT_WORKERS={settings.chat_workers}",
         f"LOAD_CHAT_SEND_CONCURRENCY={settings.send_concurrency}",
         args.python,

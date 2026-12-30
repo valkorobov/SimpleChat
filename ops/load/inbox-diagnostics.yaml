@@ -8,6 +8,5 @@ x-measured: &measured
 
 services:
   chat: *measured
-  chat-read: *measured
   inbox: *measured
   identity: *measured

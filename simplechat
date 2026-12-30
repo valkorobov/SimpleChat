@@ -13,29 +13,21 @@ if [ -z "${SIMPLECHAT_GROUP_CALLS+x}" ] && [ -f backend/.env ] &&
 fi
 
 # Compose profiles must be selected before resolving optional dependencies.
-chat_read=off
+chat_read=0
 if [ -n "${SIMPLECHAT_CHAT_READ_OWNER:-}${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-}" ] ||
    { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ|INBOX_SNAPSHOT)_OWNER' backend/.env; }; then
   chat_read=$(node -e '
     const fs = require("node:fs");
     const config = fs.existsSync("backend/.env") ? require("node:util").parseEnv(fs.readFileSync("backend/.env", "utf8")) : {};
     const keys = ["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"];
-    const impl = process.env.SIMPLECHAT_CHAT_READ_IMPL ?? config.SIMPLECHAT_CHAT_READ_IMPL ?? "python";
-    const enabled = keys.some(key => (process.env[key] ?? config[key]) === "chat-read");
-    if (enabled && !["go", "python"].includes(impl)) {
-      console.error("Invalid SIMPLECHAT_CHAT_READ_IMPL");
-      process.exit(1);
-    }
-    console.log(enabled ? impl : "off");
+    console.log(keys.some(key => (process.env[key] ?? config[key]) === "chat-read") ? "1" : "0");
   ')
 fi
 
 compose() {
-  case "$chat_read" in
-    off) ;;
-    python) set -- --profile chat-read "$@" ;;
-    go) set -- -f backend/chat-read-go.compose.yaml --profile chat-read "$@" ;;
-  esac
+  if [ "$chat_read" = 1 ]; then
+    set -- --profile chat-read "$@"
+  fi
   if [ "${SIMPLECHAT_GROUP_CALLS:-0}" = 1 ]; then
     set -- -f backend/livekit.compose.yaml "$@"
   fi
@@ -137,7 +129,7 @@ start_stack() {
   fi
   # The dependency is optional for deployments without this profile. When
   # selected, explicitly wait for a healthy reader (even if api is running).
-  if [ "$chat_read" != off ]; then
+  if [ "$chat_read" = 1 ]; then
     set -- "$@" chat-read
   fi
   compose up -d --wait --build "$@"

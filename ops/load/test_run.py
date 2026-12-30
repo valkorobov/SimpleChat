@@ -36,8 +36,8 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         stack = SimpleNamespace(
             source="fixture",
             read_mode="off",
-            read_impl="python",
-            reader_source="fixture",
+            read_impl=None,
+            reader_source=None,
             send_concurrency=0,
             chat_workers=1,
             ratio=None,
@@ -55,8 +55,8 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         stack = SimpleNamespace(
             source="fixture",
             read_mode="off",
-            read_impl="python",
-            reader_source="fixture",
+            read_impl=None,
+            reader_source=None,
             send_concurrency=4,
             chat_workers=2,
             ratio=None,

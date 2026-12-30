@@ -71,14 +71,17 @@ _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
 }
 _CLIENTS = {
     "calls": "CALLS_IDENTITY_RPC_KEY",
-    "chat-read": "CHAT_READ_IDENTITY_RPC_KEY",
     "profile": "PROFILE_RPC_KEY",
     "inbox": "INBOX_IDENTITY_RPC_KEY",
     "presence": "PRESENCE_IDENTITY_RPC_KEY",
 }
 _SHARED = {
     "/internal/push/session": ("CALLS_IDENTITY_RPC_KEY",),
-    "/internal/resolve": (*_CLIENTS.values(), "FILES_IDENTITY_RPC_KEY"),
+    "/internal/resolve": (
+        *_CLIENTS.values(),
+        "FILES_IDENTITY_RPC_KEY",
+        "CHAT_READ_IDENTITY_RPC_KEY",
+    ),
     "/internal/security-preview": ("INBOX_IDENTITY_RPC_KEY",),
     # Old Realtime may own presence during a rollback.
     "/internal/realtime/peers": ("PRESENCE_RPC_KEY",),

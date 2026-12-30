@@ -28,8 +28,8 @@ class ReadsTests(unittest.IsolatedAsyncioTestCase):
                 SimpleNamespace(
                     source="fixture",
                     read_mode="off",
-                    read_impl="python",
-                    reader_source="fixture",
+                    read_impl=None,
+                    reader_source=None,
                     chat_workers=1,
                     send_concurrency=0,
                 ),

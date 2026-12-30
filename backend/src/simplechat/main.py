@@ -96,18 +96,9 @@ async def _verify_database(database: transport.Database, service: str) -> None:
                 )
             )
         ).one()
-        expected = (
-            ("sc_chat_read", "chat_db", "chat-read")
-            if service == "chat-read"
-            else ("sc_" + service, service + "_db", service)
-        )
+        expected = ("sc_" + service, service + "_db", service)
         if tuple(binding) != expected:
             raise RuntimeError("Database login does not match SIMPLECHAT_SERVICE")
-        if service == "chat-read":
-            from simplechat.bootstrap.databases import CHAT_READ_GRANTS_SQL
-
-            if not await session.scalar(text(CHAT_READ_GRANTS_SQL)):
-                raise RuntimeError("Unexpected Chat Read database grants")
 
 
 def create_app(config: Settings) -> FastAPI:
@@ -162,14 +153,14 @@ def create_app(config: Settings) -> FastAPI:
                 dead_letters.key_from_env()
             if owner is not None:
                 assert database is not None
-                await _verify_database(database, service if service == "chat-read" else owner)
+                await _verify_database(database, owner)
             if service in {"realtime", "presence"}:
                 await stack.enter_async_context(socket_lifespan)
             if service == "realtime":
                 await stack.enter_async_context(availability.running())
             if service == "calls":
                 await stack.enter_async_context(call_runtime.running())
-            if database is None or service == "chat-read":
+            if database is None:
                 yield
                 return
             if service == "profile":
@@ -381,11 +372,6 @@ def create_app(config: Settings) -> FastAPI:
                 inbox.chat_router(graph),
             ]
         )
-    elif service == "chat-read":
-        from simplechat.messaging.api import http as messaging
-
-        public.append(messaging.read_router(get_messaging, actor))
-        internal.append(inbox.chat_router(graph))
     elif service == "profile":
         assert database is not None
         public.append(profile.router(database, actor))

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-from collections import Counter
 from uuid import uuid4
 
 import httpx
@@ -24,33 +23,12 @@ async def switch(stack, public, snapshot, mode):
     await verify_inbox_mode(stack, mode)
 
 
-async def counters(stack, expected):
-    """The probe flushes once per second. Count requests on the actual upstreams."""
-
-    async def read(role):
-        raw = await stack.compose("exec", "-T", role, "cat", "/tmp/inbox-metrics.json")
-        return {(role, key): row[0] for key, row in json.loads(raw).items() if ".http." in key}
-
-    async with asyncio.timeout(20):
-        while True:
-            writer, reader = await asyncio.gather(read("chat"), read("chat-read"))
-            actual = writer | reader
-            if actual == expected:
-                return
-            require(
-                all(n <= expected[key] for key, n in actual.items()),
-                f"Unexpected routing counters {actual}, expected {dict(expected)}",
-            )
-            await asyncio.sleep(0.5)
-
-
 async def exercise(stack, api, data, tls, endpoint):
     headers, chats, _, members = data
     base = "/v1/chats/" + chats[1]
     receiver = headers[200]
     reader = receiver | {"X-Membership-Id": str(members[1, 200])}
     sender = headers[201] | {"X-Membership-Id": str(members[1, 201])}
-    expected = Counter()
 
     async def send():
         body = {"kind": "text", "text": "synthetic", "client_message_id": str(uuid4())}
@@ -58,8 +36,6 @@ async def exercise(stack, api, data, tls, endpoint):
         require(response.status_code == 201, f"Send returned {response.status_code}")
         retry = await api.post(base + "/messages", headers=sender, json=body)
         require(retry.status_code == 200 and retry.json() == response.json(), "Replay mismatch")
-        expected["chat", "write.http.201"] += 1
-        expected["chat", "write.http.200"] += 1
         return response.json()
 
     first = await send()
@@ -88,7 +64,6 @@ async def exercise(stack, api, data, tls, endpoint):
             )
             if status == 200:
                 rows[name] = response.json()
-                expected[owner, name + ".http.200"] += 1
         return rows
 
     baseline = None
@@ -111,23 +86,19 @@ async def exercise(stack, api, data, tls, endpoint):
                     "Inconsistent history",
                 )
             require(rows == baseline, "Read changed after switching owners or warming the cache")
-        if stack.read_impl == "python":
-            await counters(stack, expected)
-        else:
-            # The Go image has no Python probes. Take only the reader down to
-            # prove which paths use it, including each mixed-owner configuration.
-            async with stopped(stack, "chat-read"):
-                require(
-                    not await stack.compose("ps", "--status", "running", "-q", "chat-read"),
-                    "Reader still running during fault injection",
-                )
-                available = await read(reader_stopped=True)
-                require(
-                    all(value == baseline[name] for name, value in available.items()),
-                    "Writer response changed during reader outage",
-                )
-            await stack.verify_read_image()
-            require(await read() == baseline, "Read changed after reader restart")
+        # Stop just the reader to verify the configured owner of each route.
+        async with stopped(stack, "chat-read"):
+            require(
+                not await stack.compose("ps", "--status", "running", "-q", "chat-read"),
+                "Reader still running during fault injection",
+            )
+            available = await read(reader_stopped=True)
+            require(
+                all(value == baseline[name] for name, value in available.items()),
+                "Writer response changed during reader outage",
+            )
+        await stack.verify_read_image()
+        require(await read() == baseline, "Read changed after reader restart")
         print(f"Verified public={public} snapshot={snapshot} mode={mode}", flush=True)
 
     # Keep the existing socket open while the reader disappears. The writer and
@@ -181,8 +152,7 @@ async def exercise(stack, api, data, tls, endpoint):
 async def main():
     os.environ["LOAD_CHAT_WORKERS"] = "1"
     os.environ["LOAD_CHAT_READ"] = "both"
-    diagnostics = os.getenv("LOAD_CHAT_READ_IMPL", "python") == "python"
-    async with environment(None, inbox_mode="v1", inbox_diagnostics=diagnostics) as (
+    async with environment(None, inbox_mode="v1") as (
         _,
         data,
         tls,

@@ -10,11 +10,10 @@ def database_url() -> str:
     return url
 
 
-# Python application roles only. File Delivery has its own Go entry point.
+# Python application roles only. Chat Read and File Delivery have Go entry points.
 DATABASES = {
     "identity": "identity",
     "chat": "chat",
-    "chat-read": "chat",  # Same database, distinct login and grants.
     "realtime": None,
     "calls": None,
     "notifications": "notifications",

@@ -43,31 +43,35 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, LOAD_CHAT_READ="api"), self.assertRaises(ValueError):
             Stack(None)
 
-    async def test_go_reader_is_opt_in_and_checked_against_running_image(self):
-        with patch.dict(os.environ, {"SIMPLECHAT_CHAT_READ_IMPL": "go"}, clear=True):
+    async def test_reader_profile_uses_the_go_image_without_an_extra_compose_file(self):
+        with patch.dict(os.environ, {}, clear=True):
+            disabled = Stack(None)
+            self.assertIsNone(disabled.read_impl)
+            self.assertIsNone(disabled.reader_source)
+            disabled.compose = AsyncMock()
+            await disabled.verify_read_image()
+            disabled.compose.assert_not_awaited()
+
             os.environ["LOAD_CHAT_READ"] = "both"
-            default = Stack(None)
-            self.assertEqual(default.read_impl, "python")
-            self.assertEqual(default.source, default.reader_source)
-            os.environ["LOAD_CHAT_READ_IMPL"] = "go"
             reader = Stack(None)
-            overlay = str(reader.backend / "chat-read-go.compose.yaml")
-            self.assertIn(overlay, reader.command)
+            self.assertEqual(reader.read_impl, "go")
+            self.assertEqual(reader.command[-2:], ["--profile", "chat-read"])
+            self.assertEqual(reader.command.count("-f"), disabled.command.count("-f"))
+            self.assertEqual(len(reader.reader_source), 64)
             self.assertNotEqual(reader.source, reader.reader_source)
-            os.environ["LOAD_CHAT_READ"] = "off"
-            self.assertNotIn(overlay, Stack(None).command)
-            os.environ["LOAD_CHAT_READ_IMPL"] = "unknown"
-            with self.assertRaises(ValueError):
-                Stack(None)
         reader.compose = AsyncMock(return_value="container")
         for actual in (
             "sha256:1 /usr/local/bin/chat-read",
             "sha256:2 /usr/local/bin/chat-read",
             "sha256:1 uvicorn",
         ):
-            with patch("read_metrics.inspect", AsyncMock(side_effect=[actual, "sha256:1"])):
+            inspect = AsyncMock(side_effect=[actual, "sha256:1"])
+            with patch("read_metrics.inspect", inspect):
                 if actual == "sha256:1 /usr/local/bin/chat-read":
                     await reader.verify_read_image()
+                    self.assertEqual(
+                        inspect.await_args.args[-1], f"{reader.name}-chat-read-go:local"
+                    )
                 else:
                     with self.assertRaises(RuntimeError):
                         await reader.verify_read_image()

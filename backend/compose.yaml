@@ -126,21 +126,23 @@ services:
 
   chat-read:
     profiles: [chat-read]
-    image: *backend
+    build: ./chat-read-go
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-chat-read-go:local
     pull_policy: never
     networks: [default, telemetry]
-    healthcheck: *http-health
+    labels:
+      com.simplechat.chat-read.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/chat-read", "-healthcheck"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     environment:
       <<: *http-env
       SIMPLECHAT_SERVICE: chat-read
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat_read:${SIMPLECHAT_CHAT_READ_PASSWORD:-}@db/chat_db
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_chat_read:${SIMPLECHAT_CHAT_READ_PASSWORD:-}@db/chat_db
       SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
-      SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
-      SIMPLECHAT_FORWARDING: ${SIMPLECHAT_FORWARDING:-0}
-      SIMPLECHAT_VOICE_MESSAGES: ${SIMPLECHAT_VOICE_MESSAGES:-0}
 
   storage-init:
     build: {context: ., dockerfile: Dockerfile.minio, target: provision}

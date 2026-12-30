@@ -110,14 +110,16 @@ jobs:
           mypy
       # The Go fixture creates chat_db and sc_chat_read. Run it on the fresh
       # service before the split migrations reserve those names.
-      - name: Compare Go Chat Read and Python on the same PostgreSQL commits
+      - name: Compare Go Chat Read with the original Chat routes on the same PostgreSQL commits
         env:
           GOTOOLCHAIN: go1.27.1
           SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/postgres
           SIMPLECHAT_TEST_CHAT_READ_GO: ${{ runner.temp }}/chat-read
         run: |
           CGO_ENABLED=0 go -C chat-read-go build -mod=readonly -o "$SIMPLECHAT_TEST_CHAT_READ_GO" ./cmd/chat-read
-          pytest -q --tb=no tests/integration/test_chat_read.py tests/integration/test_inbox_v2.py \
+          pytest -q -rs --tb=no tests/integration/test_chat_read.py tests/integration/test_inbox_v2.py \
+            tests/integration/test_message_actions.py tests/integration/test_message_replies.py \
+            tests/integration/test_forwarding.py tests/integration/test_read_receipts.py \
             tests/integration/test_api.py::test_event_page_uses_one_snapshot_during_a_concurrent_send
       - name: Upgrade the legacy database, split it and rerun service migrations
         run: |
@@ -234,6 +236,13 @@ jobs:
           python3 ops/check-cutover.py
       - name: Run the browser scenarios over HTTPS
         run: ./simplechat e2e
+      - name: Route public reads and Inbox snapshots through Go Chat Read
+        env:
+          SIMPLECHAT_CHAT_READ_OWNER: chat-read
+          SIMPLECHAT_INBOX_SNAPSHOT_OWNER: chat-read
+        run: |
+          ./simplechat backend-up
+          ./simplechat check-services --chat-read both
       - name: Exercise Calls and Realtime with the pilot enabled
         env:
           SIMPLECHAT_CALLS: '1'
@@ -262,4 +271,4 @@ jobs:
           pnpm --dir client run test:e2e --browser=chromium webPush.spec.ts --grep 'Групповой звонок доступен'
       - name: Stop the disposable stack
         if: always()
-        run: docker compose -f backend/compose.yaml down --volumes --remove-orphans
+        run: docker compose -f backend/compose.yaml --profile chat-read down --volumes --remove-orphans

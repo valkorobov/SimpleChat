@@ -24,13 +24,17 @@ from tests.integration.stack import Cluster, gateway
 @pytest.fixture
 async def settings() -> AsyncIterator[Settings]:
     source = os.environ.get("SIMPLECHAT_TEST_DATABASE_URL")
+    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
+    if go and not (source and os.getenv("SIMPLECHAT_TEST_REDIS_URL")):
+        pytest.fail(
+            "The Go comparison requires SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL"
+        )
     if not source:
         pytest.skip("Set SIMPLECHAT_TEST_DATABASE_URL to run PostgreSQL integration tests")
 
     # Never run DDL, migrations or test queries against the configured app database.
     server = make_url(source)
     assert server.drivername == "postgresql+asyncpg"
-    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
     if go:
         # The binary checks the actual login and DB name. Only opt in on an
         # isolated, local PostgreSQL instance and run this suite sequentially.
@@ -121,7 +125,7 @@ async def cluster(settings: Settings):
                             password = secrets.token_hex(32)
                             await databases._grant_chat_read(conn, password)
                             go_reader_url = address.set(
-                                username="sc_chat_read", password=password
+                                drivername="postgresql", username="sc_chat_read", password=password
                             ).render_as_string(hide_password=False)
                 finally:
                     await conn.close()

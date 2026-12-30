@@ -1,12 +1,12 @@
 # Chat Read на Go
 
-Экспериментальная замена одного контейнера `chat-read`. У Chat остаются запись, фоновые задачи и миграции. Список для клиентов по-прежнему собирает Inbox. Переключатели маршрутов независимы от выбора языка. См. [включение и откат](../../docs/backend-migration.md#пилот-chat-read), [команды замеров](../../ops/load/README.md#сравнение-python-и-go-в-chat-read) и [результаты](../../ops/load/REPORT.md#chat-read-на-go).
+Отдельный контейнер `chat-read` собирается только из этого модуля Go. Он включается через профиль `chat-read` в [Compose](../compose.yaml). Скрипт `./simplechat` выбирает профиль, если `SIMPLECHAT_CHAT_READ_OWNER` или `SIMPLECHAT_INBOX_SNAPSHOT_OWNER` равен `chat-read`. По умолчанию оба маршрута обслуживает Chat, у которого остаются запись, фоновые задачи и миграции. Список для клиентов по-прежнему собирает Inbox. См. [включение и откат](../../docs/backend-migration.md#пилот-chat-read), [команды замеров](../../ops/load/README.md#сравнение-python-и-go-в-chat-read) и [результаты](../../ops/load/REPORT.md#chat-read-на-go).
 
 ## Контракт
 
 - Публичные чтения истории, контекста, журнала и источников пересылок проверяют сессию в Identity по ключу `SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY`. Проверка с признаком активности выполняется один раз. При обычном чтении допускается один повтор в пределах общего тайм-аута 4 с.
 - Только ключ `SIMPLECHAT_INBOX_RPC_KEY` открывает оба внутренних маршрута снимков. Версии от Inbox помогают пропустить повторные вычисления. Участие в чате, права и видимость вычисляются заново.
-- В каждом соединении проверяются `sc_chat_read`, `chat_db`, привязка роли и [права на таблицы](internal/server/grants.sql). Для всех SQL-запросов одного ответа используется одна транзакция `REPEATABLE READ, READ ONLY`. Обновляя схему или правила чтения Chat, синхронно меняйте Python, Go и [тесты совместимости](../tests/integration/test_chat_read.py).
+- В каждом соединении проверяются `sc_chat_read`, `chat_db`, привязка роли и [права на таблицы](internal/server/grants.sql). Для всех SQL-запросов одного ответа используется одна транзакция `REPEATABLE READ, READ ONLY`. Обновляя схему или правила чтения Chat, синхронно меняйте обработчики Chat, запросы Go и [тесты совместимости](../tests/integration/test_chat_read.py).
 - В Compose порт 8000 доступен внутри сети. Контейнер запускается от UID 10001, проверка готовности выполняет `chat-read -healthcheck`. Сервису не нужны ключи Kafka, Redis, S3 или пароль на запись в Chat.
 
 ## Локальные проверки
@@ -21,7 +21,7 @@ go -C backend/chat-read-go build -mod=readonly -o "$BIN" ./cmd/chat-read
 SIMPLECHAT_TEST_CHAT_READ_GO="$BIN" backend/.venv/bin/python -m pytest -q \
   backend/tests/integration/test_chat_read.py backend/tests/integration/test_inbox_v2.py \
   backend/tests/integration/test_api.py::test_event_page_uses_one_snapshot_during_a_concurrent_send
-LOAD_CHAT_READ_IMPL=go backend/.venv/bin/python ops/load/chat_read_check.py
+backend/.venv/bin/python ops/load/chat_read_check.py
 ```
 
 Первая интеграционная проверка сравнивает ответы запущенного бинарника и Chat на одних данных. Для неё адрес прослушивания и адрес тестового Identity задаются через `SIMPLECHAT_CHAT_READ_LISTEN` и `SIMPLECHAT_IDENTITY_URL`. Последняя команда отдельно поднимает временный проект Compose и проверяет маршрутизацию, отказ читателя и возврат чтений в Chat.

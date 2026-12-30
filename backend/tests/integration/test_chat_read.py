@@ -1,4 +1,4 @@
-"""Parity of the restricted reader and the writer's rollback routes on the same commits."""
+"""Chat read contract, with parity checks against the Go server when configured."""
 
 import os
 from datetime import UTC, datetime, timedelta
@@ -28,7 +28,7 @@ admin = test_api.admin
 users = test_api.users
 
 
-def test_reader_grants_match_python():
+def test_reader_grants_match_migration():
     sql = Path(__file__).resolve().parents[2] / "chat-read-go/internal/server/grants.sql"
     assert sql.read_text().strip() == databases.CHAT_READ_GRANTS_SQL.strip()
 
@@ -49,8 +49,6 @@ async def test_go_reader_refuses_extra_privileges(app, engine):
 @pytest.fixture(autouse=True)
 def pilot(monkeypatch, request):
     mode = getattr(request, "param", "v1")
-    monkeypatch.setenv("SIMPLECHAT_CHAT_READ_OWNER", "chat-read")
-    monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", "chat-read")
     monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT", mode)
     monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
     monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
@@ -67,11 +65,15 @@ async def compare_http(app, api):
         async def read(method, path, status=200, **kwargs):
             writer.cookies.update(api.cookies)
             actual = await api.request(method, path, **kwargs)
-            expected = await writer.request(method, path, **kwargs)
-            assert actual.status_code == expected.status_code == status
-            assert actual.json() == expected.json()
-            for name in ("cache-control", "x-content-type-options"):
-                assert actual.headers[name] == expected.headers[name]
+            assert actual.status_code == status
+            assert actual.headers["cache-control"] == "no-store"
+            assert actual.headers["x-content-type-options"] == "nosniff"
+            if app.chat_read == "chat-read":
+                expected = await writer.request(method, path, **kwargs)
+                assert expected.status_code == status
+                assert actual.json() == expected.json()
+                for name in ("cache-control", "x-content-type-options"):
+                    assert actual.headers[name] == expected.headers[name]
             return actual.json()
 
         yield read
@@ -245,8 +247,11 @@ async def test_forward_visibility_uses_current_membership(api, users, compare):
 
 
 async def test_snapshot_requires_inbox_key(app):
+    use_go = bool(os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO"))
+    assert app.chat_read == ("chat-read" if use_go else "chat")
+    assert ("chat-read" in app.apps) == use_go
     async with AsyncClient(
-        transport=ASGITransport(app=app.apps["chat-read"]), base_url="http://chat-read"
+        transport=ASGITransport(app=app.apps[app.chat_read]), base_url=f"http://{app.chat_read}"
     ) as reader:
         for path in (inbox.PATH, inbox.PATH_V2):
             for key in ("SIMPLECHAT_INTERNAL_TOKEN", "SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"):
@@ -271,7 +276,7 @@ def _ordered(page):
 
 
 @pytest.mark.parametrize("pilot", ["v1", "v2", "v2-preview"], indirect=True)
-async def test_snapshot_parity_and_outage(pilot, api, users, monkeypatch):
+async def test_snapshot_parity_and_outage(pilot, app, api, users, monkeypatch):
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     message = await send(api, alice, direct, command("visible"))
@@ -286,12 +291,13 @@ async def test_snapshot_parity_and_outage(pilot, api, users, monkeypatch):
     async def intercept(service, path, body):
         if path not in (inbox.PATH, inbox.PATH_V2):
             return await post(service, path, body)
-        assert service == "chat-read"
+        assert service == app.chat_read
         calls.append((path, body))
         if fault == "offline":
             raise AppError("service_unavailable", 503)
         result = await post(service, path, body)
-        assert _ordered(result) == _ordered(await post("chat", path, body))
+        if service == "chat-read":
+            assert _ordered(result) == _ordered(await post("chat", path, body))
         if path == inbox.PATH_V2 and fault == "version":
             return {**result, "version": 1}
         return result
@@ -353,7 +359,7 @@ async def test_identity_activity_outage_and_revocation(api, users, monkeypatch):
     assert (await api.get(path, headers=headers)).status_code == 401
 
 
-async def test_attachment_metadata_and_avatars(engine, api, users, compare, monkeypatch):
+async def test_attachment_metadata_and_avatars(engine, app, api, users, compare, monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_VOICE_MESSAGES", "1")
     alice, bob = users
     chat = await open_direct(api, alice, bob)
@@ -401,5 +407,7 @@ async def test_attachment_metadata_and_avatars(engine, api, users, compare, monk
             body = {"account_id": account(bob), "known": {}}
             if path == inbox.PATH_V2:
                 body["previews"] = []
-            actual = await transport.post("chat-read", path, body)
-            assert actual == await transport.post("chat", path, body)
+            actual = await transport.post(app.chat_read, path, body)
+            assert actual["total"] == len(actual["items"]) == 1
+            if app.chat_read == "chat-read":
+                assert actual == await transport.post("chat", path, body)
