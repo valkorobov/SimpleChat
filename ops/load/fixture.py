@@ -69,6 +69,9 @@ class Stack:
         if self.chat_workers not in (1, 2):
             raise ValueError("LOAD_CHAT_WORKERS must be 1 or 2")
         self.env["SIMPLECHAT_CHAT_WORKERS"] = str(self.chat_workers)
+        self.read_impl = os.getenv("LOAD_CHAT_READ_IMPL", "python")
+        if self.read_impl not in ("python", "go"):
+            raise ValueError("LOAD_CHAT_READ_IMPL must be python or go")
         self.read_mode = os.getenv("LOAD_CHAT_READ", "off")
         if self.read_mode not in ("off", "public", "snapshot", "both"):
             raise ValueError("LOAD_CHAT_READ must be off, public, snapshot or both")
@@ -149,7 +152,21 @@ class Stack:
         ]
         if self.read_mode != "off":
             self.command += ["--profile", "chat-read"]
+            if self.read_impl == "go":
+                self.command += ["-f", str(self.backend / "chat-read-go.compose.yaml")]
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
+        self.reader_source = self.source
+        if self.read_impl == "go" and self.read_mode != "off":
+            reader = self.backend / "chat-read-go"
+            self.reader_source = source_digest(
+                [
+                    reader / "go.mod",
+                    reader / "go.sum",
+                    *reader.rglob("*.sql"),
+                    *(path for path in reader.rglob("*.go") if not path.name.endswith("_test.go")),
+                ],
+                self.backend,
+            )
         root = self.backend / "file-delivery-go"
         self.delivery_source = source_digest(
             [
@@ -181,6 +198,23 @@ class Stack:
                     detail = detail.replace(value, "[redacted]")
             raise RuntimeError(f"Compose {args[0]} failed: {detail}")
         return process.stdout.decode().strip()
+
+    async def verify_read_image(self):
+        if self.read_mode == "off":
+            return
+        from read_metrics import inspect
+
+        container = await self.compose("ps", "--status", "running", "-q", "chat-read")
+        actual = await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
+        image = "chat-read-go" if self.read_impl == "go" else "backend"
+        expected = await inspect(
+            self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-{image}:local"
+        )
+        digest, entrypoint = actual.split()
+        if digest != expected or (entrypoint == "/usr/local/bin/chat-read") != (
+            self.read_impl == "go"
+        ):
+            raise RuntimeError("Unexpected Chat Read implementation")
 
     async def verify_readers(self):
         services = (await self.compose("ps", "--status", "running", "--services")).splitlines()
@@ -298,6 +332,8 @@ async def environment(
     admission=False,
 ):
     stack = Stack(ratio, backend=backend)
+    if inbox_diagnostics and stack.read_mode != "off" and stack.read_impl == "go":
+        raise ValueError("In-process diagnostics require Python Chat Read")
     if inbox_diagnostics and stack.chat_workers != 1:
         raise ValueError("In-process diagnostics require a single Chat worker")
     if inbox_mode:
@@ -336,6 +372,7 @@ async def environment(
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
         if stack.backend == BACKEND or stack.read_mode != "off":
             await stack.verify_readers()
+            await stack.verify_read_image()
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
         certificate = await stack.compose(

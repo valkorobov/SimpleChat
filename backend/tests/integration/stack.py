@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from uuid import uuid4
@@ -33,6 +33,7 @@ from simplechat.media.infrastructure.storage import Storage
 from simplechat.presence.infrastructure.redis_presence import RedisPresence
 from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
+from tests.integration.go_reader import go_reader
 
 
 def _routes():
@@ -80,6 +81,7 @@ def route_owner(method, path, *, chat_read="chat"):
 class Cluster:
     settings: Settings
     engines: dict[str, AsyncEngine]
+    go_reader_url: str | None = field(default=None, repr=False)
 
     def config(self, owner):
         binding = DATABASES[owner]
@@ -144,7 +146,7 @@ class Gateway(FastAPI):
 
     async def __call__(self, scope, receive, send):
         owner = route_owner(scope.get("method", "GET"), scope["path"], chat_read=self.chat_read)
-        # This in-process gateway only hosts ASGI apps. Compose exercises the Go server.
+        # Compose exercises the separate File Delivery server.
         if owner == "file-delivery":
             owner = "chat"
         if owner is not None:
@@ -211,6 +213,9 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_CALLS_CHAT_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CALLS_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY", secrets.token_hex(32))
+        if cluster.go_reader_url:
+            patch.setenv("SIMPLECHAT_CHAT_READ_OWNER", "chat-read")
+            patch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", "chat-read")
         patch.setenv("SIMPLECHAT_VOIP_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_WEB_CALL_RPC_KEY", secrets.token_hex(32))
         for key in ("TYPING", "PROFILE", "CHAT_PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
@@ -270,7 +275,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             if owner == "chat":
                 config = replace(config, legacy_files=True)
             if owner == "chat-read":
-                if "chat-read" not in (
+                if cluster.go_reader_url or "chat-read" not in (
                     os.getenv("SIMPLECHAT_CHAT_READ_OWNER"),
                     os.getenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER"),
                 ):
@@ -280,6 +285,10 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             apps[owner] = main.create_app(config)
         for service in apps.values():
             await stack.enter_async_context(service.router.lifespan_context(service))
+        if cluster.go_reader_url:
+            apps["chat-read"] = await stack.enter_async_context(
+                go_reader(cluster.go_reader_url, cluster.settings.web_origin, apps["identity"])
+            )
         async with asyncio.timeout(5):
             expected = {group for group, (owner, _) in dead_letters.OWNERS.items() if owner in apps}
             while broker.consumers.keys() != expected:

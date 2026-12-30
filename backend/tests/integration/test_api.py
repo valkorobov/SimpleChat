@@ -5,7 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -14,8 +14,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from simplechat.bootstrap.journal import ServiceJournal
-from simplechat.messaging.application.ports.outbound import JournalWindow
-from simplechat.messaging.infrastructure.integrations import JournalAdapter
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from tests.socket_client import web_socket
 
@@ -434,19 +432,31 @@ async def test_event_page_uses_one_snapshot_during_a_concurrent_send(
     peer = await open_direct(api, boris, alice)
     path = f"chats/{chat['chat_id']}/events"
     assert await send_for_read(api, alice, chat) == "1"
-    original = JournalAdapter.page
+    original = ServiceJournal.append
+    read: asyncio.Task[Response]
 
-    async def send_before_page(
-        adapter: JournalAdapter, chat_id: UUID, after: int, limit: int
-    ) -> JournalWindow:
-        # The reader already saw the chat watermark. Commit on a separate HTTP transaction
-        # before it reads the journal, without relying on task scheduling or sleeps.
+    async def pause_writer(journal: ServiceJournal, *args: Any, **kwargs: Any) -> None:
+        nonlocal read
+        # Both readers fetch the chat watermark before the journal. Hold the
+        # writer's transaction open until PostgreSQL sees the pending page read.
+        await journal._session.execute(text("LOCK TABLE chat_events IN ACCESS EXCLUSIVE MODE"))
+        read = tasks.create_task(api.get(path, headers=auth(alice), params={"after": "0"}))
+        waiting = text("""
+            SELECT EXISTS (
+                SELECT FROM pg_locks WHERE relation='chat_events'::regclass
+                AND mode='AccessShareLock' AND NOT granted
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            )
+        """)
+        while not await journal._session.scalar(waiting):
+            assert not read.done(), "Event page did not wait for the journal"
+            await asyncio.sleep(0.01)
+        await original(journal, *args, **kwargs)
+
+    monkeypatch.setattr(ServiceJournal, "append", pause_writer)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
         assert await send_for_read(api, boris, peer) == "2"
-        return await original(adapter, chat_id, after, limit)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(JournalAdapter, "page", send_before_page)
-        response = await api.get(path, headers=auth(alice), params={"after": "0"})
+    response = read.result()
     before = response.raise_for_status().json()
     assert before["next_after"] == before["last_event_seq"] == "1" and not before["has_more"]
     assert [event["seq"] for event in before["events"]] == ["1"]

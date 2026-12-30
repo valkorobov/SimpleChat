@@ -386,6 +386,8 @@ async def measure(options):
         chat_config = {
             "chat_workers": stack.chat_workers,
             "chat_read": stack.read_mode,
+            "chat_read_impl": stack.read_impl,
+            "chat_read_sha256": stack.reader_source,
             "chat_send_concurrency": stack.send_concurrency,
         }
         lists = await compare_lists(stack, http, data[0], options.list_samples)

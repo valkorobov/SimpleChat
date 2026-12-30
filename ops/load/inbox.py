@@ -519,6 +519,9 @@ async def measure(options, report):
     ):
         reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
+        if stack.read_mode != "off":
+            report["chat_read_impl"] = stack.read_impl
+            report["chat_read_sha256"] = stack.reader_source
         report["generator"] = "ssh" if options.remote_generator else "local"
         report["backend_sha256"] = stack.source
         report["chat_send_concurrency"] = stack.send_concurrency

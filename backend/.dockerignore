@@ -8,3 +8,4 @@
 dist
 *.zip
 file-delivery-go/
+chat-read-go/

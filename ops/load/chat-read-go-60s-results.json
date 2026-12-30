@@ -1,0 +1,262 @@
+{
+  "config": {
+    "backend_sha256": "e5d0c29debe3ded5177619cd9398320dfa2715ff0f055dc0668aed3b522153eb",
+    "host": "Linux-6.12.47-20250916.v8.5.el9-aarch64-with-glibc2.34",
+    "generator": "ssh",
+    "chat_workers": 1,
+    "chat_send_concurrency": 4,
+    "seconds": 60,
+    "modes": [
+      "v1"
+    ],
+    "cases": [
+      "combined"
+    ],
+    "messages_per_second": [
+      10
+    ],
+    "strict": true,
+    "publication": "normal"
+  },
+  "medians": {
+    "go": {
+      "combined_10": {
+        "schedule_p50_ms": 1.23,
+        "schedule_p95_ms": 1.39,
+        "history_p50_ms": 111.93,
+        "history_p95_ms": 261.85,
+        "search_p50_ms": 127.45,
+        "search_p95_ms": 268.03,
+        "list_p50_ms": 385.1,
+        "list_p95_ms": 773.03,
+        "send_p50_ms": 195.32,
+        "send_p95_ms": 1234.2,
+        "reader_pss_mib": 22.25,
+        "chat_total_pss_mib": 141.04,
+        "reader_cpu_s": 2.593581,
+        "reader_cpu_s_per_1000": 4.323,
+        "chat_total_cpu_s_per_1000": 61.835,
+        "stack_cpu_s_per_1000": 250.133,
+        "host_busy_pct": 81.37,
+        "postgres_peak": 6,
+        "admission_waited": 167
+      }
+    },
+    "python": {
+      "combined_10": {
+        "schedule_p50_ms": 1.15,
+        "schedule_p95_ms": 1.38,
+        "search_p50_ms": 149.82,
+        "search_p95_ms": 337.49,
+        "history_p50_ms": 214.98,
+        "history_p95_ms": 685.77,
+        "list_p50_ms": 856.53,
+        "list_p95_ms": 1845.98,
+        "send_p50_ms": 300.67,
+        "send_p95_ms": 2418.75,
+        "reader_pss_mib": 88.28,
+        "chat_total_pss_mib": 207.44,
+        "reader_cpu_s": 19.909425,
+        "reader_cpu_s_per_1000": 33.182,
+        "chat_total_cpu_s_per_1000": 89.549,
+        "stack_cpu_s_per_1000": 279.883,
+        "host_busy_pct": 88.37,
+        "postgres_peak": 8,
+        "admission_waited": 279
+      }
+    }
+  },
+  "runs": [
+    {
+      "started_utc": "2026-12-30T01:32:12.145707+00:00",
+      "finished_utc": "2026-12-30T01:37:51.862401+00:00",
+      "chat_read_impl": "python",
+      "chat_read_sha256": "e5d0c29debe3ded5177619cd9398320dfa2715ff0f055dc0668aed3b522153eb",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 17.29,
+        "p95": 26.74,
+        "p99": 26.74,
+        "p100": 26.74
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 11.52,
+        "inbox": 6540
+      },
+      "windows": {
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.15,
+            "schedule_p95_ms": 1.38,
+            "search_p50_ms": 149.82,
+            "search_p95_ms": 337.49,
+            "history_p50_ms": 214.98,
+            "history_p95_ms": 685.77,
+            "list_p50_ms": 856.53,
+            "list_p95_ms": 1845.98,
+            "send_p50_ms": 300.67,
+            "send_p95_ms": 2418.75,
+            "reader_pss_mib": 88.28,
+            "chat_total_pss_mib": 207.44,
+            "reader_cpu_s": 19.909425,
+            "reader_cpu_s_per_1000": 33.182,
+            "chat_total_cpu_s_per_1000": 89.549,
+            "stack_cpu_s_per_1000": 279.883,
+            "host_busy_pct": 88.37,
+            "postgres_peak": 8,
+            "admission_waited": 279
+          },
+          "operations": {
+            "search": {
+              "200": 240
+            },
+            "history": {
+              "200": 60
+            },
+            "list": {
+              "200": 60
+            },
+            "send": {
+              "201": 600
+            },
+            "denied": {
+              "404": 24
+            },
+            "retry": {
+              "200": 60
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1,
+            "slow_history": 1
+          },
+          "confirmed": 600,
+          "elapsed_s": 60.275,
+          "until_drained_s": 60.446,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1281933312,
+            "temperature_max_mC": 61835,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 88.37,
+            "cpu0_khz": [
+              1200000,
+              1400000
+            ]
+          }
+        }
+      }
+    },
+    {
+      "started_utc": "2026-12-30T01:37:58.274373+00:00",
+      "finished_utc": "2026-12-30T01:44:07.111876+00:00",
+      "chat_read_impl": "go",
+      "chat_read_sha256": "eb6d9fc46d25da84eff4781aaccfe29be5bc9c09bf15ea93d97b3937a3d860d0",
+      "passed": false,
+      "latency_401_ms": {
+        "n": 15,
+        "p50": 18.31,
+        "p95": 47.09,
+        "p99": 47.09,
+        "p100": 47.09
+      },
+      "queues": {
+        "outbox": 0,
+        "lag": {
+          "chat-media": 0,
+          "chat.profiles.v1": 0,
+          "media": 0,
+          "notifications.v1": 0,
+          "profile.directory.v1": 0,
+          "realtime.v1": 0
+        },
+        "seconds": 11.51,
+        "inbox": 6540
+      },
+      "windows": {
+        "combined_10": {
+          "metrics": {
+            "schedule_p50_ms": 1.23,
+            "schedule_p95_ms": 1.39,
+            "history_p50_ms": 111.93,
+            "history_p95_ms": 261.85,
+            "search_p50_ms": 127.45,
+            "search_p95_ms": 268.03,
+            "list_p50_ms": 385.1,
+            "list_p95_ms": 773.03,
+            "send_p50_ms": 195.32,
+            "send_p95_ms": 1234.2,
+            "reader_pss_mib": 22.25,
+            "chat_total_pss_mib": 141.04,
+            "reader_cpu_s": 2.593581,
+            "reader_cpu_s_per_1000": 4.323,
+            "chat_total_cpu_s_per_1000": 61.835,
+            "stack_cpu_s_per_1000": 250.133,
+            "host_busy_pct": 81.37,
+            "postgres_peak": 6,
+            "admission_waited": 167
+          },
+          "operations": {
+            "history": {
+              "200": 60
+            },
+            "search": {
+              "200": 240
+            },
+            "list": {
+              "200": 60
+            },
+            "denied": {
+              "404": 24
+            },
+            "send": {
+              "201": 600
+            },
+            "retry": {
+              "200": 60
+            }
+          },
+          "errors": {
+            "slow_send": 1,
+            "slow_list": 1
+          },
+          "confirmed": 600,
+          "elapsed_s": 60.165,
+          "until_drained_s": 60.367,
+          "reference": {
+            "running": 19,
+            "healthy": 17,
+            "unchanged": true
+          },
+          "host": {
+            "mem_available_min_bytes": 1391878144,
+            "temperature_max_mC": 60374,
+            "pswpin_pages": 0,
+            "pswpout_pages": 0,
+            "cpu_busy_pct": 81.37,
+            "cpu0_khz": [
+              1400000,
+              1300000
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

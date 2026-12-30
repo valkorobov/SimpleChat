@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import httpx
 import websockets
+from failures import stopped
 from fixture import environment, verify_inbox_mode
 from reads import require
 
@@ -64,7 +65,7 @@ async def exercise(stack, api, data, tls, endpoint):
     first = await send()
     mid = first["message_id"]
 
-    async def read(status=200):
+    async def read(*, reader_stopped=False):
         public = stack.env["SIMPLECHAT_CHAT_READ_OWNER"]
         snapshot = stack.env["SIMPLECHAT_INBOX_SNAPSHOT_OWNER"]
         rows = {}
@@ -79,10 +80,14 @@ async def exercise(stack, api, data, tls, endpoint):
                 response = await api.post(path, headers=reader, json={"message_ids": [mid]})
             else:
                 response = await api.get(path, headers=receiver)
-            require(response.status_code == status, f"{name} returned {response.status_code}")
+            owner = snapshot if name == "snapshot" else public
+            status = 503 if reader_stopped and owner == "chat-read" else 200
+            require(
+                response.status_code == status,
+                f"{name} via {owner} returned {response.status_code}, expected {status}",
+            )
             if status == 200:
                 rows[name] = response.json()
-                owner = snapshot if name == "snapshot" else public
                 expected[owner, name + ".http.200"] += 1
         return rows
 
@@ -106,7 +111,23 @@ async def exercise(stack, api, data, tls, endpoint):
                     "Inconsistent history",
                 )
             require(rows == baseline, "Read changed after switching owners or warming the cache")
-        await counters(stack, expected)
+        if stack.read_impl == "python":
+            await counters(stack, expected)
+        else:
+            # The Go image has no Python probes. Take only the reader down to
+            # prove which paths use it, including each mixed-owner configuration.
+            async with stopped(stack, "chat-read"):
+                require(
+                    not await stack.compose("ps", "--status", "running", "-q", "chat-read"),
+                    "Reader still running during fault injection",
+                )
+                available = await read(reader_stopped=True)
+                require(
+                    all(value == baseline[name] for name, value in available.items()),
+                    "Writer response changed during reader outage",
+                )
+            await stack.verify_read_image()
+            require(await read() == baseline, "Read changed after reader restart")
         print(f"Verified public={public} snapshot={snapshot} mode={mode}", flush=True)
 
     # Keep the existing socket open while the reader disappears. The writer and
@@ -134,7 +155,7 @@ async def exercise(stack, api, data, tls, endpoint):
                     and hint["last_event_seq"] == second["created_seq"]
                 ):
                     break
-        await read(503)
+        await read(reader_stopped=True)
     print("Reader stopped, five 503s, writes, idempotency and WSS verified", flush=True)
 
     stack.read_mode = "off"
@@ -160,7 +181,8 @@ async def exercise(stack, api, data, tls, endpoint):
 async def main():
     os.environ["LOAD_CHAT_WORKERS"] = "1"
     os.environ["LOAD_CHAT_READ"] = "both"
-    async with environment(None, inbox_mode="v1", inbox_diagnostics=True) as (
+    diagnostics = os.getenv("LOAD_CHAT_READ_IMPL", "python") == "python"
+    async with environment(None, inbox_mode="v1", inbox_diagnostics=diagnostics) as (
         _,
         data,
         tls,

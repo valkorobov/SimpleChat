@@ -30,12 +30,23 @@ async def settings() -> AsyncIterator[Settings]:
     # Never run DDL, migrations or test queries against the configured app database.
     server = make_url(source)
     assert server.drivername == "postgresql+asyncpg"
+    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
+    if go:
+        # The binary checks the actual login and DB name. Only opt in on an
+        # isolated, local PostgreSQL instance and run this suite sequentially.
+        if server.host not in ("127.0.0.1", "::1") or server.database != "postgres" or server.query:
+            pytest.fail("The Go comparison needs an isolated loopback /postgres test server")
     if {"dbname", "database", "dsn"} & server.query.keys():
         pytest.fail("Specify the test database only in the URL path")
     name = f"simplechat_test_{uuid4().hex}"
     maintenance = server.set(drivername="postgresql", database="postgres")
     admin = await asyncpg.connect(maintenance.render_as_string(hide_password=False))
     try:
+        if go and await admin.fetchval("""
+            SELECT EXISTS(SELECT FROM pg_database WHERE datname='chat_db')
+                OR EXISTS(SELECT FROM pg_roles WHERE rolname='sc_chat_read')
+        """):
+            pytest.fail("Refusing to reuse chat_db or sc_chat_read on the Go test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         try:
             await admin.execute(f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC')
@@ -83,10 +94,19 @@ async def cluster(settings: Settings):
         server.set(drivername="postgresql").render_as_string(hide_password=False)
     )
     instances = {}
+    go_reader_url = None
+    go = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
     try:
         async with AsyncExitStack() as stack:
+            if go:
+                # Create first so even concurrent test runs cannot reuse another
+                # login. Drop the role last, after all database grants are gone.
+                await admin.execute("CREATE ROLE sc_chat_read LOGIN")
+                stack.push_async_callback(admin.execute, "DROP ROLE sc_chat_read")
             for owner in databases.TABLES:
                 db = f"{name}_{owner}"
+                if owner == "chat" and go:
+                    db = "chat_db"
                 await admin.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
                 stack.push_async_callback(admin.execute, f'DROP DATABASE "{db}" WITH (FORCE)')
                 await admin.execute(f'REVOKE ALL ON DATABASE "{db}" FROM PUBLIC')
@@ -97,6 +117,12 @@ async def cluster(settings: Settings):
                 try:
                     async with conn.transaction():
                         await databases._schema(conn, owner, False)
+                        if owner == "chat" and go:
+                            password = secrets.token_hex(32)
+                            await databases._grant_chat_read(conn, password)
+                            go_reader_url = address.set(
+                                username="sc_chat_read", password=password
+                            ).render_as_string(hide_password=False)
                 finally:
                     await conn.close()
                 await admin.execute(
@@ -105,7 +131,7 @@ async def cluster(settings: Settings):
                 engine = create_async_engine(address, hide_parameters=True)
                 stack.push_async_callback(engine.dispose)
                 instances[owner] = engine
-            yield Cluster(settings, instances)
+            yield Cluster(settings, instances, go_reader_url)
     finally:
         await admin.close()
 

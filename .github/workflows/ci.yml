@@ -15,13 +15,20 @@ concurrency:
 
 jobs:
   delivery:
-    name: Go File Delivery
+    name: Go ${{ matrix.service }}
+    strategy:
+      matrix:
+        include:
+          - service: File Delivery
+            binary: file-delivery
+          - service: Chat Read
+            binary: chat-read
     runs-on: ubuntu-24.04
     container: golang:1.27.1-bookworm
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: backend/file-delivery-go
+        working-directory: backend/${{ matrix.binary }}-go
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,11 +40,14 @@ jobs:
           go vet ./...
           go test -race ./...
       - name: Build Linux binaries
+        env:
+          BINARY: ${{ matrix.binary }}
         run: |
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -o "/tmp/file-delivery-$arch" ./cmd/file-delivery
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -o "/tmp/$BINARY-$arch" "./cmd/$BINARY"
           done
       - name: Check and cross-compile the LiveKit admission gateway
+        if: matrix.binary == 'file-delivery'
         working-directory: ops/livekit
         run: |
           test -z "$(gofmt -l .)"
@@ -98,6 +108,17 @@ jobs:
           ruff format --check
           ruff check
           mypy
+      # The Go fixture creates chat_db and sc_chat_read. Run it on the fresh
+      # service before the split migrations reserve those names.
+      - name: Compare Go Chat Read and Python on the same PostgreSQL commits
+        env:
+          GOTOOLCHAIN: go1.27.1
+          SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:ci-only@127.0.0.1:5432/postgres
+          SIMPLECHAT_TEST_CHAT_READ_GO: ${{ runner.temp }}/chat-read
+        run: |
+          CGO_ENABLED=0 go -C chat-read-go build -mod=readonly -o "$SIMPLECHAT_TEST_CHAT_READ_GO" ./cmd/chat-read
+          pytest -q --tb=no tests/integration/test_chat_read.py tests/integration/test_inbox_v2.py \
+            tests/integration/test_api.py::test_event_page_uses_one_snapshot_during_a_concurrent_send
       - name: Upgrade the legacy database, split it and rerun service migrations
         run: |
           for owner in IDENTITY CHAT MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do

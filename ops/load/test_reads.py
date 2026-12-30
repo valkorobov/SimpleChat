@@ -26,7 +26,12 @@ class ReadsTests(unittest.IsolatedAsyncioTestCase):
                 True,
                 "localhost",
                 SimpleNamespace(
-                    source="fixture", read_mode="off", chat_workers=1, send_concurrency=0
+                    source="fixture",
+                    read_mode="off",
+                    read_impl="python",
+                    reader_source="fixture",
+                    chat_workers=1,
+                    send_concurrency=0,
                 ),
             )
 

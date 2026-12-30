@@ -363,7 +363,35 @@ backend/.venv/bin/python ops/load/run.py --output /tmp/read-wss.json
 backend/.venv/bin/python ops/load/check.py /tmp/read-wss.json
 ```
 
-[Первая проверка](chat_read_check.py) использует Caddy, оба экземпляра обработчиков и счётчики диагностического стенда. Она проверяет содержимое ответов, фактического получателя запросов, остановку читателя, доставку при отказе, откат с догрузкой событий и запуск без профиля.
+[Первая проверка](chat_read_check.py) использует Caddy и оба экземпляра обработчиков. Для Python адресат подтверждается счётчиками, для Go — проверкой образа и поочерёдной остановкой читателя при каждой комбинации маршрутов. Она проверяет содержимое ответов, фактического получателя запросов, остановку читателя, доставку при отказе, откат с догрузкой событий и запуск без профиля.
+
+### Сравнение Python и Go в Chat Read
+
+`LOAD_CHAT_READ_IMPL=go` выбирает Go в одноразовых проектах с активным читателем. По умолчанию запускается Python. Для обоих вариантов проверьте маршрут и отказ через `LOAD_CHAT_READ_IMPL=go backend/.venv/bin/python ops/load/chat_read_check.py` и повторите без переменной. Внутренний профилировщик `--diagnostics` рассчитан на Python. Измерения ОС и счётчики допуска на стороне Chat доступны в обоих вариантах.
+
+Для [сравнения на Pi](REPORT.md#chat-read-на-go) подготовьте отдельную копию как в следующем разделе. В каталоге должны быть исходники обоих сервисов и `backend/chat-read-go.compose.yaml`. Генератор запускайте с MacBook, по одному стенду за раз. Серия ниже измеряет чистую запись, запись с историей, со списком и со всеми чтениями. В первом запуске каждой реализации есть 90 с простоя после прогрева.
+
+```sh
+ROOT=.local/share/simplechat/read-bench
+OUT=$(mktemp -d)
+for sample in P1 G1 G2 P2 P3 G3; do
+  case "$sample" in P*) impl=python ;; G*) impl=go ;; esac
+  case "$sample" in *1) idle=90 ;; *) idle=0 ;; esac
+  LOAD_CHAT_READ=both LOAD_CHAT_READ_IMPL="$impl" LOAD_CHAT_WORKERS=1 \
+  LOAD_CHAT_SEND_CONCURRENCY=4 backend/.venv/bin/python ops/load/remote_load.py \
+    --ssh raspberry-global --root "$ROOT" --guard-simplechat --strict \
+    --cases write,history,list,combined --messages-per-second 5,10 \
+    --seconds 15 --idle-seconds "$idle" --output "$OUT/$sample.json" || \
+    backend/.venv/bin/python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["complete"])' "$OUT/$sample.json" || break
+done
+backend/.venv/bin/python ops/load/compare_chat_read.py \
+  "$OUT/P1.json" "$OUT/G1.json" "$OUT/G2.json" "$OUT/P2.json" "$OUT/P3.json" "$OUT/G3.json" \
+  --output "$OUT/summary.json"
+```
+
+[Скрипт сравнения](compare_chat_read.py) принимает соседние пары с одинаковыми сценариями и конфигурацией. Он проверяет подтверждения записей, очереди, число операций и коды HTTP, сверяет хеши исходников и выводит медианы по каждому окну нагрузки. Поле `passed` сохраняет результат проверки порогов. Расход CPU измеряется до обработки отложенных уведомлений и нормируется на тысячу подтверждённых сообщений. PSS снимается в конце нагрузки. Протоколы v1 и v2 сравнивайте отдельными сериями.
+
+Для более длинной контрольной пары используйте в том же цикле `P4 G4`, `--cases combined --messages-per-second 10 --seconds 60` и `--idle-seconds 0`. Передайте два новых отчёта скрипту сравнения отдельно от коротких окон.
 
 ### Генератор на отдельной машине
 

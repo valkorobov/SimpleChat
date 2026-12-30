@@ -461,6 +461,8 @@ class Load:
             "chat_send_concurrency": stack.send_concurrency,
             "chat_workers": stack.chat_workers,
             "chat_read": stack.read_mode,
+            "chat_read_impl": stack.read_impl,
+            "chat_read_sha256": stack.reader_source,
             "python": sys.version.split()[0],
             "os": platform.platform(),
             "wss": len(self.sockets),

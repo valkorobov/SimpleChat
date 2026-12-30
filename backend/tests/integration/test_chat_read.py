@@ -1,17 +1,21 @@
 """Parity of the restricted reader and the writer's rollback routes on the same commits."""
 
+import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from simplechat.bootstrap import directory, inbox, transport
+from simplechat.bootstrap import databases, inbox, transport
+from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.media.infrastructure.persistence.models import AssetRow
 from simplechat.shared.errors import AppError
 from simplechat.sync.infrastructure.persistence.journal import PostgresChangeJournal
 from tests.integration import test_api
+from tests.integration.go_reader import go_reader
 from tests.integration.test_api import auth, open_direct
 from tests.integration.test_forwarding import forward
 from tests.integration.test_groups import account, group, join, membership
@@ -22,6 +26,24 @@ pytestmark = pytest.mark.integration
 api = test_api.api
 admin = test_api.admin
 users = test_api.users
+
+
+def test_reader_grants_match_python():
+    sql = Path(__file__).resolve().parents[2] / "chat-read-go/internal/server/grants.sql"
+    assert sql.read_text().strip() == databases.CHAT_READ_GRANTS_SQL.strip()
+
+
+@pytest.mark.skipif(not os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO"), reason="Go binary only")
+async def test_go_reader_refuses_extra_privileges(app, engine):
+    # The first reader has started successfully with the normal grants. A fresh
+    # process must refuse this exact DB once the read-only contract is broken.
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("GRANT TEMP ON DATABASE chat_db TO sc_chat_read")
+    with pytest.raises(RuntimeError, match="Chat Read exited during startup"):
+        async with go_reader(
+            app.cluster.go_reader_url, app.cluster.settings.web_origin, app.apps["identity"]
+        ):
+            pytest.fail("Chat Read accepted TEMP privileges")
 
 
 @pytest.fixture(autouse=True)
@@ -36,24 +58,35 @@ def pilot(monkeypatch, request):
 
 
 @pytest.fixture
-async def compare(app, api):
+async def compare_http(app, api):
     # No activity header on these comparisons. Resolve the real session on both services.
     async with AsyncClient(
         transport=ASGITransport(app=app.apps["chat"]), base_url=api.base_url, headers=api.headers
     ) as writer:
 
-        async def read(user, path, status=200, *, origins=None, chat=None):
-            method = "POST" if origins else "GET"
-            kwargs = {"headers": auth(user)}
-            if origins:
-                kwargs = {"headers": membership(user, chat), "json": {"message_ids": origins}}
+        async def read(method, path, status=200, **kwargs):
+            writer.cookies.update(api.cookies)
             actual = await api.request(method, path, **kwargs)
             expected = await writer.request(method, path, **kwargs)
             assert actual.status_code == expected.status_code == status
             assert actual.json() == expected.json()
+            for name in ("cache-control", "x-content-type-options"):
+                assert actual.headers[name] == expected.headers[name]
             return actual.json()
 
         yield read
+
+
+@pytest.fixture
+def compare(compare_http):
+    async def read(user, path, status=200, *, origins=None, chat=None):
+        if origins is not None:
+            return await compare_http(
+                "POST", path, status, headers=membership(user, chat), json={"message_ids": origins}
+            )
+        return await compare_http("GET", path, status, headers=auth(user))
+
+    return read
 
 
 async def test_committed_history_context_and_journal(api, users, admin, engine, compare):
@@ -112,6 +145,60 @@ async def test_committed_history_context_and_journal(api, users, admin, engine, 
     assert (await compare(bob, history))["snapshot_seq"] == "5"
 
 
+async def test_validation_and_web_session(api, users, compare, compare_http):
+    alice, bob = users
+    chat = await open_direct(api, alice, bob)
+    message = await send(api, alice, chat, command("Привет!"))
+    base = f"chats/{chat['chat_id']}"
+    history = base + "/messages"
+    origins = base + "/forward-origins"
+    for query in ("before=0", "before=01", "before=9223372036854775808", "limit=0", "limit=101"):
+        await compare(alice, history + "?" + query, 422)
+    for raw_limit in ("1.0", "1_0", "%201", "01.00"):
+        await compare(alice, history + "?limit=" + raw_limit)
+        await compare(alice, base + "/events?after=0&limit=" + raw_limit)
+    for query in ("", "?after=-1", "?after=0&limit=201", "?after=0&limit=1.5"):
+        await compare(alice, base + "/events" + query, 422)
+    await compare(alice, base + "/events?after=2", 410)
+    await compare(alice, history + f"/{uuid4()}/context", 404)
+    await compare(alice, origins, 422, origins=[], chat=chat)
+    await compare(alice, origins, 422, origins=["bad-id"], chat=chat)
+    body = {"message_ids": [message["message_id"]]}
+    await compare_http(
+        "POST",
+        origins,
+        422,
+        headers=membership(alice, chat) | {"Content-Type": "text/plain"},
+        json=body,
+    )
+    await compare_http("GET", history, 401)
+    await compare_http("GET", history, 400, headers={"Authorization": auth(alice)["Authorization"]})
+    await compare_http("GET", history, 422, headers=auth(alice) | {"X-Session-Id": "bad-id"})
+    await compare_http(
+        "GET", history, 401, headers=[*auth(alice).items(), ("X-Session-Id", alice["session_id"])]
+    )
+    await compare_http(
+        "GET", history, 401, headers=auth(alice) | {"X-Session-Id": bob["session_id"]}
+    )
+    await compare_http("GET", history, 403, headers=auth(alice) | {"Origin": "https://chat.test"})
+
+    web = {"X-SimpleChat-Client": "web"}
+    csrf = {"Origin": "https://chat.test", "X-CSRF-Protection": "1"}
+    login = await api.post(
+        "sessions",
+        headers=web | csrf,
+        json={"login": "private_alice", "password": test_api.PASSWORD},
+    )
+    web["X-Session-Id"] = login.raise_for_status().json()["session_id"]
+    await compare_http("GET", history, headers=web)
+    await compare_http("GET", history, 403, headers=web | {"Origin": "https://other.test"})
+    await compare_http("GET", history, 403, headers=web | auth(alice))
+    web["X-Membership-Id"] = chat["membership_id"]
+    await compare_http("POST", origins, 403, headers=web, json=body)
+    await compare_http("POST", origins, 403, headers=web | {"Origin": csrf["Origin"]}, json=body)
+    assert await compare_http("POST", origins, headers=web | csrf, json=body) == []
+
+
 async def test_forward_visibility_uses_current_membership(api, users, compare):
     alice, bob = users
     group_chat = await group(api, alice)
@@ -137,6 +224,7 @@ async def test_forward_visibility_uses_current_membership(api, users, compare):
 
     assert await links() == []
     old = await join(api, alice, group_chat, bob)
+    await compare(bob, base + "/events?after=0")
     [link] = await links()
     assert (
         link["membership_id"] == old["membership_id"]
@@ -156,11 +244,41 @@ async def test_forward_visibility_uses_current_membership(api, users, compare):
     await compare(alice, base + "/messages", 404)
 
 
+async def test_snapshot_requires_inbox_key(app):
+    async with AsyncClient(
+        transport=ASGITransport(app=app.apps["chat-read"]), base_url="http://chat-read"
+    ) as reader:
+        for path in (inbox.PATH, inbox.PATH_V2):
+            for key in ("SIMPLECHAT_INTERNAL_TOKEN", "SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"):
+                response = await reader.post(
+                    path, headers={"X-Internal-Token": os.environ[key]}, json={}
+                )
+                assert response.status_code == 403 and response.json() == {"code": "forbidden"}
+            headers = {"X-Internal-Token": os.environ["SIMPLECHAT_INBOX_RPC_KEY"]}
+            invalid = await reader.post(path, headers=headers, json={})
+            assert invalid.status_code == 422 and invalid.json() == {"code": "invalid_request"}
+
+
+def _ordered(page):
+    # Private snapshot rows have no defined order. Inbox sorts the public cards.
+    if "reuse" in page:
+        return {
+            **page,
+            "items": sorted(page["items"], key=lambda item: item["chat_id"]),
+            "reuse": sorted(page["reuse"]),
+        }
+    return {**page, "items": sorted(page["items"], key=lambda item: item[0][0])}
+
+
 @pytest.mark.parametrize("pilot", ["v1", "v2", "v2-preview"], indirect=True)
 async def test_snapshot_parity_and_outage(pilot, api, users, monkeypatch):
     alice, bob = users
     direct = await open_direct(api, alice, bob)
-    await send(api, alice, direct, command("visible"))
+    message = await send(api, alice, direct, command("visible"))
+    room = await group(api, alice)
+    await join(api, alice, room, bob)
+    await send(api, alice, room, command("Новости"))
+    saved = (await api.post("chats/saved", headers=auth(bob))).raise_for_status().json()
     post = transport.post
     calls = []
     fault = None
@@ -173,24 +291,34 @@ async def test_snapshot_parity_and_outage(pilot, api, users, monkeypatch):
         if fault == "offline":
             raise AppError("service_unavailable", 503)
         result = await post(service, path, body)
-        assert result == await post("chat", path, body)
+        assert _ordered(result) == _ordered(await post("chat", path, body))
         if path == inbox.PATH_V2 and fault == "version":
             return {**result, "version": 1}
         return result
 
     monkeypatch.setattr(transport, "post", intercept)
     headers = auth(bob)
-    cold = (await api.get("chats", headers=headers)).raise_for_status().json()
-    assert (await api.get("chats", headers=headers)).raise_for_status().json() == cold
+    url = "chats?include_saved=true"
+    cold = (await api.get(url, headers=headers)).raise_for_status().json()
+    assert (await api.get(url, headers=headers)).raise_for_status().json() == cold
     assert [path for path, _ in calls] == [inbox.PATH if pilot == "v1" else inbox.PATH_V2] * 2
-    assert calls[1][1]["known"]
+    assert len(calls[1][1]["known"]) == 3
+    if pilot == "v2-preview":
+        assert saved["membership_id"] in calls[1][1]["previews"]
+    changed = await api.patch(
+        "messages/" + message["message_id"],
+        headers=membership(alice, direct),
+        json={"text": "edited", "expected_version": 1},
+    )
+    changed.raise_for_status()
     (await api.put("blocks/" + account(alice), headers=headers)).raise_for_status()
-    blocked = (await api.get("chats", headers=headers)).raise_for_status().json()
-    assert blocked["items"][0]["blocked_by_me"]
+    blocked = (await api.get(url, headers=headers)).raise_for_status().json()
+    [peer] = [row for row in blocked["items"] if row["chat_id"] == direct["chat_id"]]
+    assert peer["blocked_by_me"] and peer["last_message"]["text"] == "edited"
     if pilot != "v1":
         fault = "version"
         calls.clear()
-        assert (await api.get("chats", headers=headers)).raise_for_status().json() == blocked
+        assert (await api.get(url, headers=headers)).raise_for_status().json() == blocked
         assert [path for path, _ in calls] == [inbox.PATH_V2, inbox.PATH]
         assert not calls[-1][1]["known"]
     fault = "offline"
@@ -201,23 +329,25 @@ async def test_identity_activity_outage_and_revocation(api, users, monkeypatch):
     alice, bob = users
     chat = await open_direct(api, alice, bob)
     path = f"chats/{chat['chat_id']}/messages"
-    post = directory.post
+    resolve = SessionService.resolve
     activity = []
 
-    async def resolve(service, url, body):
-        if url == "/internal/resolve":
-            activity.append(body["activity"])
-            if offline:
-                raise AppError("service_unavailable", 503)
-        return await post(service, url, body)
+    async def intercept(self, *args, **kwargs):
+        activity.append(kwargs["activity"])
+        if offline:
+            raise AppError("service_unavailable", 503)
+        return await resolve(self, *args, **kwargs)
 
-    monkeypatch.setattr(directory, "post", resolve)
+    monkeypatch.setattr(SessionService, "resolve", intercept)
     offline = False
     headers = auth(alice)
     (await api.get(path, headers=headers | {"X-User-Activity": "1"})).raise_for_status()
     assert activity == [True]
     offline = True
+    assert (await api.get(path, headers=headers | {"X-User-Activity": "1"})).status_code == 503
+    assert activity == [True, True]  # Failed activity writes must not be retried.
     assert (await api.get(path, headers=headers)).status_code == 503
+    assert activity == [True, True, False, False]  # One retry is safe for reads.
     offline = False
     (await api.delete("sessions/" + alice["session_id"], headers=headers)).raise_for_status()
     assert (await api.get(path, headers=headers)).status_code == 401
@@ -267,3 +397,9 @@ async def test_attachment_metadata_and_avatars(engine, api, users, compare, monk
         [card] = (await api.get("chats", headers=auth(bob))).raise_for_status().json()["items"]
         assert card["avatar_id"] == avatar
         assert card["last_message"]["message_id"] == sent["message_id"]
+        for path in (inbox.PATH, inbox.PATH_V2):
+            body = {"account_id": account(bob), "known": {}}
+            if path == inbox.PATH_V2:
+                body["previews"] = []
+            actual = await transport.post("chat-read", path, body)
+            assert actual == await transport.post("chat", path, body)
