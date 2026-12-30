@@ -45,8 +45,8 @@ def compare(api, mode, monkeypatch):
             calls.append((path, reply))
         return reply
 
-    async def reference(account_id, known, cache):
-        return await inbox._fetch(account_id, {})
+    async def reference(owner, account_id, known, cache):
+        return await inbox._fetch(owner, account_id, {})
 
     monkeypatch.setattr(transport, "post", observe)
 

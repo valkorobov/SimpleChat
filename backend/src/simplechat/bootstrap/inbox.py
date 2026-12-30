@@ -71,13 +71,13 @@ def chat_router(graph: Callable[..., object]) -> APIRouter:
     return api
 
 
-async def _fetch(account_id: UUID, known: Counts) -> tuple[ChatSnapshot, Counts]:
+async def _fetch(owner: str, account_id: UUID, known: Counts) -> tuple[ChatSnapshot, Counts]:
     request = SnapshotRequest(
         account_id=account_id,
         known={mid: count.version for mid, count in known.items()},
     )
     with inbox_metrics.stage("chat"):
-        raw = await transport.post("chat", PATH, request.model_dump(mode="json"))
+        raw = await transport.post(owner, PATH, request.model_dump(mode="json"))
     with inbox_metrics.stage("decode"):
         page = _snapshot.validate_python(raw)
         for item in page.items:
@@ -103,7 +103,7 @@ async def _fetch(account_id: UUID, known: Counts) -> tuple[ChatSnapshot, Counts]
 
 
 async def _fetch_v2(
-    account_id: UUID, known: Counts, cache: PreviewCache | None
+    owner: str, account_id: UUID, known: Counts, cache: PreviewCache | None
 ) -> tuple[ChatSnapshot, Counts]:
     previews = cache.capture(account_id, known) if cache else {}
     request = SnapshotRequestV2(
@@ -112,7 +112,7 @@ async def _fetch_v2(
         previews=set(previews),
     )
     with inbox_metrics.stage("chat"):
-        raw = await transport.post("chat", PATH_V2, request.model_dump(mode="json"))
+        raw = await transport.post(owner, PATH_V2, request.model_dump(mode="json"))
     with inbox_metrics.stage("decode"):
         page = _snapshot_v2.validate_python(raw)
     with inbox_metrics.stage("assemble"):
@@ -129,6 +129,7 @@ class InboxService:
     security: SystemPreviewReader
     use_v2: bool = False
     previews: PreviewCache | None = None
+    snapshot_owner: str = "chat"
 
     async def chat_list(self, account_id: UUID) -> ChatList:
         with inbox_metrics.stage("security"):
@@ -146,14 +147,17 @@ class InboxService:
         try:
             if self.use_v2:
                 page, counts = await _fetch_v2(
-                    account_id, previous or {}, self.previews if previous is not None else None
+                    self.snapshot_owner,
+                    account_id,
+                    previous or {},
+                    self.previews if previous is not None else None,
                 )
             else:
-                page, counts = await _fetch(account_id, previous or {})
+                page, counts = await _fetch(self.snapshot_owner, account_id, previous or {})
         except (ValidationError, InvalidSnapshot):
             inbox_metrics.record("invalid_snapshot", 1)
             try:
-                page, counts = await _fetch(account_id, {})
+                page, counts = await _fetch(self.snapshot_owner, account_id, {})
             except (ValidationError, InvalidSnapshot):
                 raise AppError("service_unavailable", 503) from None
             if self.previews and previous:
@@ -190,10 +194,15 @@ def router(
     actor: Callable[..., object],
     use_v2: bool = False,
     previews: PreviewCache | None = None,
+    snapshot_owner: str = "chat",
 ) -> APIRouter:
     api = APIRouter(prefix="/chats", tags=["chats"])
     reader = InboxService(
-        SqlCache(database), SecurityPreviewAdapter(RemoteSecurity()), use_v2, previews
+        SqlCache(database),
+        SecurityPreviewAdapter(RemoteSecurity()),
+        use_v2,
+        previews,
+        snapshot_owner,
     )
 
     async def service() -> InboxService:

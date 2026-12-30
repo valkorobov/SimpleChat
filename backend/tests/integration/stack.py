@@ -1,6 +1,8 @@
 """Independent service schemas and public ASGI endpoints. Only Kafka and the network are local doubles."""
 
 import asyncio
+import os
+import re
 import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
@@ -20,6 +22,7 @@ from simplechat import main
 from simplechat.bootstrap import (
     call_health,
     call_runtime,
+    databases,
     dead_letters,
     presence,
     realtime,
@@ -45,9 +48,14 @@ def _routes():
             method = None
             if kind == "{":
                 _, method = next(lines).split()
-                _, *patterns = next(lines).split()
+                kind, *patterns = next(lines).split()
                 assert next(lines).strip() == "}"
-            rules[name] = (method, patterns)
+            if kind == "path_regexp":
+                _, expression = patterns
+                rules[name] = (method, re.compile(expression))
+            else:
+                assert kind == "path"
+                rules[name] = (method, patterns)
         elif line.startswith("handle @"):
             name = line.split()[1]
             yield name[1:], *rules[name]
@@ -56,11 +64,14 @@ def _routes():
 ROUTES = tuple(_routes())
 
 
-def route_owner(method, path):
+def route_owner(method, path, *, chat_read="chat"):
     for owner, required, patterns in ROUTES:
         if required and method != required:
             continue
-        if any(fnmatchcase(path, pattern) for pattern in patterns):
+        if isinstance(patterns, re.Pattern):
+            if patterns.search(path):
+                return chat_read if owner in ("chat-read-get", "chat-read-post") else owner
+        elif any(fnmatchcase(path, pattern) for pattern in patterns):
             return owner
     return None
 
@@ -129,9 +140,10 @@ class Gateway(FastAPI):
         self.apps = apps
         self.broker = broker
         self.cluster = cluster
+        self.chat_read = os.getenv("SIMPLECHAT_CHAT_READ_OWNER", "chat")
 
     async def __call__(self, scope, receive, send):
-        owner = route_owner(scope.get("method", "GET"), scope["path"])
+        owner = route_owner(scope.get("method", "GET"), scope["path"], chat_read=self.chat_read)
         # This in-process gateway only hosts ASGI apps. Compose exercises the Go server.
         if owner == "file-delivery":
             owner = "chat"
@@ -144,6 +156,28 @@ class Gateway(FastAPI):
                 await self.broker.drain(self.cluster)
             return
         await Response(status_code=404)(scope, receive, send)
+
+
+@asynccontextmanager
+async def _reader_url(engine: AsyncEngine):
+    """Use only the reader grants, even when the test server login is a superuser."""
+    role = f"reader_{uuid4().hex}"
+    password = secrets.token_hex(32)
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
+        await conn.exec_driver_sql(f"ALTER ROLE {role} SET simplechat.service TO 'chat-read'")
+        await conn.exec_driver_sql(f"ALTER ROLE {role} SET default_transaction_read_only TO on")
+        await conn.exec_driver_sql(f'GRANT CONNECT ON DATABASE "{engine.url.database}" TO {role}')
+        await conn.exec_driver_sql(f"GRANT USAGE ON SCHEMA public TO {role}")
+        await conn.exec_driver_sql(
+            f"GRANT SELECT ON {', '.join(databases.CHAT_READ_TABLES)} TO {role}"
+        )
+    try:
+        yield engine.url.set(username=role, password=password).render_as_string(hide_password=False)
+    finally:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql(f"DROP OWNED BY {role}")
+            await conn.exec_driver_sql(f"DROP ROLE {role}")
 
 
 @asynccontextmanager
@@ -165,7 +199,8 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                     text("SELECT current_database(), current_setting('simplechat.service')")
                 )
             ).one()
-            assert db == cluster.engines[owner].url.database and role == owner
+            binding = "chat" if owner == "chat-read" else owner
+            assert db == cluster.engines[binding].url.database and role == owner
 
     async def paused(*args):
         await asyncio.Event().wait()
@@ -175,6 +210,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_INTERNAL_TOKEN", token)
         patch.setenv("SIMPLECHAT_CALLS_CHAT_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CALLS_IDENTITY_RPC_KEY", secrets.token_hex(32))
+        patch.setenv("SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_VOIP_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_WEB_CALL_RPC_KEY", secrets.token_hex(32))
         for key in ("TYPING", "PROFILE", "CHAT_PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
@@ -233,6 +269,14 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             config = cluster.config(owner)
             if owner == "chat":
                 config = replace(config, legacy_files=True)
+            if owner == "chat-read":
+                if "chat-read" not in (
+                    os.getenv("SIMPLECHAT_CHAT_READ_OWNER"),
+                    os.getenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER"),
+                ):
+                    continue
+                url = await stack.enter_async_context(_reader_url(cluster.engines["chat"]))
+                config = replace(config, database_url=url)
             apps[owner] = main.create_app(config)
         for service in apps.values():
             await stack.enter_async_context(service.router.lifespan_context(service))

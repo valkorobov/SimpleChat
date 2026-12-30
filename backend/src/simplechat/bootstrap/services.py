@@ -44,11 +44,12 @@ class Services:
                 web=web_push.policy if web_push else WebPolicy(),
                 web_call_push=calls.supports if calls.web_call_push else None,
             )
-        if service not in {"identity", "chat"}:
+        if service not in {"identity", "chat", "chat-read"}:
             return
         from simplechat.bootstrap.journal import ServiceJournal
 
-        journal = ServiceJournal(session, service)
+        reader = service == "chat-read"
+        journal = ServiceJournal(session, "chat" if reader else service)
         if service == "identity":
             from simplechat.identity.application.use_cases import AccountService
             from simplechat.identity.application.use_cases.approvals import ApprovalService
@@ -111,20 +112,17 @@ class Services:
             )
             self.approvals = ApprovalService(self.factors)
             self.recovery = RecoveryService(self.factors, recovery)
-        if service != "chat":
             return
 
         from simplechat.bootstrap.directory import Directory, RemoteSecurity
         from simplechat.bootstrap.forwarding import ForwardStore
         from simplechat.conversations.application.use_cases import ConversationService
-        from simplechat.conversations.application.use_cases.groups import GroupService
         from simplechat.conversations.infrastructure.integrations import (
             PersonalChangesAdapter,
             PreviewAdapter,
             ProfileAdapter,
             SecurityPreviewAdapter,
         )
-        from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
         from simplechat.conversations.infrastructure.persistence.repository import (
             SqlConversationRepository,
         )
@@ -149,19 +147,36 @@ class Services:
             PersonalChangesAdapter(journal),
             clock,
             ids,
-            system=SecurityPreviewAdapter(RemoteSecurity()),
-            prepare_profiles=profiles.prepare,
+            system=None if reader else SecurityPreviewAdapter(RemoteSecurity()),
+            prepare_profiles=None if reader else profiles.prepare,
             inbox_stage=inbox_metrics.stage,
         )
         self.media = MediaService(
             uow,
             SqlMediaStore(session),
-            storage,
+            None if reader else storage,
             AccessAdapter(self.conversations, journal),
             clock,
             ids,
         )
         self.conversations.media = self.media
+        self.messaging = MessagingService(
+            uow,
+            ConversationAdapter(self.conversations, profiles),
+            messages,
+            JournalAdapter(journal),
+            clock,
+            ids,
+            AttachmentAdapter(self.media),
+            prepare_mentions=None if reader else profiles.refresh_members,
+            forwarding=ForwardStore(session),
+        )
+        if reader:
+            return
+
+        from simplechat.conversations.application.use_cases.groups import GroupService
+        from simplechat.conversations.infrastructure.persistence.groups import SqlGroups
+
         self.groups = GroupService(
             uow,
             SqlGroups(session),
@@ -174,15 +189,4 @@ class Services:
             self.media,
             prepare_profiles=profiles.prepare,
             refresh_members=profiles.refresh_members,
-        )
-        self.messaging = MessagingService(
-            uow,
-            ConversationAdapter(self.conversations, profiles),
-            messages,
-            JournalAdapter(journal),
-            clock,
-            ids,
-            AttachmentAdapter(self.media),
-            prepare_mentions=profiles.refresh_members,
-            forwarding=ForwardStore(session),
         )

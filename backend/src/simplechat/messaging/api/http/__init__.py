@@ -301,6 +301,12 @@ def make_router(
             response.status_code = 200
         return MessageResponse.from_view(result.message)
 
+    return router
+
+
+def read_router(get_service: Callable[..., object], get_actor: Callable[..., object]) -> APIRouter:
+    router = APIRouter(prefix="/chats/{chat_id}", tags=["messaging"])
+
     @router.post("/forward-origins", response_model_exclude_none=True)
     async def forward_origins(
         chat_id: UUID,

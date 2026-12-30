@@ -44,7 +44,7 @@ _http: httpx.AsyncClient | None = None
 _presence_http: httpx.AsyncClient | None = None
 
 # Only the caller and its target receive the credential for a new RPC.
-_SCOPED = {
+_SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
     "/internal/realtime/typing-peer": ("chat", "TYPING_RPC_KEY"),
     "/internal/calls/peers": ("chat", "CALLS_CHAT_RPC_KEY"),
     "/internal/calls/group-rights": ("chat", "CALLS_CHAT_RPC_KEY"),
@@ -62,8 +62,8 @@ _SCOPED = {
     "/internal/profiles/export": ("identity", "PROFILE_RPC_KEY"),
     "/internal/profiles/snapshot": ("identity", "CHAT_PROFILE_RPC_KEY"),
     "/internal/files/resolve": ("chat", "FILES_RPC_KEY"),
-    "/internal/inbox/snapshot": ("chat", "INBOX_RPC_KEY"),
-    "/internal/inbox/snapshot-v2": ("chat", "INBOX_RPC_KEY"),
+    "/internal/inbox/snapshot": (("chat", "chat-read"), "INBOX_RPC_KEY"),
+    "/internal/inbox/snapshot-v2": (("chat", "chat-read"), "INBOX_RPC_KEY"),
     "/internal/realtime/peers": ("chat", "PRESENCE_RPC_KEY"),
     "/internal/presence/connect": ("presence", "HEARTBEAT_RPC_KEY"),
     "/internal/presence/renew": ("presence", "HEARTBEAT_RPC_KEY"),
@@ -71,6 +71,7 @@ _SCOPED = {
 }
 _CLIENTS = {
     "calls": "CALLS_IDENTITY_RPC_KEY",
+    "chat-read": "CHAT_READ_IDENTITY_RPC_KEY",
     "profile": "PROFILE_RPC_KEY",
     "inbox": "INBOX_IDENTITY_RPC_KEY",
     "presence": "PRESENCE_IDENTITY_RPC_KEY",
@@ -158,13 +159,15 @@ async def post(service: str, path: str, body: dict[str, Any]) -> Any:
     scoped = _SCOPED.get(path)
     client = _presence_http if service == "presence" else _http
     if scoped is not None:
-        if service != scoped[0]:
+        targets = (scoped[0],) if isinstance(scoped[0], str) else scoped[0]
+        if service not in targets:
             raise ValueError("Invalid internal destination")
     elif service not in {"identity", "chat"} or not path.startswith("/internal/"):
         raise ValueError("Invalid internal destination")
     if client is None:
         raise RuntimeError("Internal HTTP pool is not running")
-    url = os.getenv(f"SIMPLECHAT_{service.upper()}_URL", f"http://{service}:8000")
+    key = service.upper().replace("-", "_")
+    url = os.getenv(f"SIMPLECHAT_{key}_URL", f"http://{service}:8000")
     retryable = path in _READS or (path == "/internal/resolve" and body.get("activity") is False)
     try:
         async with asyncio.timeout(4):

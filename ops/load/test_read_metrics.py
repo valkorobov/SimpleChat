@@ -13,6 +13,24 @@ from read_metrics import READER
 
 
 class CPUCostTests(unittest.TestCase):
+    def test_chat_cost_uses_the_drain_tail_and_all_processes(self):
+        row = {
+            "cpu": {"seconds": {"chat": 1.0, "chat-read": 0.5, "inbox": 0.3}},
+            "memory": {
+                "chat": {"pss_start_mib": 100.5, "pss_end_mib": 120.0},
+                "chat-read": {"pss_start_mib": 70.0, "pss_end_mib": None},
+            },
+            "until_drained": {"cpu": {"seconds": {"chat": 2, "chat-read": 1}, "stack_seconds": 4}},
+            "send_audit": {"confirmed": 100, "written_unconfirmed": 10},
+        }
+        total = metrics.chat_usage(row)
+        self.assertEqual(total["cpu_seconds"], 1.5)
+        self.assertEqual(total["pss_start_mib"], 170.5)
+        self.assertIsNone(total["pss_end_mib"])
+        self.assertEqual(total["cpu_seconds_per_1000_confirmed"], {"chat_total": 30, "stack": 40})
+        del row["cpu"]["seconds"]["chat-read"]
+        self.assertEqual(metrics.chat_usage(row)["pss_end_mib"], 120.0)
+
     def test_seconds_and_normalization(self):
         before = {READER: 10, "db": 5}
         after = {READER: 125_010, "db": 250_005}

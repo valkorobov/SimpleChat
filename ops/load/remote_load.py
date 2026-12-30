@@ -1,0 +1,229 @@
+"""Drive inbox.py over SSH. Only the server creates projects and reconciles writes."""
+
+import argparse
+import asyncio
+import json
+import os
+import shlex
+import socket
+import ssl
+import sys
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from pathlib import Path
+from time import perf_counter, process_time
+from uuid import UUID, uuid4
+
+import httpx
+from client_metrics import observe_pool
+from fixture import Stack
+from run import summary
+from send_audit import Send
+
+PREFIX = "SC-LOAD "
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=20"]
+
+
+async def request(kind, payload, budget=90):
+    # stdout is a private pipe to the SSH client. Never log the wire format.
+    if sys.stdout.isatty() or not os.getenv("SSH_CONNECTION"):
+        raise RuntimeError("The coordinator requires a private SSH session")
+    print(PREFIX + json.dumps([kind, payload]), flush=True)
+    async with asyncio.timeout(budget):
+        line = await asyncio.to_thread(sys.stdin.readline)
+    if not line:
+        raise RuntimeError("Generator disconnected")
+    return json.loads(line)
+
+
+async def initialize(stack, endpoint, data, profiles):
+    headers, chats, users, members = data
+    if not (stack.name.startswith("sc-load-") and len(headers) == 300 and len(chats) == 250):
+        raise RuntimeError("Expected disposable fixture")
+    port = await stack.port("web", 8443)
+    if endpoint != f"localhost:{port}":
+        raise RuntimeError("Unexpected test endpoint")
+    cert = await stack.compose(
+        "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
+    )
+    return await request(
+        "init",
+        [
+            port,
+            cert,
+            headers,
+            chats,
+            users,
+            [[i, j, str(v)] for (i, j), v in members.items()],
+            profiles,
+        ],
+    )
+
+
+async def generate(load, case, seconds, rate, strict):
+    reply = await request(
+        "writes", [case, seconds, rate, strict, load.traffic.diagnostics], seconds + 150
+    )
+    load.sends = [Send(**row) for row in reply["sends"]]
+    load.traffic.traces = {k: tuple(v) for k, v in reply["traces"].items()}
+    load.errors.update(reply["result"]["errors"])
+    load.remote_result = reply["result"]
+    if (
+        len(load.sends) != seconds * rate
+        or sum(bool(s.ack) for s in load.sends) != load.remote_result["accepted"]
+    ):
+        raise RuntimeError("Incomplete generator sample")
+    return reply["generator_seconds"]
+
+
+async def latency(http):
+    values = []
+    for _ in range(15):
+        begin = perf_counter()
+        response = await http.get("/v1/sessions/current", headers={"X-SimpleChat-Client": "ios"})
+        if response.status_code != 401:
+            raise RuntimeError("Expected unauthorized response")
+        values.append(perf_counter() - begin)
+    return summary(values)
+
+
+async def stop(child):
+    if child.returncode is None:
+        child.terminate()
+        try:
+            async with asyncio.timeout(10):
+                await child.wait()
+        except TimeoutError:
+            child.kill()
+            await child.wait()
+
+
+@asynccontextmanager
+async def tunnel(host, payload):
+    port, cert, headers, chats, users, members, profiles = payload
+    if not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise ValueError("Invalid test port")
+    data = headers, chats, users, {(i, j): UUID(v) for i, j, v in members}
+    tls = ssl.create_default_context(cadata=cert + "\n")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        local = sock.getsockname()[1]
+    command = [
+        *SSH,
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-N",
+        "-L",
+        f"127.0.0.1:{local}:127.0.0.1:{port}",
+        "--",
+        host,
+    ]
+    child = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.DEVNULL)
+    endpoint = f"localhost:{local}"
+    try:
+        async with httpx.AsyncClient(
+            base_url="https://" + endpoint, verify=tls, timeout=30, trust_env=False
+        ) as http:
+            async with asyncio.timeout(60):
+                while child.returncode is None:
+                    try:
+                        await http.get("/health")
+                        break
+                    except httpx.ConnectError:
+                        await asyncio.sleep(0.5)
+                else:
+                    raise RuntimeError("No SSH tunnel")
+            yield (http, data, tls, endpoint), profiles
+    finally:
+        await stop(child)
+
+
+async def serve(host, process, payload):
+    from inbox import DiagnosticLoad
+
+    async with tunnel(host, payload) as (params, profiles):
+        reply = await latency(params[0])
+        while True:
+            process.stdin.write((json.dumps(reply) + "\n").encode())
+            await process.stdin.drain()
+            while line := await process.stdout.readline():
+                if line.startswith(PREFIX.encode()):
+                    break
+                print(line.decode().strip(), flush=True)
+            else:
+                raise RuntimeError("Coordinator disconnected")
+            kind, payload = json.loads(line[len(PREFIX) :])
+            if kind == "report":
+                return payload
+            load = DiagnosticLoad(*params)
+            if kind == "warmup":
+                await load.samples("combined", 1)
+                reply = load.result()
+            elif kind == "writes":
+                case, seconds, rate, strict, load.traffic.diagnostics = payload
+                start = process_time()
+                await load.writes(case, seconds, profiles, rate, strict=strict)
+                reply = {
+                    "result": load.result(),
+                    "sends": [asdict(s) for s in load.sends],
+                    "traces": load.traffic.traces,
+                    "generator_seconds": round(process_time() - start, 6),
+                }
+            else:
+                raise RuntimeError("Invalid coordinator message")
+
+
+async def drive():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--ssh", required=True)
+    parser.add_argument(
+        "--root", required=True, help="Checkout on server, absolute or relative to home"
+    )
+    parser.add_argument("--python", default="backend/.venv/bin/python")
+    parser.add_argument("--output", type=Path, required=True)
+    args, options = parser.parse_known_args()
+    settings = Stack(None)
+    target = ".inbox-" + uuid4().hex + ".json"
+    command = [
+        "env",
+        f"LOAD_CHAT_READ={settings.read_mode}",
+        f"LOAD_CHAT_WORKERS={settings.chat_workers}",
+        f"LOAD_CHAT_SEND_CONCURRENCY={settings.send_concurrency}",
+        args.python,
+        "-u",
+        "ops/load/inbox.py",
+        *options,
+        "--remote-generator",
+        "--output",
+        target,
+    ]
+    remote = "cd " + shlex.quote(args.root) + " && exec " + shlex.join(command)
+    child = await asyncio.create_subprocess_exec(
+        *SSH,
+        "--",
+        args.ssh,
+        remote,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        limit=16 * 1024 * 1024,
+    )
+    try:
+        while line := await child.stdout.readline():
+            if line.startswith(PREFIX.encode()):
+                kind, payload = json.loads(line[len(PREFIX) :])
+                if kind == "init":
+                    payload = await serve(args.ssh, child, payload)
+                elif kind != "report":
+                    raise RuntimeError("Missing initialization")
+                args.output.write_text(json.dumps(payload, indent=2) + "\n")
+                return await child.wait()
+            print(line.decode().strip(), flush=True)
+        raise RuntimeError("Coordinator exited without a report")
+    finally:
+        child.stdin.close()
+        await stop(child)
+
+
+if __name__ == "__main__":
+    with observe_pool():
+        sys.exit(asyncio.run(drive()))

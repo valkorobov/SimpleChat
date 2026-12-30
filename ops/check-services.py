@@ -3,6 +3,8 @@
 Run from the backend directory with
 docker compose exec -T identity python - < ../ops/check-services.py
 Add --media after the dash once ClamAV has downloaded its signatures.
+Add --chat-read [both|public|snapshot|off] to exercise the expected routing.
+With --traces this also verifies the actual owners of the five read requests.
 """
 
 import argparse
@@ -48,7 +50,7 @@ async def register(api: httpx.AsyncClient, code: str) -> tuple[Headers, str]:
     return headers, session["profile"]["account_id"]
 
 
-async def check_trace(trace_id: str, forbidden: list[str]) -> None:
+async def check_trace(trace_id: str, forbidden: list[str], *, reader_enabled: bool) -> None:
     """Check all three signals through the same Grafana read path used by a developer."""
     async with (
         httpx.AsyncClient(
@@ -123,13 +125,22 @@ async def check_trace(trace_id: str, forbidden: list[str]) -> None:
                 "inbox",
                 "profile",
             }
+            if reader_enabled:
+                expected.add("chat-read")
             if expected <= {row["metric"]["job"].removeprefix("simplechat/") for row in count}:
-                print("Grafana trace, TraceQL metrics, Loki correlation and ten services passed")
+                print(
+                    f"Grafana trace, TraceQL metrics, Loki correlation and {len(expected)} services passed"
+                )
                 return
 
 
 async def check_messages(
-    api: httpx.AsyncClient, sender: Headers, reader: Headers, chat_id: str, traces: bool
+    api: httpx.AsyncClient,
+    sender: Headers,
+    reader: Headers,
+    chat_id: str,
+    traces: bool,
+    chat_read: str | None,
 ) -> None:
     path = f"chats/{chat_id}"
     ticket = (await api.post("sessions/ws-tickets", headers=reader)).raise_for_status().json()
@@ -171,15 +182,54 @@ async def check_messages(
                 sender["Authorization"].split()[1],
                 sender["X-Session-Id"],
             ],
+            reader_enabled=chat_read not in (None, "off"),
         )
 
-    delta = (await api.get(path + "/events?after=0", headers=reader)).raise_for_status().json()
+    events = (await api.get(path + "/events?after=0", headers=reader)).raise_for_status()
+    delta = events.json()
     [copy] = delta["messages"]
     if copy["message_id"] != message["message_id"] or copy["text"] != body["text"]:
         raise RuntimeError("Realtime hint did not lead to the sent message")
-    [chat] = (await api.get("chats", headers=reader)).raise_for_status().json()["items"]
+    listing = (await api.get("chats", headers=reader)).raise_for_status()
+    [chat] = listing.json()["items"]
     if chat["unread_count"] != 1:
         raise RuntimeError("Missing unread message")
+    if chat_read is not None:
+        message_id = copy["message_id"]
+        history = (await api.get(path + "/messages", headers=reader)).raise_for_status()
+        context = (
+            await api.get(f"{path}/messages/{message_id}/context", headers=reader)
+        ).raise_for_status()
+        origins = (
+            await api.post(
+                path + "/forward-origins",
+                headers=reader | {"X-Membership-Id": chat["membership_id"]},
+                json={"message_ids": [message_id]},
+            )
+        ).raise_for_status()
+        if origins.json() != [] or any(
+            page.json()["items"] != [copy] or page.json()["membership_id"] != chat["membership_id"]
+            for page in (history, context)
+        ):
+            raise RuntimeError("Chat reads disagree after the message commit")
+        if traces:
+            await check_read_traces(
+                chat_read,
+                listing,
+                {
+                    "GET /v1/chats/{chat_id}/events": events,
+                    "GET /v1/chats/{chat_id}/messages": history,
+                    "GET /v1/chats/{chat_id}/messages/{message_id}/context": context,
+                    "POST /v1/chats/{chat_id}/forward-origins": origins,
+                },
+                [
+                    body["text"],
+                    message_id,
+                    chat_id,
+                    reader["X-Session-Id"],
+                    reader["Authorization"].split()[1],
+                ],
+            )
     read = {
         "membership_id": chat["membership_id"],
         "last_read_seq": copy["created_seq"],
@@ -192,15 +242,26 @@ async def check_messages(
     print("Registration, direct chat, send/retry, WebSocket, delta and read receipt passed")
 
 
-async def check_download_trace(file: httpx.Response, forbidden: list[str]) -> None:
-    trace_id = file.headers.get("x-trace-id")
+async def check_read_traces(
+    mode: str, listing: httpx.Response, reads: dict[str, httpx.Response], forbidden: list[str]
+) -> None:
+    owner = "chat-read" if mode in ("both", "public") else "chat"
+    snapshot = "chat-read" if mode in ("both", "snapshot") else "chat"
+    async with asyncio.TaskGroup() as jobs:
+        for route, response in reads.items():
+            public = {(owner, route), ("identity", "POST /internal/resolve")}
+            jobs.create_task(check_route_trace(response, forbidden, public))
+        private = {("inbox", "GET /v1/chats"), (snapshot, "POST /internal/inbox/snapshot")}
+        jobs.create_task(check_route_trace(listing, forbidden, private))
+    print(f"Public reads reached {owner} and Inbox snapshots reached {snapshot}")
+
+
+async def check_route_trace(
+    response: httpx.Response, forbidden: list[str], expected: set[tuple[str, str]]
+) -> None:
+    trace_id = response.headers.get("x-trace-id")
     if not trace_id:
-        raise RuntimeError("Missing File Delivery trace ID")
-    expected = {
-        ("file-delivery", "GET /v1/messages/{message_id}/attachment"),
-        ("identity", "POST /internal/resolve"),
-        ("chat", "POST /internal/files/resolve"),
-    }
+        raise RuntimeError(f"Missing trace ID for {expected}")
     async with httpx.AsyncClient(trust_env=False) as grafana, asyncio.timeout(60):
         while True:
             await asyncio.sleep(2)
@@ -212,7 +273,7 @@ async def check_download_trace(file: httpx.Response, forbidden: list[str]) -> No
                 continue
             trace.raise_for_status()
             if any(value in trace.text for value in forbidden):
-                raise RuntimeError("Sensitive data in File Delivery trace")
+                raise RuntimeError("Sensitive data in HTTP trace")
             observed = {
                 (attr["value"]["stringValue"], span["name"])
                 for batch in trace.json()["batches"]
@@ -221,8 +282,10 @@ async def check_download_trace(file: httpx.Response, forbidden: list[str]) -> No
                 for scope in batch["scopeSpans"]
                 for span in scope["spans"]
             }
+            for service, name in tuple(observed):
+                if name == "POST /internal/inbox/snapshot-v2":
+                    observed.add((service, "POST /internal/inbox/snapshot"))
             if expected <= observed:
-                print("File Delivery, Identity and Chat share one download trace")
                 return
 
 
@@ -265,7 +328,7 @@ async def check_media(
     if file.raise_for_status().content != data:
         raise RuntimeError("Attachment differs from uploaded file")
     if traces:
-        await check_download_trace(
+        await check_route_trace(
             file,
             [
                 reader["Authorization"].split()[1],
@@ -275,7 +338,13 @@ async def check_media(
                 chat_id,
                 request["name"],
             ],
+            {
+                ("file-delivery", "GET /v1/messages/{message_id}/attachment"),
+                ("identity", "POST /internal/resolve"),
+                ("chat", "POST /internal/files/resolve"),
+            },
         )
+        print("File Delivery, Identity and Chat share one download trace")
     print("Signed upload, media processing and attachment download passed")
 
 
@@ -337,13 +406,21 @@ async def check_calls(
     print("Calls, Realtime hint, answer, signaling ticket and hangup passed")
 
 
-async def main(codes: list[str], media: bool, traces: bool, calls: bool) -> None:
+async def main(
+    codes: list[str], media: bool, traces: bool, calls: bool, chat_read: str | None
+) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
+        if chat_read not in (None, "off"):
+            for service in ("chat", "chat-read"):
+                health = await api.get(f"http://{service}:8000/health")
+                if health.raise_for_status().json().get("service") != service:
+                    raise RuntimeError(f"Unexpected health response from {service}")
         for path in (
             "profiles",
             "profiles/export",
             "profiles/lookup",
             "inbox/snapshot",
+            "inbox/snapshot-v2",
             "files/resolve",
             "calls/live",
             "calls/peers",
@@ -376,7 +453,7 @@ async def main(codes: list[str], media: bool, traces: bool, calls: bool) -> None
         response = await api.post("chats/direct", headers=sender, json={"account_id": peer})
         chat = response.raise_for_status().json()
         sender["X-Membership-Id"] = chat["membership_id"]
-        await check_messages(api, sender, reader, chat["chat_id"], traces)
+        await check_messages(api, sender, reader, chat["chat_id"], traces, chat_read)
         if calls:
             await check_calls(api, sender, reader, chat["chat_id"])
         if media:
@@ -388,6 +465,7 @@ async def main(codes: list[str], media: bool, traces: bool, calls: bool) -> None
         for method, path in (
             ("GET", "me"),
             ("GET", "chats"),
+            ("GET", f"chats/{chat['chat_id']}/messages"),
             ("GET", "presence"),
             ("DELETE", "notifications/device"),
         ):
@@ -401,7 +479,16 @@ if __name__ == "__main__":
     parser.add_argument("--media", action="store_true", help="Also test MinIO and ClamAV")
     parser.add_argument("--calls", action="store_true", help="Check an enabled call pilot")
     parser.add_argument(
+        "--chat-read",
+        nargs="?",
+        const="both",
+        choices=("off", "snapshot", "public", "both"),
+        help="Exercise Chat Read and check routing against the selected mode",
+    )
+    parser.add_argument(
         "--traces", action="store_true", help="Verify Grafana and all three signals"
     )
     options = parser.parse_args()
-    asyncio.run(main(demo_invites(), options.media, options.traces, options.calls))
+    asyncio.run(
+        main(demo_invites(), options.media, options.traces, options.calls, options.chat_read)
+    )

@@ -35,6 +35,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         queues = {"lag": dict.fromkeys(groups, 0), "outbox": 0, "inbox": 380 + 198 * 114}
         stack = SimpleNamespace(
             source="fixture",
+            read_mode="off",
             send_concurrency=0,
             chat_workers=1,
             ratio=None,
@@ -51,6 +52,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         message = str(uuid4())
         stack = SimpleNamespace(
             source="fixture",
+            read_mode="off",
             send_concurrency=4,
             chat_workers=2,
             ratio=None,

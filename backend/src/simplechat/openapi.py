@@ -14,6 +14,8 @@ def contract() -> dict[str, Any]:
     # No lifespan, broker or database is started by the exporter.
     routes = []
     for role in ROLES:
+        if role == "chat-read":
+            continue  # Chat already declares these four operations for rollback.
         config = Settings(
             "postgresql+asyncpg://localhost/schema",
             bytes(32),

@@ -1,0 +1,76 @@
+"""Read-only safety checks for a disposable project sharing a host with SimpleChat."""
+
+import asyncio
+from contextlib import asynccontextmanager
+
+from read_metrics import inspect
+
+
+async def state(stack):
+    ids = await inspect(stack, "ps", "-q", "--filter", "name=^/simplechat-")
+    if not ids:
+        raise RuntimeError("No running SimpleChat reference installation")
+    template = '{{.Id}} {{.RestartCount}} {{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
+    rows = (await inspect(stack, "inspect", "--format", template, *ids.split())).splitlines()
+    if any(row.split()[2:] not in (["true", "healthy"], ["true", "none"]) for row in rows):
+        raise RuntimeError("Reference application unhealthy")
+    return sorted(rows)
+
+
+async def check(stack, baseline, result):
+    if baseline is None:
+        return
+    now = await state(stack)
+    result["reference"] = {
+        "running": len(now),
+        "healthy": sum(row.endswith(" healthy") for row in now),
+        "unchanged": baseline == now,
+    }
+    host = result["host"]
+    if now != baseline:
+        raise RuntimeError("Reference application changed")
+    if (host["temperature_max_mC"] or 0) >= 75000:
+        raise RuntimeError("Thermal safety threshold reached")
+    if (host["pswpout_pages"] or 0) > 256 or (host["pswpin_pages"] or 0) > 256:
+        raise RuntimeError("Swap safety threshold reached")
+    if (
+        host["mem_available_min_bytes"] is not None
+        and host["mem_available_min_bytes"] < 512 * 1024**2
+    ):
+        raise RuntimeError("Insufficient free memory")
+
+
+@asynccontextmanager
+async def connections(stack, result):
+    # A separate, otherwise idle connection avoids concurrent operations with
+    # the outbox sampler. The seed/observer login is excluded from all counts.
+    conn = stack.databases["realtime"]
+    peaks = result["postgres_peak"] = {}
+
+    async def sample():
+        rows = await conn.fetch("""
+            SELECT usename, count(*) AS n FROM pg_stat_activity
+            WHERE usename IN ('sc_chat','sc_chat_read','sc_inbox','sc_identity')
+            GROUP BY usename
+        """)
+        current = {row["usename"][3:].replace("_", "-"): row["n"] for row in rows}
+        current["chat_total"] = sum(current.get(k, 0) for k in ("chat", "chat-read"))
+        for key, value in current.items():
+            peaks[key] = max(peaks.get(key, 0), value)
+
+    done = asyncio.Event()
+
+    async def observe():
+        while not done.is_set():
+            await sample()
+            try:
+                await asyncio.wait_for(done.wait(), 1)
+            except TimeoutError:
+                pass
+
+    async with asyncio.TaskGroup() as jobs:
+        jobs.create_task(observe())
+        try:
+            yield
+        finally:
+            done.set()

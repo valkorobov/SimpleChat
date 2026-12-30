@@ -287,7 +287,9 @@ def wire(page):
         wire(replace(PAGE, items=[HIT._replace(entry=ENTRY._replace(last_event_seq=5))])),
     ],
 )
-async def test_invalid_v2_retries_once_on_v1_without_offering_cached_data(reader, post, bad):
+@pytest.mark.parametrize("owner", ["chat", "chat-read"])
+async def test_invalid_v2_retries_once_on_v1_without_offering_cached_data(reader, post, bad, owner):
+    reader.snapshot_owner = owner
     card = chat_item(ENTRY._replace(last_event_seq=5), PEER, None, replace(MESSAGE, text="New"), 2)
     latest = ChatSnapshot(ACTOR, 1, [card], uuid4(), ())
     post.side_effect = [bad, wire(latest)]
@@ -298,7 +300,7 @@ async def test_invalid_v2_retries_once_on_v1_without_offering_cached_data(reader
     reader.cache.read.assert_awaited_once_with(ACTOR)
     assert post.await_args_list == [
         call(
-            "chat",
+            owner,
             inbox.PATH_V2,
             {
                 "account_id": str(ACTOR),
@@ -306,7 +308,7 @@ async def test_invalid_v2_retries_once_on_v1_without_offering_cached_data(reader
                 "previews": [str(MID)],
             },
         ),
-        call("chat", inbox.PATH, {"account_id": str(ACTOR), "known": {}}),
+        call(owner, inbox.PATH, {"account_id": str(ACTOR), "known": {}}),
     ]
     assert reader.cache.update.await_args.args[2][MID].last_event_seq == 5
     assert not reader.previews.capture(ACTOR, reader.cache.read.return_value)

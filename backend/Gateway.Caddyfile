@@ -29,6 +29,14 @@
 		method GET
 		path /v1/chats
 	}
+	@chat-read-get {
+		method GET
+		path_regexp chatReadGet ^/v1/chats/[^/]+/(messages(/[^/]+/context)?|events)$
+	}
+	@chat-read-post {
+		method POST
+		path_regexp chatReadPost ^/v1/chats/[^/]+/forward-origins$
+	}
 	@notifications path /v1/notifications/*
 	@chat path /v1/chats/* /v1/messages/* /v1/group-invites /v1/group-invites/* /v1/blocks /v1/blocks/* /v1/me/avatar /v1/sticker-packs /v1/stickers/* /v1/uploads /v1/uploads/*
 	handle @calls {
@@ -57,12 +65,24 @@
 	handle @inbox {
 		reverse_proxy {$SIMPLECHAT_INBOX_OWNER:inbox}:8000
 	}
+	handle @chat-read-get {
+		reverse_proxy {$SIMPLECHAT_CHAT_READ_OWNER:chat}:8000 {
+			import python_post_transport
+		}
+	}
+	handle @chat-read-post {
+		reverse_proxy {$SIMPLECHAT_CHAT_READ_OWNER:chat}:8000 {
+			import python_post_transport
+		}
+	}
 	handle @chat {
 		reverse_proxy chat:8000 {
 			import python_post_transport
 		}
 	}
 	handle_errors {
+		respond @chat-read-get 503
+		respond @chat-read-post 503
 		respond @calls 503
 		respond @presence 503
 		respond "{err.status_code}" {err.status_code}

@@ -1,11 +1,12 @@
 from dataclasses import replace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
 import pytest
 
-from simplechat import openapi
+from simplechat import main, openapi
+from simplechat.bootstrap import inbox, transport
 from simplechat.bootstrap.directory import RemoteSessions
 from simplechat.bootstrap.settings import ROLES, Settings
 from simplechat.main import create_app, create_service
@@ -33,10 +34,12 @@ def _operations(spec):
     return expand(spec["paths"])
 
 
-def test_each_operation_is_exposed_by_exactly_one_service() -> None:
+def test_each_operation_has_exactly_one_default_owner() -> None:
     contract = openapi.contract()
     combined = {}
     for role in ROLES:
+        if role == "chat-read":
+            continue
         spec = create_app(replace(CONFIG, service=role, push_key=bytes(32))).openapi()
         for path, methods in _operations(spec).items():
             for method, operation in methods.items():
@@ -71,6 +74,111 @@ def test_each_operation_is_exposed_by_exactly_one_service() -> None:
     assert route_owner("GET", "/v1/chats/abc/avatar") == "file-delivery"
     assert route_owner("PUT", "/v1/chats/abc/avatar") == "chat"
     assert route_owner("POST", "/internal/files/resolve") is None
+
+
+def test_chat_read_exposes_only_four_public_queries_identical_to_chat() -> None:
+    reader = create_app(replace(CONFIG, service="chat-read", legacy_files=True, legacy_list=True))
+    queries = _operations(reader.openapi())
+    prefix = "/v1/chats/{chat_id}"
+    expected = {
+        prefix + "/messages": "get",
+        prefix + "/messages/{message_id}/context": "get",
+        prefix + "/events": "get",
+        prefix + "/forward-origins": "post",
+    }
+    chat = _operations(create_app(replace(CONFIG, service="chat")).openapi())
+    assert queries == {path: {method: chat[path][method]} for path, method in expected.items()}
+    for path, methods in chat.items():
+        for method in methods:
+            owner = "chat-read" if expected.get(path) == method else "chat"
+            assert route_owner(method.upper(), path, chat_read="chat-read") == owner
+
+
+async def test_chat_read_starts_without_writer_credentials_and_cannot_serve_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIMPLECHAT_SERVICE", "chat-read")
+    monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
+    monkeypatch.setenv("SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY", "r" * 64)
+    monkeypatch.setenv("SIMPLECHAT_INBOX_RPC_KEY", "i" * 64)
+    monkeypatch.delenv("SIMPLECHAT_INTERNAL_TOKEN", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    verify = AsyncMock()
+    monkeypatch.setattr(main, "_verify_database", verify)
+    api = create_service()
+    async with api.router.lifespan_context(api):
+        verify.assert_awaited_once()
+        assert verify.await_args.args[1] == "chat-read"
+        assert transport._http.headers["x-internal-token"] == "r" * 64
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api), base_url="http://test"
+        ) as client:
+            assert (await client.post(f"/v1/chats/{uuid4()}/messages")).status_code == 405
+            assert (await client.post("/internal/files/resolve")).status_code == 404
+            assert (await client.post("/internal/calls/peers")).status_code == 404
+            assert (await client.get("/v1/chats")).status_code == 404
+
+
+async def test_chat_read_rejects_writer_login_and_unexpected_grants() -> None:
+    database = MagicMock()
+    session = database.return_value.__aenter__.return_value
+    binding = MagicMock()
+    session.execute = AsyncMock(return_value=binding)
+    session.scalar = AsyncMock(return_value=False)
+    for login, db, service in (
+        ("sc_chat", "chat_db", "chat-read"),
+        ("sc_chat_read", "identity_db", "chat-read"),
+        ("sc_chat_read", "chat_db", "chat"),
+    ):
+        binding.one.return_value = (login, db, service)
+        with pytest.raises(RuntimeError, match="Database login"):
+            await main._verify_database(database, "chat-read")
+    session.scalar.assert_not_awaited()
+    binding.one.return_value = ("sc_chat_read", "chat_db", "chat-read")
+    with pytest.raises(RuntimeError, match="grants"):
+        await main._verify_database(database, "chat-read")
+    session.scalar.return_value = True
+    await main._verify_database(database, "chat-read")
+
+
+async def test_chat_read_never_retries_activity_on_identity_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolve = AsyncMock(return_value=httpx.Response(503))
+    api = create_app(replace(CONFIG, service="chat-read"))
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(resolve)) as rpc,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client,
+    ):
+        monkeypatch.setattr(transport, "_http", rpc)
+        response = await client.get(
+            f"/v1/chats/{uuid4()}/messages",
+            headers={
+                "X-SimpleChat-Client": "ios",
+                "X-Session-Id": str(uuid4()),
+                "Authorization": "Bearer test",
+                "X-User-Activity": "1",
+            },
+        )
+    assert response.status_code == 503
+    resolve.assert_awaited_once()
+    assert resolve.await_args.args[0].url.path == "/internal/resolve"
+
+
+async def test_only_snapshot_rpcs_can_target_chat_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SIMPLECHAT_INBOX_RPC_KEY", "i" * 64)
+    monkeypatch.setenv("SIMPLECHAT_CHAT_READ_URL", "http://reader:8000")
+    post = AsyncMock(return_value=httpx.Response(204))
+    client = AsyncMock(post=post)
+    monkeypatch.setattr(transport, "_http", client)
+    for path in (inbox.PATH, inbox.PATH_V2):
+        await transport.post("chat-read", path, {})
+        assert post.await_args.args[0] == "http://reader:8000" + path
+        assert post.await_args.kwargs["headers"]["X-Internal-Token"] == "i" * 64
+    for path in ("/internal/files/resolve", "/internal/resolve", "/internal/realtime/peers"):
+        with pytest.raises(ValueError, match="Invalid internal destination"):
+            await transport.post("chat-read", path, {})
+    assert post.await_count == 2
 
 
 async def test_profile_and_invitation_links_share_the_passkey_domain() -> None:
@@ -143,9 +251,12 @@ def test_entry_point_requires_an_explicit_role(monkeypatch: pytest.MonkeyPatch) 
         create_service()
 
 
-def test_invalid_snapshot_mode_rejected_by_inbox_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT", "v2-typo")
-    with pytest.raises(ValueError, match="SIMPLECHAT_INBOX_SNAPSHOT"):
+@pytest.mark.parametrize("name", ["SIMPLECHAT_INBOX_SNAPSHOT", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"])
+def test_invalid_snapshot_option_rejected_by_inbox_only(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv(name, "typo")
+    with pytest.raises(ValueError, match=name):
         create_app(replace(CONFIG, service="inbox"))
     create_app(replace(CONFIG, service="chat"))
 
@@ -173,11 +284,12 @@ def test_keys_are_required_only_by_their_owner(
         assert bool(config.database_url) == (role not in {"realtime", "calls"})
 
 
-async def test_go_reader_identity_key_only_authorizes_session_resolution(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("key", ["FILES_IDENTITY_RPC_KEY", "CHAT_READ_IDENTITY_RPC_KEY"])
+async def test_reader_identity_key_only_authorizes_session_resolution(
+    monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
-    monkeypatch.setenv("SIMPLECHAT_FILES_IDENTITY_RPC_KEY", "b" * 64)
+    monkeypatch.setenv("SIMPLECHAT_" + key, "b" * 64)
     monkeypatch.setenv("SIMPLECHAT_FILES_RPC_KEY", "c" * 64)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(CONFIG)), base_url="http://test"
@@ -186,6 +298,8 @@ async def test_go_reader_identity_key_only_authorizes_session_resolution(
         for path, token, status in (
             ("/internal/resolve", "b", 422),
             ("/internal/profiles", "b", 403),
+            ("/internal/security-preview", "b", 403),
+            ("/internal/push/session", "b", 403),
             ("/internal/resolve", "c", 403),
         ):
             response = await client.post(path, json={}, headers={"X-Internal-Token": token * 64})
@@ -232,6 +346,8 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot-v2", "INBOX_RPC_KEY"),
+        ("chat-read", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
+        ("chat-read", "/internal/inbox/snapshot-v2", "INBOX_RPC_KEY"),
         ("identity", "/internal/profiles/lookup", "PROFILE_RPC_KEY"),
         ("identity", "/internal/profiles/snapshot", "CHAT_PROFILE_RPC_KEY"),
     ],

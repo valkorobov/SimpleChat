@@ -207,6 +207,30 @@ def cpu_metrics(before, after, downloaded_mib):
     }
 
 
+def chat_usage(window):
+    """Combine the two cgroups at the same boundaries, including all Uvicorn children."""
+    cpu = window["cpu"]["seconds"]
+    roles = [role for role in ("chat", "chat-read") if role in cpu]
+    if "chat" not in roles:
+        raise ValueError("Missing Chat CPU counter")
+    memory = window["memory"]
+    usage = {"cpu_seconds": round(sum(cpu[role] for role in roles), 6)}
+    for key in ("pss_start_mib", "pss_end_mib"):
+        values = [memory[role][key] for role in roles]
+        usage[key] = None if None in values else round(sum(values), 2)
+    if "until_drained" in window:
+        total = window["until_drained"]["cpu"]
+        drained = sum(total["seconds"][role] for role in roles)
+        usage["cpu_until_drained_seconds"] = round(drained, 6)
+        count = window["send_audit"].get("confirmed", 0)
+        if count:
+            usage["cpu_seconds_per_1000_confirmed"] = {
+                "chat_total": round(1000 * drained / count, 3),
+                "stack": round(1000 * total["stack_seconds"] / count, 3),
+            }
+    return usage
+
+
 def swap_pages():
     try:
         return {

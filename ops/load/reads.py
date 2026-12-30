@@ -385,6 +385,7 @@ async def measure(options):
         reader = await reader_metadata(stack)
         chat_config = {
             "chat_workers": stack.chat_workers,
+            "chat_read": stack.read_mode,
             "chat_send_concurrency": stack.send_concurrency,
         }
         lists = await compare_lists(stack, http, data[0], options.list_samples)

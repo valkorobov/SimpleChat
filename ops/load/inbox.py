@@ -10,11 +10,14 @@ from pathlib import Path
 from time import perf_counter as clock
 from uuid import UUID
 
+import admission
+import host_guard
 import httpx
+import remote_load
 from client_metrics import Traffic, observe_pool, verify_window
 from fixture import environment, verify_inbox_mode
 from probe_results import diagnostics, difference, explain_writes, probe_database
-from read_metrics import host_window, observers
+from read_metrics import chat_usage, host_window, observers
 from reads import directory, require
 from run import Load, summary
 from send_audit import reconcile, replay, wait_for_writers
@@ -55,6 +58,11 @@ def parse_args(argv=None):
         "--strict", action="store_true", help="Check send and read latency objectives"
     )
     parser.add_argument("--list-samples", type=int, default=40)
+    parser.add_argument("--idle-seconds", type=int, default=0)
+    parser.add_argument(
+        "--guard-simplechat", action="store_true", help="Check reference containers between windows"
+    )
+    parser.add_argument("--remote-generator", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostics", action="store_true")
     parser.add_argument(
         "--publication",
@@ -81,6 +89,10 @@ def parse_args(argv=None):
     args.messages_per_second = rates
     if not (1 <= args.seconds <= 300 and 1 <= args.list_samples <= 500 and 1 <= args.pairs <= 10):
         parser.error("Use 1–300 seconds, 1–500 list samples and 1–10 pairs")
+    if not 0 <= args.idle_seconds <= 600:
+        parser.error("Use 0–600 idle seconds")
+    if args.remote_generator and (args.recover or {"capacity", "lists"} & set(args.cases)):
+        parser.error("Use a local generator for recovery and list-only scenarios")
     return args
 
 
@@ -101,6 +113,7 @@ class DiagnosticLoad(Load):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.traffic = Traffic()
+        self.remote_result = None
 
     async def api(self, user, path, **kwargs):
         delay = {"staggered.list": 0.125, "staggered.history": 0.375}.get(kwargs.get("label"))
@@ -156,6 +169,8 @@ class DiagnosticLoad(Load):
         verify_window(self, case, seconds, rate, strict)
 
     def result(self):
+        if self.remote_result is not None:
+            return self.remote_result | {"errors": dict(self.errors)}
         return {
             "accepted": len(self.accepted),
             "retries": self.retries,
@@ -262,6 +277,7 @@ async def window(stack, snapshot, result, detailed, traffic):
     try:
         async with (
             host_window() as metrics,
+            host_guard.connections(stack, result),
             probe_database(stack, result) if detailed else nullcontext(),
             timeline.during(result, queues),
         ):
@@ -488,7 +504,9 @@ async def read_lists(load, case, samples, reference):
 
 async def measure(options, report):
     async with (
-        environment(None, inbox_mode=options.modes[0], inbox_diagnostics=options.diagnostics) as (
+        environment(
+            None, inbox_mode=options.modes[0], inbox_diagnostics=options.diagnostics, admission=True
+        ) as (
             db,
             data,
             tls,
@@ -499,12 +517,20 @@ async def measure(options, report):
             base_url="https://" + endpoint, verify=tls, timeout=30, trust_env=False
         ) as http,
     ):
+        reference_state = await host_guard.state(stack) if options.guard_simplechat else None
+        report["chat_read"] = stack.read_mode
+        report["generator"] = "ssh" if options.remote_generator else "local"
         report["backend_sha256"] = stack.source
         report["chat_send_concurrency"] = stack.send_concurrency
         report["chat_workers"] = stack.chat_workers
         profiles = {}
         if set(options.cases) & {"search", "combined", "staggered"}:
             profiles = await directory(stack, http, data[0])
+        await extend_sessions(stack)
+        if options.remote_generator:
+            report["latency_401_ms"] = await remote_load.initialize(stack, endpoint, data, profiles)
+        elif options.guard_simplechat:
+            report["latency_401_ms"] = await remote_load.latency(http)
         trigger = await db.fetchval("SELECT current_setting('simplechat.service', true)")
         require(trigger != "chat", "The seed connection must bypass message fan-out")
         if options.diagnostics:
@@ -522,7 +548,10 @@ async def measure(options, report):
             print(f"Round {pair}, {mode}: {', '.join(cases)}", flush=True)
             await switch(stack, mode, bool(report["runs"]))
             await extend_sessions(stack)
-            async with observers(stack, memory_roles=("chat", "inbox")) as snapshot:
+            roles = ("chat", "inbox", "identity") + (
+                ("chat-read",) if stack.read_mode != "off" else ()
+            )
+            async with observers(stack, memory_roles=roles) as snapshot:
 
                 async def run(case, reads=None, *, pair=pair, mode=mode, rate=None):
                     nonlocal target
@@ -539,6 +568,8 @@ async def measure(options, report):
                     save(report, options.output)
                     try:
                         result["settle"] = await settle(stack, target, result)
+                        if not options.diagnostics:
+                            counters = await admission.counters(stack)
                         async with (
                             publication(db, options.publication),
                             window(
@@ -553,6 +584,10 @@ async def measure(options, report):
                                 await capacity(load, case, reference)
                             elif reads is not None:
                                 await read_lists(load, case, reads, reference)
+                            elif options.remote_generator:
+                                generator = await remote_load.generate(
+                                    load, case, options.seconds, rate, options.strict
+                                )
                             else:
                                 await load.writes(
                                     case,
@@ -565,6 +600,17 @@ async def measure(options, report):
                             target = await finish_writes(
                                 stack, load, result, timeline, options.recover
                             )
+                        if not options.diagnostics:
+                            result["admission"] = admission.delta(
+                                counters, await admission.counters(stack)
+                            )
+                        if options.remote_generator:
+                            for boundary in (result, *result["offered"], result["until_drained"]):
+                                cpu = boundary["cpu"]
+                                cpu["coordinator_seconds"] = cpu.pop("generator_seconds")
+                            result["cpu"]["generator_seconds"] = generator
+                        result["chat_total"] = chat_usage(result)
+                        await host_guard.check(stack, reference_state, result)
                         if reads is not None and not load.errors:
                             cpu = result["cpu"]
                             cpu["seconds_per_1000_reads"] = {
@@ -614,8 +660,22 @@ async def measure(options, report):
                 else:
                     await settle(stack, target)
                     warmup = DiagnosticLoad(http, data, tls, endpoint)
-                    await warmup.samples("combined", 1)
+                    if options.remote_generator:
+                        warmup.remote_result = await remote_load.request("warmup", None)
+                        warmup.errors.update(warmup.remote_result["errors"])
+                        warmup.operations = warmup.remote_result["operations"]
+                    else:
+                        await warmup.samples("combined", 1)
                     check_warmup(report, warmup, pair, mode, "combined")
+                    report.setdefault("warmup", []).append(warmup.result())
+                    if options.idle_seconds and "idle" not in report:
+                        idle = report["idle"] = {"settle": await settle(stack, target)}
+                        async with window(stack, snapshot, idle, False, warmup.traffic):
+                            await asyncio.sleep(options.idle_seconds)
+                        idle["cpu"]["coordinator_seconds"] = idle["cpu"].pop("generator_seconds")
+                        idle["chat_total"] = chat_usage(idle)
+                        await host_guard.check(stack, reference_state, idle)
+                        save(report, options.output)
                     for case in cases:
                         for rate in options.messages_per_second:
                             await extend_sessions(stack)
@@ -667,6 +727,8 @@ def main():
             and report["accepted"] == report.get("written", 0)
         )
         save(report, options.output)
+        if options.remote_generator:
+            print(remote_load.PREFIX + json.dumps(["report", report]), flush=True)
     if not report["passed"]:
         raise SystemExit(1)
 

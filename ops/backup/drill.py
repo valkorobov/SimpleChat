@@ -159,11 +159,13 @@ async def expect_failure(coroutine, reason: str) -> None:
         raise RuntimeError(f"Missing guard: {reason}")
 
 
-async def verify_role(owner: str, port: int):
+async def verify_role(owner: str, port: int, *, reader: bool = False):
+    login_name = "chat_read" if reader else owner
+
     async def login(db):
         return await asyncpg.connect(
-            user="sc_" + owner,
-            password=os.environ[f"SIMPLECHAT_{owner.upper()}_PASSWORD"],
+            user="sc_" + login_name,
+            password=os.environ[f"SIMPLECHAT_{login_name.upper()}_PASSWORD"],
             host="127.0.0.1",
             port=port,
             database=db,
@@ -172,10 +174,11 @@ async def verify_role(owner: str, port: int):
     db = await login(owner + "_db")
     try:
         require(
-            await db.fetchval("SELECT current_setting('simplechat.service')") == owner,
+            await db.fetchval("SELECT current_setting('simplechat.service')")
+            == login_name.replace("_", "-"),
             "Invalid role binding",
         )
-        for table in tables(owner):
+        for table in databases.CHAT_READ_TABLES if reader else tables(owner):
             await db.fetchval("SELECT 1 FROM " + table + " LIMIT 1")
         for other in ["simplechat", *(s + "_db" for s in TABLES if s != owner)]:
             try:
@@ -183,8 +186,32 @@ async def verify_role(owner: str, port: int):
             except asyncpg.InsufficientPrivilegeError:
                 continue
             await wrong.close()
-            raise RuntimeError(f"{owner} incorrectly connected to {other}")
-        if owner == "chat":
+            raise RuntimeError(f"{login_name} incorrectly connected to {other}")
+        if reader:
+            require(
+                await db.fetchval("SHOW transaction_read_only") == "on",
+                "Chat Read does not default to read-only transactions",
+            )
+            # SQL permissions must stand on their own if the session opts out.
+            await db.execute("SET default_transaction_read_only TO off")
+            for statement in (
+                "INSERT INTO chats SELECT * FROM chats WHERE false",
+                "UPDATE messages SET text=text WHERE false",
+                "DELETE FROM chat_events WHERE false",
+                "SELECT 1 FROM memberships LIMIT 1 FOR UPDATE",
+                "CREATE TEMP TABLE extra(id int)",
+                "SELECT * FROM simplechat_schema LIMIT 1",
+                "SELECT * FROM group_invites LIMIT 1",
+                "SELECT * FROM membership_history LIMIT 1",
+                "SELECT * FROM service_outbox LIMIT 1",
+                "SELECT * FROM service_inbox LIMIT 1",
+            ):
+                try:
+                    await db.execute(statement)
+                except asyncpg.InsufficientPrivilegeError:
+                    continue
+                raise RuntimeError(f"Unexpected Chat Read permission: {statement}")
+        elif owner == "chat":
             require(
                 await db.fetchval("SELECT count(*) FROM service_outbox") == 1,
                 "Missing pending event",
@@ -296,7 +323,20 @@ async def run(port: int, root: Path, load: bool):
         )
     await expect_failure(migrate(split=True), "unsplit")
     await migrate()
+    async with connect() as db:
+        require(
+            await db.fetchval("SELECT to_regrole('sc_chat_read') IS NULL"),
+            "The optional Chat Read login should not exist yet",
+        )
+    os.environ["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
     await migrate()
+    async with connect("chat_db") as db:
+        await db.execute("GRANT UPDATE ON messages TO sc_chat_read")
+        await db.execute("GRANT SELECT ON service_outbox TO sc_chat_read")
+        require(
+            not await db.fetchval(databases.CHAT_READ_GRANTS_SQL),
+            "Unexpected grants passed the startup check",
+        )
     await migrate("chat")
     async with connect() as db:
         current = dict(
@@ -325,8 +365,10 @@ async def run(port: int, root: Path, load: bool):
         """)
     for owner in TABLES:
         await verify_role(owner, port)
+    await verify_role("chat", port, reader=True)
     print(
-        f"Upgrade from five databases, {len(TABLES) ** 2} denied connections, mailboxes and restart verified"
+        f"Upgrade from five databases, {len(TABLES) * (len(TABLES) + 1)} denied connections, "
+        "read-only Chat Read, mailboxes and restart verified"
     )
 
     assets = [uuid4(), uuid4()]

@@ -5,7 +5,7 @@ import json
 import re
 import signal
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
 from functools import wraps
 from time import monotonic
@@ -19,6 +19,7 @@ from httpcore._async.connection_pool import AsyncPoolRequest
 _current = ContextVar("probe", default=None)
 _traces = {}
 _cpu = Counter()
+_admission = []
 _trace_pattern = re.compile(b"[0-9a-f]{32}")
 _acquire = AsyncPoolRequest.wait_for_connection
 _send = httpx.AsyncClient.send
@@ -70,17 +71,29 @@ async def send(self, request, **kwargs):
     return response
 
 
+def route_name(method, path):
+    if path == "/internal/resolve":
+        return "session"
+    if path in ("/internal/inbox/snapshot", "/internal/inbox/snapshot-v2"):
+        return "snapshot"
+    if path == "/v1/chats":
+        return "list"
+    if path.startswith("/v1/chats/"):
+        return {
+            ("POST", "messages"): "write",
+            ("GET", "messages"): "history",
+            ("GET", "context"): "context",
+            ("GET", "events"): "events",
+            ("POST", "forward-origins"): "origins",
+        }.get((method, path.rsplit("/", 1)[-1]), "other")
+    return "other"
+
+
 def timing_app(app, record):
     async def measured(scope, receive, send):
         if scope["type"] != "http":
             return await app(scope, receive, send)
-        path = scope["path"]
-        if scope["method"] == "POST" and path.endswith("/messages"):
-            route = "write"
-        elif path == "/internal/resolve":
-            route = "session"
-        else:
-            route = "read"
+        route = route_name(scope["method"], scope["path"])
         trace = next(
             (
                 v.decode()
@@ -101,7 +114,7 @@ def timing_app(app, record):
                     # The same public request can make multiple internal calls.
                     step = f"{status} {ctx['last']}"
                     _traces[trace] = f"{_traces[trace]} + {step}" if trace in _traces else step
-                if route in ("session", "write"):
+                if route != "other":
                     record(f"{route}.http.{status}", now - start)
                     if "render" in ctx:
                         record(f"{route}.render", now - ctx["render"])
@@ -143,7 +156,12 @@ async def sample():
         metrics.record("loop_lag", seconds)
         if now - flushed >= 1:
             # One atomic file preserves consistency across counters and trace IDs.
-            data = metrics._values | {"_lag": lag, "_traces": _traces, "_cpu": _cpu.copy()}
+            data = metrics._values | {
+                "_lag": lag,
+                "_traces": _traces,
+                "_cpu": _cpu.copy(),
+                "_admission": _admission,
+            }
             await asyncio.to_thread(metrics._write, json.dumps(data))
             flushed = now
 
@@ -152,8 +170,12 @@ def instrument(stack):
     from aiokafka import AIOKafkaProducer
     from simplechat.bootstrap import inbox_metrics as metrics
     from simplechat.bootstrap import transport
+    from simplechat.bootstrap.directory import RemoteSessions
     from simplechat.bootstrap.forwarding import ForwardStore
+    from simplechat.bootstrap.inbox import InboxService
     from simplechat.bootstrap.journal import ServiceJournal
+    from simplechat.bootstrap.limits import SendAdmission
+    from simplechat.conversations.application.use_cases import ConversationService
     from simplechat.conversations.infrastructure.persistence.repository import (
         SqlConversationRepository,
     )
@@ -169,6 +191,39 @@ def instrument(stack):
     def replace(obj, name, fn):
         stack.enter_context(patch.object(obj, name, fn))
 
+    # Keep FastAPI's generator dependency and its release point unchanged.
+    # There is one gate and one event loop in a diagnostic Chat process.
+    enter = asynccontextmanager(SendAdmission.enter)
+    active = 0
+
+    @wraps(SendAdmission.enter)
+    async def admission(gate):
+        nonlocal active
+        start = monotonic()
+        ctx = _current.get()
+        if ctx:
+            ctx["stage"] = "admission"
+        waiting = gate.waiting + int(gate.slots.locked())
+        entered = False
+        try:
+            async with enter(gate):
+                entered = True
+                active += 1
+                _admission.append((round(monotonic() - start, 7), active, waiting))
+                if ctx:
+                    ctx["stage"] = ctx["last"] = "admitted"
+                try:
+                    yield
+                finally:
+                    active -= 1
+        finally:
+            if not entered:
+                _admission.append((round(monotonic() - start, 7), 0, gate.waiting))
+                if ctx:
+                    ctx["last"] = "admission.rejected"
+
+    replace(SendAdmission, "enter", admission)
+
     # Additional timings are nested. The SQL intervals include time until the
     # waiting task gets scheduled again, rather than just server execution time.
     def measure(obj, name, stage):
@@ -177,7 +232,7 @@ def instrument(stack):
         @wraps(original)
         async def measured(*args, **kwargs):
             ctx = _current.get()
-            if not ctx or ctx["route"] == "read":
+            if not ctx or ctx["route"] == "other":
                 return await original(*args, **kwargs)
             route = ctx["route"]
             if stage == "commit" and args[1] is not None:
@@ -203,7 +258,15 @@ def instrument(stack):
         replace(obj, name, measured)
 
     for obj, name, stage in (
+        (RemoteSessions, "resolve", "resolve"),
+        (InboxService, "chat_list", "handler"),
+        (ConversationService, "snapshot", "handler"),
+        (ConversationService, "snapshot_v2", "handler"),
         (MessagingService, "send", "handler"),
+        (MessagingService, "history", "handler"),
+        (MessagingService, "context", "handler"),
+        (MessagingService, "events", "handler"),
+        (MessagingService, "origins", "handler"),
         (SqlConversationRepository, "access", "access"),
         (ForwardStore, "reserve", "reserve"),
         (SqlMessageStore, "find", "find"),
@@ -232,13 +295,13 @@ def instrument(stack):
             return connect(pool)
         finally:
             ctx = _current.get()
-            if ctx and ctx["route"] != "read":
+            if ctx and ctx["route"] != "other":
                 record(ctx["route"] + ".acquire", monotonic() - start)
 
     def before_sql(*args):
         before(*args)
         ctx = _current.get()
-        if ctx and ctx["route"] != "read":
+        if ctx and ctx["route"] != "other":
             ctx["sql"] = monotonic()
             if "enqueued" in ctx:
                 # The delete follows gather() and closing producer spans.

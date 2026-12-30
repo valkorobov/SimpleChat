@@ -460,6 +460,7 @@ class Load:
             "backend_sha256": stack.source,
             "chat_send_concurrency": stack.send_concurrency,
             "chat_workers": stack.chat_workers,
+            "chat_read": stack.read_mode,
             "python": sys.version.split()[0],
             "os": platform.platform(),
             "wss": len(self.sockets),

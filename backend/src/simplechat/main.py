@@ -96,8 +96,18 @@ async def _verify_database(database: transport.Database, service: str) -> None:
                 )
             )
         ).one()
-        if tuple(binding) != ("sc_" + service, service + "_db", service):
+        expected = (
+            ("sc_chat_read", "chat_db", "chat-read")
+            if service == "chat-read"
+            else ("sc_" + service, service + "_db", service)
+        )
+        if tuple(binding) != expected:
             raise RuntimeError("Database login does not match SIMPLECHAT_SERVICE")
+        if service == "chat-read":
+            from simplechat.bootstrap.databases import CHAT_READ_GRANTS_SQL
+
+            if not await session.scalar(text(CHAT_READ_GRANTS_SQL)):
+                raise RuntimeError("Unexpected Chat Read database grants")
 
 
 def create_app(config: Settings) -> FastAPI:
@@ -105,7 +115,14 @@ def create_app(config: Settings) -> FastAPI:
     observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
     owner = DATABASES[service]
     engine = (
-        create_async_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
+        # Two Chat processes and Chat + Chat Read both allow up to 30 connections.
+        create_async_engine(
+            config.database_url,
+            pool_pre_ping=True,
+            hide_parameters=True,
+            pool_size=5,
+            max_overflow=10,
+        )
         if owner
         else None
     )
@@ -145,14 +162,14 @@ def create_app(config: Settings) -> FastAPI:
                 dead_letters.key_from_env()
             if owner is not None:
                 assert database is not None
-                await _verify_database(database, owner)
+                await _verify_database(database, service if service == "chat-read" else owner)
             if service in {"realtime", "presence"}:
                 await stack.enter_async_context(socket_lifespan)
             if service == "realtime":
                 await stack.enter_async_context(availability.running())
             if service == "calls":
                 await stack.enter_async_context(call_runtime.running())
-            if database is None:
+            if database is None or service == "chat-read":
                 yield
                 return
             if service == "profile":
@@ -342,6 +359,7 @@ def create_app(config: Settings) -> FastAPI:
                 media.make_router(get_media, actor),
                 groups.make_router(get_groups, actor),
                 messaging.make_router(get_messaging, actor, admit_send=admission),
+                messaging.read_router(get_messaging, actor),
                 messaging.actions_router(get_messaging, actor),
             ]
         )
@@ -363,6 +381,11 @@ def create_app(config: Settings) -> FastAPI:
                 inbox.chat_router(graph),
             ]
         )
+    elif service == "chat-read":
+        from simplechat.messaging.api import http as messaging
+
+        public.append(messaging.read_router(get_messaging, actor))
+        internal.append(inbox.chat_router(graph))
     elif service == "profile":
         assert database is not None
         public.append(profile.router(database, actor))
@@ -373,8 +396,11 @@ def create_app(config: Settings) -> FastAPI:
         mode = os.getenv("SIMPLECHAT_INBOX_SNAPSHOT", "v1")
         if mode not in {"v1", "v2", "v2-preview"}:
             raise ValueError("Invalid SIMPLECHAT_INBOX_SNAPSHOT")
+        snapshot_owner = os.getenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", "chat")
+        if snapshot_owner not in {"chat", "chat-read"}:
+            raise ValueError("Invalid SIMPLECHAT_INBOX_SNAPSHOT_OWNER")
         preview_cache = PreviewCache() if mode == "v2-preview" else None
-        public.append(inbox.router(database, actor, mode != "v1", preview_cache))
+        public.append(inbox.router(database, actor, mode != "v1", preview_cache, snapshot_owner))
     elif service == "notifications":
         assert database is not None
         call_activities = CallActivities(database, apns, config.push_key)

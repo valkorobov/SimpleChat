@@ -1,0 +1,6 @@
+# Only for disposable, unprofiled Chat benchmarks. Keep Uvicorn's WEB_CONCURRENCY.
+services:
+  chat:
+    volumes:
+      - ../ops/load/admission.py:/app/admission.py:ro
+    command: ["uvicorn", "admission:create_service", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

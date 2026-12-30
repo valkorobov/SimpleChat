@@ -14,6 +14,7 @@ def database_url() -> str:
 DATABASES = {
     "identity": "identity",
     "chat": "chat",
+    "chat-read": "chat",  # Same database, distinct login and grants.
     "realtime": None,
     "calls": None,
     "notifications": "notifications",

@@ -50,6 +50,41 @@ TABLES = {
 }
 OUTBOX = {"identity", "chat", "media"}
 INBOX = {"chat", "media", "notifications", "profile"}
+# This is a second login for chat_db, never a migration or backup owner.
+CHAT_READ_TABLES = (
+    "chats",
+    "direct_chats",
+    "memberships",
+    "user_blocks",
+    "read_receipts",
+    "chat_profiles",
+    "messages",
+    "message_reactions",
+    "media_assets",
+    "chat_events",
+    "chat_event_floors",
+)
+
+# Check effective privileges (including PUBLIC and column grants), both when
+# provisioning the login and before serving requests with it.
+CHAT_READ_GRANTS_SQL = f"""
+    WITH relations AS (
+        SELECT oid, relname IN ({", ".join(f"'{table}'" for table in CHAT_READ_TABLES)}) AS allowed
+        FROM pg_class WHERE relnamespace='public'::regnamespace
+                        AND relkind IN ('r','p','v','m','f')
+    )
+    SELECT has_schema_privilege('sc_chat_read', 'public', 'USAGE')
+       AND NOT has_schema_privilege('sc_chat_read', 'public', 'CREATE')
+       AND NOT has_database_privilege('sc_chat_read', current_database(), 'CREATE,TEMP')
+       AND (SELECT count(*) FROM relations WHERE allowed) = {len(CHAT_READ_TABLES)}
+       AND NOT EXISTS (
+           SELECT FROM relations
+           WHERE has_table_privilege('sc_chat_read', oid, 'SELECT') != allowed
+              OR (NOT allowed AND has_any_column_privilege('sc_chat_read', oid, 'SELECT'))
+              OR has_any_column_privilege('sc_chat_read', oid, 'INSERT,UPDATE,REFERENCES')
+              OR has_table_privilege('sc_chat_read', oid, 'DELETE,TRUNCATE,TRIGGER,MAINTAIN')
+       )
+"""
 SCHEMAS = Path(__file__).resolve().parents[3] / "migrations/services"
 if not SCHEMAS.is_dir():  # Non-editable install in the migration image.
     SCHEMAS = Path("migrations/services")
@@ -198,10 +233,7 @@ async def _schema(conn: asyncpg.Connection, name: str, existing: bool) -> None:
     require(found == set(tables(name)), f"Unexpected tables in {name}_db")
 
 
-async def _grant(conn: asyncpg.Connection, name: str) -> None:
-    role = f"sc_{name}"
-    db = f"{name}_db"
-    password = os.environ.get(f"SIMPLECHAT_{name.upper()}_PASSWORD", "")
+async def _login(conn: asyncpg.Connection, name: str, db: str, role: str, password: str) -> None:
     privileged = await conn.fetchval(
         """
         SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
@@ -216,6 +248,12 @@ async def _grant(conn: asyncpg.Connection, name: str) -> None:
     await conn.execute(f"ALTER ROLE {role} PASSWORD '{password}'")
     await conn.execute(f"ALTER ROLE {role} IN DATABASE {db} SET simplechat.service TO '{name}'")
     await conn.execute(f"REVOKE ALL ON DATABASE {db} FROM PUBLIC")
+
+
+async def _grant(conn: asyncpg.Connection, name: str) -> None:
+    role = f"sc_{name}"
+    db = f"{name}_db"
+    await _login(conn, name, db, role, os.environ[f"SIMPLECHAT_{name.upper()}_PASSWORD"])
     await conn.execute(f"GRANT CONNECT ON DATABASE {db} TO {role}")
     await conn.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
     await conn.execute(
@@ -225,6 +263,22 @@ async def _grant(conn: asyncpg.Connection, name: str) -> None:
         await conn.execute(f"GRANT SELECT, INSERT, DELETE ON service_outbox TO {role}")
     if name in INBOX:
         await conn.execute(f"GRANT SELECT, INSERT ON service_inbox TO {role}")
+
+
+async def _grant_chat_read(conn: asyncpg.Connection, password: str) -> None:
+    await _login(conn, "chat-read", "chat_db", "sc_chat_read", password)
+    # Reset old grants on upgrades, including tables removed from the allowlist.
+    await conn.execute(f"""
+        ALTER ROLE sc_chat_read IN DATABASE chat_db SET default_transaction_read_only TO on;
+        REVOKE ALL ON DATABASE chat_db FROM sc_chat_read;
+        REVOKE ALL ON SCHEMA public FROM sc_chat_read;
+        REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sc_chat_read;
+        REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM sc_chat_read;
+        GRANT CONNECT ON DATABASE chat_db TO sc_chat_read;
+        GRANT USAGE ON SCHEMA public TO sc_chat_read;
+        GRANT SELECT ON {", ".join(CHAT_READ_TABLES)} TO sc_chat_read;
+    """)
+    require(await conn.fetchval(CHAT_READ_GRANTS_SQL), "Unexpected grants for sc_chat_read")
 
 
 async def _transfer(
@@ -349,6 +403,12 @@ async def migrate(
         )
         require(not split or (legacy and not registered), "Expected an unsplit source database")
         require(not restore or (not legacy and not registered), "Restore requires a fresh cluster")
+        reader_password = os.getenv("SIMPLECHAT_CHAT_READ_PASSWORD") if "chat" in names else None
+        if reader_password:
+            require(
+                re.fullmatch("[0-9a-f]{64}", reader_password),
+                "Invalid login configuration for chat-read",
+            )
         for name in names:
             password = os.environ.get(f"SIMPLECHAT_{name.upper()}_PASSWORD", "")
             require(
@@ -380,6 +440,8 @@ async def migrate(
                     if restore:
                         await conn.execute(f"COMMENT ON DATABASE {name}_db IS 'SimpleChat/{name}'")
                     await _grant(conn, name)
+                    if name == "chat" and reader_password:
+                        await _grant_chat_read(conn, reader_password)
                     await admin.execute(
                         "INSERT INTO simplechat_databases(service) VALUES ($1) ON CONFLICT DO NOTHING",
                         name,
@@ -387,8 +449,11 @@ async def migrate(
                     print(f"{name}_db: {len(tables(name))} tables checked", flush=True)
             # Do not publish the cluster marker before every service transaction commits.
             await admin.execute("REVOKE CONNECT ON DATABASE simplechat FROM PUBLIC")
-            for name in names:
-                await admin.execute(f"REVOKE CONNECT ON DATABASE simplechat FROM sc_{name}")
+            logins = {f"sc_{name}": name for name in names}
+            if reader_password:
+                logins["sc_chat_read"] = "chat"
+            for role, name in logins.items():
+                await admin.execute(f"REVOKE CONNECT ON DATABASE simplechat FROM {role}")
                 require(
                     not await admin.fetchval(
                         """
@@ -398,9 +463,9 @@ async def migrate(
                     )
                 """,
                         ["simplechat", *(owner + "_db" for owner in TABLES if owner != name)],
-                        "sc_" + name,
+                        role,
                     ),
-                    f"Unexpected cross-database grants for sc_{name}",
+                    f"Unexpected cross-database grants for {role}",
                 )
 
 

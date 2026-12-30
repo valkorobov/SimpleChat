@@ -69,6 +69,20 @@ class Stack:
         if self.chat_workers not in (1, 2):
             raise ValueError("LOAD_CHAT_WORKERS must be 1 or 2")
         self.env["SIMPLECHAT_CHAT_WORKERS"] = str(self.chat_workers)
+        self.read_mode = os.getenv("LOAD_CHAT_READ", "off")
+        if self.read_mode not in ("off", "public", "snapshot", "both"):
+            raise ValueError("LOAD_CHAT_READ must be off, public, snapshot or both")
+        self.env.update(
+            SIMPLECHAT_CHAT_READ_OWNER="chat-read"
+            if self.read_mode in ("public", "both")
+            else "chat",
+            SIMPLECHAT_INBOX_SNAPSHOT_OWNER="chat-read"
+            if self.read_mode in ("snapshot", "both")
+            else "chat",
+        )
+        if self.read_mode != "off":
+            self.env["SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"] = secrets.token_hex(32)
+            self.env["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
         for key in (
             "REFRESH_KEY",
             "PROFILE_PASSWORD",
@@ -133,6 +147,8 @@ class Stack:
             "--profile",
             "observability",
         ]
+        if self.read_mode != "off":
+            self.command += ["--profile", "chat-read"]
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
         root = self.backend / "file-delivery-go"
         self.delivery_source = source_digest(
@@ -165,6 +181,18 @@ class Stack:
                     detail = detail.replace(value, "[redacted]")
             raise RuntimeError(f"Compose {args[0]} failed: {detail}")
         return process.stdout.decode().strip()
+
+    async def verify_readers(self):
+        services = (await self.compose("ps", "--status", "running", "--services")).splitlines()
+        if ("chat-read" in services) != (self.read_mode != "off"):
+            raise RuntimeError("Unexpected Chat Read process configuration")
+        for service, key in (
+            ("api", "SIMPLECHAT_CHAT_READ_OWNER"),
+            ("inbox", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"),
+        ):
+            actual = await self.compose("exec", "-T", service, "printenv", key)
+            if actual != self.env[key]:
+                raise RuntimeError(f"Unexpected {key} in {service}")
 
     async def port(self, name, number):
         address = await self.compose("port", name, str(number))
@@ -267,6 +295,7 @@ async def environment(
     group_calls=False,
     inbox_mode=None,
     inbox_diagnostics=False,
+    admission=False,
 ):
     stack = Stack(ratio, backend=backend)
     if inbox_diagnostics and stack.chat_workers != 1:
@@ -275,6 +304,8 @@ async def environment(
         stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
     if inbox_diagnostics:
         stack.command += ["-f", str(HERE / "inbox-diagnostics.yaml")]
+    elif admission and stack.send_concurrency:
+        stack.command += ["-f", str(HERE / "admission.yaml")]
     if group_calls:
         stack.command += ["-f", str(stack.backend / "livekit.compose.yaml")]
         stack.env.update(
@@ -303,6 +334,8 @@ async def environment(
         if group_calls:
             extra.append("livekit")
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
+        if stack.backend == BACKEND or stack.read_mode != "off":
+            await stack.verify_readers()
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
         certificate = await stack.compose(

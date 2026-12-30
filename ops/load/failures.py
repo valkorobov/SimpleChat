@@ -371,7 +371,7 @@ async def outages(stack, db, data, tls, endpoint, legacy, legacy_inbox):
             async with projection.transaction():
                 await projection.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
                 require(await read(route) == expected, f"Projection fallback failed: {owner}")
-        async with stopped(stack, "chat"):
+        async with stopped(stack, stack.env["SIMPLECHAT_INBOX_SNAPSHOT_OWNER"]):
             denied = await api.get("/v1/chats", headers=reader)
             require(denied.status_code == 503, "Inbox returned data without Chat authorization")
         require(await read("/v1/chats") == inbox, "Inbox changed after restarting Chat")

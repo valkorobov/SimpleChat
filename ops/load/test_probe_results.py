@@ -3,7 +3,7 @@
 import asyncio
 import json
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -13,6 +13,78 @@ import probe_results
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_enabled_readers_are_sampled_and_attributed(self):
+        trace = "e" * 32
+
+        async def compose(*args):
+            role = args[2]
+            return json.dumps({"_traces": {trace: "200 handler"}} if role == "chat-read" else {})
+
+        for mode in ("off", "snapshot", "public", "both"):
+            stack = SimpleNamespace(read_mode=mode, compose=compose)
+            after = await probe_results.diagnostics(stack)
+            self.assertEqual("chat-read" in after, mode != "off")
+            report = probe_results.difference(
+                dict.fromkeys(after, {}), after, {trace: ("history", 200)}
+            )
+            hop = "unknown" if mode == "off" else "chat-read 200 handler"
+            self.assertEqual(report["paths"], {f"history 200 / {hop}": 1})
+            self.assertNotIn(trace, json.dumps(report))
+
+    async def test_read_metrics_distinguish_methods_and_hide_private_paths(self):
+        async def app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200})
+
+        names = []
+        measured = inbox_probe.timing_app(app, lambda name, _: names.append(name))
+        for method, path, operation in (
+            ("GET", "/v1/chats/private/messages", "history"),
+            ("POST", "/v1/chats/private/messages", "write"),
+            ("GET", "/v1/chats/private/messages/secret/context", "context"),
+            ("GET", "/v1/chats/private/events", "events"),
+            ("POST", "/v1/chats/private/forward-origins", "origins"),
+            ("POST", "/internal/inbox/snapshot", "snapshot"),
+            ("POST", "/internal/inbox/snapshot-v2", "snapshot"),
+            ("GET", "/v1/chats", "list"),
+        ):
+            scope = {"type": "http", "method": method, "path": path, "headers": []}
+            await measured(scope, None, AsyncMock())
+            self.assertEqual(names.pop(), operation + ".http.200")
+
+    async def test_admission_wait_counts_only_the_current_window_and_releases_slots(self):
+        from simplechat.bootstrap.limits import SendAdmission
+        from simplechat.shared.errors import AppError
+
+        data = [(12, 8, 24)]  # Previous window.
+        with ExitStack() as stack, patch.object(inbox_probe, "_admission", data):
+            inbox_probe.instrument(stack)
+            gate = SendAdmission(1)
+            slot = asynccontextmanager(gate.enter)
+
+            async def waiting():
+                async with slot():
+                    pass
+
+            async with slot():
+                pending = asyncio.create_task(waiting())
+                await asyncio.sleep(0)
+                self.assertEqual(gate.waiting, 1)
+            await pending
+            self.assertFalse(gate.slots.locked())
+            with patch.object(gate, "waiting", 128), self.assertRaises(AppError):
+                async with slot():
+                    self.fail("admission should have been rejected")
+
+        result = probe_results.difference(
+            {"chat": {"_admission": data[:1]}}, {"chat": {"_admission": data}}
+        )["chat"]["admission"]
+        self.assertEqual(result["admitted"], 2)
+        self.assertEqual(result["rejected"], 1)
+        self.assertEqual(result["queued"], 1)
+        self.assertEqual(result["peak_active"], 1)
+        self.assertEqual(result["peak_waiting"], 128)
+        self.assertLess(result["max_s"], 12)
+
     async def test_timeout_keeps_last_io_hop_and_discards_ids_and_payload(self):
         trace = "f" * 32
 
@@ -83,6 +155,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
                 return_value=[
                     {
                         "datname": "chat_db",
+                        "usename": "sc_chat_read",
                         "state": "active",
                         "wait_event_type": "Lock",
                         "wait_event": "advisory",
@@ -100,6 +173,8 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("query", db.fetch.await_args.args[0])
         self.assertEqual(results["postgres"]["chat_db"]["blocked"], 1)
         self.assertEqual(results["postgres"]["chat_db"]["active Lock.advisory"], 1)
+        self.assertEqual(results["postgres"]["sc_chat_read"]["active Lock.advisory"], 1)
+        self.assertNotIn("sc_chat", results["postgres"])
 
     async def test_insert_probe_rolls_back_even_when_trigger_missing(self):
         tx = AsyncMock()

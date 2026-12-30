@@ -64,6 +64,8 @@ Inbox получает актуальные счётчики у Chat при пе
 
 `pg_dump` запускается с `--no-owner --no-acl`. После успешной проверки объектов и до старта сервисов примените права заново на целевой БД. Для этого используйте **отдельный кластер PostgreSQL**. Команда меняет пароли ролей во всём кластере. Задайте `SIMPLECHAT_DATABASE_URL` владельца таблиц с правом создания ролей и переменные `SIMPLECHAT_IDENTITY_PASSWORD`, `SIMPLECHAT_CHAT_PASSWORD`, `SIMPLECHAT_REALTIME_PASSWORD`, `SIMPLECHAT_NOTIFICATIONS_PASSWORD`, `SIMPLECHAT_MEDIA_PASSWORD`, `SIMPLECHAT_PROFILE_PASSWORD`, `SIMPLECHAT_INBOX_PASSWORD` из секретов целевого стенда. После успешной проверки в чистом кластере переименуйте каждую базу `simplechat_restore_drill_<сервис>` в `<сервис>_db`, оставив служебную базу `simplechat` пустой. Не заменяйте существующие базы. Задайте URL служебной базы и из каталога `backend` выполните `.venv/bin/python -m simplechat.bootstrap.databases --restore` для сверки историй и выдачи прав. Для старых одиночных архивов переименуйте восстановленную БД в `simplechat` в отдельном кластере, примените `.venv/bin/alembic upgrade head` и запустите `.venv/bin/python -m simplechat.bootstrap.databases --split`. Проверьте, что `sc_notifications` читает `push_jobs`, а подключение к `chat_db` завершается отказом. Все последующие запуски мигратора выполняются без `--restore` и `--split`.
 
+Если планируете запускать Chat Read, перед `--restore` или `--split` передайте мигратору также `SIMPLECHAT_CHAT_READ_PASSWORD` из секретов целевого стенда. У [читателя](../../docs/databases.md) отдельный логин `sc_chat_read` в той же `chat_db`. Состав архива остаётся прежним. Перед открытием входа проверьте, что этот логин читает `messages`, а запросы к `service_outbox` и запись в `messages` завершаются отказом.
+
 ## Автоматизированное учение
 
 Из корня репозитория можно проверить перенос и восстановление на одноразовых контейнерах Docker. Сначала соберите локальный образ MinIO для проекта по умолчанию.
@@ -100,7 +102,7 @@ simplechat_compose() { docker compose --project-directory backend -f backend/com
 simplechat_compose build migrate minio storage-init file-delivery calls
 simplechat_compose stop web api
 # После завершения активных заданий и проверки очередей
-simplechat_compose stop identity chat realtime calls presence media notifications file-delivery profile inbox
+simplechat_compose stop identity chat chat-read realtime calls presence media notifications file-delivery profile inbox
 snapshot="$HOME/Library/Application Support/SimpleChat/cutover/$(date -u +%Y%m%dT%H%M%SZ)"
 key="$HOME/.config/simplechat/cutover.key"
 backend/.venv/bin/python ops/backup/cutover.py capture "$snapshot" --key "$key"
@@ -120,6 +122,8 @@ backend/.venv/bin/python ops/backup/cutover.py compare "$snapshot" --key "$key"
 simplechat_compose exec -T db psql -X -U simplechat -d simplechat -c 'TABLE simplechat_databases'
 # При работающем Collector задайте SIMPLECHAT_OTLP_ENDPOINT=http://collector:4318
 simplechat_compose up -d --wait identity chat realtime calls presence media notifications file-delivery profile inbox
+# Если хотя бы один маршрут назначен Chat Read
+# simplechat_compose up -d --wait chat-read
 backend/.venv/bin/python ops/check-cutover.py
 simplechat_compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --all-groups --describe
 ```

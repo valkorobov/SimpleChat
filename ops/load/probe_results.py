@@ -93,25 +93,27 @@ async def probe_database(stack, result):
     async def poll():
         while not stop.is_set():
             rows = await db.fetch("""
-                SELECT datname, state, wait_event_type, wait_event,
+                SELECT datname, usename, state, wait_event_type, wait_event,
                        CASE WHEN wait_event_type = 'Lock'
                             THEN cardinality(pg_blocking_pids(pid)) > 0 ELSE false END AS blocked,
                        extract(epoch FROM clock_timestamp() - xact_start)::float AS age
                 FROM pg_stat_activity
                 WHERE datname IN ('chat_db', 'identity_db')
-                  AND usename IN ('sc_chat', 'sc_identity') AND state <> 'idle'
+                  AND usename IN ('sc_chat', 'sc_chat_read', 'sc_identity') AND state <> 'idle'
             """)
             observations["samples"] += 1
             for row in rows:
-                counters = observations.setdefault(row["datname"], Counter())
                 wait = row["wait_event_type"] or "running"
                 if row["wait_event"]:
                     wait += "." + row["wait_event"]
-                counters[row["state"] + " " + wait] += 1
-                counters["blocked"] += int(row["blocked"])
-                counters["oldest_transaction_s"] = max(
-                    counters["oldest_transaction_s"], row["age"] or 0
-                )
+                # Preserve the totals per database while separating the two logins.
+                for key in (row["datname"], row["usename"]):
+                    counters = observations.setdefault(key, Counter())
+                    counters[row["state"] + " " + wait] += 1
+                    counters["blocked"] += int(row["blocked"])
+                    counters["oldest_transaction_s"] = max(
+                        counters["oldest_transaction_s"], row["age"] or 0
+                    )
             try:
                 await asyncio.wait_for(stop.wait(), 0.2)
             except TimeoutError:
@@ -130,7 +132,10 @@ async def diagnostics(stack):
         raw = await stack.compose("exec", "-T", role, "cat", "/tmp/inbox-metrics.json")
         return role, json.loads(raw)
 
-    return dict(await asyncio.gather(read("chat"), read("inbox"), read("identity")))
+    roles = ["chat", "inbox", "identity"]
+    if stack.read_mode != "off":
+        roles.append("chat-read")
+    return dict(await asyncio.gather(*(read(role) for role in roles)))
 
 
 def difference(before, after, traces=None):
@@ -158,6 +163,18 @@ def difference(before, after, traces=None):
                 p99=lag[ceil(0.99 * len(lag)) - 1],
                 max=lag[-1],
             )
+        admissions = values.get("_admission", [])[len(previous.get("_admission", [])) :]
+        if admissions:
+            waits = sorted(seconds for seconds, _, _ in admissions)
+            metrics["admission"] = {
+                "admitted": sum(active > 0 for _, active, _ in admissions),
+                "rejected": sum(active == 0 for _, active, _ in admissions),
+                "queued": sum(active > 0 and waiting > 0 for _, active, waiting in admissions),
+                "peak_active": max(active for _, active, _ in admissions),
+                "peak_waiting": max(waiting for _, _, waiting in admissions),
+                "p95_s": waits[ceil(0.95 * len(waits)) - 1],
+                "max_s": waits[-1],
+            }
         samples = Counter(values.get("_cpu", {})) - Counter(previous.get("_cpu", {}))
         if samples:
             stages = Counter()
@@ -174,8 +191,8 @@ def difference(before, after, traces=None):
         for trace, (operation, status) in traces.items():
             # Missing upstream evidence is distinct from a known timeout.
             chain = [f"{operation} {status}"]
-            for role in ("inbox", "chat", "identity"):
-                hop = after[role].get("_traces", {}).get(trace)
+            for role in ("inbox", "chat", "chat-read", "identity"):
+                hop = after.get(role, {}).get("_traces", {}).get(trace)
                 if hop:
                     chain.append(f"{role} {hop}")
             if len(chain) == 1:

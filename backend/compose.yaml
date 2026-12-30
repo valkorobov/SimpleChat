@@ -67,6 +67,7 @@ services:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
       SIMPLECHAT_IDENTITY_PASSWORD: ${SIMPLECHAT_IDENTITY_PASSWORD:-}
       SIMPLECHAT_CHAT_PASSWORD: ${SIMPLECHAT_CHAT_PASSWORD:-}
+      SIMPLECHAT_CHAT_READ_PASSWORD: ${SIMPLECHAT_CHAT_READ_PASSWORD:-}
       SIMPLECHAT_NOTIFICATIONS_PASSWORD: ${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}
       SIMPLECHAT_REALTIME_PASSWORD: ${SIMPLECHAT_REALTIME_PASSWORD:-}
       SIMPLECHAT_MEDIA_PASSWORD: ${SIMPLECHAT_MEDIA_PASSWORD:-}
@@ -86,6 +87,7 @@ services:
       SIMPLECHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_PROFILE_RPC_KEY:-}
       SIMPLECHAT_FILES_IDENTITY_RPC_KEY: ${SIMPLECHAT_FILES_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_INBOX_IDENTITY_RPC_KEY: ${SIMPLECHAT_INBOX_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY: ${SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-}
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_identity:${SIMPLECHAT_IDENTITY_PASSWORD:-}@db/identity_db
@@ -121,6 +123,24 @@ services:
     depends_on:
       <<: *required
       storage-init: {condition: service_completed_successfully}
+
+  chat-read:
+    profiles: [chat-read]
+    image: *backend
+    pull_policy: never
+    networks: [default, telemetry]
+    healthcheck: *http-health
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    environment:
+      <<: *http-env
+      SIMPLECHAT_SERVICE: chat-read
+      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_chat_read:${SIMPLECHAT_CHAT_READ_PASSWORD:-}@db/chat_db
+      SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY: ${SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY:-}
+      SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
+      SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
+      SIMPLECHAT_FORWARDING: ${SIMPLECHAT_FORWARDING:-0}
+      SIMPLECHAT_VOICE_MESSAGES: ${SIMPLECHAT_VOICE_MESSAGES:-0}
 
   storage-init:
     build: {context: ., dockerfile: Dockerfile.minio, target: provision}
@@ -172,6 +192,7 @@ services:
       <<: *env
       SIMPLECHAT_SERVICE: inbox
       SIMPLECHAT_INBOX_SNAPSHOT: ${SIMPLECHAT_INBOX_SNAPSHOT:-v1}
+      SIMPLECHAT_INBOX_SNAPSHOT_OWNER: ${SIMPLECHAT_INBOX_SNAPSHOT_OWNER:-chat}
       SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
       SIMPLECHAT_FORWARDING: ${SIMPLECHAT_FORWARDING:-0}
       SIMPLECHAT_VOICE_MESSAGES: ${SIMPLECHAT_VOICE_MESSAGES:-0}
@@ -292,13 +313,24 @@ services:
 
   api:
     image: caddy:2-alpine
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$SIMPLECHAT_CHAT_READ_OWNER" in
+          chat|chat-read) ;;
+          *) echo "Invalid SIMPLECHAT_CHAT_READ_OWNER" >&2; exit 1 ;;
+        esac
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
+      SIMPLECHAT_CHAT_READ_OWNER: ${SIMPLECHAT_CHAT_READ_OWNER:-chat}
       SIMPLECHAT_PROFILE_OWNER: ${SIMPLECHAT_PROFILE_OWNER:-profile}
       SIMPLECHAT_INBOX_OWNER: ${SIMPLECHAT_INBOX_OWNER:-inbox}
       SIMPLECHAT_FILES_OWNER: ${SIMPLECHAT_FILES_OWNER:-file-delivery}
     depends_on:
       identity: {condition: service_healthy}
       chat: {condition: service_healthy}
+      chat-read: {condition: service_healthy, required: false}
       notifications: {condition: service_healthy}
       media: {condition: service_healthy}
       realtime: {condition: service_healthy}
