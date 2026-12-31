@@ -127,6 +127,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 В [профиле PostgreSQL на Raspberry Pi 4B](ops/load/REPORT.md#postgresql-и-диск-на-raspberry-pi-4b) создание сегмента WAL на SD задерживало COMMIT до 3,20 с и занимало все четыре места Chat Write. Во втором минутном контроле список чатов трижды вернул 503. По [плану](docs/postgres-io-plan.md) предстоит локализовать эти ошибки, повторить контрольную серию и при наличии SSD проверить размещение тестовых PostgreSQL и Kafka.
 
+Выполнили [сравнение трёх схем PostgreSQL](docs/postgres-topology-plan.md) на Raspberry Pi. Оставляем общий экземпляр. У выделенного Chat пик задержки вернулся при создании следующего файла WAL на той же SD-карте. [Замеры и ограничения](ops/load/REPORT.md#отдельный-postgresql-для-chat). Следующие проверки — SSD и время получения списка чатов через Chat Read.
+
 Для Raspberry Pi 4B сократили опрос пустых очередей, разделили загрузку зависимостей сервисов и добавили [повторяемые замеры](ops/load/README.md#сравнение-версий-на-raspberry-pi). [После обновления с закрытой вкладкой](ops/load/REPORT.md#raspberry-pi-4b-с-закрытой-вкладкой) медиана CPU составила 31,18% одного ядра (−20,8% к исходной серии), число транзакций снизилось на 36,8%. [Цель по CPU](docs/resource-optimization-plan.md) достигнута.
 
 [Calls выделен в отдельный сервис на Python](docs/calls-service-plan.md). Он управляет звонками и сигнализацией WebRTC. Основное соединение с чатами и доставка `call.changed` остались в Realtime. [Замеры до и после разделения на MacBook](docs/calls-service-plan.md#5-замеры-на-macbook) служат основанием для решения о Go.

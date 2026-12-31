@@ -73,27 +73,55 @@ def correlate(storage, rows, linux):
             row["commit_waits"].append(waits)
             intervals.append((begin, end, pid, waits))
 
+    # Process IDs are local to PostgreSQL containers. Only the Chat cluster
+    # can own this command; never follow blockers across instance boundaries.
+    if "instances" in storage:
+        expected = storage["instances"].keys()
+        if storage["chat_instance"] not in expected or any(
+            sample["instances"].keys() != expected for sample in storage["samples"]
+        ):
+            raise ValueError("Unexpected PostgreSQL instance in trace")
+        ambiguous_count = 0
+        for name in storage["instances"]:
+            samples = [sample["instances"][name] for sample in storage["samples"]]
+            ambiguous_count += match_activity(
+                samples, intervals if linux and name == storage["chat_instance"] else ()
+            )
+    else:
+        ambiguous_count = match_activity(storage["samples"], intervals if linux else ())
+    storage["coverage"] = {
+        "linux_clock": linux,
+        "requests": len(rows),
+        "writes": len(writes),
+        "missing_writes": missing,
+        "ring_at_capacity": len(writes) >= 2048,
+        "commits": len(intervals),
+        "sampled_commits": sum(bool(waits) for _, _, _, waits in intervals),
+        "ambiguous_processes": ambiguous_count,
+    }
+
+
+def match_activity(samples, intervals):
     # A sampled PID that has changed owner at any point in this short run
     # is ambiguous. Keep the aggregate, never attribute it to a transaction.
     lifetimes = defaultdict(set)
-    for sample in storage["samples"]:
+    for sample in samples:
         for row in sample.get("activity", []):
             lifetimes[row["pid"]].add(row["backend_start_us"])
     reused = {pid for pid, times in lifetimes.items() if len(times) != 1 or None in times}
-    for sample in storage["samples"]:
+    for sample in samples:
         if "activity" not in sample:
             continue
         processes = {row["pid"]: row for row in sample.pop("activity")}
         a, b = sample["activity_start_us"], sample["activity_end_us"]
         matching = {}
-        if linux:
-            # Require the entire query interval to lie within this COMMIT.
-            for begin, end, pid, waits in intervals:
-                if begin <= a and b <= end and pid not in reused and pid in processes:
-                    process = processes[pid]
-                    if process["role"] == "sc_chat_write" and process["state"] == "active":
-                        waits[process["wait"]] += 1
-                        matching[pid] = waits
+        # Require the entire query interval to lie within this COMMIT.
+        for begin, end, pid, waits in intervals:
+            if begin <= a and b <= end and pid not in reused and pid in processes:
+                process = processes[pid]
+                if process["role"] == "sc_chat_write" and process["state"] == "active":
+                    waits[process["wait"]] += 1
+                    matching[pid] = waits
         sample["waits"] = Counter(
             (r["role"] or r["backend_type"]) + "/" + (r["state"] or "-") + "/" + r["wait"]
             for r in processes.values()
@@ -104,16 +132,7 @@ def correlate(storage, rows, linux):
             if r["blockers"]
             for path in chain(r, processes, matching)
         )
-    storage["coverage"] = {
-        "linux_clock": linux,
-        "requests": len(rows),
-        "writes": len(writes),
-        "missing_writes": missing,
-        "ring_at_capacity": len(writes) >= 2048,
-        "commits": len(intervals),
-        "sampled_commits": sum(bool(waits) for _, _, _, waits in intervals),
-        "ambiguous_processes": len(reused),
-    }
+    return len(reused)
 
 
 @asynccontextmanager
@@ -150,9 +169,10 @@ async def storage_window(options, stack, result, load):
             for sample in storage["samples"]:
                 if phases["offer"] <= sample["start_us"] <= phases["responses"]:
                     postgres["samples"] += 1
-                    for label, count in sample["waits"].items():
-                        role, state, wait = label.split("/")
-                        postgres.setdefault(role, Counter())[state + " " + wait] += count
+                    for db in sample.get("instances", {"db": sample}).values():
+                        for label, count in db["waits"].items():
+                            role, state, wait = label.split("/")
+                            postgres.setdefault(role, Counter())[state + " " + wait] += count
             coverage = storage["coverage"]
             coverage["missing_requests"] = sum(
                 sum(counts.values()) for counts in load.result()["operations"].values()

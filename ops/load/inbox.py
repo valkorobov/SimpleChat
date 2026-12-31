@@ -15,6 +15,7 @@ import host_guard
 import httpx
 import remote_load
 import session_metrics
+import topology
 from client_metrics import Traffic, observe_pool, verify_window
 from fixture import environment, verify_inbox_mode, writer_metadata
 from probe_results import (
@@ -30,6 +31,7 @@ from reads import directory, require
 from run import Load, summary
 from send_audit import reconcile, replay, wait_for_writers
 from storage_analysis import storage_window
+from topology_window import checkpoints, notification_tail, wait_checkpoints, warmup_activity
 from window_metrics import Timeline
 
 MODES = ("v1", "v2", "v2-preview")
@@ -68,6 +70,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("--list-samples", type=int, default=40)
     parser.add_argument("--idle-seconds", type=int, default=0)
+    parser.add_argument("--storage-settle-seconds", type=int, default=0)
     parser.add_argument(
         "--guard-simplechat", action="store_true", help="Check reference containers between windows"
     )
@@ -75,6 +78,12 @@ def parse_args(argv=None):
     parser.add_argument("--diagnostics", action="store_true")
     parser.add_argument("--storage", action="store_true", help="Storage control window")
     parser.add_argument("--storage-diagnostics", action="store_true")
+    parser.add_argument("--storage-topology", choices=tuple(topology.BUDGETS))
+    parser.add_argument(
+        "--after-checkpoint",
+        action="store_true",
+        help="Wait for a natural checkpoint between two diagnostic rounds",
+    )
     parser.add_argument("--storage-interval-ms", type=int, default=100, choices=(100, 200))
     parser.add_argument(
         "--publication",
@@ -106,6 +115,22 @@ def parse_args(argv=None):
     if args.remote_generator and (args.recover or {"capacity", "lists"} & set(args.cases)):
         parser.error("Use a local generator for recovery and list-only scenarios")
     args.storage |= args.storage_diagnostics
+    if args.storage_topology and not args.storage:
+        parser.error("--storage-topology requires --storage or --storage-diagnostics")
+    if args.storage_settle_seconds and (
+        not args.storage_topology or not 1 <= args.storage_settle_seconds <= 120
+    ):
+        parser.error("Use 1–120 settle seconds only for PostgreSQL topologies")
+    if args.after_checkpoint and not (
+        args.storage_topology
+        and args.storage_diagnostics
+        and args.pairs == 2
+        and args.cases == ["write"]
+        and len(rates) == 1
+    ):
+        parser.error(
+            "--after-checkpoint requires two topology diagnostic rounds of write at one rate"
+        )
     if args.storage and (
         args.storage_diagnostics != args.diagnostics
         or (args.remote_generator and not args.guard_simplechat)
@@ -140,6 +165,7 @@ class DiagnosticLoad(Load):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.traffic = Traffic()
+        self.list_failures = []
         self.remote_result = None
 
     async def api(self, user, path, **kwargs):
@@ -177,7 +203,7 @@ class DiagnosticLoad(Load):
                 await asyncio.sleep(max(0, begin + i / 4 - clock()))
                 jobs.create_task(lookup(i))
 
-    async def writes(self, case, seconds, profiles, rate=20, *, strict=False):
+    async def writes(self, case, seconds, profiles, rate=20, *, strict=False, on_responses=None):
         self.traffic.begin = clock()
         async with asyncio.TaskGroup() as jobs:
             jobs.create_task(
@@ -187,10 +213,17 @@ class DiagnosticLoad(Load):
                     seconds,
                     private_only=case in ("private", "single"),
                     retry_at=min(1, rate - 1),
+                    pad=on_responses is None,
                 )
             )
             if case in ("search", "combined", "staggered"):
                 jobs.create_task(self.search(profiles, seconds))
+        if on_responses:
+            # Signal completion as soon as the last request returns, even
+            # if the load generator still owes a fraction of a second.
+            on_responses()
+            await asyncio.sleep(max(0, self.traffic.begin + seconds - clock()))
+            self.metrics[case + ".elapsed"][-1] = clock() - self.traffic.begin
         if len(self.accepted) != rate * seconds:
             self.errors["incomplete_workload"] += 1
         verify_window(self, case, seconds, rate, strict)
@@ -200,6 +233,7 @@ class DiagnosticLoad(Load):
             return self.remote_result | {"errors": dict(self.errors)}
         return {
             "accepted": len(self.accepted),
+            **({"list_failures": self.list_failures} if self.list_failures else {}),
             "retries": self.retries,
             "client": self.traffic.report(self.sends),
             "http": dict(self.statuses),
@@ -375,6 +409,9 @@ def check_warmup(report, warmup, pair, mode, case):
             "operations": dict(warmup.operations),
             "errors": dict(warmup.errors),
         }
+        data = getattr(warmup, "remote_result", None) or {}
+        if failures := data.get("list_failures") or getattr(warmup, "list_failures", None):
+            report["warmup_failure"]["list_failures"] = failures
         raise RuntimeError(f"Warmup failed: {dict(warmup.errors)}")
 
 
@@ -554,6 +591,7 @@ async def measure(options, report):
             storage=options.storage,
             guard_simplechat=options.guard_simplechat,
             storage_diagnostics=options.storage_diagnostics,
+            storage_topology=options.storage_topology,
         ) as (
             db,
             data,
@@ -568,6 +606,11 @@ async def measure(options, report):
         if options.storage:
             reference_state = stack.reference_state
             report["storage_meta"] = stack.storage_meta
+            if options.storage_topology:
+                report["storage_topology"] = options.storage_topology
+                report["storage_settle_seconds"] = options.storage_settle_seconds
+                if options.storage_settle_seconds:
+                    await asyncio.sleep(options.storage_settle_seconds)
             require(
                 stack.send_concurrency == 4
                 and stack.chat_workers == 1
@@ -613,6 +656,10 @@ async def measure(options, report):
         ids = [UUID(data[1][1]), *(UUID(v) for v in data[1][51:])]
         target = 0
         for pair, mode, cases in schedule(options):
+            if options.after_checkpoint and pair == 2:
+                # Require a completion after the first window has fully drained.
+                baseline = await checkpoints(stack)
+                report["checkpoint_wait"] = await wait_checkpoints(stack, baseline)
             print(f"Round {pair}, {mode}: {', '.join(cases)}", flush=True)
             # Storage rounds repeat v1 on the same warm project, including Inbox.
             await switch(stack, mode, bool(report["runs"]) and not options.storage)
@@ -620,7 +667,10 @@ async def measure(options, report):
             roles = (*stack.pool_limits, "inbox", "identity")
             if stack.session_mode == "go":
                 roles += ("session",)
-            async with observers(stack, memory_roles=roles) as snapshot:
+            async with (
+                host_guard.observe_databases(stack),
+                observers(stack, memory_roles=roles) as snapshot,
+            ):
 
                 async def run(case, reads=None, *, pair=pair, mode=mode, rate=None):
                     nonlocal target
@@ -642,7 +692,10 @@ async def measure(options, report):
                             session_before = await session_metrics.counters(stack)
                         if activity:
                             marker = await session_metrics.reset_activity(stack, data[0])
-                        async with storage_window(options, stack, result, load) as probe:
+                        async with (
+                            notification_tail(stack, result) as tail,
+                            storage_window(options, stack, result, load) as probe,
+                        ):
                             async with (
                                 host_guard.protect(
                                     stack, None if options.storage else reference_state
@@ -664,7 +717,12 @@ async def measure(options, report):
                                     await read_lists(load, case, reads, reference)
                                 elif options.remote_generator:
                                     generator = await remote_load.generate(
-                                        load, case, options.seconds, rate, options.strict
+                                        load,
+                                        case,
+                                        options.seconds,
+                                        rate,
+                                        options.strict,
+                                        on_responses=tail.start if tail else None,
                                     )
                                 else:
                                     await load.writes(
@@ -673,6 +731,7 @@ async def measure(options, report):
                                         profiles,
                                         rate,
                                         strict=options.strict,
+                                        on_responses=tail.start if tail else None,
                                     )
                                 if probe:
                                     await probe.snapshot("responses")
@@ -680,6 +739,10 @@ async def measure(options, report):
                                 target = await finish_writes(
                                     stack, load, result, timeline, options.recover, probe
                                 )
+                                if tail:
+                                    await tail.finish(target)
+                        if tail and options.remote_generator:
+                            tail.adjust_clock(result["storage"]["clock"])
                         gate = result["admission"] = admission.measurement(
                             counters, await admission.capture(stack)
                         )
@@ -768,7 +831,12 @@ async def measure(options, report):
                     await settle(stack, target)
                     warmup = DiagnosticLoad(http, data, tls, endpoint)
                     if options.remote_generator:
-                        warmup.remote_result = await remote_load.request("warmup", None)
+                        async with (
+                            warmup_activity(stack, report)
+                            if options.storage_settle_seconds
+                            else nullcontext()
+                        ):
+                            warmup.remote_result = await remote_load.request("warmup", None)
                         warmup.errors.update(warmup.remote_result["errors"])
                         warmup.operations = warmup.remote_result["operations"]
                     else:

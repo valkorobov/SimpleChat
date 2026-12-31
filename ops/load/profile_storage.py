@@ -8,7 +8,9 @@ from pathlib import Path
 from statistics import median
 
 import profile_chat
+import topology
 from compare_chat_read import require
+from read_metrics import postgres_usage
 from run import summary
 from storage_totals import elapsed_ms, totals
 
@@ -101,6 +103,14 @@ def observations(row, device):
     phases = storage["phases"]
     origin = phases["offer"]
     samples = storage["samples"]
+    if "instances" in storage:
+        # Match against the Chat cluster only. Disk timing still comes from
+        # the single host-wide observation taken just before parallel probes.
+        samples = [
+            s["instances"][storage["chat_instance"]]
+            | {"start_us": s["start_us"], "disk": s["disk"]}
+            for s in samples
+        ]
     writes = [r for r in row["requests_us"] if r["operation"] in ("send", "retry")]
     slots = []
     commits = []
@@ -215,12 +225,46 @@ def by_phase(storage, device):
             "chat_commits": pg["database"]["chat_db"]["xact_commit"],
             "notifications_commits": pg["database"]["notifications_db"]["xact_commit"],
         }
+        if "instances" in delta:
+            output[start]["wal_bytes_by_instance"] = {
+                name: data["insert_lsn"] for name, data in delta["instances"].items()
+            }
     clock = storage["clock"]
     origin = phases["offer"]
     output["generator_ms"] = [
         elapsed_ms(clock[k], origin) for k in ("estimated_start_us", "estimated_end_us")
     ]
     return output
+
+
+def checkpoint_summary(events, origin):
+    if events is None:
+        return None
+    return [{"at_ms": elapsed_ms(e["at_us"], origin), "event": e["event"]} for e in events]
+
+
+def tail_summary(pg):
+    return {
+        "wal": pg["wal"],
+        "checkpointer": pg["checkpointer"],
+        "wal_io": pg["io"]["wal"],
+        "wal_init_io": pg["io"].get("wal_init"),
+    }
+
+
+def instance_observations(storage, tail):
+    origin, end = storage["phases"]["offer"], storage["phases"]["responses"]
+    by_service = {}
+    for service, config in storage["instances"].items():
+        samples = [s["instances"][service] for s in storage["samples"]]
+        by_service[service] = {
+            "waits": wait_counts(samples, origin, end, "waits"),
+            "chains": wait_counts(samples, origin, end, "chains"),
+            "wal_init_sync": wal_initialization(samples, origin, end),
+            "checkpoint_events": checkpoint_summary(config["checkpoint_events"], origin),
+            "through_tail": tail_summary(tail["instances"][service]),
+        }
+    return by_service
 
 
 def window(row, profile, device):
@@ -231,6 +275,10 @@ def window(row, profile, device):
     require(row["milliseconds"]["schedule"]["p95"] <= 50, "Generator arrived late")
     require(d["disk"][device]["write_bytes"] is not None, "Missing disk counters")
     settings = storage["settings"]
+    chat_pg = d["pg"]
+    if "instances" in storage:
+        require(not d["reset"], "Counter reset during topology benchmark")
+        chat_pg = d["instances"][storage["chat_instance"]]
     require(
         all(settings[k] == "on" for k in ("fsync", "synchronous_commit", "full_page_writes")),
         "Durability mismatch",
@@ -265,9 +313,14 @@ def window(row, profile, device):
         "safety": row["host"],
         "reference": row["reference"],
         "phases": by_phase(storage, device),
-        "segment_offset_bytes": d["pg"]["start_bytes"]["insert_lsn"] % settings["segment_bytes"],
+        "segment_offset_bytes": chat_pg["start_bytes"]["insert_lsn"] % settings["segment_bytes"],
         "storage": d,
     }
+    if "postgres_limits" in row:
+        stats["postgres_usage"] = postgres_usage(row)
+    for key in ("notification_tail", "list_failures"):
+        if key in row:
+            stats[key] = row[key]
     if "coverage" in storage:
         coverage = storage["coverage"]
         require(
@@ -279,13 +332,8 @@ def window(row, profile, device):
             "Unmatched write probes",
         )
         stats["probe"] = observations(row, device)
-        stats["probe"]["checkpoint_events"] = (
-            None
-            if storage["checkpoint_events"] is None
-            else [
-                {"at_ms": elapsed_ms(e["at_us"], phases["offer"]), "event": e["event"]}
-                for e in storage["checkpoint_events"]
-            ]
+        stats["probe"]["checkpoint_events"] = checkpoint_summary(
+            storage["checkpoint_events"], phases["offer"]
         )
         for op in ("send", "list"):
             if op in profile:
@@ -296,17 +344,89 @@ def window(row, profile, device):
                 }
         # A second view gives lagging counters time to catch up, includes
         # reconciliation and drain, and cannot be charged solely to the clients.
-        tail = totals(storage, "offer", "probe_end")["pg"]
-        stats["probe"]["through_tail"] = {
-            "wal": tail["wal"],
-            "checkpointer": tail["checkpointer"],
-            "wal_io": tail["io"]["wal"],
-            "wal_init_io": tail["io"].get("wal_init"),
-        }
+        tail = totals(storage, "offer", "probe_end")
+        stats["probe"]["through_tail"] = tail_summary(tail["pg"])
+        if "instances" in storage:
+            stats["probe"]["instances"] = instance_observations(storage, tail)
     return stats
 
 
+def topology_metadata(report):
+    mode = report.get("storage_topology")
+    meta = report["storage_meta"]
+    require(
+        meta.get("topology") == mode
+        and all(("instances" in row["storage"]) == bool(mode) for row in report["runs"]),
+        "Unverified PostgreSQL topology",
+    )
+    if not mode:
+        return {}
+    expected = topology.instances(mode)
+    chat = topology.destination(mode, "chat")
+    require(meta["instances"].keys() == expected.keys(), "Unexpected PostgreSQL instances")
+    settings = {}
+    for row in report["runs"]:
+        storage = row["storage"]
+        require(
+            storage["chat_instance"] == chat
+            and storage["instances"].keys() == expected.keys()
+            and storage["settings"] == storage["instances"][chat]["settings"],
+            "Unexpected Chat instance",
+        )
+        for service, owners in expected.items():
+            spec = storage["instances"][service]
+            config = spec["settings"]
+            require(
+                set(owners) == set(spec["owners"]) == set(meta["instances"][service]["owners"])
+                and settings.setdefault(service, config) == config
+                and all(
+                    config[k] == "on" for k in ("fsync", "synchronous_commit", "full_page_writes")
+                ),
+                "Inconsistent database owners or settings",
+            )
+    result = {"storage_topology": mode, "instance_settings": settings, "chat_instance": chat}
+    result["storage_settle_seconds"] = report.get("storage_settle_seconds", 0)
+    result["warmup_activity"] = report.get("warmup_activity", [])
+    result["warmup_http_ms"] = [
+        row["client"]["milliseconds_by_status"] for row in report.get("warmup", [])
+    ]
+    if "checkpoint_wait" in report:
+        wait = report["checkpoint_wait"]
+        require(
+            wait["done"].keys() == expected.keys()
+            and all(n >= 0 for n in wait["done"].values())
+            and wait["complete"] == all(wait["done"].values()),
+            "Inconsistent checkpoint counts",
+        )
+        result["checkpoint_wait"] = wait
+    return result
+
+
 def summarize(report, *, stopped=False):
+    if stopped and "warmup_failure" in report and not report["runs"]:
+        meta = report["storage_meta"]
+        require(
+            not report["complete"]
+            and not report["passed"]
+            and report["generator"] == "ssh"
+            and meta["guarded"]
+            and meta["cleaned"]
+            and meta["reference_unchanged"]
+            and report["warmup_failure"]["errors"],
+            "Unverified warmup failure",
+        )
+        return {
+            "stand": meta,
+            "started_utc": report["started_utc"],
+            "finished_utc": report["finished_utc"],
+            "storage_topology": report.get("storage_topology"),
+            "warmup_failure": report["warmup_failure"],
+            "storage_settle_seconds": report.get("storage_settle_seconds", 0),
+            "warmup_activity": report.get("warmup_activity", []),
+            "complete": False,
+            "passed": False,
+            "windows": [],
+        }
     if stopped:
         # A failed HTTP status stops the series before final Kafka verification.
         # Such a window must never enter a comparison, even if all sends succeeded.
@@ -331,7 +451,8 @@ def summarize(report, *, stopped=False):
         "Unverified stand or reference application",
     )
     device = meta["volumes"]["physical"]
-    return {
+    result = {
+        **topology_metadata(report),
         "session": report["session"],
         "config": {
             key: report[key]
@@ -364,6 +485,14 @@ def summarize(report, *, stopped=False):
             for row, profile in zip(report["runs"], profiles, strict=True)
         ],
     }
+    if report.get("storage_topology") and "idle" in report:
+        idle = report["idle"]
+        result["idle"] = {
+            "seconds": idle["seconds"],
+            "host": idle["host"],
+            "postgres_usage": postgres_usage(idle),
+        }
+    return result
 
 
 def pair_changes(a, b):
@@ -374,6 +503,7 @@ def pair_changes(a, b):
         and b["diagnostics"]
         and a["config"] == b["config"]
         and a["session"] == b["session"]
+        and a.get("storage_topology") == b.get("storage_topology")
         and a["source"] == b["source"]
         and a["stand"]["volumes"] == b["stand"]["volumes"]
         and a["stand"]["binary_sha256"] == b["stand"]["binary_sha256"]

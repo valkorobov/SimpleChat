@@ -421,6 +421,109 @@ backend/.venv/bin/python ops/load/profile_storage.py \
 
 Подробные пробы включают измерение I/O в тестовом PostgreSQL 18 и таймеры Chat Write. Временные файлы Python остаются в tmpfs. Координатор использует PID и тестовые метки только в памяти, передаёт отчёт через SSH после очистки. Храните исходные отчёты вне репозитория. В сводке `p100` означает максимум, `above_300_ms` — количество ответов по статусу. В `phases` каждая фаза длится до следующей. `offer` включает подачу и ожидание ответов, `responses` — сбор итоговых счётчиков до сверки, `audit` — сверку, `drain` — ожидание outbox и уведомлений, `drained` — заключительные снимки. Полная проверка шести групп Kafka идёт после всех окон проекта. Счётчики PostgreSQL публикуются с задержкой. `through_tail` охватывает и служебную работу после ответов.
 
+## Сравнение экземпляров PostgreSQL
+
+[План](../../docs/postgres-topology-plan.md) · [Результаты](REPORT.md#отдельный-postgresql-для-chat) · [Сводка](postgres-topology-results.json)
+
+Параметр `--storage-topology` действует только на одноразовый стенд с `--storage`. Без параметра сохраняется прежний сценарий. Вариант A (`shared`) содержит один сервер. В B (`chat`) отдельный `db-chat` обслуживает всех трёх клиентов Chat. В C (`chat-notifications`) добавляется `db-notifications`. Всего на PostgreSQL выделено 128 МиБ shared buffers, 4 МиБ WAL buffers и 160 подключений. Прикладные пулы одинаковы. Мигратор проходит семь владельцев последовательно, при локальной проверке дважды. До заполнения сверяются тома, адреса приложений, владельцы, роли, миграции и уникальность кластеров.
+
+Сначала проверьте на MacBook маршрутизацию и диагностику ошибки списка. Тест удерживает блокировку только на таблице нового одноразового проекта. После тайм-аута он снимает блокировку и повторяет запрос через шлюз.
+
+```sh
+set -e
+export LOAD_CHAT_READ=both LOAD_CHAT_WORKERS=1 LOAD_CHAT_SEND_CONCURRENCY=4
+export LOAD_SESSION=go LOAD_SESSION_WORKLOAD=standard
+SIMPLECHAT_TEST_STORAGE_POSTGRES=1 SIMPLECHAT_TEST_TOPOLOGY_LIST=1 \
+  backend/.venv/bin/python -m unittest discover -s ops/load -p 'test_*.py'
+local_results=$(mktemp -d)
+for layout in shared chat chat-notifications; do
+  backend/.venv/bin/python ops/load/inbox.py --storage --storage-topology "$layout" \
+    --strict --idle-seconds 3 --cases combined --messages-per-second 5 --seconds 5 \
+    --output "$local_results/$layout.json"
+done
+```
+
+Для Pi подготовьте отдельный каталог, выполните фоновый замер и определите функции `measure_storage` и `probe_storage` из предыдущего раздела. Для каждой серии используйте новый каталог результатов. Команды ниже рассчитаны на Bash. Запускайте по одному этапу с проверкой промежуточных результатов. При сбое сверки остановитесь. Превышение p95 сохраняйте в результатах.
+
+```bash
+set -e
+topology_layout() {
+  case "$1" in
+    A) echo shared ;;
+    B) echo chat ;;
+    C) echo chat-notifications ;;
+    *) return 2 ;;
+  esac
+}
+topology_blocks() {
+  local order i variant n=0
+  for order in ABC BCA CAB CBA ACB BAC; do
+    n=$((n + 1))
+    for i in 0 1 2; do
+      variant=${order:i:1}
+      measure_storage "$1$n$variant" "$2" 60 --storage-settle-seconds 30 \
+        --storage-topology "$(topology_layout "$variant")"
+    done
+  done
+}
+
+for v in A B C; do
+  STORAGE_RATES=5,10 measure_storage "scout$v" write 15 --idle-seconds 90 \
+    --storage-topology "$(topology_layout "$v")"
+done
+topology_blocks write write
+
+for v in A B C; do
+  PROBE_MS=200 probe_storage "diag$v" write 60 --storage-settle-seconds 30 --pairs 2 --after-checkpoint \
+    --storage-topology "$(topology_layout "$v")"
+done
+
+for v in A B C; do
+  STORAGE_RATES=5,10 measure_storage "read$v" combined 15 --storage-settle-seconds 30 \
+    --storage-topology "$(topology_layout "$v")"
+done
+topology_blocks mixed combined
+
+# Прогретые окна на тех же томах, затем контроль двух схем через Identity.
+for v in B A; do
+  measure_storage "long$v" write 60 --storage-settle-seconds 30 --pairs 4 \
+    --storage-topology "$(topology_layout "$v")"
+done
+for v in A B; do
+  LOAD_SESSION=split measure_storage "split$v" write 60 --storage-settle-seconds 30 \
+    --storage-topology "$(topology_layout "$v")"
+done
+for v in B A; do
+  LOAD_SESSION=split measure_storage "splitMixed$v" combined 60 --storage-settle-seconds 30 \
+    --storage-topology "$(topology_layout "$v")"
+done
+```
+
+В основных блоках после заполнения таблиц до первого чтения проходит 30 с. Во время первого запроса раз в 200 мс снимаются состояния Chat Read и autovacuum. После прогрева во всех сериях есть ещё 10 с паузы. Не объединяйте окна с разными `--storage-settle-seconds`. Пауза не меняет лимит в 4 с на внутренний запрос.
+
+Для диагностики проверяйте `checkpoint_wait.done` по всем серверам. Если за 12 минут очередная штатная контрольная точка где-либо не завершилась, второе окно нельзя считать прогретым. Принудительного CHECKPOINT нет. В контроле PSS снимается на границах, в диагностике дополнительно раз в секунду. `notification_tail` отсчитывает время от окончания HTTP на генераторе. При работе через SSH в границы включена оценка времени доставки сигнала по замерам расхождения часов до и после окна (`marker_ms`). При полном первом снимке задержка ограничена сверху. При сравнении учитывайте интервал между последней неполной и первой полной пробой.
+
+Сводка принимает по три файла на блок в фактическом порядке. Указывайте только полностью завершённые серии из трёх блоков или шести при добавлении обратного порядка CBA, ACB, BAC. Непарные успешные прогоны передавайте в `--extra`, прерванные из-за HTTP после сверки в `--stopped`. Пример для полных серий приведён ниже.
+
+```bash
+backend/.venv/bin/python ops/load/compare_topology.py --background "$results/quiet.json" \
+  --write "$results"/write1{A,B,C}.json --write "$results"/write2{B,C,A}.json \
+  --write "$results"/write3{C,A,B}.json \
+  --write "$results"/write4{C,B,A}.json --write "$results"/write5{A,C,B}.json \
+  --write "$results"/write6{B,A,C}.json \
+  --combined "$results"/mixed1{A,B,C}.json --combined "$results"/mixed2{B,C,A}.json \
+  --combined "$results"/mixed3{C,A,B}.json \
+  --combined "$results"/mixed4{C,B,A}.json --combined "$results"/mixed5{A,C,B}.json \
+  --combined "$results"/mixed6{B,A,C}.json \
+  --extra "$results"/{scout,diag,read}{A,B,C}.json "$results"/{long,split,splitMixed}{A,B}.json \
+  --cost-pair write3C diagC \
+  --output "$results/postgres-topology-results.json"
+```
+
+Для [отчёта за 30–31 декабря](REPORT.md#отдельный-postgresql-для-chat) сначала выполнили три прямых блока записи, диагностику, разведку чтений и три прямых смешанных блока. Затем провели обратные блоки обоих сценариев. В `--extra` дополнительно вошли `earlywrite1{A,B,C}.json` и `pausedwrite6B.json`. Для двух остановок добавили `--stopped "$results/earlywrite2B.json" --stopped "$results/pausedwrite6A.json"`. Сбой до отправки сообщений или прерывание защиты по памяти не дают полного окна. Их полей достаточно для диагностики, но они исключены из пар.
+
+В `comparisons` каждая пара указывает изменение второй стороны относительно первой. Для памяти это МиБ, для долей процентные пункты, для остальных показателей проценты. Сводка сохраняет медиану и диапазон изменений внутри блоков. Диагностические окна исключены из сравнения скорости. В контрольном окне при HTTP 5xx от Inbox поле `list_failures` содержит только название внутренней операции, последнюю стадию, исход, статус и длительности. Если шлюз не получил ответ Inbox, источник остаётся неизвестным.
+
 ## Сравнение Session
 
 [План](../../docs/session-go-plan.md) · [Режимы и откат](../../docs/backend-migration.md#session) · [Результаты Pi 4B](REPORT.md#session-на-go)

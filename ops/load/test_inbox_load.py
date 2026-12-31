@@ -114,11 +114,15 @@ class OptionsTests(unittest.TestCase):
 
         report = {"runs": []}
         warmup = SimpleNamespace(operations={"list": {503: 1}}, errors={"list_size": 1})
+        warmup.remote_result = {"list_failures": [{"status": 503, "source": "inbox"}]}
         with self.assertRaises(RuntimeError):
             inbox.check_warmup(report, warmup, 2, "v1", "combined")
         self.assertEqual(report["runs"], [])
         self.assertEqual(report["warmup_failure"]["operations"]["list"][503], 1)
         self.assertEqual(report["warmup_failure"]["round"], 2)
+        self.assertEqual(
+            report["warmup_failure"]["list_failures"], warmup.remote_result["list_failures"]
+        )
 
     def test_aggregate_counters_are_subtracted_not_peak(self):
         before = {"chat": {"sql": [3, 1.2, 0.8]}}

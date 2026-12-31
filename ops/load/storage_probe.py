@@ -190,17 +190,18 @@ async def containers(stack):
     )
     lines = await inspect(stack, "inspect", "--type", "container", "--format", template, *ids)
     paths = {}
-    database = None
+    expected = getattr(stack, "pg_owners", {"db": ()})
+    databases = {}
     for row in lines.splitlines():
         project, role, cid, pid = row.split()
         if project != stack.name or role in paths or not re.fullmatch("[0-9a-f]{64}", cid):
             raise RuntimeError("Unexpected load project or replica")
         paths[role] = cgroup_path(int(pid), cid)
-        if role == "db":
-            database = cid
-    if not database:
+        if role in expected:
+            databases[role] = cid
+    if databases.keys() != expected.keys():
         raise RuntimeError("Missing disposable database container")
-    return database, paths
+    return databases, paths
 
 
 # The database's messages may include credentials or application content.
@@ -282,11 +283,15 @@ class Probe:
         self.paths = {}
         self.lock = asyncio.Lock()
         self.stop = asyncio.Event()
-        self.previous = None
+        self.previous = {}
         self.missed = 0
         self.cpu_ns = 0
         self.task = None
-        self.db = None
+        self.databases = {}
+        self.configs = {}
+        self.topology = getattr(stack, "storage_topology", None)
+        self.owners = getattr(stack, "pg_owners", {"db": ()})
+        self.chat = next((name for name, owners in self.owners.items() if "chat" in owners), "db")
 
     def mark(self, name):
         self.phases[name] = monotonic_us()
@@ -294,6 +299,27 @@ class Probe:
     async def snapshot(self, name):
         self.mark(name)
         return await self._sample(full=True, phase=name)
+
+    async def _postgres(self, name, conn, full):
+        sample = {"start_us": monotonic_us()}
+        if self.detailed:
+            sample["activity_start_us"] = monotonic_us()
+            rows = await conn.fetch(ACTIVITY)
+            sample["activity_end_us"] = monotonic_us()
+            start = time.thread_time_ns()
+            sample["activity"] = [dict(row) for row in rows]
+            self.cpu_ns += time.thread_time_ns() - start
+        if full:
+            pg = await counters(conn, self.configs[name]["segment_bytes"])
+            if self.topology and (pg["database"] or {}).keys() != {
+                owner + "_db" for owner in self.owners[name]
+            }:
+                raise RuntimeError(f"Unexpected application databases on {name}")
+            if name in self.previous:
+                check_reset(self.previous[name], pg)
+            self.previous[name] = sample["pg"] = pg
+        sample["end_us"] = monotonic_us()
+        return sample
 
     async def _sample(self, *, full, phase=None):
         async with self.lock:
@@ -305,18 +331,17 @@ class Probe:
                 sample["host"] = host()
                 sample["cgroups"] = {name: cgroup(path) for name, path in self.paths.items()}
             self.cpu_ns += time.thread_time_ns() - start
-            if self.detailed:
-                sample["activity_start_us"] = monotonic_us()
-                rows = await self.db.fetch(ACTIVITY)
-                sample["activity_end_us"] = monotonic_us()
-                start = time.thread_time_ns()
-                sample["activity"] = [dict(row) for row in rows]
-                self.cpu_ns += time.thread_time_ns() - start
-            if full:
-                sample["pg"] = await counters(self.db, self.config["segment_bytes"])
-                if self.previous is not None:
-                    check_reset(self.previous, sample["pg"])
-                self.previous = sample["pg"]
+            if self.topology:
+                # All clusters share one time boundary and one host/disk reading.
+                async with asyncio.TaskGroup() as group:
+                    tasks = {
+                        name: group.create_task(self._postgres(name, conn, full))
+                        for name, conn in self.databases.items()
+                    }
+                sample["instances"] = {name: task.result() for name, task in tasks.items()}
+            else:
+                pg = await self._postgres("db", self.databases["db"], full)
+                sample.update({k: v for k, v in pg.items() if k not in ("start_us", "end_us")})
             sample["end_us"] = monotonic_us()
             self.samples.append(sample)
             return sample
@@ -341,15 +366,10 @@ class Probe:
                 deadline += self.interval_us
                 self.missed += 1
 
-    async def __aenter__(self):
-        if not re.fullmatch(r"sc-load-[0-9a-f]{16}", self.stack.name) or (
-            self.stack.env.get("COMPOSE_PROJECT_NAME") != self.stack.name
-        ):
-            raise RuntimeError("Expected an isolated load project")
-        self.cid, self.paths = await containers(self.stack)
-        self.db = await asyncpg.connect(
+    async def _connect(self, name):
+        conn = await asyncpg.connect(
             host="127.0.0.1",
-            port=await self.stack.port("db", 5432),
+            port=await self.stack.port(name, 5432),
             database="postgres",
             user="simplechat",
             password=self.stack.env["LOAD_DB_PASSWORD"],
@@ -359,19 +379,32 @@ class Probe:
                 "default_transaction_read_only": "on",
             },
         )
+        self.databases[name] = conn
+        self.configs[name] = config = await settings(conn)
+        if self.detailed and any(
+            config.get(key) != "on"
+            for key in ("track_io_timing", "track_wal_io_timing", "log_checkpoints")
+        ):
+            raise RuntimeError(f"Missing PostgreSQL storage diagnostic settings on {name}")
+
+    async def _close(self):
+        await asyncio.gather(*(conn.close(timeout=5) for conn in self.databases.values()))
+
+    async def __aenter__(self):
+        if not re.fullmatch(r"sc-load-[0-9a-f]{16}", self.stack.name) or (
+            self.stack.env.get("COMPOSE_PROJECT_NAME") != self.stack.name
+        ):
+            raise RuntimeError("Expected an isolated load project")
+        self.cids, self.paths = await containers(self.stack)
         try:
-            self.config = await settings(self.db)
-            if self.detailed and any(
-                self.config.get(key) != "on"
-                for key in ("track_io_timing", "track_wal_io_timing", "log_checkpoints")
-            ):
-                raise RuntimeError("Missing PostgreSQL storage diagnostic settings")
+            for name in self.owners:
+                await self._connect(name)
             self.offset = time.time_ns() // 1000 - monotonic_us()
             await self.snapshot("probe_start")
             if self.detailed:
                 self.task = asyncio.create_task(self._poll())
         except BaseException:
-            await self.db.close(timeout=5)
+            await self._close()
             raise
         return self
 
@@ -394,24 +427,29 @@ class Probe:
                 if not self.task.done():
                     self.task.cancel()
                 await asyncio.gather(self.task, return_exceptions=True)
-            await self.db.close(timeout=5)
+            await self._close()
         offset = time.time_ns() // 1000 - monotonic_us()
-        self.result["storage"] = {
-            "settings": self.config,
+        events = dict.fromkeys(self.owners)
+        if self.detailed:
+            observations = await asyncio.gather(
+                *(
+                    checkpoints(
+                        self.stack,
+                        self.cids[name],
+                        self.offset,
+                        self.phases["probe_start"],
+                        self.phases["probe_end"],
+                    )
+                    for name in self.owners
+                )
+            )
+            events = dict(zip(self.owners, observations, strict=True))
+        storage = self.result["storage"] = {
+            "settings": self.configs[self.chat],
             "phases": self.phases,
             "samples": self.samples,
             "clock_drift_us": offset - self.offset,
-            "checkpoint_events": (
-                await checkpoints(
-                    self.stack,
-                    self.cid,
-                    self.offset,
-                    self.phases["probe_start"],
-                    self.phases["probe_end"],
-                )
-                if self.detailed
-                else None
-            ),
+            "checkpoint_events": events[self.chat],
             "cost": {
                 "interval_us": self.interval_us if self.detailed else None,
                 "missed": self.missed,
@@ -419,6 +457,16 @@ class Probe:
                 "local_sampling_cpu_us": self.cpu_ns // 1000,
             },
         }
+        if self.topology:
+            storage["chat_instance"] = self.chat
+            storage["instances"] = {
+                name: {
+                    "owners": list(owners),
+                    "settings": self.configs[name],
+                    "checkpoint_events": events[name],
+                }
+                for name, owners in self.owners.items()
+            }
 
 
 async def background(seconds=60):

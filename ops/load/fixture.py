@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import asyncpg
 import session_metrics
+import topology
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parents[1] / "backend"
@@ -69,6 +70,9 @@ class Stack:
     def __init__(self, ratio, *, backend=BACKEND):
         self.backend = backend.resolve()
         self.name = "sc-load-" + secrets.token_hex(8)
+        self.storage_topology = None
+        self.storage_diagnostics = False
+        self.pg_owners = topology.instances(None)
         self.ratio = ratio
         self.env = {
             k: v
@@ -403,9 +407,16 @@ async def environment(
     storage=False,
     guard_simplechat=False,
     storage_diagnostics=False,
+    storage_topology=None,
 ):
     stack = Stack(ratio, backend=backend)
     stack.storage = storage
+    stack.storage_diagnostics = storage_diagnostics
+    if storage_topology is not None:
+        if not storage or stack.read_mode != "both" or stack.session_mode not in ("go", "split"):
+            raise ValueError("Topology requires a storage workload, Chat Read and Session settings")
+        stack.storage_topology = storage_topology
+        stack.pg_owners = topology.instances(storage_topology)
     if storage_diagnostics and not (storage and inbox_diagnostics):
         raise ValueError("Storage diagnostics require a disposable diagnostic project")
     stack.session_diagnostics = bool(inbox_diagnostics and stack.session_mode and not storage)
@@ -451,6 +462,8 @@ async def environment(
         if storage:
             import storage_guard
 
+            if storage_topology is not None:
+                lifetime.enter_context(topology.configured(stack, repeat=not guard_simplechat))
             await lifetime.enter_async_context(storage_guard.project(stack, guard_simplechat))
         else:
             lifetime.push_async_callback(stack.compose, "down", "--volumes", "--rmi", "local")
@@ -475,20 +488,12 @@ async def environment(
         tls = ssl.create_default_context(cadata=certificate + "\n")
         endpoint = f"localhost:{await stack.port('web', 8443)}"
         async with AsyncExitStack() as stack_db:
-            port = await stack.port("db", 5432)
+            ports = {service: await stack.port(service, 5432) for service in stack.pg_owners}
             stack.databases = {}
-            for owner in (
-                "identity",
-                "chat",
-                "media",
-                "notifications",
-                "realtime",
-                "profile",
-                "inbox",
-            ):
+            for owner in topology.OWNERS:
                 conn = await asyncpg.connect(
                     host="127.0.0.1",
-                    port=port,
+                    port=ports[topology.destination(storage_topology, owner)],
                     user="simplechat",
                     password=stack.env["LOAD_DB_PASSWORD"],
                     database=owner + "_db",

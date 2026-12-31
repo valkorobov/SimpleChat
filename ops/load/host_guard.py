@@ -1,8 +1,9 @@
 """Read-only safety checks for a disposable project sharing a host with SimpleChat."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
+import asyncpg
 from idle import host as host_status
 from idle import host_memory
 from read_metrics import inspect, swap_pages
@@ -97,19 +98,98 @@ async def protect(stack, baseline, *, resources=None):
 
 
 @asynccontextmanager
+async def observe_databases(stack):
+    """Keep observers outside the timed interval, independent of seed/audit clients."""
+    if not getattr(stack, "storage_topology", None):
+        yield
+        return
+    async with AsyncExitStack() as cleanup:
+        observers = {}
+        for service in stack.pg_owners:
+            conn = await asyncpg.connect(
+                host="127.0.0.1",
+                port=await stack.port(service, 5432),
+                database="postgres",
+                user="simplechat",
+                password=stack.env["LOAD_DB_PASSWORD"],
+                command_timeout=10,
+                server_settings={
+                    "application_name": "connection-observer",
+                    "default_transaction_read_only": "on",
+                },
+            )
+            cleanup.push_async_callback(conn.close, timeout=5)
+            settings = await conn.fetchrow("""
+                SELECT current_setting('max_connections')::int AS capacity,
+                       current_setting('superuser_reserved_connections')::int +
+                       current_setting('reserved_connections')::int AS reserved
+            """)
+            observers[service] = conn, dict(settings)
+        stack.pg_observers = observers
+        try:
+            yield
+        finally:
+            del stack.pg_observers
+
+
+async def topology_sample(stack, limits):
+    """Sample each cluster once. Only application logins enter the service totals."""
+    sql = """
+        SELECT datname, usename, count(*) AS n FROM pg_stat_activity
+        WHERE backend_type='client backend' GROUP BY datname, usename
+    """
+    samples = await asyncio.gather(*(conn.fetch(sql) for conn, _ in stack.pg_observers.values()))
+    current = {}
+    for service, rows in zip(stack.pg_observers, samples, strict=True):
+        if not rows:
+            raise RuntimeError("Missing connection sample")
+        # Include the fixture itself in the capacity check, but not the workload.
+        used = sum(row["n"] for row in rows)
+        budget = limits[service]
+        budget["client_peak"] = max(budget["client_peak"], used)
+        if used >= budget["capacity"] - budget["reserved"]:
+            raise RuntimeError("No free PostgreSQL client slots")
+        owners = stack.pg_owners[service]
+        logins = {owner: owner for owner in owners}
+        if "chat" in owners:
+            logins.update(chat_read="chat", chat_write="chat")
+        if "identity" in owners:
+            logins["session"] = "identity"
+        counts = dict.fromkeys(logins, 0)
+        for row in rows:
+            user = row["usename"]
+            if not user or not user.startswith("sc_"):
+                continue
+            role = user[3:]
+            if role not in logins or row["datname"] != logins[role] + "_db":
+                raise RuntimeError("Unexpected database or instance for application role")
+            counts[role] += row["n"]
+        current.update({k.replace("_", "-"): v for k, v in counts.items()})
+        current[service] = sum(counts.values())
+    current["app_total"] = sum(current[service] for service in stack.pg_owners)
+    return current
+
+
+@asynccontextmanager
 async def connections(stack, result):
-    # A separate, otherwise idle connection avoids concurrent operations with
-    # the outbox sampler. The seed/observer login is excluded from all counts.
-    conn = stack.databases["realtime"]
     peaks = result["postgres_peak"] = {}
+    topology = getattr(stack, "storage_topology", None)
+    if topology:
+        limits = result["postgres_limits"] = {
+            service: settings | {"client_peak": 0}
+            for service, (_, settings) in stack.pg_observers.items()
+        }
 
     async def sample():
-        rows = await conn.fetch("""
-            SELECT usename, count(*) AS n FROM pg_stat_activity
-            WHERE usename IN ('sc_chat','sc_chat_read','sc_chat_write','sc_inbox','sc_identity','sc_session')
-            GROUP BY usename
-        """)
-        current = {row["usename"][3:].replace("_", "-"): row["n"] for row in rows}
+        if topology:
+            current = await topology_sample(stack, limits)
+        else:
+            rows = await stack.databases["realtime"].fetch("""
+                SELECT usename, count(*) AS n FROM pg_stat_activity
+                WHERE usename IN ('sc_chat','sc_chat_read','sc_chat_write','sc_inbox','sc_identity','sc_session')
+                GROUP BY usename
+            """)
+            current = {row["usename"][3:].replace("_", "-"): row["n"] for row in rows}
         current["chat_total"] = sum(current.get(k, 0) for k in ("chat", "chat-read", "chat-write"))
         current["identity_total"] = current.get("identity", 0) + current.get("session", 0)
         for key, value in current.items():

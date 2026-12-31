@@ -2,6 +2,7 @@
 
 import asyncio
 import fcntl
+import hashlib
 import json
 import os
 import platform
@@ -13,6 +14,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 import host_guard
+import topology
 from read_metrics import inspect
 
 MOUNTS = {
@@ -80,7 +82,13 @@ def verify_project(stack):
         raise RuntimeError("Expected disposable project and isolated environment")
 
 
-def verify_config(name, config):
+def expected_mounts(mode):
+    return MOUNTS | {
+        role: ("/var/lib/postgresql", topology.volume(role)) for role in topology.instances(mode)
+    }
+
+
+def verify_config(name, config, mode=None):
     # Never save the rendered config. Only the exact project may own resources.
     if config["name"] != name:
         raise RuntimeError("Unexpected Compose project")
@@ -92,13 +100,22 @@ def verify_config(name, config):
                 spec.get("driver_opts") or spec.get("driver", "local") != "local"
             ):
                 raise RuntimeError("Expected plain local volumes")
+    required = expected_mounts(mode)
+    if not required.keys() <= config["services"].keys():
+        raise RuntimeError("Missing benchmark data service")
     for role, service in config["services"].items():
         if any(port.get("host_ip") != "127.0.0.1" for port in service.get("ports", ())):
             raise RuntimeError("Non-loopback benchmark port")
-        if role in MOUNTS:
-            target, volume = MOUNTS[role]
-            mounts = [v for v in service["volumes"] if v["target"] == target]
-            if len(mounts) != 1 or mounts[0]["type"] != "volume" or mounts[0]["source"] != volume:
+        if role in required:
+            target, volume = required[role]
+            mounts = [v for v in service["volumes"] if Path(v["target"]).is_relative_to(target)]
+            if (
+                len(mounts) != 1
+                or mounts[0]["target"] != target
+                or mounts[0]["type"] != "volume"
+                or mounts[0]["source"] != volume
+                or volume not in config["volumes"]
+            ):
                 raise RuntimeError("Unexpected benchmark data volume")
 
 
@@ -211,13 +228,19 @@ async def preflight(stack, guarded):
             release = {}
         meta["distribution"] = {"id": release.get("ID"), "version": release.get("VERSION_ID")}
         meta["host_before"] = await asyncio.to_thread(host_guard.host_status)
-    verify_config(stack.name, json.loads(await stack.compose("config", "--format", "json")))
+    config = json.loads(await stack.compose("config", "--format", "json"))
+    mode = getattr(stack, "storage_topology", None)
+    verify_config(stack.name, config, mode)
+    if mode:
+        topology.verify_routes(stack, config["services"])
+        meta["topology"] = mode
     return filesystems
 
 
 def container_info(stack, lines):
     mounts = {}
     images = {}
+    required = expected_mounts(getattr(stack, "storage_topology", None))
     for line in lines.splitlines():
         project, role, image, ports, volumes = line.split("\t")
         if project != stack.name or role in images:
@@ -226,9 +249,9 @@ def container_info(stack, lines):
         for bindings in (json.loads(ports) or {}).values():
             if any(binding["HostIp"] != "127.0.0.1" for binding in bindings or ()):
                 raise RuntimeError("Unexpected address on test project")
-        if role not in MOUNTS:
+        if role not in required:
             continue
-        target, suffix = MOUNTS[role]
+        target, suffix = required[role]
         data = [m for m in json.loads(volumes) if Path(m["Destination"]).is_relative_to(target)]
         name = f"{stack.name}_{suffix}"
         if (
@@ -244,9 +267,25 @@ def container_info(stack, lines):
             if Path(data[0]["Source"]) != expected:
                 raise RuntimeError("Unexpected volume location")
         mounts[role] = target
-    if mounts.keys() != MOUNTS.keys():
+    if mounts.keys() != required.keys():
         raise RuntimeError("Missing test cluster data mounts")
     return {"images": images, "mounts": mounts}
+
+
+async def postgres_paths(stack, service, db):
+    path = await db.fetchval("SHOW data_directory")
+    if not re.fullmatch(r"/var/lib/postgresql/(?:18/)?(?:data|docker)", path):
+        raise RuntimeError("Expected PostgreSQL 18 data directory inside the project volume")
+    resolved = await stack.compose(
+        "exec", "-T", service, "sh", "-ec", 'readlink -f "$PGDATA"; readlink -f "$PGDATA/pg_wal"'
+    )
+    if resolved.splitlines() != [path, path + "/pg_wal"]:
+        raise RuntimeError("Unexpected PostgreSQL data or WAL placement")
+    return {
+        "data_directory": path,
+        "wal": path + "/pg_wal",
+        "postgres_version": await db.fetchval("SHOW server_version"),
+    }
 
 
 async def verify_containers(stack, db):
@@ -260,17 +299,45 @@ async def verify_containers(stack, db):
     meta.update(
         container_info(stack, await inspect(stack, "inspect", "--format", fmt, *ids.split()))
     )
-    path = await db.fetchval("SHOW data_directory")
-    if not re.fullmatch(r"/var/lib/postgresql/(?:18/)?(?:data|docker)", path):
-        raise RuntimeError("Expected PostgreSQL 18 data directory inside the project volume")
-    resolved = await stack.compose(
-        "exec", "-T", "db", "sh", "-ec", 'readlink -f "$PGDATA"; readlink -f "$PGDATA/pg_wal"'
-    )
-    if resolved.splitlines() != [path, path + "/pg_wal"]:
-        raise RuntimeError("Unexpected PostgreSQL data or WAL placement")
-    meta["data_directory"] = path
-    meta["wal"] = path + "/pg_wal"
-    meta["postgres_version"] = await db.fetchval("SHOW server_version")
+    if getattr(stack, "storage_topology", None):
+        if len({meta["images"][service] for service in stack.pg_owners}) != 1:
+            raise RuntimeError("Different PostgreSQL images")
+        # Compose may assign a fresh manifest ID (build attestations) while
+        # retaining identical executable layers. Save both fingerprints.
+        ids_by_role = meta["images"]
+        rows = await inspect(
+            stack,
+            "image",
+            "inspect",
+            "--format",
+            "{{json .RootFS.Layers}}",
+            *ids_by_role.values(),
+        )
+        meta["rootfs_sha256"] = {}
+        for role, line in zip(ids_by_role, rows.splitlines(), strict=True):
+            layers = json.loads(line)
+            if not layers or not all(re.fullmatch("sha256:[a-f0-9]{64}", x) for x in layers):
+                raise RuntimeError("Missing image layer digests")
+            meta["rootfs_sha256"][role] = hashlib.sha256(line.encode()).hexdigest()
+        routes = await inspect(
+            stack,
+            "inspect",
+            "--type",
+            "container",
+            "--format",
+            topology.INSPECT_ROUTES,
+            *ids.split(),
+        )
+        topology.verify_live_routes(stack, routes)
+        instance_meta = await topology.verify_instances(stack)
+        for service, owners in stack.pg_owners.items():
+            path_info = await postgres_paths(stack, service, stack.databases[owners[0]])
+            instance_meta[service].update(path_info)
+            if service == "db":
+                meta.update(path_info)
+        meta["instances"] = instance_meta
+    else:
+        meta.update(await postgres_paths(stack, "db", db))
     meta["binary_sha256"] = {}
     for role in ("chat-write", "chat-read", "file-delivery", "session"):
         if role in meta["images"]:

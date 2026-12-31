@@ -95,6 +95,8 @@ class Load:
             status = response.status_code
         except httpx.HTTPError as error:
             status = type(error).__name__
+            if operation == "list" and hasattr(self, "list_failures"):
+                self.list_failures.append({"source": "client", "status": status})
             self.errors[status] += 1
             self.operations[operation][status] += 1
             return None
@@ -108,6 +110,13 @@ class Load:
         self.statuses[response.status_code] += 1
         self.operations[operation][response.status_code] += 1
         if response.status_code != expected:
+            if operation == "list" and hasattr(self, "list_failures"):
+                from list_probe import HEADER, decode
+
+                self.list_failures.append(
+                    decode(response.headers.get(HEADER))
+                    | {"status": status, "http_ms": round((end - begin) * 1000, 3)}
+                )
             self.errors[f"expected_{expected}_got_{response.status_code}"] += 1
             return None
         result = response.json()
@@ -276,7 +285,7 @@ class Load:
                 else:
                     self.errors["access_check"] += 1
 
-    async def phase(self, phase, rate, duration, *, private_only=False, retry_at=1):
+    async def phase(self, phase, rate, duration, *, private_only=False, retry_at=1, pad=True):
         self.step = phase
         print(phase, rate, "msg/s for", duration, "seconds", flush=True)
         begin = clock()
@@ -307,7 +316,8 @@ class Load:
                         summary(self.metrics[phase + ".send"]),
                         flush=True,
                     )
-            await asyncio.sleep(max(0, begin + duration - clock()))
+            if pad:
+                await asyncio.sleep(max(0, begin + duration - clock()))
         self.metrics[phase + ".elapsed"].append(clock() - begin)
 
     async def lost_signal(self):

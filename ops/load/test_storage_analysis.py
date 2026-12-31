@@ -58,6 +58,31 @@ def storage(*samples):
 
 
 class TestJoins(unittest.TestCase):
+    def test_equal_pids_do_not_cross_cluster_or_lock_boundaries(self):
+        rows = [writer()]
+        chat = sample(25)
+        other = sample(25, 10001)
+        other["activity"][0]["wait"] = "IO.WalInitSync"
+        # A PID on the other server cannot resolve this local lock wait.
+        unowned = sample(80)
+        unowned["activity"].pop(0)
+        data = storage(
+            {"instances": {"db": other, "db-chat": chat}},
+            {"instances": {"db": sample(80, 10001), "db-chat": unowned}},
+        )
+        data.update(instances={"db": {}, "db-chat": {}}, chat_instance="db-chat")
+        correlate(data, rows, True)
+        strip_ids(rows)
+        self.assertEqual(rows[0]["commit_waits"], [{"IO.WalSync": 1}, {}])
+        self.assertEqual(data["coverage"]["ambiguous_processes"], 0)
+        self.assertIn("WalSync/commit", str(chat["chains"]))
+        self.assertIn("WalInitSync", str(other["chains"]))
+        self.assertNotIn("/commit", str(other["chains"]))
+        self.assertIn("> unknown", str(unowned["chains"]))
+        raw = json.dumps([rows, data])
+        for token in ("12345", "54321", "22446", "10001", "pid", "backend_start", "blockers"):
+            self.assertNotIn(token, raw)
+
     def test_only_full_overlap_and_remove_ids(self):
         rows = [writer()]
         data = storage(sample(18), sample(25), sample(44), sample(80))

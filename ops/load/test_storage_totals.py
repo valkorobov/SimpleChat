@@ -76,6 +76,46 @@ def storage():
 
 
 class WindowTests(unittest.TestCase):
+    def test_independent_lsn_baselines_aggregate_deltas_only(self):
+        raw = storage()
+        config = raw["settings"] | {"segment_bytes": 2000}
+        raw["instances"] = {
+            "db-chat": {"owners": ["chat"], "settings": config},
+            "db": {"owners": ["notifications"], "settings": config},
+        }
+        for i, sample in enumerate(raw["samples"]):
+            chat = sample.pop("pg")
+            other = deepcopy(chat)
+            for key in ("insert_lsn", "write_lsn", "flush_lsn"):
+                other[key] += 100_000 + i * 50
+            other["segment"] = other["insert_lsn"] // 2000
+            other["database"] = {"notifications_db": {"xact_commit": i * 4}}
+            sample["instances"] = {
+                name: {"pg": pg, "start_us": sample["start_us"] + 5, "end_us": sample["end_us"]}
+                for name, pg in [("db-chat", chat), ("db", other)]
+            }
+        result = totals(raw)
+        self.assertEqual(result["pg"]["insert_lsn"], 4100)
+        self.assertEqual(result["pg"]["wal"]["wal_bytes"], 4000)
+        self.assertEqual(result["pg"]["io"]["wal"]["fsyncs"], 8)
+        self.assertEqual(result["pg"]["database"]["chat_db"]["xact_commit"], 2)
+        self.assertEqual(result["pg"]["database"]["notifications_db"]["xact_commit"], 8)
+        self.assertNotIn("start_bytes", result["pg"])
+        self.assertNotIn("segment_changes", result["pg"])
+        self.assertEqual(result["instances"]["db-chat"]["remaining_bytes"], 999)
+        self.assertEqual(result["instances"]["db"]["segment_offset_bytes"], 1051)
+        self.assertEqual(result["instances"]["db"]["segment_changes"][0]["segments"], 1)
+        self.assertEqual(result["host"]["pswpout"], 14)
+        self.assertEqual(result["disk"]["mmcblk0"]["write_bytes"], 16384)
+        raw["samples"][2]["instances"]["db"]["pg"]["io"]["wal"]["stats_reset"] = "new"
+        result = totals(raw)
+        self.assertIn("db.pg.io.wal", result["reset"])
+        self.assertIsNone(result["pg"]["io"]["wal"])
+        self.assertEqual(result["instances"]["db-chat"]["io"]["wal"]["fsyncs"], 4)
+        raw["samples"][2]["instances"].pop("db-chat")
+        with self.assertRaises(ValueError):
+            totals(raw)
+
     def test_deltas_use_intervening_samples_not_only_endpoints(self):
         raw = storage()
         unchanged = deepcopy(raw)

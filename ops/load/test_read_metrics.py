@@ -13,6 +13,39 @@ from read_metrics import READER
 
 
 class CPUCostTests(unittest.TestCase):
+    def test_postgres_totals_use_simultaneous_readings_and_both_cpu_boundaries(self):
+        samples = [
+            {"db": 2048, "chat": 1024, "db-chat": 1024},
+            {"db": 1024, "chat": 512, "db-chat": 4096},
+            {"db": 3072, "chat": 2048, "db-chat": 0},
+        ]
+        instances = {"db": {}, "db-chat": {}}
+        pss = metrics.stack_pss(samples, instances)
+        self.assertEqual(pss["stack"]["peak_mib"], 5.5)
+        self.assertEqual(pss["postgres"]["peak_mib"], 5)
+        self.assertEqual(pss["postgres"]["start_mib"], 3)
+        self.assertEqual(pss["postgres"]["end_mib"], 3)
+        window = {
+            "memory": {"stack_pss": pss},
+            "postgres_limits": instances,
+            "cpu": {"seconds": {"db": 1, "db-chat": 2, "chat": 4}, "stack_seconds": 7},
+        }
+        idle = metrics.postgres_usage(window)
+        self.assertNotIn("cpu_per_1000", idle)
+        window["until_drained"] = {
+            "cpu": {"seconds": {"db": 2, "db-chat": 3, "chat": 5}, "stack_seconds": 10}
+        }
+        window["send_audit"] = {"confirmed": 250}
+        usage = metrics.postgres_usage(window)
+        self.assertEqual(usage["cpu_per_1000"]["postgres"], 12)
+        self.assertEqual(usage["cpu_drained_per_1000"]["postgres"], 20)
+        self.assertEqual(usage["cpu_drained_per_1000"]["stack"], 40)
+        del window["until_drained"]["cpu"]["seconds"]["db"]
+        with self.assertRaises(ValueError):
+            metrics.postgres_usage(window)
+        del samples[1]["db"]
+        self.assertIsNone(metrics.stack_pss(samples, instances)["postgres"]["peak_mib"])
+
     def test_stack_pss_uses_matched_samples_only(self):
         samples = [{"db": 2048, "chat": 1024}, {"db": 512, "chat": 3072}]
         data = metrics.stack_pss(samples)
@@ -112,6 +145,20 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                     _, result = await sample()
                     self.assertEqual(result["stack_pss"]["stack"]["samples"], 2)
                     self.assertIsNone(result["stack_pss"]["stack"]["end_mib"])
+                stack.storage_topology = "shared"
+                stack.pg_owners = {"db": ("chat",)}
+                for detailed, expected in ((False, 4), (True, 6)):
+                    stack.storage_diagnostics = detailed
+                    async with metrics.observers(stack, memory_roles=("db",)) as sample:
+                        (proc / "2" / "smaps_rollup").write_text("Pss: 1024 kB\n")
+                        await sample()
+                        (proc / "2" / "smaps_rollup").write_text("Pss: 4096 kB\n")
+                        await sample(cpu_only=True)
+                        (proc / "2" / "smaps_rollup").write_text("Pss: 2048 kB\n")
+                        _, result = await sample()
+                        self.assertEqual(result["stack_pss"]["periodic"], detailed)
+                        self.assertEqual(result["stack_pss"]["postgres"]["peak_mib"], expected)
+                        self.assertEqual(result["db"]["pss_end_mib"], 4)
 
     async def test_reader_must_match_project_image(self):
         stack = SimpleNamespace(

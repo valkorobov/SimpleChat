@@ -70,13 +70,18 @@ async def clock_offset():
     return {"rtt_us": rtt, "offset_us": offset}
 
 
-async def request(kind, payload, budget=90):
+async def request(kind, payload, budget=90, *, on_responses=None):
     # stdout is a private pipe to the SSH client. Never log the wire format.
     if sys.stdout.isatty() or not os.getenv("SSH_CONNECTION"):
         raise RuntimeError("The coordinator requires a private SSH session")
     print(PREFIX + json.dumps([kind, payload]), flush=True)
     async with asyncio.timeout(budget):
         line = await asyncio.to_thread(sys.stdin.readline)
+        if on_responses:
+            if line.strip() != "responses":
+                raise RuntimeError("Missing end of HTTP marker")
+            on_responses()
+            line = await asyncio.to_thread(sys.stdin.readline)
     if not line:
         raise RuntimeError("Generator disconnected")
     return json.loads(line)
@@ -106,10 +111,12 @@ async def initialize(stack, endpoint, data, profiles):
     )
 
 
-async def generate(load, case, seconds, rate, strict):
-    reply = await request(
-        "writes", [case, seconds, rate, strict, load.traffic.diagnostics], seconds + 150
-    )
+async def generate(load, case, seconds, rate, strict, *, on_responses=None):
+    payload = [case, seconds, rate, strict, load.traffic.diagnostics]
+    if on_responses:
+        reply = await request("topology_writes", payload, seconds + 150, on_responses=on_responses)
+    else:
+        reply = await request("writes", payload, seconds + 150)
     load.sends = [Send(**row) for row in reply["sends"]]
     load.traffic.traces = {k: tuple(v) for k, v in reply["traces"].items()}
     load.traffic.timings = reply.get("timings", {})
@@ -210,12 +217,30 @@ async def serve(host, process, payload):
             if kind == "warmup":
                 await load.samples("combined", 1)
                 reply = load.result()
-            elif kind == "writes":
+            elif kind in ("writes", "topology_writes"):
                 case, seconds, rate, strict, load.traffic.diagnostics = payload
                 start = process_time()
-                await load.writes(case, seconds, profiles, rate, strict=strict)
+                end = None
+
+                def mark_responses():
+                    nonlocal end
+                    end = monotonic_ns() // 1000
+                    process.stdin.write(b"responses\n")
+
+                await load.writes(
+                    case,
+                    seconds,
+                    profiles,
+                    rate,
+                    strict=strict,
+                    on_responses=mark_responses if kind == "topology_writes" else None,
+                )
+                if end is None:
+                    end = monotonic_ns() // 1000
+                else:
+                    await process.stdin.drain()
                 reply = {
-                    "bounds": [round(load.traffic.begin * 1_000_000), monotonic_ns() // 1000],
+                    "bounds": [round(load.traffic.begin * 1_000_000), end],
                     "result": load.result(),
                     "sends": [asdict(s) for s in load.sends],
                     "traces": load.traffic.traces,

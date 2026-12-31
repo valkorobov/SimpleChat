@@ -107,6 +107,48 @@ def postgres(full, origin, settings, counters):
     return result
 
 
+def sum_deltas(values):
+    """Keep unknown deltas unknown even if another instance reported a value."""
+    if None in values:
+        return None
+    if isinstance(values[0], dict):
+        return {key: sum_deltas([row.get(key) for row in values]) for key in keys(values)}
+    return round(sum(values), 6)
+
+
+def instance_totals(storage, full, origin, counters):
+    # LSN baselines, peaks and segment boundaries have no cross-instance meaning.
+    # Compute deltas first, then combine only independent additive measurements.
+    metadata = storage["instances"]
+    if not metadata or any(row["instances"].keys() != metadata.keys() for row in full):
+        raise ValueError("Incomplete PostgreSQL instance samples")
+    instances = {}
+    database = {}
+    for name, config in metadata.items():
+        snapshots = [row["instances"][name] for row in full]
+        expected = {owner + "_db" for owner in config["owners"]}
+        if database.keys() & expected or any(
+            sample["pg"]["database"].keys() != expected for sample in snapshots
+        ):
+            raise ValueError(f"Unexpected or duplicate databases on {name}")
+        local = Counters()
+        settings = config["settings"]
+        pg = instances[name] = postgres(snapshots, origin, settings, local)
+        counters.missing.update(f"{name}.{key}" for key in local.missing)
+        counters.reset.update(f"{name}.{key}" for key in local.reset)
+        database.update(pg["database"])
+        start = pg["start_bytes"]["insert_lsn"]
+        size = settings["segment_bytes"]
+        pg["segment_offset_bytes"] = start % size if start is not None else None
+        pg["remaining_bytes"] = size - start % size if start is not None else None
+    aggregate = {
+        key: sum_deltas([pg[key] for pg in instances.values()])
+        for key in ("insert_lsn", "write_lsn", "flush_lsn", "wal", "io", "bgwriter", "checkpointer")
+    }
+    aggregate["database"] = database
+    return instances, aggregate
+
+
 def host(full, counters):
     rows = [sample["host"] for sample in full]
     cpu = [row.get("cpu", {}) for row in rows]
@@ -287,7 +329,9 @@ def totals(storage, start="offer", end="responses"):
         "host": host(full, counters),
         "disk": disks(samples, phases[start], counters),
     }
-    if any("pg" in r for r in full):
+    if "instances" in storage:
+        result["instances"], result["pg"] = instance_totals(storage, full, phases[start], counters)
+    elif any("pg" in r for r in full):
         result["pg"] = postgres(full, phases[start], storage.get("settings", {}), counters)
     if any("cgroups" in r for r in full):
         result["cgroups"] = cgroups(full, result["disk"], counters)

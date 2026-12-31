@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import asyncpg
 import storage_probe as probe
+import topology
 
 
 class LinuxCounters(unittest.TestCase):
@@ -103,17 +104,84 @@ class LinuxCounters(unittest.TestCase):
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_parallel_instances_share_one_host_and_disk_sample(self):
+        project = "sc-load-" + "0" * 16
+        owners = topology.instances("chat-notifications")
+        ports = {service: 51000 + i for i, service in enumerate(owners)}
+        clients = {port: AsyncMock(name=service) for service, port in ports.items()}
+        owner_sets = {clients[ports[name]]: services for name, services in owners.items()}
+        stack = SimpleNamespace(
+            name=project,
+            storage_topology="chat-notifications",
+            pg_owners=owners,
+            env={"COMPOSE_PROJECT_NAME": project, "LOAD_DB_PASSWORD": "fake"},
+            port=AsyncMock(side_effect=lambda service, _port: ports[service]),
+        )
+        barrier = asyncio.Barrier(len(owners))
+
+        async def sample(conn, _size):
+            await barrier.wait()
+            return {"database": {owner + "_db": {} for owner in owner_sets[conn]}}
+
+        result = {}
+        with (
+            patch.object(
+                probe, "containers", AsyncMock(return_value=(dict.fromkeys(owners, "cid"), {}))
+            ),
+            patch.object(
+                asyncpg, "connect", AsyncMock(side_effect=lambda **kw: clients[kw["port"]])
+            ),
+            patch.object(probe, "settings", AsyncMock(return_value={"segment_bytes": 100})),
+            patch.object(probe, "counters", sample),
+            patch.object(probe, "check_reset") as reset,
+            patch.object(probe, "host", return_value={}) as host,
+            patch.object(probe, "diskstats", return_value={}) as disk,
+        ):
+            async with asyncio.timeout(3), probe.Probe(stack, result, False):
+                pass
+        storage = result["storage"]
+        self.assertEqual(len(storage["samples"]), 3)
+        self.assertEqual(storage["chat_instance"], "db-chat")
+        self.assertEqual(storage["instances"]["db-chat"]["owners"], ["chat"])
+        self.assertEqual(disk.call_count, 3)
+        self.assertEqual(host.call_count, 3)
+        self.assertEqual(reset.call_count, 6)
+        for before, after in [call.args for call in reset.call_args_list]:
+            self.assertEqual(before["database"], after["database"])
+        for client in clients.values():
+            client.close.assert_awaited_once()
+
+    async def test_connect_failure_closes_other_instances(self):
+        project = "sc-load-" + "f" * 16
+        stack = SimpleNamespace(
+            name=project,
+            storage_topology="chat",
+            pg_owners=topology.instances("chat"),
+            env={"COMPOSE_PROJECT_NAME": project, "LOAD_DB_PASSWORD": "fake"},
+            port=AsyncMock(return_value=54321),
+        )
+        conn = AsyncMock()
+        with (
+            patch.object(probe, "containers", AsyncMock(return_value=({}, {}))),
+            patch.object(asyncpg, "connect", AsyncMock(side_effect=[conn, ConnectionError()])),
+            patch.object(probe, "settings", AsyncMock(return_value={})),
+            self.assertRaises(ConnectionError),
+        ):
+            async with probe.Probe(stack, {}, False):
+                self.fail("Incomplete PostgreSQL sample")
+        conn.close.assert_awaited_once()
+
     async def test_cancelled_window_skips_extra_queries_and_logs(self):
         result = {}
         sample = probe.Probe(None, result, True)
-        sample.db = AsyncMock()
+        db = sample.databases["db"] = AsyncMock()
         sample.task = asyncio.create_task(asyncio.sleep(60))
         with patch.object(sample, "snapshot", AsyncMock()) as snapshot:
             cancelled = asyncio.CancelledError()
             suppressed = await sample.__aexit__(type(cancelled), cancelled, None)
             self.assertFalse(suppressed)
             snapshot.assert_not_awaited()
-        sample.db.close.assert_awaited_once()
+        db.close.assert_awaited_once()
         self.assertTrue(sample.task.cancelled())
         self.assertNotIn("storage", result)
 
@@ -133,7 +201,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         db = AsyncMock()
         result = {}
         with (
-            patch.object(probe, "containers", AsyncMock(return_value=("cid", {}))),
+            patch.object(probe, "containers", AsyncMock(return_value=({"db": "cid"}, {}))),
             patch.object(asyncpg, "connect", AsyncMock(return_value=db)),
             patch.object(probe, "settings", AsyncMock(return_value={"segment_bytes": 100})),
             patch.object(probe, "counters", AsyncMock(return_value={})),

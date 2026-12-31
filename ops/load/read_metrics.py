@@ -20,7 +20,7 @@ done < /proc/1/status
 echo "$uid:$gid"
 """
 
-# Only the Session diagnostic series pays for these reads. The existing
+# Session diagnostics and storage topology windows share these reads. The existing
 # per-container shell samples all service processes (including PostgreSQL
 # backends). Docker exec and the PID-namespace observers have PPid 0.
 STACK_PSS = """
@@ -186,7 +186,7 @@ async def finish(process):
         await process.wait()
 
 
-def stack_pss(samples):
+def stack_pss(samples, postgres=()):
     """Aggregate simultaneous per-container KiB readings, never separate peaks."""
 
     def summary(values):
@@ -200,14 +200,45 @@ def stack_pss(samples):
         }
 
     roles = samples[0].keys()
+
     totals = [
         sum(row.values()) if row.keys() == roles and None not in row.values() else None
         for row in samples
     ]
-    return {
+    data = {
         "stack": summary(totals),
         "services": {role: summary([row.get(role) for row in samples]) for role in roles},
     }
+    if postgres:
+        values = [[row.get(role) for role in postgres] for row in samples]
+        data["postgres"] = summary([None if None in row else sum(row) for row in values])
+    return data
+
+
+def postgres_usage(window):
+    """Keep synchronous PSS, per-instance CPU and peak client counts together."""
+    pss = window["memory"]["stack_pss"]
+    limits = window["postgres_limits"]
+
+    def cpu(point, scale=1):
+        usage = point["cpu"]
+        seconds = usage["seconds"]
+        if not limits or not limits.keys() <= seconds.keys() & pss["services"].keys():
+            raise ValueError("Missing PostgreSQL resource counter")
+        return {
+            "stack": round(usage["stack_seconds"] * scale, 6),
+            "postgres": round(sum(seconds[name] for name in limits) * scale, 6),
+            "services": {name: round(value * scale, 6) for name, value in seconds.items()},
+        }
+
+    report = {"pss": pss, "cpu_s": cpu(window), "limits": limits}
+    if "until_drained" in window:
+        drained = window["until_drained"]
+        report["cpu_drained_s"] = cpu(drained)
+        if count := window["send_audit"].get("confirmed", 0):
+            report["cpu_per_1000"] = cpu(window, 1000 / count)
+            report["cpu_drained_per_1000"] = cpu(drained, 1000 / count)
+    return report
 
 
 @asynccontextmanager
@@ -227,10 +258,15 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
             cleanup.push_async_callback(finish, process)
             return process
 
-        diagnostic = getattr(stack, "session_diagnostics", False)
+        topology = getattr(stack, "storage_topology", None)
+        diagnostic = (
+            stack.storage_diagnostics if topology else getattr(stack, "session_diagnostics", False)
+        )
+        if topology and not stack.pg_owners.keys() <= containers.keys():
+            raise RuntimeError("Missing PostgreSQL container")
         cpu = {}
         for role, cid in containers.items():
-            if diagnostic:
+            if diagnostic or topology:
                 user = await inspect(stack, "exec", cid, "sh", "-ec", SERVICE_IDS)
                 uid, _, gid = user.partition(":")
                 if not uid.isdecimal() or not gid.isdecimal():
@@ -256,7 +292,9 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
                 "-c",
                 MEMORY,
             )
-            for role in memory_roles
+            # Topology windows use the synchronized readings of the existing
+            # shells only. No extra containers or 50 ms RSS polling on the Pi.
+            for role in (() if topology else memory_roles)
         }
         async with asyncio.timeout(60):
             for role, process in (*cpu.items(), *memory.items()):
@@ -269,7 +307,9 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
             samples = {} if cpu_only else memory
             # Include the per-second Timeline samples between the two memory
             # boundaries. Leave the post-window drain observation CPU-only.
-            with_pss = diagnostic and (not cpu_only or bool(readings))
+            with_pss = (diagnostic and bool(readings)) or (
+                not cpu_only and (diagnostic or topology)
+            )
             for process in cpu.values():
                 process.stdin.write(b"pss\n" if with_pss else b"sample\n")
             for role, process in samples.items():
@@ -284,7 +324,24 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
                         row[role] = value if value >= 0 else None
                     readings.append(row)
                     if not cpu_only and len(readings) > 1:
-                        usage["stack_pss"] = stack_pss(readings)
+                        pss = usage["stack_pss"] = stack_pss(
+                            readings, stack.pg_owners if topology else ()
+                        )
+                        if topology:
+                            pss["periodic"] = len(readings) > 2
+                            for role in memory_roles:
+                                service = pss["services"][role]
+                                usage[role] = {
+                                    "pss_start_mib": service["start_mib"],
+                                    "pss_end_mib": service["end_mib"],
+                                    "pss_peak_mib": service["peak_mib"],
+                                    "pss_by_second": {
+                                        i: None if r[role] is None else round(r[role] / 1024, 2)
+                                        for i, r in enumerate(readings[1:-1], 1)
+                                    }
+                                    if role in ("identity", "session")
+                                    else {},
+                                }
                         readings.clear()
                 return counters, usage
 

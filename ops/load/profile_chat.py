@@ -8,6 +8,7 @@ from statistics import mean
 
 from compare_chat_read import require, window
 from fixture import GROUPS
+from read_metrics import postgres_usage
 
 # These are nested durations. For example, identity is part of total and
 # previews includes SQL, so summing independent stage quantiles is invalid.
@@ -211,6 +212,8 @@ def summarize(report):
     }
     if "session" in report:
         summary.update({k: v for k, v in report.items() if k.startswith("session")})
+    if "postgres_limits" in report.get("idle", {}):
+        summary["idle_postgres_usage"] = postgres_usage(report["idle"])
     summary["windows"] = []
     for row in report["runs"]:
         # Also validate confirmation IDs, errors, reads, and reference health.
@@ -262,6 +265,8 @@ def summarize(report):
         )
         if "reference" in row:
             item["reference"] = row["reference"]
+        if "postgres_limits" in row:
+            item["postgres_usage"] = postgres_usage(row)
         if "session_rpc" in row:
             item["session_rpc"] = row["session_rpc"]
             item["identity_total"] = row["identity_total"]
@@ -325,6 +330,8 @@ def summarize(report):
                             "chat-read",
                             "chat-write",
                             "db",
+                            "db-chat",
+                            "db-notifications",
                             "identity",
                             "session",
                             "kafka",
