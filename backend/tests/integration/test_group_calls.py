@@ -10,17 +10,14 @@ import httpx
 import jwt
 import pytest
 
-from simplechat.bootstrap import check_calls_drain
+from simplechat.bootstrap import check_calls_drain, transport
 from simplechat.calls.infrastructure.livekit import LiveKit
-from tests.integration import test_api, test_notifications, test_web_push_delivery
+from tests.integration import test_api
 from tests.integration.test_api import auth
 from tests.integration.test_calls import dial
 from tests.integration.test_groups import group, join, membership
-from tests.integration.web_push import ORDINARY, bind, browser
 from tests.socket_client import web_socket
 
-provider = test_notifications.provider
-service = test_web_push_delivery.service
 api = test_api.api
 admin = test_api.admin
 users = test_api.users
@@ -355,43 +352,39 @@ async def test_reservations_room_lock_transfer_and_rejoin(app, api, users, admin
     assert not await g.admit(UUID(uid), UUID(pid), False, True)
 
 
-async def test_neutral_push_and_invite_recheck(app, api, users, service, provider):
+async def test_neutral_push_and_invite_recheck(api, users, monkeypatch):
+    delivered = []
     arrived = asyncio.Event()
+    real_post = transport.post
 
-    async def apple_push(request):
-        response = await provider.respond(request)
-        arrived.set()
-        return response
+    async def record(service, path, body, **kwargs):
+        if service == "notifications" and path == "/internal/calls/group-invite":
+            delivered.append(body)
+            arrived.set()
+        return await real_post(service, path, body, **kwargs)
 
-    provider.apns.transport = httpx.MockTransport(apple_push)
+    monkeypatch.setattr(transport, "post", record)
     a, b = users
-    await test_notifications.put(api, b)
-    async with browser(app, "private_boris") as page:
-        state = await bind(page, service.body | {"events": ORDINARY})
     direct = await test_api.open_direct(api, a, b)
     await test_api.send_for_read(api, a, direct)
     ep = str(uuid4())
     result = (await api.post(P, headers=auth(a), json=create())).raise_for_status().json()
     uid = result["room"]["id"]
     (await call(api, "start", uid, auth(a), ep)).raise_for_status()
-    assert not service.messages and not provider.requests
+    assert not delivered
     cmd = {"request_id": str(uuid4()), "account_id": b["profile"]["account_id"]}
     for _ in range(2):
         (await call(api, "invite", uid, auth(a), ep, **cmd)).raise_for_status()
-    async with asyncio.timeout(5):
-        await asyncio.gather(service.arrived.wait(), arrived.wait())
-    assert len(service.messages) == len(provider.requests) == 1
-    push = service.messages[0]
-    assert push["kind"] == "room" and push["room_id"] == uid
-    assert push["revision"] == state["revision"]
-    assert set(push) == {"v", "kind", "room_id", "job_id", "revision", "binding_id"}
-    apple = provider.requests[0]
-    assert apple.headers["apns-push-type"] == "alert"
-    assert result["code"].encode() not in apple.content
-    assert json.loads(apple.content)["room_id"] == uid
+    await asyncio.wait_for(arrived.wait(), 5)
+    [invite] = delivered
+    assert set(invite) == {"room_id", "account_id", "sender", "membership_id", "job_id"}
+    assert str(invite["room_id"]) == uid
+    assert str(invite["account_id"]) == cmd["account_id"]
+    assert await transport.post("calls", "/internal/calls/group-verify", invite)
     assert (await call(api, "snapshot", uid, auth(b), str(uuid4()))).status_code == 200
     (await call(api, "lock", uid, auth(a), ep, enabled=True)).raise_for_status()
     assert (await call(api, "snapshot", uid, auth(b), str(uuid4()))).status_code == 404
+    assert not await transport.post("calls", "/internal/calls/group-verify", invite)
 
 
 async def test_guest_decline_and_scope(app, api, users):

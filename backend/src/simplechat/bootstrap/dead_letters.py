@@ -26,7 +26,6 @@ OWNERS = {
     "chat.profiles.v1": ("chat", {"identity.events.v1"}),
     "chat-media": ("chat", {"media.events.v1"}),
     "realtime.v1": ("realtime", {"identity.events.v1", "chat.events.v1"}),
-    "notifications.v1": ("notifications", {"identity.events.v1", "notification.commands.v1"}),
     "media": ("media", {"media.commands.v1"}),
 }
 BACKOFF = (0.25, 1.0)

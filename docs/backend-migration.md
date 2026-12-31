@@ -68,7 +68,7 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует общий образ для восьми приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile) и [Chat Write](../backend/chat-write-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для семи приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
@@ -83,7 +83,7 @@
 | Inbox · `sc_inbox` | Список чатов, системная карточка и кэш подтверждённых счётчиков | `GET /v1/chats` |
 | File Delivery | Проверка разрешения на запрос и потоковая выдача подготовленных объектов S3 | `GET /v1/messages/{id}/attachment`, `GET /v1/chats/{id}/avatar`, `GET /v1/profiles/{id}/avatar` |
 | Media · `sc_media` | Сканирование, преобразование и физическое удаление объектов | Группа `media`, публичных операций нет |
-| Notifications · `sc_notifications` | Привязка устройств и задания APNs | `/v1/notifications/device`, группа `notifications.v1` |
+| Notifications · `sc_notifications` | Go, привязки устройств, APNs, PushKit, Web Push и Live Activities | `/v1/notifications/*`, группа `notifications.v1` |
 
 Шлюз [Caddy](../backend/Gateway.Caddyfile) доступен внутри Compose по адресу `api:8000`. Он удаляет заголовок `X-Internal-Token` и маршрутизирует только разрешённые публичные запросы. Для аватара чата `GET` идёт в File Delivery, а `PUT` — в Chat. Поиск пользователя `avatar` имеет приоритет над маской аватара. [Проверка владельцев](../backend/tests/unit/test_service_api.py) сопоставляет метод и путь. [Генератор](../backend/src/simplechat/openapi.py) собирает [общий контракт](../contracts/openapi.json) без внутренних маршрутов. Описание трёх операций чтения для Go берётся из резервных маршрутов Chat. [Проверка через Caddy](../ops/check-file-delivery.py) выполняется с настоящим Go-сервисом.
 
@@ -168,6 +168,16 @@ for owner in identity chat media; do
 done
 ./simplechat down
 ```
+
+### Notifications на Go
+
+[Go Notifications](../backend/notifications-go/) запускается из основного Compose. Процесс `notifications` обслуживает HTTP и читает `notification.commands.v1` и `identity.events.v1` в группе `notifications.v1`. Сервис использует прежние `notifications_db`, роль `sc_notifications`, таблицы, ключи шифрования и смещения Kafka. Перенос не требует смены маршрутов Caddy, новых миграций или повторной привязки устройств.
+
+1. Сохраните текущие настройки Session, звонков, ключи `SIMPLECHAT_PUSH_KEY` и `SIMPLECHAT_NOTIFICATIONS_DLQ_KEY`. Перед запуском экспортируйте прежние пути `SIMPLECHAT_APNS_KEY_SOURCE` для [APNs](apns.md) и `SIMPLECHAT_WEB_PUSH_KEYS_SOURCE` для [Web Push](web-push.md), если пользуетесь этими провайдерами.
+2. Для обновления всего стека используйте `./simplechat up`. Для независимого обновления Notifications на актуальном стеке выполните `./simplechat notifications-up`. Команда собирает Go-образ, при изменении образа или конфигурации пересоздаёт только контейнер Notifications и проверяет путь процесса и готовность. Отдельный файл Compose и переключатель реализации больше не нужны.
+3. Проверьте подписки iOS и Web, доставку с закрытым приложением, звонки, Live Activities и [метрики очереди](observability.md#очередь-уведомлений). Короткие приглашения в звонки во время замены могут пропасть. Задания обычных уведомлений сохраняются. После прерывания попытки возможен повтор по истечении аренды. Успех `/health` подтверждает только готовность HTTP.
+
+Проверки доступа к сообщениям и участию в чате выполняет Chat. Действительность привязки и события безопасности проверяет Identity. Владелец пассивной проверки входящей HTTP-сессии задаётся через `SIMPLECHAT_NOTIFICATIONS_SESSION_OWNER`. Команды `./simplechat dlq show notifications.v1 PARTITION OFFSET` и `./simplechat dlq replay notifications.v1 PARTITION OFFSET` вызывают Go-бинарник. Используйте `replay` после устранения причины сбоя. [Проверки перезапуска и ротации ключей](../ops/load/README.md#проверка-notifications-на-go) работают на отдельном стенде. Для возврата к Python потребуется предыдущая версия проекта.
 
 ### Inbox на Go
 

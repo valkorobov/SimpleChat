@@ -21,6 +21,7 @@ from uuid import uuid4
 import httpx
 import websockets
 from calls import negotiate, receive, require
+from notifications_http_check import verify_callback
 from websockets.exceptions import InvalidStatus
 
 IOS = {"X-SimpleChat-Client": "ios"}
@@ -84,20 +85,17 @@ import os
 import httpx
 
 role = os.environ["SIMPLECHAT_SERVICE"]
-if role == "calls":
-    if os.getenv("SIMPLECHAT_INTERNAL_TOKEN"):
-        raise RuntimeError("Unexpected shared credential")
-    routes = {
-        "identity:8000/internal/resolve": "CALLS_IDENTITY",
-        "identity:8000/internal/push/session": "CALLS_IDENTITY",
-        "identity:8000/internal/calls/live": "CALLS_IDENTITY",
-        "chat:8000/internal/calls/peers": "CALLS_CHAT",
-        "notifications:8000/internal/voip/verify": "VOIP",
-        "notifications:8000/internal/voip/ring": "VOIP",
-        "notifications:8000/internal/web-push/ring": "WEB_CALL",
-    }
-else:
-    routes = {"calls:8000/internal/calls/web-push-claim": "WEB_CALL"}
+if os.getenv("SIMPLECHAT_INTERNAL_TOKEN"):
+    raise RuntimeError("Unexpected shared credential")
+routes = {
+    "identity:8000/internal/resolve": "CALLS_IDENTITY",
+    "identity:8000/internal/push/session": "CALLS_IDENTITY",
+    "identity:8000/internal/calls/live": "CALLS_IDENTITY",
+    "chat:8000/internal/calls/peers": "CALLS_CHAT",
+    "notifications:8000/internal/voip/verify": "VOIP",
+    "notifications:8000/internal/voip/ring": "VOIP",
+    "notifications:8000/internal/web-push/ring": "WEB_CALL",
+}
 with httpx.Client(trust_env=False) as client:
     for path, key in routes.items():
         other = "VOIP" if key != "VOIP" else "WEB_CALL"
@@ -107,8 +105,8 @@ with httpx.Client(trust_env=False) as client:
             if status != expected:
                 raise RuntimeError(f"{role} -> {path}: expected {expected}, got {status}")
 """
-        for role in ("calls", "notifications"):
-            await self.compose("exec", "-T", role, "python", "-c", probe)
+        await self.compose("exec", "-T", "calls", "python", "-c", probe)
+        await verify_callback(self)
         print("Scoped credentials, including the Web Push callback, passed", flush=True)
 
     @asynccontextmanager

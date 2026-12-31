@@ -75,6 +75,9 @@ func NewService(ctx context.Context, service string) (*Monitor, error) {
 		meters: sdkmetric.NewMeterProvider(sdkmetric.WithResource(res), sdkmetric.WithReader(sdkmetric.NewPeriodicReader(me, sdkmetric.WithInterval(5*time.Second)))),
 	}
 	otel.SetTracerProvider(m.traces)
+	if service == "notifications" {
+		otel.SetMeterProvider(m.meters)
+	}
 	meter := m.meters.Meter("simplechat")
 	m.httpDuration, _ = meter.Float64Histogram("simplechat.http.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(.005, .01, .025, .05, .1, .25, .5, 1, 2, 3, 5, 10))
 	m.retries, _ = meter.Int64Counter("simplechat.retries")
@@ -114,8 +117,12 @@ func (m *Monitor) Failure(ctx context.Context, component string) {
 	switch component {
 	case "postgres":
 		class = "DatabaseError"
-	case "http.identity", "http.session", "http.chat", "http.chat-read":
+	case "http.identity", "http.session", "http.chat", "http.chat-read", "http.calls":
 		class = "HTTPError"
+	case "kafka.process", "kafka.consume", "kafka.connect", "kafka.commit":
+		class = "KafkaError"
+	case "calls.activity", "calls.group_push", "notifications.delivery":
+		class = "DeliveryError"
 	default:
 		component, class = "unknown", "RuntimeError"
 	}

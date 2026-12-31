@@ -50,13 +50,6 @@ class Instruments:
             unit="s",
             explicit_bucket_boundaries_advisory=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60),
         )
-        self.push_ready = meter.create_gauge("simplechat.push.ready")
-        self.push_oldest = meter.create_gauge("simplechat.push.oldest", unit="s")
-        self.push_attempt = meter.create_histogram(
-            "simplechat.push.attempt.duration",
-            unit="s",
-            explicit_bucket_boundaries_advisory=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20),
-        )
         self.events = meter.create_counter("simplechat.events")
         self.failures = meter.create_counter("simplechat.failures")
         self.dead_letters = meter.create_counter("simplechat.dead.letters")
@@ -71,12 +64,6 @@ class Instruments:
         self.group_admissions = meter.create_counter("simplechat.group.admissions")
         self.group_reconcile = meter.create_counter("simplechat.group.reconcile")
         self.group_revoke = meter.create_histogram("simplechat.group.revoke", unit="s")
-        self.web_invites = meter.create_counter("simplechat.call.web.invites")
-        self.web_invite_delay = meter.create_histogram(
-            "simplechat.call.web.acceptance",
-            unit="s",
-            explicit_bucket_boundaries_advisory=(0.5, 1, 1.5, 2, 2.5, 3, 5, 10, 15, 30),
-        )
         self.call_connect = meter.create_histogram("simplechat.call.connect.duration", unit="s")
         self.video_frame = meter.create_histogram("simplechat.call.video.first_frame", unit="s")
         self.camera_changes = meter.create_counter("simplechat.call.video.transitions")

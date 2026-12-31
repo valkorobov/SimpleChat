@@ -1,4 +1,4 @@
-"""Compare paired Python and Go Inbox runs on a guarded Raspberry Pi stand."""
+"""Compare paired Inbox runs or archived Notifications runs on a guarded Raspberry Pi stand."""
 
 import argparse
 import json
@@ -17,20 +17,34 @@ from compare_chat_read import require
 SIDES = ("python", "go")
 
 
-def fingerprint(raw, result):
+def fingerprint(raw, result, service):
     """Match executable layers even when BuildKit produces a new image manifest."""
     stand = result["stand"]
     images = stand["images"]
     layers = stand["rootfs_sha256"]
     binaries = stand["binary_sha256"]
     source = result["source"]
-    go = raw["inbox_impl"] == "go"
     session = result["session"] == "go"
     roles = {"chat-write", "chat-read", "file-delivery"}
     if session:
         roles.add("session")
-    if go:
-        roles.add("inbox")
+    for name in ("inbox", "notifications"):
+        # Older Inbox measurements predate the Go Notifications build.
+        if name == "notifications" and "notifications_impl" not in raw and service == "inbox":
+            continue
+        impl = raw.get(name + "_impl")
+        go = impl == "go"
+        if go:
+            roles.add(name)
+        require(
+            impl in SIDES
+            and raw.get(name + "_image") == images.get(name)
+            and name in images
+            and (images[name] != images["identity"]) == go
+            and (layers[name] != layers["identity"]) == go
+            and bool(source.get(name + "_sha256")) == go,
+            f"Inconsistent {name} implementation",
+        )
     require(
         layers.keys() == images.keys()
         and binaries.keys() == roles
@@ -38,14 +52,11 @@ def fingerprint(raw, result):
         and ("session" in images) == session
         and all(
             raw[role.replace("-", "_") + "_image"] == images.get(role)
-            for role in ("identity", "chat-write", "session", "inbox")
+            for role in ("identity", "chat-write", "session")
         )
-        and (images["inbox"] != images["identity"]) == go
-        and (layers["inbox"] != layers["identity"]) == go
-        and bool(source.get("inbox_sha256")) == go
         and bool(source["session_sha256"]) == session
         and source["session_binary_sha256"] == binaries.get("session"),
-        "Inconsistent Inbox or peer implementation",
+        "Inconsistent peer implementation",
     )
     hashes = [
         source["backend_sha256"],
@@ -60,12 +71,13 @@ def fingerprint(raw, result):
         "Invalid build digest",
     )
     common = result | {
-        "source": {k: v for k, v in source.items() if k != "inbox_sha256"},
-        "stand": stand | {"binary_sha256": {k: v for k, v in binaries.items() if k != "inbox"}},
+        "source": {k: v for k, v in source.items() if k != service + "_sha256"},
+        "stand": stand | {"binary_sha256": {k: v for k, v in binaries.items() if k != service}},
     }
     return (
         compare_topology.comparable(common),
-        {k: v for k, v in layers.items() if k != "inbox"},
+        raw["messages_per_second"],
+        {k: v for k, v in layers.items() if k != service},
         raw["host"],
         stand["cpu_count"],
         stand["instances"],
@@ -73,17 +85,17 @@ def fingerprint(raw, result):
     )
 
 
-def resources(row, metrics, *, idle=False):
+def resources(row, metrics, service, *, idle=False):
     usage = row["postgres_usage"]
     pss = usage["pss"]
-    inbox = pss["services"]["inbox"]
-    require(inbox["samples"] >= 2 and not inbox["missing"], "Incomplete Inbox PSS")
+    memory = pss["services"][service]
+    require(memory["samples"] >= 2 and not memory["missing"], f"Incomplete {service} PSS")
 
     def cpu(key, role):
         counters = usage[key]
-        return counters["stack"] if role == "stack" else counters["services"]["inbox"]
+        return counters["stack"] if role == "stack" else counters["services"][role]
 
-    for role, reading in (("inbox", inbox), ("stack", pss["stack"])):
+    for role, reading in ((service, memory), ("stack", pss["stack"])):
         require(
             all(reading[k] is not None and reading[k] > 0 for k in ("start_mib", "end_mib")),
             "Missing PSS",
@@ -101,7 +113,7 @@ def resources(row, metrics, *, idle=False):
             metrics[prefix + "_drained_cpu_s_per_1000"] = drained
 
 
-def window(result):
+def window(result, service):
     (w,) = result["windows"]
     http = w["http_ms"]
     goals = {
@@ -118,13 +130,13 @@ def window(result):
     }
     metrics["send_p95_ms"] = http["send 201"]["p95"]
     metrics["history_p95_ms"] = http["history 200"]["p95"]
-    resources(w, metrics)
+    resources(w, metrics, service)
     if "idle" in result:
         require(90 <= result["idle"]["seconds"] < 91, "Expected 90 seconds of idle")
-        resources(result["idle"], metrics, idle=True)
+        resources(result["idle"], metrics, service, idle=True)
     require(
         all(type(v) in (float, int) and isfinite(v) and v >= 0 for v in metrics.values()),
-        "Invalid Inbox measurement",
+        f"Invalid {service} measurement",
     )
     pg = w["storage"]["instances"]["db"]
     init = pg["io"]["wal_init"]["writes"]
@@ -145,29 +157,33 @@ def window(result):
     }
 
 
-def validate(raw, impl):
+def validate(raw, impl, service):
+    allowed_rates = ([5], [10]) if service == "notifications" else ([10],)
     require(
-        raw.get("inbox_impl") == impl
+        raw.get(service + "_impl") == impl
         and raw.get("storage_topology") == "shared"
         and raw.get("storage_settle_seconds") == 30
         and raw["strict"]
         and not raw["diagnostics"]
         and raw["rounds"] == 1
         and raw["seconds"] == 60
-        and raw["messages_per_second"] == [10]
+        and raw["messages_per_second"] in allowed_rates
         and raw["cases"] == ["combined"]
         and raw["modes"] == ["v1"]
         and raw["chat_read_impl"] == "go"
         and len(raw["runs"]) == 1,
-        "Expected a strict, shared, 60s v1 combined window at 10/s for " + impl,
+        "Expected a strict, shared, 60s v1 combined window at a supported rate for " + impl,
     )
     result = profile_storage.summarize(raw)
     compare_topology.verify(raw, result)
     w = result["windows"][0]
+    rate = raw["messages_per_second"][0]
+    sent = raw["seconds"] * rate
     require(
-        w["confirmed"] == 600
+        w["rate"] == rate
+        and w["confirmed"] == sent
         and not w["session_rpc"]["updated"]
-        and raw["runs"][0]["send_audit"]["by_status"] == {"201 confirmed": 600}
+        and raw["runs"][0]["send_audit"]["by_status"] == {"201 confirmed": sent}
         and raw["runs"][0]["operations"]
         == {k.split()[0]: {k.split()[1]: v["n"]} for k, v in w["http_ms"].items()},
         "Incomplete confirmations or unexpected traffic",
@@ -191,37 +207,39 @@ def medians(pairs):
     return output
 
 
-def compare(pairs):
+def compare(pairs, service="inbox"):
     standards, groups, intervals = {}, defaultdict(list), []
     for pair in pairs:
         rows, starts = {}, {}
         session = None
         for impl, raw in zip(SIDES, pair, strict=True):
-            r = validate(raw, impl)
+            r = validate(raw, impl, service)
             require(session in (None, r["session"]), "Mixed Session modes in a pair")
             session = r["session"]
-            standard = fingerprint(raw, r)
+            standard = fingerprint(raw, r, service)
             require(
                 standards.setdefault(session, standard) == standard, "Unmatched builds or settings"
             )
             if impl == "go":
                 build = (
-                    r["source"]["inbox_sha256"],
-                    r["stand"]["binary_sha256"]["inbox"],
-                    r["stand"]["rootfs_sha256"]["inbox"],
+                    r["source"][service + "_sha256"],
+                    r["stand"]["binary_sha256"][service],
+                    r["stand"]["rootfs_sha256"][service],
                 )
-                require(standards.setdefault("candidate", build) == build, "Changed Go Inbox build")
+                require(
+                    standards.setdefault("candidate", build) == build, f"Changed Go {service} build"
+                )
             start, end = (datetime.fromisoformat(r[k]) for k in ("started_utc", "finished_utc"))
             require(start.tzinfo and end.tzinfo and start < end, "Invalid run timestamps")
             starts[impl] = start
             intervals.append((start, end))
-            rows[impl] = window(r)
+            rows[impl] = window(r, service)
         a, b = (rows[k]["metrics"] for k in SIDES)
         require(a.keys() == b.keys(), "Mismatched idle warmup")
         rows["order"] = sorted(SIDES, key=starts.get)
         rows["change"] = {k: compare_topology.delta(k, v, b[k]) for k, v in a.items()}
         groups[session].append((min(starts.values()), rows))
-    require(groups, "Missing Inbox pairs")
+    require(groups, f"Missing {service} pairs")
     for (_, end), (start, _) in pairwise(sorted(intervals)):
         require(end <= start, "Overlapping or reused benchmark run")
     output = {}
@@ -229,7 +247,7 @@ def compare(pairs):
         ordered = [row for _, row in sorted(group)]
         output[session] = {
             "pairs": ordered,
-            "idle_pairs": sum("idle_inbox_cpu_pct" in p["change"] for p in ordered),
+            "idle_pairs": sum(f"idle_{service}_cpu_pct" in p["change"] for p in ordered),
             "medians": medians(ordered),
         }
     return {
@@ -243,10 +261,13 @@ def main():
     parser.add_argument(
         "--pair", nargs=2, metavar=("PYTHON", "GO"), action="append", type=Path, required=True
     )
+    parser.add_argument("--service", choices=("inbox", "notifications"), default="inbox")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     pairs = ([json.loads(path.read_text()) for path in pair] for pair in args.pair)
-    args.output.write_text(json.dumps(compare(pairs), allow_nan=False, indent=2) + "\n")
+    args.output.write_text(
+        json.dumps(compare(pairs, args.service), allow_nan=False, indent=2) + "\n"
+    )
 
 
 if __name__ == "__main__":

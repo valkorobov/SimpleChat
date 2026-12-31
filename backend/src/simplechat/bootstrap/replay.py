@@ -4,25 +4,22 @@ import argparse
 import asyncio
 import json
 import os
-from functools import partial
 
 from aiokafka import AIOKafkaConsumer, TopicPartition
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from simplechat.bootstrap import directory, media, notifications, profile, realtime, transport
+from simplechat.bootstrap import directory, media, profile, realtime, transport
 from simplechat.bootstrap.dead_letters import OWNERS, TOPIC, Letter, key_from_env
 from simplechat.bootstrap.settings import database_url
 from simplechat.bootstrap.transport import Event, Handler, apply_once, decode_event
-from simplechat.notifications.infrastructure.webpush import WebPush
 from simplechat.shared import telemetry
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
 HANDLERS: dict[str, Handler] = {
     "chat-media": media.receive_result,
     "media": media.receive_command,
-    "notifications.v1": notifications.handle,
 }
 
 
@@ -53,15 +50,7 @@ async def apply(group: str, event: Event) -> None:
             async with transport.http_pool():
                 await receive(database, event)
         else:
-            handler = HANDLERS[group]
-            if group == "notifications.v1":
-                # The CLI runs outside the service lifespan. Use the same
-                # pilot and activation time even for a delayed manual replay.
-                web = WebPush.from_env()
-                if web is not None:
-                    handler = partial(notifications.handle, policy=web.policy)
-                    await web.close()
-            await apply_once(database, group, handler, event)
+            await apply_once(database, group, HANDLERS[group], event)
     finally:
         await engine.dispose()
 

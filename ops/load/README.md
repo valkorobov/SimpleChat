@@ -524,6 +524,20 @@ backend/.venv/bin/python ops/load/compare_topology.py --background "$results/qui
 
 В `comparisons` каждая пара указывает изменение второй стороны относительно первой. Для памяти это МиБ, для долей процентные пункты, для остальных показателей проценты. Сводка сохраняет медиану и диапазон изменений внутри блоков. Диагностические окна исключены из сравнения скорости. В контрольном окне при HTTP 5xx от Inbox поле `list_failures` содержит только название внутренней операции, последнюю стадию, исход, статус и длительности. Если шлюз не получил ответ Inbox, источник остаётся неизвестным.
 
+## Проверка Notifications на Go
+
+[Обновление сервиса](../../docs/backend-migration.md#notifications-на-go) · [Результаты переноса](REPORT.md#notifications-на-go)
+
+Каждая команда создаёт отдельный проект Docker с Caddy, Go Notifications, Go Session, Kafka и PostgreSQL. Первый сценарий сверяет HTTP-ответы до и после перезапуска, привязки устройств и сохранность очереди. Проверяет отзыв сессии, отсутствие дубликатов, изоляцию ошибки и повторную обработку записи из DLQ. Второй сценарий создаёт одноразовые ключи, переключает ключ VAPID, проверяет смену режима превью, переподписку и расшифровку привязок. Внешние провайдеры не используются.
+
+```sh
+results=$(mktemp -d)
+backend/.venv/bin/python ops/load/notifications_go_check.py --output "$results/notifications.json"
+backend/.venv/bin/python ops/load/notifications_bindings_check.py
+```
+
+Стенд всегда собирает Notifications на Go. Параметр `compare_inbox.py --service notifications` оставлен для обработки архивных пар замеров Python и Go, полученных до удаления Python-сервиса.
+
 ## Сравнение Python и Go Inbox
 
 [Результаты](REPORT.md#inbox-на-go) · [Включение и откат](../../docs/backend-migration.md#inbox-на-go)

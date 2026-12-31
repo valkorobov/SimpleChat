@@ -12,6 +12,8 @@ import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import FastAPI
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -44,11 +46,11 @@ async def settings() -> AsyncIterator[Settings]:
     admin = await asyncpg.connect(maintenance.render_as_string(hide_password=False))
     try:
         if await admin.fetchval("""
-            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db'))
+            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db','notifications_db'))
                 OR EXISTS(SELECT FROM pg_roles WHERE rolname IN
-                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session'))
+                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session','sc_notifications'))
         """):
-            pytest.fail("Refusing to reuse Chat or Identity databases or logins on the test server")
+            pytest.fail("Refusing to reuse service databases or logins on the test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         try:
             await admin.execute(f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC')
@@ -56,7 +58,6 @@ async def settings() -> AsyncIterator[Settings]:
                 database_url=server.set(database=name).render_as_string(hide_password=False),
                 refresh_key=secrets.token_bytes(32),
                 service="identity",
-                push_key=secrets.token_bytes(32),
                 redis_url=os.getenv("SIMPLECHAT_TEST_REDIS_URL", ""),
                 web_origin="https://chat.test",
             )
@@ -96,14 +97,14 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
         server.set(drivername="postgresql").render_as_string(hide_password=False)
     )
     instances = {}
-    go_reader_url = go_writer_url = go_session_url = None
+    go_reader_url = go_writer_url = go_session_url = go_notifications_url = None
     read = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
     session = os.getenv("SIMPLECHAT_TEST_SESSION_GO")
     try:
         async with AsyncExitStack() as stack:
             # Register cleanup only after creating each role ourselves. A
             # concurrent run fails before it can touch another test database.
-            roles = ["sc_chat_write", "sc_chat"]
+            roles = ["sc_chat_write", "sc_chat", "sc_notifications"]
             if read:
                 roles.append("sc_chat_read")
             if session:
@@ -113,8 +114,8 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
             for owner in databases.TABLES:
                 db = f"{name}_{owner}"
-                if owner == "chat":
-                    db = "chat_db"
+                if owner in ("chat", "notifications"):
+                    db = f"{owner}_db"
                 elif owner == "identity" and session:
                     db = "identity_db"
                 await admin.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
@@ -127,6 +128,15 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 try:
                     async with conn.transaction():
                         await databases._schema(conn, owner, False)
+                        if owner == "notifications":
+                            password = secrets.token_hex(32)
+                            monkeypatch.setenv("SIMPLECHAT_NOTIFICATIONS_PASSWORD", password)
+                            await databases._grant(conn, owner)
+                            go_notifications_url = address.set(
+                                drivername="postgresql",
+                                username="sc_notifications",
+                                password=password,
+                            ).render_as_string(hide_password=False)
                         if owner == "identity" and session:
                             password = secrets.token_hex(32)
                             await databases._grant_session(conn, password)
@@ -158,8 +168,15 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 engine = create_async_engine(address, hide_parameters=True)
                 stack.push_async_callback(engine.dispose)
                 instances[owner] = engine
-            assert go_writer_url
-            yield Cluster(settings, instances, go_reader_url, go_writer_url, go_session_url)
+            assert go_writer_url and go_notifications_url
+            yield Cluster(
+                settings,
+                instances,
+                go_reader_url,
+                go_writer_url,
+                go_session_url,
+                go_notifications_url,
+            )
     finally:
         await admin.close()
 
@@ -192,26 +209,66 @@ def realtime_engine(cluster: Cluster) -> AsyncEngine:
 
 
 @pytest.fixture(scope="session")
-def writer_binary(tmp_path_factory: pytest.TempPathFactory) -> str:
+def go_binaries(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     """Use a prebuilt executable in CI and Compose, or build once for local pytest."""
     if not os.getenv("SIMPLECHAT_TEST_DATABASE_URL") or not os.getenv("SIMPLECHAT_TEST_REDIS_URL"):
         pytest.skip("Set SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL for API tests")
-    if executable := os.getenv("SIMPLECHAT_TEST_CHAT_WRITE_GO"):
-        return executable
-    output = tmp_path_factory.mktemp("writer") / "chat-write"
-    subprocess.run(
-        ["go", "build", "-mod=readonly", "-o", str(output), "./cmd/chat-write"],
-        cwd=Path(__file__).resolve().parents[2] / "chat-write-go",
-        check=True,
-    )
-    return str(output)
+    binaries = {}
+    folder = tmp_path_factory.mktemp("binaries")
+    for service in ("chat-write", "notifications"):
+        name = "SIMPLECHAT_TEST_" + service.replace("-", "_").upper() + "_GO"
+        if executable := os.getenv(name):
+            binaries[name] = executable
+            continue
+        output = folder / service
+        subprocess.run(
+            ["go", "build", "-mod=readonly", "-o", str(output), "./cmd/" + service],
+            cwd=Path(__file__).resolve().parents[2] / (service + "-go"),
+            check=True,
+        )
+        binaries[name] = str(output)
+    return binaries
+
+
+@pytest.fixture
+def registration_keys(tmp_path, request):
+    """Disposable keys for registration-only tests. No due jobs or outgoing calls."""
+    for name in ("test.p8", "current.pem"):
+        key = ec.generate_private_key(ec.SECP256R1())
+        (tmp_path / name).write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+    return {
+        "SIMPLECHAT_APNS_KEY_FILE": str(tmp_path / "test.p8"),
+        "SIMPLECHAT_APNS_ENVIRONMENT": "sandbox",
+        "SIMPLECHAT_APNS_TEAM_ID": "TESTTEAM00",
+        "SIMPLECHAT_APNS_KEY_ID": "TESTKEY000",
+        "SIMPLECHAT_APNS_BUNDLE_ID": "org.example.app",
+        "SIMPLECHAT_WEB_PUSH_MODE": "on",
+        "SIMPLECHAT_WEB_PUSH_SUBJECT": "mailto:test@chat.test",
+        "SIMPLECHAT_WEB_PUSH_KEYS_DIR": str(tmp_path),
+        "SIMPLECHAT_WEB_PUSH_KEY_ID": "current",
+        "SIMPLECHAT_WEB_PUSH_ENABLED_SINCE": "2025-01-01T00:00:00Z",
+        "SIMPLECHAT_CALLS": "1",
+        "SIMPLECHAT_WEB_CALL_PUSH": "1" if getattr(request, "param", None) == "calls" else "0",
+    }
 
 
 @pytest.fixture
 async def app(
-    cluster: Cluster, monkeypatch: pytest.MonkeyPatch, writer_binary: str
+    cluster: Cluster,
+    monkeypatch: pytest.MonkeyPatch,
+    go_binaries: dict[str, str],
+    request: pytest.FixtureRequest,
 ) -> AsyncIterator[FastAPI]:
-    monkeypatch.setenv("SIMPLECHAT_TEST_CHAT_WRITE_GO", writer_binary)
+    for key, path in go_binaries.items():
+        monkeypatch.setenv(key, path)
+    if "registration_keys" in request.fixturenames:
+        cluster.registration_env = request.getfixturevalue("registration_keys")
     async with AsyncSession(cluster.engines["identity"]) as session:
         await Services(session, cluster.config("identity")).accounts.bootstrap_admin(
             "private_admin", "password-for-test", "admin", "Администратор"

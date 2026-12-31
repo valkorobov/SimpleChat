@@ -15,3 +15,8 @@ func NewSessionMonitor(ctx context.Context) (*Monitor, error) {
 func NewInboxMonitor(ctx context.Context) (*Monitor, error) {
 	return observe.NewService(ctx, "inbox")
 }
+
+// NewNotificationsMonitor shares the HTTP metrics and enables the queue instruments.
+func NewNotificationsMonitor(ctx context.Context) (*Monitor, error) {
+	return observe.NewService(ctx, "notifications")
+}

@@ -42,7 +42,6 @@ from simplechat.identity.application.use_cases.sessions import SessionService
 from simplechat.identity.domain.sessions import Session
 from simplechat.media.application.use_cases import MediaService
 from simplechat.messaging.application.use_cases import MessagingService
-from simplechat.notifications.application.use_cases import NotificationService
 from simplechat.shared.errors import AppError
 
 
@@ -128,19 +127,6 @@ def create_app(config: Settings) -> FastAPI:
         from simplechat.media.infrastructure.storage import Storage
 
         storage = Storage.from_env()
-    apns = None
-    web_push = None
-    if service == "notifications":
-        from simplechat.bootstrap import group_push
-        from simplechat.bootstrap import notifications as push
-        from simplechat.bootstrap.call_activities import CallActivities
-        from simplechat.bootstrap.web_calls import WebInvitations
-        from simplechat.notifications.api import http as notifications
-        from simplechat.notifications.infrastructure.apns import APNs
-        from simplechat.notifications.infrastructure.webpush import WebPush
-
-        apns = APNs.from_env()
-        web_push = WebPush.from_env()
     limits = RequestLimits(failure_threshold=config.failed_logins, social_limit=config.social_limit)
 
     @asynccontextmanager
@@ -172,12 +158,6 @@ def create_app(config: Settings) -> FastAPI:
                 await stack.enter_async_context(profile.running(database))
             if service == "inbox":
                 await stack.enter_async_context(inbox.running(database, preview_cache))
-            if service == "notifications":
-                await stack.enter_async_context(
-                    push.running(database, apns, config.push_key, web_push)
-                )
-                stack.push_async_callback(web_invitations.close)
-                stack.push_async_callback(call_activities.close)
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
@@ -257,10 +237,7 @@ def create_app(config: Settings) -> FastAPI:
     async def graph() -> AsyncIterator[Services]:
         assert database is not None
         async with database() as session:
-            yield Services(session, config, storage, apns, web_push)
-
-    async def get_notifications(services: Services = Depends(graph)) -> NotificationService:
-        return services.notifications
+            yield Services(session, config, storage)
 
     async def get_accounts(services: Services = Depends(graph)) -> AccountService:
         return services.accounts
@@ -402,18 +379,6 @@ def create_app(config: Settings) -> FastAPI:
                 inbox_sessions if combined else None,
             )
         )
-    elif service == "notifications":
-        assert database is not None
-        call_activities = CallActivities(database, apns, config.push_key)
-        public.append(call_activities.public(passive))
-        internal.append(call_activities.router)
-        web_invitations = WebInvitations(database, web_push, config.push_key)
-        internal.append(web_invitations.router)
-        internal.append(
-            group_push.router(database, web_push, apns, config.push_key, web_invitations.pending)
-        )
-        internal.append(push.voip_router(database, apns, config.push_key))
-        public.append(notifications.make_router(get_notifications, passive))
     elif service == "realtime":
         from simplechat.calls.infrastructure.config import CallPilot
 

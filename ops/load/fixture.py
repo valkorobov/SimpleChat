@@ -198,6 +198,14 @@ class Stack:
             self.command += ["-f", str(self.backend / "inbox-go.compose.yaml")]
             files = go_sources(self.backend / "inbox-go", reader)
             self.inbox_metadata["inbox_sha256"] = source_digest(files, self.backend)
+        # Calls can explicitly build a baseline predating the Go service.
+        self.notifications_metadata = {}
+        notifier = self.backend / "notifications-go"
+        if self.backend == BACKEND or notifier.exists():
+            self.notifications_metadata = {
+                "notifications_impl": "go",
+                "notifications_sha256": source_digest(go_sources(notifier, reader), self.backend),
+            }
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
         self.read_impl = self.reader_source = None
         if self.read_mode != "off":
@@ -252,40 +260,35 @@ class Stack:
         return process.stdout.decode().strip()
 
     async def verify_inbox_image(self):
+        self.inbox_metadata["inbox_image"] = await self.verify_image(
+            "inbox", go=self.inbox_impl == "go"
+        )
+
+    async def verify_notifications_image(self):
+        self.notifications_metadata["notifications_image"] = await self.verify_image(
+            "notifications"
+        )
+
+    async def verify_image(self, service, *, go=True):
         from read_metrics import inspect
 
-        container = await self.compose("ps", "--status", "running", "-q", "inbox")
+        container = await self.compose("ps", "--status", "running", "-q", service)
         if len(container.splitlines()) != 1:
-            raise RuntimeError("Expected one running Inbox process")
+            raise RuntimeError(f"Expected one running {service} process")
         image, path = (
             await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
         ).split()
-        go = self.inbox_impl == "go"
-        suffix = "inbox-go" if go else "backend"
+        suffix = service + "-go" if go else "backend"
         expected = await inspect(
             self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-{suffix}:local"
         )
-        if image != expected or (go and path != "/usr/local/bin/inbox"):
-            raise RuntimeError("Unexpected Inbox implementation")
-        self.inbox_metadata["inbox_image"] = image
+        if image != expected or (go and path != "/usr/local/bin/" + service):
+            raise RuntimeError(f"Unexpected {service} implementation")
+        return image
 
     async def verify_read_image(self):
-        if self.read_mode == "off":
-            return
-        from read_metrics import inspect
-
-        container = await self.compose("ps", "--status", "running", "-q", "chat-read")
-        actual = await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
-        expected = await inspect(
-            self,
-            "image",
-            "inspect",
-            "--format",
-            "{{.Id}}",
-            f"{self.name}-chat-read-go:local",
-        )
-        if actual != f"{expected} /usr/local/bin/chat-read":
-            raise RuntimeError("Unexpected Chat Read implementation")
+        if self.read_mode != "off":
+            await self.verify_image("chat-read")
 
     async def verify_readers(self):
         services = (await self.compose("ps", "--status", "running", "--services")).splitlines()
@@ -300,22 +303,7 @@ class Stack:
                 raise RuntimeError(f"Unexpected {key} in {service}")
 
     async def verify_writer(self):
-        from read_metrics import inspect
-
-        container = await self.compose("ps", "--status", "running", "-q", "chat-write")
-        if len(container.splitlines()) != 1:
-            raise RuntimeError("Expected one running Chat Write process")
-        actual = await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
-        expected = await inspect(
-            self,
-            "image",
-            "inspect",
-            "--format",
-            "{{.Id}}",
-            f"{self.name}-chat-write-go:local",
-        )
-        if actual != f"{expected} /usr/local/bin/chat-write":
-            raise RuntimeError("Unexpected Chat Write implementation")
+        expected = await self.verify_image("chat-write")
         for service, key in (
             ("chat", "SIMPLECHAT_CHAT_POOL_SIZE"),
             ("chat-write", "SIMPLECHAT_CHAT_WRITE_POOL_SIZE"),
@@ -508,6 +496,8 @@ async def environment(
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
             await stack.verify_inbox_image()
+        if stack.notifications_metadata:
+            await stack.verify_notifications_image()
         certificate = await stack.compose(
             "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
         )

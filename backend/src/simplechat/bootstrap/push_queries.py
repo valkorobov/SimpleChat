@@ -1,25 +1,42 @@
 """Internal push projections run in the database of the service owning the data."""
 
+from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from simplechat.notifications.application.content import (
+from simplechat.bootstrap.push_content import (
     MembershipContent,
+    MessageContent,
+    SecurityContent,
     message_content,
     security_content,
 )
-from simplechat.notifications.application.delivery import (
-    Client,
-    MembershipAlert,
-    MessageAlert,
-    SecurityAlert,
-)
-from simplechat.notifications.infrastructure.worker import Database
+from simplechat.bootstrap.transport import Database
 
 PAGE = 256
+type Client = Literal["ios", "web"]
+
+
+@dataclass(frozen=True, slots=True)
+class MessageAlert:
+    chat_id: UUID
+    content: MessageContent | None
+
+
+@dataclass(frozen=True, slots=True)
+class MembershipAlert:
+    chat_id: UUID
+    content: MembershipContent | None
+
+
+@dataclass(frozen=True, slots=True)
+class SecurityAlert:
+    login: bool
+    content: SecurityContent | None
 
 
 class SessionCheck(BaseModel):

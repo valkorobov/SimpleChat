@@ -32,7 +32,9 @@ def routes(stack):
     for role, (name, login) in topology.clients(stack.session_mode).items():
         host = topology.destination(stack.storage_topology, name)
         driver = (
-            "postgresql" if role in {"chat-read", "chat-write", "session"} else "postgresql+asyncpg"
+            "postgresql"
+            if role in {"chat-read", "chat-write", "session", "notifications"}
+            else "postgresql+asyncpg"
         )
         key = stack.env[f"SIMPLECHAT_{login.upper()}_PASSWORD"]
         url = f"{driver}://sc_{login}:{key}@{host}/{name}_db"
@@ -93,10 +95,9 @@ class LayoutTests(unittest.TestCase):
             self.assertIn(
                 "@db-chat/chat_db", services[role]["environment"]["SIMPLECHAT_DATABASE_URL"]
             )
-        self.assertIn(
-            "@db-notifications/notifications_db",
-            services["notifications"]["environment"]["SIMPLECHAT_DATABASE_URL"],
-        )
+        url = services["notifications"]["environment"]["SIMPLECHAT_DATABASE_URL"]
+        self.assertTrue(url.startswith("postgresql://sc_notifications:"))
+        self.assertIn("@db-notifications/notifications_db", url)
 
     def test_misrouted_login_or_missing_dependency_is_rejected(self):
         for mode in topology.BUDGETS:

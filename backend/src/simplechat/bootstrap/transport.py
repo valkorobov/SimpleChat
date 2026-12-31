@@ -123,7 +123,7 @@ def configure_sessions(service: str) -> bool:
     """Validate startup settings and select the request-scoped Inbox resolver."""
     if service == "identity" and os.getenv("SIMPLECHAT_SESSION_INBOX_RPC_KEY"):
         _session_key("SESSION_INBOX_RPC_KEY")
-    if service not in {"chat", "calls", "notifications", "inbox", "profile", "presence"}:
+    if service not in {"chat", "calls", "inbox", "profile", "presence"}:
         return False
     owner = session_owner()
     combined = False
@@ -206,11 +206,6 @@ _READS = {
     "/internal/realtime/peers",
     "/internal/realtime/readers",
     "/internal/push/session",
-    "/internal/push/chat",
-    "/internal/push/message",
-    "/internal/push/membership",
-    "/internal/push/security",
-    "/internal/push/inactive",
 }
 
 

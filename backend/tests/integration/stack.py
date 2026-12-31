@@ -32,7 +32,12 @@ from simplechat.media.infrastructure.storage import Storage
 from simplechat.presence.infrastructure.redis_presence import RedisPresence
 from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
-from tests.integration.go_service import SESSION_CLIENTS, go_service, session_service
+from tests.integration.go_service import (
+    SESSION_CLIENTS,
+    go_service,
+    notification_service,
+    session_service,
+)
 
 
 def _routes():
@@ -90,6 +95,10 @@ class Cluster:
     go_writer_url: str | None = field(default=None, repr=False)
     go_session_url: str | None = field(default=None, repr=False)
 
+    go_notifications_url: str | None = field(default=None, repr=False)
+    registration_env: dict[str, str] = field(default_factory=dict, repr=False)
+    push_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+
     def config(self, owner):
         binding = DATABASES[owner]
         return replace(
@@ -99,7 +108,6 @@ class Cluster:
             if binding
             else "",
             refresh_key=self.settings.refresh_key if owner == "identity" else b"",
-            push_key=self.settings.push_key if owner == "notifications" else b"",
         )
 
     def database(self, owner):
@@ -112,6 +120,7 @@ class LocalBroker:
     def __init__(self):
         self.consumers = {}
         self.pending = []
+        self.push_commands = []
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
 
@@ -138,6 +147,9 @@ class LocalBroker:
                     return
                 events, self.pending = self.pending, []
                 for event in events:
+                    # Kafka consumption itself is covered by the Go and Compose suites.
+                    if event.topic == "notification.commands.v1":
+                        self.push_commands.append(event)
                     for topics, handler in self.consumers.values():
                         if event.topic in topics:
                             await handler(event)
@@ -301,6 +313,10 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                     writer=True,
                     session_url=session_url,
                 )
+            )
+        if cluster.go_notifications_url:
+            apps["notifications"] = await stack.enter_async_context(
+                notification_service(cluster, apps, session_url)
             )
         async with asyncio.timeout(5):
             expected = {group for group, (owner, _) in dead_letters.OWNERS.items() if owner in apps}

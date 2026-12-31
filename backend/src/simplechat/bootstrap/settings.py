@@ -10,13 +10,12 @@ def database_url() -> str:
     return url
 
 
-# Python application roles only. Session, Chat Read, Chat Write and File Delivery use Go.
+# Python application roles only. The migrator tracks database ownership independently.
 DATABASES = {
     "identity": "identity",
     "chat": "chat",
     "realtime": None,
     "calls": None,
-    "notifications": "notifications",
     "media": "media",
     "presence": "realtime",  # Retain the original visit table, migration history and grants.
     "profile": "profile",
@@ -39,7 +38,6 @@ class Settings:
     unusual_activity: int = 3
     social_limit: int = 3
     redis_url: str = field(default="", repr=False)
-    push_key: bytes = field(default=b"", repr=False)
     chat_pool_size: int = 7
     identity_pool_size: int = 15
 
@@ -52,8 +50,6 @@ class Settings:
             raise ValueError("SIMPLECHAT_IDENTITY_POOL_SIZE must be between 1 and 15")
         if self.service == "identity" and len(self.refresh_key) != 32:
             raise ValueError("Set SIMPLECHAT_REFRESH_KEY to 32 random bytes encoded as hex")
-        if self.service == "notifications" and len(self.push_key) != 32:
-            raise ValueError("Set SIMPLECHAT_PUSH_KEY to 32 bytes encoded as hex")
         if not all(
             1 <= n <= 1000 for n in (self.failed_logins, self.unusual_activity, self.social_limit)
         ):
@@ -84,9 +80,6 @@ class Settings:
             redis_url=os.environ["SIMPLECHAT_REDIS_URL"]
             if service in {"realtime", "presence", "calls"}
             else "",
-            push_key=bytes.fromhex(os.getenv("SIMPLECHAT_PUSH_KEY", ""))
-            if service == "notifications"
-            else b"",
             failed_logins=int(os.getenv("SIMPLECHAT_FAILED_LOGINS", "5")),
             unusual_activity=int(os.getenv("SIMPLECHAT_ACTIVITY_LIMIT", "3")),
             social_limit=int(os.getenv("SIMPLECHAT_SOCIAL_LIMIT", "3")),

@@ -37,21 +37,73 @@ async def test_offline_upgrade_and_reverse(
         await connection.run_sync(round_trip)
 
 
+def _verify_notification_tables(connection: Connection) -> None:
+    # Go owns these tables. Only the shared service_inbox has an ORM model.
+    columns = {
+        "push_devices": (
+            "id account_id session_id digest ciphertext registered_at bound_at preview_version "
+            "preview_public_key channel web_mode web_key_id web_message_since web_membership_since "
+            "web_security_since web_call_since"
+        ),
+        "push_jobs": (
+            "id device_id message_id membership_id event_id created_at available_at lease attempts "
+            "failed_at last_error traceparent membership_seq"
+        ),
+        "voip_devices": (
+            "id account_id session_id secret_digest digest ciphertext registered_at last_ring"
+        ),
+        "web_push_state": "session_id revision",
+        "call_activities": (
+            "id account_id session_id room_id endpoint_id seat_id version digest ciphertext "
+            "approved_version expires_at"
+        ),
+    }
+    unique = {
+        "push_devices": {("session_id",), ("digest",)},
+        "push_jobs": {
+            ("device_id", "message_id"),
+            ("device_id", "event_id"),
+            ("device_id", "membership_id", "membership_seq"),
+        },
+        "voip_devices": {("session_id",), ("digest",)},
+        "call_activities": {("seat_id",), ("digest",)},
+    }
+    schema = inspect(connection)
+    assert set(columns) == set(databases.TABLES["notifications"])
+    for table, names in columns.items():
+        assert {c["name"] for c in schema.get_columns(table)} == set(names.split())
+        primary_key = "session_id" if table == "web_push_state" else "id"
+        assert schema.get_pk_constraint(table)["constrained_columns"] == [primary_key]
+        keys = {tuple(key["column_names"]) for key in schema.get_unique_constraints(table)}
+        assert keys == unique.get(table, set())
+
+    (device,) = schema.get_foreign_keys("push_jobs")
+    assert device["constrained_columns"] == ["device_id"]
+    assert device["referred_table"] == "push_devices"
+    assert device["referred_columns"] == ["id"]
+    assert device["options"]["ondelete"] == "CASCADE"
+    assert "ix_push_jobs_ready" in {index["name"] for index in schema.get_indexes("push_jobs")}
+
+
 @pytest.mark.parametrize("service", databases.TABLES)
-async def test_service_schema_matches_models_and_is_repeatable(
+async def test_service_schema_matches_contract_and_is_repeatable(
     settings: Settings, service: str
 ) -> None:
     engine = create_async_engine(settings.database_url)
     metadata = MetaData()
+    go_tables = databases.TABLES["notifications"] if service == "notifications" else []
     for table in databases.tables(service):
-        Base.metadata.tables[table].to_metadata(metadata)
+        if table not in go_tables:
+            Base.metadata.tables[table].to_metadata(metadata)
 
     def verify(connection: Connection) -> None:
+        if service == "notifications":
+            _verify_notification_tables(connection)
         context = MigrationContext.configure(
             connection,
             opts={
-                "include_object": lambda item, name, kind, reflected, other: (
-                    name != "simplechat_schema"
+                "include_name": lambda name, kind, parents: (
+                    kind != "table" or (name != "simplechat_schema" and name not in go_tables)
                 )
             },
         )

@@ -39,7 +39,7 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
     contract = openapi.contract()
     combined = {}
     for role in ROLES:
-        spec = create_app(replace(CONFIG, service=role, push_key=bytes(32))).openapi()
+        spec = create_app(replace(CONFIG, service=role)).openapi()
         for path, methods in _operations(spec).items():
             for method, operation in methods.items():
                 assert method not in combined.setdefault(path, {}), (method, path)
@@ -57,11 +57,10 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
         assert route_owner("GET", path) == "file-delivery"
         assert "get" not in combined.setdefault(path, {})
         combined[path]["get"] = file_contract[path]["get"]
-    # The five Go commands have schema declarations only. No Python service
-    # should expose them, even if a legacy gateway tries to send them to Chat.
+    # Chat Write and Notifications have schema declarations only in Python.
     for path, methods in _operations(contract).items():
         for method, operation in methods.items():
-            if route_owner(method.upper(), path) == "chat-write":
+            if route_owner(method.upper(), path) in {"chat-write", "notifications"}:
                 assert method not in combined.setdefault(path, {})
                 combined[path][method] = operation
     assert combined == _operations(contract)
@@ -80,6 +79,24 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
     assert route_owner("GET", "/v1/chats/abc/avatar") == "file-delivery"
     assert route_owner("PUT", "/v1/chats/abc/avatar") == "chat"
     assert route_owner("POST", "/internal/files/resolve") is None
+
+
+def test_only_go_owns_notification_routes():
+    assert "notifications" not in ROLES
+    routes = {
+        path: set(methods)
+        for path, methods in openapi.contract()["paths"].items()
+        if path.startswith("/v1/notifications/")
+    }
+    assert routes == {
+        "/v1/notifications/device": {"put", "delete"},
+        "/v1/notifications/voip-device": {"put", "delete"},
+        "/v1/notifications/web": {"get", "put", "delete"},
+        "/v1/notifications/call-activities/{binding_id}": {"put", "delete"},
+    }
+    for path, methods in routes.items():
+        for method in methods:
+            assert route_owner(method.upper(), path) == "notifications"
 
 
 def test_gateway_can_move_only_four_queries_from_chat_to_go() -> None:
@@ -266,25 +283,17 @@ def test_invalid_snapshot_option_rejected_by_inbox_only(
     create_app(replace(CONFIG, service="chat"))
 
 
-@pytest.mark.parametrize(
-    ("owner", "key"),
-    [("identity", "SIMPLECHAT_REFRESH_KEY"), ("notifications", "SIMPLECHAT_PUSH_KEY")],
-)
-def test_keys_are_required_only_by_their_owner(
-    monkeypatch: pytest.MonkeyPatch, owner: str, key: str
-) -> None:
+def test_only_identity_requires_the_refresh_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
     monkeypatch.setenv("SIMPLECHAT_REDIS_URL", CONFIG.redis_url)
-    monkeypatch.setenv("SIMPLECHAT_PUSH_KEY", "01" * 32)
-    monkeypatch.setenv("SIMPLECHAT_REFRESH_KEY", "02" * 32)
-    monkeypatch.delenv(key)
-    with pytest.raises(ValueError, match=key):
-        Settings.from_env(owner)
-    monkeypatch.setenv(key, "03" * 32)
+    monkeypatch.delenv("SIMPLECHAT_PUSH_KEY", raising=False)
+    monkeypatch.delenv("SIMPLECHAT_REFRESH_KEY", raising=False)
+    with pytest.raises(ValueError, match="SIMPLECHAT_REFRESH_KEY"):
+        Settings.from_env("identity")
+    monkeypatch.setenv("SIMPLECHAT_REFRESH_KEY", "03" * 32)
     for role in ROLES:
         config = Settings.from_env(role)
         assert bool(config.refresh_key) == (role == "identity")
-        assert bool(config.push_key) == (role == "notifications")
         assert bool(config.redis_url) == (role in {"realtime", "presence", "calls"})
         assert bool(config.database_url) == (role not in {"realtime", "calls"})
 
@@ -343,14 +352,10 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
     ("role", "path", "key"),
     [
         ("presence", "/internal/presence/renew", "HEARTBEAT_RPC_KEY"),
-        ("notifications", "/internal/web-push/ring", "WEB_CALL_RPC_KEY"),
         ("calls", "/internal/calls/web-push-claim", "WEB_CALL_RPC_KEY"),
         ("chat", "/internal/calls/peers", "CALLS_CHAT_RPC_KEY"),
         ("chat", "/internal/calls/group-rights", "CALLS_CHAT_RPC_KEY"),
-        ("notifications", "/internal/calls/group-invite", "WEB_CALL_RPC_KEY"),
         ("calls", "/internal/calls/group-verify", "WEB_CALL_RPC_KEY"),
-        ("notifications", "/internal/voip/verify", "VOIP_RPC_KEY"),
-        ("notifications", "/internal/voip/ring", "VOIP_RPC_KEY"),
         ("chat", "/internal/files/resolve", "FILES_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot", "INBOX_RPC_KEY"),
         ("chat", "/internal/inbox/snapshot-v2", "INBOX_RPC_KEY"),
@@ -365,7 +370,7 @@ async def test_service_credentials_are_limited_to_specific_operations(
     monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
     monkeypatch.setenv("SIMPLECHAT_PRESENCE_RPC_KEY", "b" * 64)
     monkeypatch.setenv("SIMPLECHAT_" + key, "c" * 64)
-    api = create_app(replace(CONFIG, service=role, push_key=bytes(32)))
+    api = create_app(replace(CONFIG, service=role))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api), base_url="http://test"
     ) as client:

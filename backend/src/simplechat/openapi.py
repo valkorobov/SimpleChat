@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi.openapi.utils import get_openapi
 
-from simplechat.bootstrap import chat_write_contract
+from simplechat.bootstrap import chat_write_contract, notifications_contract
 from simplechat.bootstrap.settings import ROLES, Settings
 from simplechat.main import create_app
 
@@ -13,7 +13,7 @@ from simplechat.main import create_app
 def contract() -> dict[str, Any]:
     # Generate component names once across all public routes, including collisions.
     # No lifespan, broker or database is started by the exporter.
-    routes = list(chat_write_contract.router.routes)
+    routes = [*chat_write_contract.router.routes, *notifications_contract.router.routes]
     for role in ROLES:
         config = Settings(
             "postgresql+asyncpg://localhost/schema",
@@ -21,7 +21,6 @@ def contract() -> dict[str, Any]:
             role,
             # Chat's fallback routes declare the three GETs served by Go in production.
             legacy_files=role == "chat",
-            push_key=bytes(32),
             redis_url="redis://localhost",
         )
         routes.extend(create_app(config).routes)

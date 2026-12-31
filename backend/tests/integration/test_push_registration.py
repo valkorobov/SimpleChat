@@ -1,25 +1,22 @@
 """A preview preference belongs to exactly one registered iOS session."""
 
 import base64
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from sqlalchemy import func, select
+from sqlalchemy import text
 
-from simplechat.notifications.infrastructure.persistence import PushDevice, PushJob, schedule
-from simplechat.notifications.infrastructure.worker import Database
 from tests.integration import test_notifications
 from tests.integration.test_api import Session, auth
-from tests.integration.test_notifications import DEVICE, TOKEN, put
+from tests.integration.test_notifications import DEVICE, TOKEN, Database, put
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("registration_keys")]
 api = test_notifications.api
 admin = test_notifications.admin
 users = test_notifications.users
-provider = test_notifications.provider
 database = test_notifications.database
 
 
@@ -32,9 +29,9 @@ def full(key: bytes) -> dict[str, object]:
     return {"version": 1, "mode": "full", "public_key": base64.b64encode(key).decode("ascii")}
 
 
-async def device(database: Database) -> PushDevice:
+async def device(database: Database):
     async with database() as session:
-        return (await session.scalars(select(PushDevice))).one()
+        return (await session.execute(text("SELECT * FROM push_devices"))).one()
 
 
 async def test_invalid_preview_never_replaces_valid_registration(
@@ -68,17 +65,13 @@ async def test_preview_changes_keep_binding_and_jobs_until_reassignment(
     await put(api, alice)
     first = await device(database)
     assert first.preview_version is None and first.preview_public_key is None
-    membership = uuid4()
+    # A future job exercises the foreign-key cascade without contacting APNs.
     async with database.begin() as session:
-        # A legacy client can receive chat messages but cannot open a group change.
-        await schedule(
-            session, first.account_id, first.bound_at, membership_id=membership, membership_seq=1
+        original_job = await session.scalar(
+            text("""INSERT INTO push_jobs(device_id,event_id,available_at)
+                    VALUES (:id,1,now()+interval '1 day') RETURNING id"""),
+            {"id": first.id},
         )
-        await schedule(
-            session, first.account_id, first.bound_at, membership_id=membership, message_id=uuid4()
-        )
-        original_job = (await session.scalars(select(PushJob.id))).one()
-
     for key in (public_key(), public_key(), None):
         preview = full(key) if key else {"version": 1, "mode": "hidden"}
         response = await api.put(
@@ -88,20 +81,8 @@ async def test_preview_changes_keep_binding_and_jobs_until_reassignment(
         updated = await device(database)
         assert (updated.id, updated.bound_at) == (first.id, first.bound_at)
         assert (updated.preview_version, updated.preview_public_key) == (1, key)
-        async with database.begin() as session:
-            await schedule(
-                session,
-                first.account_id,
-                updated.registered_at,
-                membership_id=membership,
-                membership_seq=2,
-            )
-            assert await session.get(PushJob, original_job) is not None
-            assert (
-                await session.scalars(
-                    select(PushJob.membership_seq).where(PushJob.membership_seq.is_not(None))
-                )
-            ).one() == 2
+        async with database() as session:
+            assert await session.scalar(text("SELECT id FROM push_jobs")) == original_job
 
     await put(api, alice)
     legacy = await device(database)
@@ -111,4 +92,4 @@ async def test_preview_changes_keep_binding_and_jobs_until_reassignment(
     rebound = await device(database)
     assert rebound.id != first.id and rebound.session_id == UUID(boris["session_id"])
     async with database() as session:
-        assert await session.scalar(select(func.count()).select_from(PushJob)) == 0
+        assert await session.scalar(text("SELECT count(*) FROM push_jobs")) == 0

@@ -6,7 +6,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy import text
 
 from tests.integration import test_api
 from tests.integration.test_api import auth, open_direct
@@ -43,11 +42,9 @@ async def test_recover_before_and_after_commit(app, api, cluster, users, monkeyp
             transport=httpx.MockTransport(lose_first_ack),
         ) as client,
         cluster.engines["chat"].connect() as conn,
-        cluster.engines["notifications"].connect() as notifications,
     ):
         db = (await conn.get_raw_connection()).driver_connection
-        pushes = text("SELECT count(*) FROM service_inbox WHERE consumer='notifications.v1'")
-        before = await notifications.scalar(pushes)
+        before = len(app.broker.push_commands)
         load = Load(client, data, None, None)
         async with test_api.fail_after_journal_insert(chat_admin):
             await load.send("private", 0, 0, perf_counter())
@@ -71,6 +68,8 @@ async def test_recover_before_and_after_commit(app, api, cluster, users, monkeyp
         assert await db.fetchval("SELECT last_event_seq FROM chats") == 2
         assert await db.fetchval("SELECT count(*) FROM messages") == 2
         assert await db.fetchval("SELECT count(*) FROM chat_events") == 2
-        assert await notifications.scalar(pushes) - before == 2
+        published = app.broker.push_commands[before:]
+        assert len(published) == len({event.event_id for event in published}) == 2
+        assert all(event.kind == "push.message" for event in published)
         assert not load.accepted
         assert load.errors == {"expected_201_got_503": 1, "ReadTimeout": 1}

@@ -88,6 +88,59 @@ def pair(start=0, session="go", *, idle=False):
 
 @patch("compare_inbox.profile_storage.summarize", side_effect=lambda raw: raw["result"])
 class CompareInbox(unittest.TestCase):
+    def test_inbox_pair_verifies_go_notifications_binary(self, _):
+        windows = pair()
+        for raw in windows:
+            raw.update(notifications_impl="go", notifications_image="notifications-id")
+            stand = raw["result"]["stand"]
+            stand["images"]["notifications"] = raw["notifications_image"]
+            stand["rootfs_sha256"]["notifications"] = OTHER
+            stand["binary_sha256"]["notifications"] = OTHER
+            raw["result"]["source"]["notifications_sha256"] = OTHER
+        compare_inbox.compare([windows])
+        windows[1]["result"]["stand"]["binary_sha256"]["notifications"] = HASH
+        with self.assertRaisesRegex(ValueError, "Unmatched builds"):
+            compare_inbox.compare([windows])
+
+    def test_archived_notifications_pair_keeps_inbox_constant(self, _):
+        windows = pair()
+        for raw in windows:
+            result = raw["result"]
+            stand = result["stand"]
+            raw["notifications_impl"], raw["inbox_impl"] = raw["inbox_impl"], "go"
+            raw["notifications_image"], raw["inbox_image"] = raw["inbox_image"], "inbox-id"
+            stand["images"].update(inbox="inbox-id", notifications=raw["notifications_image"])
+            for name in ("rootfs_sha256", "binary_sha256"):
+                hashes = stand[name]
+                if "inbox" in hashes:
+                    hashes["notifications"] = hashes["inbox"]
+                hashes["inbox"] = "c" * 64
+            if raw["notifications_impl"] == "go":
+                result["source"]["notifications_sha256"] = OTHER
+            result["source"]["inbox_sha256"] = "c" * 64
+            usage = result["windows"][0]["postgres_usage"]
+            for name in ("pss", "cpu_per_1000", "cpu_drained_per_1000"):
+                services = usage[name]["services"]
+                services["notifications"] = services.pop("inbox")
+        group = compare_inbox.compare([windows], "notifications")["groups"]["go"]
+        self.assertEqual(group["medians"]["change"]["notifications_end_mib"], -65)
+        for raw in windows:
+            raw["messages_per_second"] = [5]
+            row = raw["runs"][0]
+            row["operations"]["send"]["201"] = 300
+            row["send_audit"]["by_status"]["201 confirmed"] = 300
+            w = raw["result"]["windows"][0]
+            w.update(rate=5, confirmed=300, admitted=360, pushes=3270, notifications_received=3270)
+            w["http_ms"]["send 201"]["n"] = 300
+            if raw is windows[0]:
+                with self.assertRaisesRegex(ValueError, "Unmatched builds"):
+                    compare_inbox.compare([windows], "notifications")
+        group = compare_inbox.compare([windows], "notifications")["groups"]["go"]
+        self.assertEqual(group["pairs"][0]["go"]["correctness"]["notifications"], 3270)
+        windows[1]["result"]["stand"]["binary_sha256"]["inbox"] = HASH
+        with self.assertRaisesRegex(ValueError, "Unmatched builds"):
+            compare_inbox.compare([windows], "notifications")
+
     def test_isolated_groups_chronology_and_redaction(self, summarize):
         reverse = [run("python", 1, idle=True), run("go", 0, idle=True)]
         result = compare_inbox.compare([pair(4), pair(2, "split"), reverse])

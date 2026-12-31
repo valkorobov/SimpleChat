@@ -187,21 +187,33 @@ case "${1:-up}" in
     use_telemetry
     start_stack api
     ;;
-  inbox-up)
+  inbox-up|notifications-up)
     use_telemetry
+    service=${1%-up}
     expected=uvicorn
-    if [ "$go_inbox" = 1 ]; then
-      compose build inbox
-      expected=/usr/local/bin/inbox
+    if [ "$service" = notifications ]; then
+      previous=$(compose ps -aq notifications)
+      if [ -n "$previous" ]; then
+        mounts=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$previous")
+        if { [ -z "${SIMPLECHAT_APNS_KEY_SOURCE:-}" ] && echo "$mounts" | grep -qx /run/secrets/apns.p8; } ||
+           { [ -z "${SIMPLECHAT_WEB_PUSH_KEYS_SOURCE:-}" ] && echo "$mounts" | grep -qx /run/secrets/webpush; }; then
+          echo 'Передайте прежние пути SIMPLECHAT_APNS_KEY_SOURCE и/или SIMPLECHAT_WEB_PUSH_KEYS_SOURCE для сохранения ключей.' >&2
+          exit 1
+        fi
+      fi
     fi
-    # The Python rollback reuses the backend image from the existing stack.
-    compose up -d --wait --no-deps --no-build inbox
-    actual=$(docker inspect --format '{{.Path}} {{.State.Health.Status}}' "$(compose ps -q inbox)")
+    if [ "$service" = notifications ] || [ "$go_inbox" = 1 ]; then
+      compose build "$service"
+      expected=/usr/local/bin/$service
+    fi
+    # Only the Python Inbox reuses the existing backend image.
+    compose up -d --wait --no-deps --no-build "$service"
+    actual=$(docker inspect --format '{{.Path}} {{.State.Health.Status}}' "$(compose ps -q "$service")")
     if [ "$actual" != "$expected healthy" ]; then
-      echo 'Не удалось подтвердить запуск выбранной версии Inbox.' >&2
+      echo "Не удалось подтвердить запуск выбранной версии $service." >&2
       exit 1
     fi
-    compose ps inbox
+    compose ps "$service"
     ;;
   calls-up)
     use_telemetry
@@ -275,7 +287,11 @@ case "${1:-up}" in
       notifications.v1) owner=notifications ;;
       *) echo 'Использование: ./simplechat dlq show|replay GROUP PARTITION OFFSET' >&2; exit 2 ;;
     esac
-    compose exec -T "$owner" python -m simplechat.bootstrap.replay "$@"
+    if [ "$owner" = notifications ]; then
+      compose exec -T notifications /usr/local/bin/notifications dlq "$@"
+    else
+      compose exec -T "$owner" python -m simplechat.bootstrap.replay "$@"
+    fi
     ;;
   observability)
     prepare_env
@@ -345,7 +361,7 @@ case "${1:-up}" in
     compose --profile events --profile observability --profile chat-read --profile session --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

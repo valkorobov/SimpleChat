@@ -47,6 +47,31 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(await remote_load.clock_offset(), {"rtt_us": 10, "offset_us": 6})
 
+    async def test_notifications_always_uses_the_base_go_image(self):
+        with patch.dict(os.environ, {}, clear=True):
+            stack = Stack(None)
+        self.assertFalse(
+            any(
+                os.path.basename(arg).startswith("notifications")
+                for arg in stack.command
+                if arg.endswith(".yaml")
+            )
+        )
+        self.assertEqual(stack.notifications_metadata["notifications_impl"], "go")
+        self.assertRegex(stack.notifications_metadata["notifications_sha256"], "^[0-9a-f]{64}$")
+        stack.compose = AsyncMock(return_value="container")
+        path = "/usr/local/bin/notifications"
+        for actual in ("id uvicorn", f"other {path}"):
+            with (
+                patch("read_metrics.inspect", side_effect=[actual, "id"]),
+                self.assertRaises(RuntimeError),
+            ):
+                await stack.verify_notifications_image()
+        with patch("read_metrics.inspect", side_effect=[f"id {path}", "id"]) as inspect:
+            await stack.verify_notifications_image()
+            self.assertEqual(inspect.await_args.args[-1], f"{stack.name}-notifications-go:local")
+        self.assertEqual(stack.notifications_metadata["notifications_image"], "id")
+
     async def test_writer_is_always_go_and_has_isolated_credentials(self):
         for mode, budget in (("off", 15), ("both", 30)):
             with patch.dict(os.environ, {"LOAD_CHAT_READ": mode}, clear=True):

@@ -623,6 +623,7 @@ async def measure(options, report):
             reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
         report.update(stack.inbox_metadata)
+        report.update(stack.notifications_metadata)
         report.update(writer_metadata(stack))
         report.update(stack.session_metadata)
         if stack.read_mode != "off":

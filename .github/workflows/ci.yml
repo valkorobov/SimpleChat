@@ -29,6 +29,8 @@ jobs:
             binary: session
           - service: Inbox
             binary: inbox
+          - service: Notifications
+            binary: notifications
     runs-on: ubuntu-24.04
     container: golang:1.27.1-bookworm
     timeout-minutes: 15
@@ -116,11 +118,13 @@ jobs:
           mypy
       # Integration tests create chat_db and the fixed service logins on a
       # clean cluster. Only provision the persistent roles after pytest.
-      - name: Build Chat Write for every API test and verify PostgreSQL concurrency
+      - name: Build Go API services for integration tests and verify PostgreSQL concurrency
         env:
           GOTOOLCHAIN: go1.27.1
         run: |
           CGO_ENABLED=0 go -C chat-write-go build -mod=readonly -o "$RUNNER_TEMP/chat-write" ./cmd/chat-write
+          CGO_ENABLED=0 go -C notifications-go build -mod=readonly -o "$RUNNER_TEMP/notifications" ./cmd/notifications
+          echo "SIMPLECHAT_TEST_NOTIFICATIONS_GO=$RUNNER_TEMP/notifications" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_CHAT_WRITE_GO=$RUNNER_TEMP/chat-write" >> "$GITHUB_ENV"
           SIMPLECHAT_TEST_WRITE_POSTGRES=1 go -C chat-write-go test -race -count=1 ./internal/write
       - name: Exercise Go Chat Write with Go Chat Read
@@ -139,6 +143,11 @@ jobs:
           GOTOOLCHAIN: go1.27.1
           SIMPLECHAT_TEST_INBOX_DSN: postgresql://simplechat:ci-only@127.0.0.1:5432/postgres
         run: go -C inbox-go test -race -count=1 ./internal/cache
+      - name: Verify Go Notifications persistence and provider compatibility
+        env:
+          GOTOOLCHAIN: go1.27.1
+          SIMPLECHAT_TEST_NOTIFICATIONS_DSN: postgresql://simplechat:ci-only@127.0.0.1:5432/postgres
+        run: SIMPLECHAT_TEST_PUSH_PYTHON="$PWD/.venv/bin/python" go -C notifications-go test -race -count=1 ./...
       - name: Exercise combined Identity and Go Session on PostgreSQL
         env:
           GOTOOLCHAIN: go1.27.1

@@ -13,8 +13,6 @@ from simplechat.shared.runtime import RandomIds, SystemClock
 
 if TYPE_CHECKING:
     from simplechat.media.infrastructure.storage import Storage
-    from simplechat.notifications.infrastructure.apns import APNs
-    from simplechat.notifications.infrastructure.webpush import WebPush
 
 
 class Services:
@@ -23,27 +21,10 @@ class Services:
         session: AsyncSession,
         settings: Settings,
         storage: Storage | None = None,
-        apns: APNs | None = None,
-        web_push: WebPush | None = None,
     ) -> None:
         service = settings.service
         self.uow = uow = SqlUnitOfWork(session)
         ids, clock = RandomIds(), SystemClock()
-        if service == "notifications":
-            from simplechat.bootstrap import notifications
-            from simplechat.calls.infrastructure.config import CallPilot
-            from simplechat.notifications.application.use_cases import NotificationService
-            from simplechat.notifications.application.web import WebPolicy
-
-            push = notifications.store(session, settings.push_key)
-            calls = CallPilot.load()
-            self.notifications = NotificationService(
-                uow,
-                push,
-                enabled=apns is not None,
-                web=web_push.policy if web_push else WebPolicy(),
-                web_call_push=calls.supports if calls.web_call_push else None,
-            )
         if service not in {"identity", "chat"}:
             return
         from simplechat.bootstrap.journal import ServiceJournal

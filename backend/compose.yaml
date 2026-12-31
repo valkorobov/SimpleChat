@@ -368,7 +368,17 @@ services:
       clamav: {condition: service_started}
 
   notifications:
-    <<: *service
+    build: {context: ., dockerfile: notifications-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-notifications-go:local
+    pull_policy: never
+    networks: [default, events, telemetry]
+    depends_on: *required
+    labels:
+      com.simplechat.notifications.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/notifications", "-healthcheck"]
+      start_interval: 1s
     environment:
       <<: *rpc
       SIMPLECHAT_SERVICE: notifications
@@ -380,7 +390,7 @@ services:
       SIMPLECHAT_WEB_CALL_RPC_KEY: ${SIMPLECHAT_WEB_CALL_RPC_KEY:-}
       SIMPLECHAT_WEB_CALL_PUSH: ${SIMPLECHAT_WEB_CALL_PUSH:-0}
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_NOTIFICATIONS_DLQ_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_notifications:${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}@db/notifications_db
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_notifications:${SIMPLECHAT_NOTIFICATIONS_PASSWORD:-}@db/notifications_db
       SIMPLECHAT_PUSH_KEY: ${SIMPLECHAT_PUSH_KEY:-}
       SIMPLECHAT_APNS_ENVIRONMENT: ${SIMPLECHAT_APNS_ENVIRONMENT:-}
       SIMPLECHAT_CALL_ACTIVITIES: ${SIMPLECHAT_CALL_ACTIVITIES:-0}
@@ -470,6 +480,7 @@ services:
       target: dev
       additional_contexts:
         writer: service:chat-write
+        notifier: service:notifications
     working_dir: /app
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
@@ -478,6 +489,7 @@ services:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/simplechat
       SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/postgres
       SIMPLECHAT_TEST_CHAT_WRITE_GO: /usr/local/bin/chat-write
+      SIMPLECHAT_TEST_NOTIFICATIONS_GO: /usr/local/bin/notifications
     volumes:
       - .:/app
       - ../contracts:/contracts:ro

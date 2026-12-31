@@ -55,7 +55,9 @@ def clients(session):
 
 def client_url(mode, owner, login, password):
     driver = (
-        "postgresql" if login in ("session", "chat_read", "chat_write") else "postgresql+asyncpg"
+        "postgresql"
+        if login in ("session", "chat_read", "chat_write", "notifications")
+        else "postgresql+asyncpg"
     )
     return f"{driver}://sc_{login}:{password}@{destination(mode, owner)}/{owner}_db"
 

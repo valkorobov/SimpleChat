@@ -23,6 +23,12 @@ async def _identity_url(identity, writer, session_url):
         else:
             await Response(status_code=404)(scope, receive, send)
 
+    async with _rpc_url(resolve) as url:
+        yield url
+
+
+@asynccontextmanager
+async def _rpc_url(resolve):
     server = uvicorn.Server(
         uvicorn.Config(
             resolve,
@@ -41,7 +47,7 @@ async def _identity_url(identity, writer, session_url):
                 while not server.started:
                     if task.done():
                         await task
-                        raise RuntimeError("Identity test bridge stopped during startup")
+                        raise RuntimeError("RPC test bridge stopped during startup")
                     await asyncio.sleep(0.01)
             yield f"http://127.0.0.1:{listener.getsockname()[1]}"
         finally:
@@ -157,3 +163,57 @@ async def _binary(service, database_url, config):
                 except TimeoutError:
                     process.kill()
                     await process.wait()
+
+
+@asynccontextmanager
+async def notification_service(cluster, apps, session_url):
+    """Expose just the private routes Notifications uses, with real RPC credentials."""
+
+    async def resolve(scope, receive, send):
+        path = scope["path"]
+        if path in {"/internal/push/message", "/internal/push/membership"}:
+            owner = "chat"
+        elif path in {
+            "/internal/push/security",
+            "/internal/push/session",
+            "/internal/push/inactive",
+        } or (not session_url and path == "/internal/resolve"):
+            owner = "identity"
+        elif path in {
+            "/internal/calls/group-verify",
+            "/internal/calls/activity-verify",
+            "/internal/calls/web-push-claim",
+        }:
+            owner = "calls"
+        else:
+            await Response(status_code=404)(scope, receive, send)
+            return
+        await apps[owner](scope, receive, send)
+
+    # Bind without listening. The Kafka client cannot connect to another broker.
+    with socket.socket() as kafka:
+        kafka.bind(("127.0.0.1", 0))
+        async with _rpc_url(resolve) as url:
+            config = {
+                "SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS": f"127.0.0.1:{kafka.getsockname()[1]}",
+                "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
+                "SIMPLECHAT_IDENTITY_URL": url,
+                "SIMPLECHAT_CHAT_URL": url,
+                "SIMPLECHAT_CALLS_URL": url,
+                "SIMPLECHAT_PUSH_KEY": cluster.push_key.hex(),
+                **cluster.registration_env,
+                **{
+                    "SIMPLECHAT_" + key: os.environ["SIMPLECHAT_" + key]
+                    for key in ("INTERNAL_TOKEN", "VOIP_RPC_KEY", "WEB_CALL_RPC_KEY", "DLQ_KEY")
+                },
+            }
+            if session_url:
+                config.update(
+                    SIMPLECHAT_SESSION_OWNER="session",
+                    SIMPLECHAT_SESSION_URL=session_url,
+                    SIMPLECHAT_SESSION_RPC_KEY=os.environ[
+                        "SIMPLECHAT_SESSION_NOTIFICATIONS_RPC_KEY"
+                    ],
+                )
+            async with _binary("notifications", cluster.go_notifications_url, config) as (proxy, _):
+                yield proxy
