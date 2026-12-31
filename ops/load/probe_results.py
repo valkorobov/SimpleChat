@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from math import ceil
 from uuid import uuid4
 
-# Only these services run the Python probe from inbox-diagnostics.yaml.
+# Go Inbox exports its own ring in place of the Python probe.
 PROBED_ROLES = ("inbox", "chat", "identity", "profile")
 
 
@@ -159,32 +159,35 @@ async def probe_database(stack, result):
 
 async def diagnostics(stack):
     async def read(role):
+        if role == "inbox" and getattr(stack, "inbox_impl", "python") == "go":
+            return await go_requests(stack, role)
         raw = await stack.compose("exec", "-T", role, "cat", "/tmp/inbox-metrics.json")
         return role, json.loads(raw)
 
     return dict(await asyncio.gather(*(read(role) for role in PROBED_ROLES)))
 
 
-async def go_timings(stack):
-    async def read(role):
-        raw = await stack.compose(
-            "exec",
-            "-T",
-            role,
-            "wget",
-            "-qO-",
-            "-T",
-            "10",
-            "http://127.0.0.1:8000/internal/diagnostics",
-        )
-        return role, {"_requests": json.loads(raw)}
+async def go_requests(stack, role):
+    raw = await stack.compose(
+        "exec",
+        "-T",
+        role,
+        "wget",
+        "-qO-",
+        "-T",
+        "10",
+        "http://127.0.0.1:8000/internal/diagnostics",
+    )
+    return role, {"_requests": json.loads(raw)}
 
+
+async def go_timings(stack):
     roles = ["chat-write"]
     if "chat-read" in stack.pool_limits:
         roles.append("chat-read")
     if getattr(stack, "session_mode", None) == "go":
         roles.append("session")
-    return dict(await asyncio.gather(*(read(role) for role in roles)))
+    return dict(await asyncio.gather(*(go_requests(stack, role) for role in roles)))
 
 
 def correlate(traffic, samples):
@@ -244,6 +247,16 @@ def difference(before, after, traces=None):
             }
 
     if traces:
+        # Go records per-request counters, Python exports cumulative totals.
+        # Only account for this window's traces, excluding warmup and prior windows.
+        inbox = after.get("inbox", {})
+        if inbox.keys() == {"_requests"}:
+            requests = inbox["_requests"]
+            rows = [requests[key] for key in traces if key in requests]
+            for key in ("rows", "count_hits", "preview_hits", "invalid_snapshot", "list_retry"):
+                samples = [row[key] for row in rows if key in row]
+                if samples:
+                    result["inbox"][key] = {"n": len(samples), "sum": sum(samples)}
         outcomes = Counter()
         for trace, (operation, status) in traces.items():
             # Missing upstream evidence is distinct from a known timeout.

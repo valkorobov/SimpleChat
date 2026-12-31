@@ -114,7 +114,7 @@ func (m *Monitor) Failure(ctx context.Context, component string) {
 	switch component {
 	case "postgres":
 		class = "DatabaseError"
-	case "http.identity", "http.session":
+	case "http.identity", "http.session", "http.chat", "http.chat-read":
 		class = "HTTPError"
 	default:
 		component, class = "unknown", "RuntimeError"

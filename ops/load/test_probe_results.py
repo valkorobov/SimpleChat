@@ -13,6 +13,28 @@ import probe_results
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_go_inbox_counts_exclude_prior_windows(self):
+        async def compose(*args):
+            if args[2] == "inbox":
+                self.assertEqual(args[3], "wget")
+                return json.dumps(
+                    {
+                        "old": {"count_hits": 200, "invalid_snapshot": 1},
+                        "first": {"count_hits": 199, "preview_hits": 21},
+                        "second": {"count_hits": 0, "list_retry": 1},
+                    }
+                )
+            return "{}"
+
+        after = await probe_results.diagnostics(SimpleNamespace(inbox_impl="go", compose=compose))
+        traces = dict.fromkeys(("first", "second"), ("list", 200))
+        report = probe_results.difference(dict.fromkeys(after, {}), after, traces)
+        self.assertEqual(report["inbox"]["count_hits"], {"n": 2, "sum": 199})
+        self.assertEqual(report["inbox"]["preview_hits"]["sum"], 21)
+        self.assertEqual(report["inbox"]["list_retry"]["n"], 1)
+        self.assertNotIn("invalid_snapshot", report["inbox"])
+        self.assertNotIn("first", json.dumps(report))
+
     async def test_session_postgres_deltas_and_counter_reset(self):
         before = {
             "identity_transactions": 5,

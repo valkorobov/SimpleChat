@@ -1,0 +1,7 @@
+*
+!chat-read-go/
+!inbox-go/
+**/.env*
+**/bin
+**/*.test
+**/coverage*

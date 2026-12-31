@@ -524,6 +524,54 @@ backend/.venv/bin/python ops/load/compare_topology.py --background "$results/qui
 
 В `comparisons` каждая пара указывает изменение второй стороны относительно первой. Для памяти это МиБ, для долей процентные пункты, для остальных показателей проценты. Сводка сохраняет медиану и диапазон изменений внутри блоков. Диагностические окна исключены из сравнения скорости. В контрольном окне при HTTP 5xx от Inbox поле `list_failures` содержит только название внутренней операции, последнюю стадию, исход, статус и длительности. Если шлюз не получил ответ Inbox, источник остаётся неизвестным.
 
+## Сравнение Python и Go Inbox
+
+[Результаты](REPORT.md#inbox-на-go) · [Включение и откат](../../docs/backend-migration.md#inbox-на-go)
+
+Для проверки совместимости нужен локальный Docker. Команды создают одноразовые проекты. Первая прогоняет одинаковые запросы через Caddy до и после замены контейнера. Вторая проверяет причину 503 при блокировке Chat Read и восстановление после снятия блокировки.
+
+```sh
+results=$(mktemp -d)
+backend/.venv/bin/python ops/load/inbox_go_check.py --output "$results/parity.json"
+LOAD_INBOX_IMPL=go SIMPLECHAT_TEST_TOPOLOGY_LIST=1 \
+  backend/.venv/bin/python -m unittest discover -s ops/load -p test_list_probe.py
+```
+
+Переменная `LOAD_INBOX_IMPL` действует только на генератор. Значение по умолчанию `python`. Для Go генератор сверяет образ и путь к исполняемому файлу. С флагом `--diagnostics` он получает измерения из памяти Go-процесса и сопоставляет с запросами по случайному идентификатору. В обычных окнах подробная диагностика выключена.
+
+Для [замера на Pi](#postgresql-и-диск-на-raspberry-pi) подготовьте отдельную копию проекта и функцию `measure_storage` из раздела выше. Общий PostgreSQL, версия v1, оба маршрута Chat Read, 10 отправок в секунду и один запрос списка в секунду. Используйте Bash. Каждое окно создаёт новый проект. Обработка остановится при незавершённой сверке. Превышение порога p95 попадёт в отчёт.
+
+```bash
+set -e
+export LOAD_CHAT_READ=both LOAD_CHAT_WORKERS=1 LOAD_CHAT_SEND_CONCURRENCY=4
+export LOAD_SESSION_WORKLOAD=standard STORAGE_RATES=10
+results=$(mktemp -d)
+inbox_window() {
+  local resolver=$1 variant=$2 round=$3 idle=$4
+  LOAD_SESSION="$resolver" LOAD_INBOX_IMPL="$variant" \
+    measure_storage "$resolver-$variant-$round" combined 60 --pairs 1 \
+      --storage-topology shared --storage-settle-seconds 30 --idle-seconds "$idle"
+}
+pairs=()
+for resolver in go split; do
+  for round in 1 2 3; do
+    idle=0
+    if [[ $resolver == go && $round == 1 ]]; then idle=90; fi
+    order=(python go)
+    if [[ $resolver == go && $round != 2 || $resolver == split && $round == 2 ]]; then
+      order=(go python)
+    fi
+    for variant in "${order[@]}"; do
+      inbox_window "$resolver" "$variant" "$round" "$idle"
+    done
+    pairs+=(--pair "$results/$resolver-python-$round.json" "$results/$resolver-go-$round.json")
+    backend/.venv/bin/python ops/load/compare_inbox.py "${pairs[@]}" --output "$results/inbox-go.json"
+  done
+done
+```
+
+Передавайте `--pair` всегда в порядке Python, Go. Фактический порядок запуска определяется по времени в отчётах. Сравнение проверяет одинаковые версии остальных сервисов, режим проверки сессии, активность рабочей установки, подтверждения отправок, получателей уведомлений, очереди и удаление стенда. Для каждого режима выводятся медианы результатов отдельных окон и парных изменений. Процентили независимых окон не объединяются.
+
 ## Сравнение Session
 
 [План](../../docs/session-go-plan.md) · [Режимы и откат](../../docs/backend-migration.md#session) · [Результаты Pi 4B](REPORT.md#session-на-go)

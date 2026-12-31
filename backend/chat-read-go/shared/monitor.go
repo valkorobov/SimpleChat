@@ -10,3 +10,8 @@ import (
 func NewSessionMonitor(ctx context.Context) (*Monitor, error) {
 	return observe.NewService(ctx, "session")
 }
+
+// NewInboxMonitor records the public list route without query parameters.
+func NewInboxMonitor(ctx context.Context) (*Monitor, error) {
+	return observe.NewService(ctx, "inbox")
+}

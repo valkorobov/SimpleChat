@@ -121,7 +121,9 @@ def overlay(stack, repeat):
             "LOAD_REPEAT_MIGRATIONS": "1" if repeat else "0",
         },
     }
-    if not stack.storage_diagnostics:
+    if not stack.storage_diagnostics and getattr(stack, "inbox_impl", "python") == "go":
+        services["inbox"] = {"environment": {"SIMPLECHAT_LOAD_LIST_PROBE": "1"}}
+    elif not stack.storage_diagnostics:
         services["inbox"] = {
             "command": ["python", "/tmp/list_probe.py"],
             "volumes": ["../ops/load/list_probe.py:/tmp/list_probe.py:ro"],
@@ -166,7 +168,10 @@ def verify_routes(stack, services):
     for app, (owner, login) in clients(stack.session_mode).items():
         url = services[app]["environment"]["SIMPLECHAT_DATABASE_URL"]
         password = stack.env["SIMPLECHAT_" + login.upper() + "_PASSWORD"]
-        if url != client_url(mode, owner, login, password):
+        target = client_url(mode, owner, login, password)
+        if app == "inbox" and getattr(stack, "inbox_impl", "python") == "go":
+            target = target.replace("postgresql+asyncpg://", "postgresql://")
+        if url != target:
             raise RuntimeError(f"Unexpected database URL for {app}")
 
 

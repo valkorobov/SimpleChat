@@ -52,6 +52,14 @@ def source_digest(paths, backend=BACKEND):
     return source.hexdigest()
 
 
+def go_sources(*packages):
+    for package in packages:
+        yield package / "go.mod"
+        yield package / "go.sum"
+        yield from package.rglob("*.sql")
+        yield from (path for path in package.rglob("*.go") if not path.name.endswith("_test.go"))
+
+
 def writer_metadata(stack):
     if stack.writer_source is None:
         # Older Calls baselines have no separate writer to describe.
@@ -181,30 +189,27 @@ class Stack:
             "observability",
         ]
         session_metrics.configure(self)
+        reader = self.backend / "chat-read-go"
+        self.inbox_impl = os.getenv("LOAD_INBOX_IMPL", "python")
+        if self.inbox_impl not in {"go", "python"}:
+            raise ValueError("LOAD_INBOX_IMPL must be python or go")
+        self.inbox_metadata = {"inbox_impl": self.inbox_impl}
+        if self.inbox_impl == "go":
+            self.command += ["-f", str(self.backend / "inbox-go.compose.yaml")]
+            files = go_sources(self.backend / "inbox-go", reader)
+            self.inbox_metadata["inbox_sha256"] = source_digest(files, self.backend)
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
         self.read_impl = self.reader_source = None
         if self.read_mode != "off":
             self.command += ["--profile", "chat-read"]
             self.read_impl = "go"
-            reader = self.backend / "chat-read-go"
-            self.reader_source = source_digest(
-                [
-                    reader / "go.mod",
-                    reader / "go.sum",
-                    *reader.rglob("*.sql"),
-                    *(path for path in reader.rglob("*.go") if not path.name.endswith("_test.go")),
-                ],
-                self.backend,
-            )
+            self.reader_source = source_digest(go_sources(reader), self.backend)
         self.writer_source = self.writer_image = None
         writer = self.backend / "chat-write-go"
         # Calls comparisons can explicitly build a checkout predating Chat Write.
         if self.backend == BACKEND or writer.exists():
             # The writer imports shared response and session code from chat-read-go.
-            files = [writer / "Dockerfile"]
-            for package in (writer, self.backend / "chat-read-go"):
-                files.extend([package / "go.mod", package / "go.sum", *package.rglob("*.sql")])
-                files.extend(p for p in package.rglob("*.go") if not p.name.endswith("_test.go"))
+            files = [writer / "Dockerfile", *go_sources(writer, reader)]
             self.writer_source = source_digest(files, self.backend)
         else:
             self.pool_limits = {"chat": 15 * self.chat_workers}
@@ -245,6 +250,24 @@ class Stack:
                     detail = detail.replace(value, "[redacted]")
             raise RuntimeError(f"Compose {args[0]} failed: {detail}")
         return process.stdout.decode().strip()
+
+    async def verify_inbox_image(self):
+        from read_metrics import inspect
+
+        container = await self.compose("ps", "--status", "running", "-q", "inbox")
+        if len(container.splitlines()) != 1:
+            raise RuntimeError("Expected one running Inbox process")
+        image, path = (
+            await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
+        ).split()
+        go = self.inbox_impl == "go"
+        suffix = "inbox-go" if go else "backend"
+        expected = await inspect(
+            self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-{suffix}:local"
+        )
+        if image != expected or (go and path != "/usr/local/bin/inbox"):
+            raise RuntimeError("Unexpected Inbox implementation")
+        self.inbox_metadata["inbox_image"] = image
 
     async def verify_read_image(self):
         if self.read_mode == "off":
@@ -426,6 +449,8 @@ async def environment(
         stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
     if inbox_diagnostics:
         stack.command += ["-f", str(HERE / "inbox-diagnostics.yaml")]
+        if stack.inbox_impl == "go":
+            stack.command += ["-f", str(HERE / "inbox-go-diagnostics.yaml")]
     if storage_diagnostics:
         stack.command += ["-f", str(HERE / "storage-diagnostics.yaml")]
     if group_calls:
@@ -482,6 +507,7 @@ async def environment(
             await session_metrics.verify(stack)
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
+            await stack.verify_inbox_image()
         certificate = await stack.compose(
             "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
         )

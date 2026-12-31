@@ -1,0 +1,176 @@
+import json
+import unittest
+from copy import deepcopy
+from unittest.mock import patch
+
+import compare_inbox
+import test_compare_topology as fixtures
+
+HASH = "a" * 64
+OTHER = "b" * 64
+
+
+def run(impl, index, session="go", *, idle=False):
+    result = fixtures.sample("A", index, "combined")
+    result.update(session=session, passed=True)
+    raw = fixtures.raw(result)
+    raw.update(
+        inbox_impl=impl,
+        host="private-host",
+        storage_topology="shared",
+        storage_settle_seconds=30,
+        strict=True,
+        diagnostics=False,
+        seconds=60,
+        messages_per_second=[10],
+        cases=["combined"],
+        chat_read_impl="go",
+        identity_image="python-id",
+        inbox_image=impl + "-id",
+        chat_write_image="writer-id",
+        session_image="session-id" if session == "go" else None,
+        result=result,
+    )
+    raw["runs"][0]["send_audit"] = {"by_status": {"201 confirmed": 600}}
+    stand = result["stand"]
+    stand["cpu_count"] = 4
+    stand["images"].update(
+        {
+            "identity": raw["identity_image"],
+            "inbox": raw["inbox_image"],
+            "chat-write": raw["chat_write_image"],
+            "chat-read": "reader-id",
+            "file-delivery": "files-id",
+        }
+    )
+    stand["binary_sha256"] = dict.fromkeys(("chat-write", "chat-read", "file-delivery"), HASH)
+    result["source"] = dict(
+        backend_sha256=HASH,
+        chat_read_sha256=HASH,
+        chat_write_sha256=HASH,
+        session_sha256=None,
+        session_binary_sha256=None,
+    )
+    w = result["windows"][0]
+    w.update(errors={})
+    w["session_rpc"]["updated"] = 0
+    if session == "go":
+        stand["images"]["session"] = raw["session_image"]
+        stand["binary_sha256"]["session"] = HASH
+        result["source"].update(session_sha256=HASH, session_binary_sha256=HASH)
+    else:
+        raw["session_pool_limits"] = {"identity": 15, "session": 0}
+        w["session_rpc"].update(resolve=1044, security_preview=60, resolve_inbox=0)
+    stand["rootfs_sha256"] = dict.fromkeys(stand["images"], HASH)
+    if impl == "go":
+        stand["binary_sha256"]["inbox"] = OTHER
+        stand["rootfs_sha256"]["inbox"] = OTHER
+        result["source"]["inbox_sha256"] = OTHER
+    usage = w["postgres_usage"]
+    usage["pss"]["stack"]["start_mib"] = 99
+    usage["pss"]["services"]["inbox"] = dict(
+        samples=2, missing=0, start_mib=10, end_mib=80 if impl == "python" else 15
+    )
+    usage["cpu_per_1000"]["services"] = {"inbox": 5 if impl == "python" else 3}
+    usage["cpu_drained_per_1000"]["services"] = {"inbox": 6 if impl == "python" else 4}
+    if idle:
+        raw["idle"] = {"reference": {"unchanged": True}}
+        result["idle"] = {"seconds": 90.2, "postgres_usage": deepcopy(usage)}
+        result["idle"]["postgres_usage"]["cpu_s"]["services"] = {
+            "inbox": 0.902 if impl == "python" else 0.451
+        }
+    return raw
+
+
+def pair(start=0, session="go", *, idle=False):
+    return [run("python", start, session, idle=idle), run("go", start + 1, session, idle=idle)]
+
+
+@patch("compare_inbox.profile_storage.summarize", side_effect=lambda raw: raw["result"])
+class CompareInbox(unittest.TestCase):
+    def test_isolated_groups_chronology_and_redaction(self, summarize):
+        reverse = [run("python", 1, idle=True), run("go", 0, idle=True)]
+        result = compare_inbox.compare([pair(4), pair(2, "split"), reverse])
+        self.assertEqual(summarize.call_count, 6)
+        go = result["groups"]["go"]
+        self.assertEqual(len(result["groups"]["split"]["pairs"]), 1)
+        self.assertEqual([p["order"] for p in go["pairs"]], [["go", "python"], ["python", "go"]])
+        self.assertEqual(go["idle_pairs"], 1)
+        self.assertEqual(go["medians"]["python"]["idle_inbox_cpu_pct"], 1)
+        self.assertEqual(go["medians"]["change"]["idle_inbox_cpu_pct"], -0.5)
+        self.assertEqual(go["medians"]["change"]["inbox_end_mib"], -65)
+        self.assertEqual(go["medians"]["change"]["inbox_response_cpu_s_per_1000"], -40)
+        self.assertEqual(go["medians"]["go"]["stack_drained_cpu_s_per_1000"], 40)
+        self.assertEqual(go["pairs"][0]["go"]["wal_init_writes"], 1)
+        for private in (HASH, OTHER, "private-host", "writer-id", "python-id", "2026-01"):
+            self.assertNotIn(private, json.dumps(result))
+
+    def test_paired_changes_and_latency_misses(self, _):
+        series = [pair(i) for i in (0, 2, 4)]
+        for block, values in zip(series, ((100, 80), (200, 300), (600, 60)), strict=True):
+            for raw, p95 in zip(block, values, strict=True):
+                result = raw["result"]
+                window = result["windows"][0]
+                window["http_ms"]["list 200"]["p95"] = p95
+                if p95 > 500:
+                    window["errors"] = {"slow_list": 1}
+                    result["passed"] = False
+        group = compare_inbox.compare(series)["groups"]["go"]
+        self.assertEqual(group["medians"]["change"]["list_p95_ms"], -20)
+        self.assertEqual(group["medians"]["python"]["list_p95_ms"], 200)
+        slow = group["pairs"][-1]["python"]
+        self.assertFalse(slow["goals_met"]["list"])
+        self.assertEqual(slow["correctness"]["notifications"], 6540)
+
+    def test_rejects_nonmatching_windows_or_pairs(self, _):
+        for key, value in {
+            "inbox_impl": "python",
+            "inbox_image": "unverified",
+            "strict": False,
+            "modes": ["v2"],
+            "cases": ["write"],
+            "seconds": 30,
+            "rounds": 2,
+            "messages_per_second": [20],
+            "diagnostics": True,
+            "storage_topology": "chat",
+            "storage_settle_seconds": 0,
+        }.items():
+            block = pair()
+            block[1][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                compare_inbox.compare([block])
+        for series in (
+            [pair(), pair(1)],
+            [[run("python", 0), run("go", 1, "split")]],
+            [[run("python", 0), run("go", 1, idle=True)]],
+        ):
+            with self.assertRaises(ValueError):
+                compare_inbox.compare(series)
+
+    def test_rejects_changes_to_binaries_config_or_data(self, _):
+        for path, value in (
+            (("source", "backend_sha256"), OTHER),
+            (("config", "chat_workers"), 2),
+            (("stand", "rootfs_sha256", "identity"), "c" * 64),
+            (("stand", "binary_sha256", "chat-read"), OTHER),
+            (("stand", "binary_sha256", "inbox"), "c" * 64),
+            (("idle", "seconds"), 30),
+            (("windows", 0, "postgres_usage", "pss", "services", "inbox", "missing"), 1),
+            (("windows", 0, "storage", "instances", "db", "io", "wal_init", "writes"), None),
+            (("windows", 0, "errors"), {"list_503": 1}),
+            (("windows", 0, "notifications_received"), 6539),
+            (("windows", 0, "confirmed"), 599),
+            (("instance_settings", "db", "wal_init_zero"), "off"),
+        ):
+            block = pair(2, idle=True)
+            data = block[1]["result"]
+            for key in path[:-1]:
+                data = data[key]
+            data[path[-1]] = value
+            with self.subTest(field=path), self.assertRaises(ValueError):
+                compare_inbox.compare([pair(), block])
+
+
+if __name__ == "__main__":
+    unittest.main()

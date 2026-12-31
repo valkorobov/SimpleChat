@@ -22,6 +22,22 @@ from window_metrics import Timeline
 
 
 class OptionsTests(unittest.TestCase):
+    def test_inbox_implementation_is_explicit_and_independent_of_deployment(self):
+        with patch.dict(os.environ, {"SIMPLECHAT_INBOX_IMPL": "go"}, clear=True):
+            baseline = Stack(None)
+            self.assertEqual(baseline.inbox_metadata, {"inbox_impl": "python"})
+            overlay = str(baseline.backend / "inbox-go.compose.yaml")
+            self.assertNotIn(overlay, baseline.command)
+            os.environ["LOAD_INBOX_IMPL"] = "go"
+            candidate = Stack(None)
+            self.assertIn(overlay, candidate.command)
+            self.assertEqual(candidate.inbox_metadata["inbox_impl"], "go")
+            self.assertRegex(candidate.inbox_metadata["inbox_sha256"], "^[0-9a-f]{64}$")
+            self.assertEqual(baseline.writer_source, candidate.writer_source)
+            os.environ["LOAD_INBOX_IMPL"] = "unknown"
+            with self.assertRaisesRegex(ValueError, "LOAD_INBOX_IMPL"):
+                Stack(None)
+
     def test_isolated_chat_settings(self):
         with patch.dict(os.environ, {"SIMPLECHAT_CHAT_WORKERS": "7"}, clear=True):
             default = Stack(None)

@@ -8,6 +8,7 @@
 dist
 *.zip
 file-delivery-go/
+inbox-go/
 chat-read-go/
 chat-write-go/
 session-go/

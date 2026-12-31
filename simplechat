@@ -15,12 +15,16 @@ fi
 # Compose profiles must be selected before resolving optional dependencies.
 chat_read=0
 session=0
-if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE)=' ||
-   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE)' backend/.env; }; then
+go_inbox=0
+if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|INBOX_IMPL)=' ||
+   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|INBOX_IMPL)' backend/.env; }; then
   selected_profiles=$(node -e '
     const fs = require("node:fs");
     const config = fs.existsSync("backend/.env") ? require("node:util").parseEnv(fs.readFileSync("backend/.env", "utf8")) : {};
     const owner = key => process.env[key] ?? config[key];
+    const inbox = owner("SIMPLECHAT_INBOX_IMPL") || "python";
+    if (!["go","python"].includes(inbox)) throw Error("Invalid SIMPLECHAT_INBOX_IMPL");
+    if (inbox === "go") console.log("inbox-go");
     if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
       console.log("chat-read");
     const target = owner("SIMPLECHAT_SESSION_OWNER") || "identity";
@@ -41,10 +45,14 @@ if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_O
   ')
   case "$selected_profiles" in *chat-read*) chat_read=1 ;; esac
   case "$selected_profiles" in *session*) session=1 ;; esac
+  case "$selected_profiles" in *inbox-go*) go_inbox=1 ;; esac
   case "$selected_profiles" in *split-pool*) export SIMPLECHAT_IDENTITY_POOL_SIZE=7 ;; esac
 fi
 
 compose() {
+  if [ "$go_inbox" = 1 ]; then
+    set -- -f backend/inbox-go.compose.yaml "$@"
+  fi
   if [ "$session" = 1 ]; then
     set -- --profile session "$@"
   fi
@@ -178,6 +186,22 @@ case "${1:-up}" in
     prepare_env
     use_telemetry
     start_stack api
+    ;;
+  inbox-up)
+    use_telemetry
+    expected=uvicorn
+    if [ "$go_inbox" = 1 ]; then
+      compose build inbox
+      expected=/usr/local/bin/inbox
+    fi
+    # The Python rollback reuses the backend image from the existing stack.
+    compose up -d --wait --no-deps --no-build inbox
+    actual=$(docker inspect --format '{{.Path}} {{.State.Health.Status}}' "$(compose ps -q inbox)")
+    if [ "$actual" != "$expected healthy" ]; then
+      echo 'Не удалось подтвердить запуск выбранной версии Inbox.' >&2
+      exit 1
+    fi
+    compose ps inbox
     ;;
   calls-up)
     use_telemetry
@@ -321,7 +345,7 @@ case "${1:-up}" in
     compose --profile events --profile observability --profile chat-read --profile session --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

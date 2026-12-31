@@ -1,0 +1,595 @@
+{
+  "change_units": "Go relative to Python. *_mib in MiB, *_pct in percentage points, others in percent. CPU seconds per 1000 confirmed sends.",
+  "groups": {
+    "go": {
+      "pairs": [
+        {
+          "python": {
+            "metrics": {
+              "list_p50_ms": 271.21,
+              "list_p95_ms": 931.8,
+              "list_p99_ms": 2119.49,
+              "list_max_ms": 2119.49,
+              "send_p95_ms": 1295.94,
+              "history_p95_ms": 153.65,
+              "inbox_end_mib": 85.04,
+              "inbox_response_cpu_s_per_1000": 12.083538,
+              "inbox_drained_cpu_s_per_1000": 12.09565,
+              "stack_end_mib": 1851.21,
+              "stack_response_cpu_s_per_1000": 213.319303,
+              "stack_drained_cpu_s_per_1000": 214.271608,
+              "idle_inbox_end_mib": 84.08,
+              "idle_inbox_cpu_pct": 0.744056,
+              "idle_stack_end_mib": 1738.27,
+              "idle_stack_cpu_pct": 37.397218
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "go": {
+            "metrics": {
+              "list_p50_ms": 195.53,
+              "list_p95_ms": 805.33,
+              "list_p99_ms": 1567.59,
+              "list_max_ms": 1567.59,
+              "send_p95_ms": 1136.28,
+              "history_p95_ms": 131.12,
+              "inbox_end_mib": 22.44,
+              "inbox_response_cpu_s_per_1000": 4.617398,
+              "inbox_drained_cpu_s_per_1000": 4.622807,
+              "stack_end_mib": 1776.61,
+              "stack_response_cpu_s_per_1000": 207.603988,
+              "stack_drained_cpu_s_per_1000": 208.452845,
+              "idle_inbox_end_mib": 20.23,
+              "idle_inbox_cpu_pct": 0.336821,
+              "idle_stack_end_mib": 1650.48,
+              "idle_stack_cpu_pct": 34.023751
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "order": [
+            "go",
+            "python"
+          ],
+          "change": {
+            "list_p50_ms": -27.9046,
+            "list_p95_ms": -13.5727,
+            "list_p99_ms": -26.0393,
+            "list_max_ms": -26.0393,
+            "send_p95_ms": -12.32,
+            "history_p95_ms": -14.6632,
+            "inbox_end_mib": -62.6,
+            "inbox_response_cpu_s_per_1000": -61.7877,
+            "inbox_drained_cpu_s_per_1000": -61.7812,
+            "stack_end_mib": -74.6,
+            "stack_response_cpu_s_per_1000": -2.6792,
+            "stack_drained_cpu_s_per_1000": -2.7156,
+            "idle_inbox_end_mib": -63.85,
+            "idle_inbox_cpu_pct": -0.4072,
+            "idle_stack_end_mib": -87.79,
+            "idle_stack_cpu_pct": -3.3735
+          }
+        },
+        {
+          "python": {
+            "metrics": {
+              "list_p50_ms": 291.75,
+              "list_p95_ms": 1125.46,
+              "list_p99_ms": 2632.08,
+              "list_max_ms": 2632.08,
+              "send_p95_ms": 1237.39,
+              "history_p95_ms": 140.07,
+              "inbox_end_mib": 84.89,
+              "inbox_response_cpu_s_per_1000": 11.891797,
+              "inbox_drained_cpu_s_per_1000": 11.904173,
+              "stack_end_mib": 1841.22,
+              "stack_response_cpu_s_per_1000": 209.956843,
+              "stack_drained_cpu_s_per_1000": 210.969038
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "go": {
+            "metrics": {
+              "list_p50_ms": 185.87,
+              "list_p95_ms": 670.85,
+              "list_p99_ms": 1279.9,
+              "list_max_ms": 1279.9,
+              "send_p95_ms": 877.2,
+              "history_p95_ms": 129.5,
+              "inbox_end_mib": 22.94,
+              "inbox_response_cpu_s_per_1000": 4.630283,
+              "inbox_drained_cpu_s_per_1000": 4.636423,
+              "stack_end_mib": 1799.76,
+              "stack_response_cpu_s_per_1000": 206.599017,
+              "stack_drained_cpu_s_per_1000": 207.503457
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "order": [
+            "python",
+            "go"
+          ],
+          "change": {
+            "list_p50_ms": -36.2913,
+            "list_p95_ms": -40.3933,
+            "list_p99_ms": -51.3731,
+            "list_max_ms": -51.3731,
+            "send_p95_ms": -29.1089,
+            "history_p95_ms": -7.5462,
+            "inbox_end_mib": -61.95,
+            "inbox_response_cpu_s_per_1000": -61.0632,
+            "inbox_drained_cpu_s_per_1000": -61.0521,
+            "stack_end_mib": -41.46,
+            "stack_response_cpu_s_per_1000": -1.5993,
+            "stack_drained_cpu_s_per_1000": -1.6427
+          }
+        },
+        {
+          "python": {
+            "metrics": {
+              "list_p50_ms": 276.48,
+              "list_p95_ms": 990.55,
+              "list_p99_ms": 2494.63,
+              "list_max_ms": 2494.63,
+              "send_p95_ms": 870.25,
+              "history_p95_ms": 133.87,
+              "inbox_end_mib": 84.77,
+              "inbox_response_cpu_s_per_1000": 11.936315,
+              "inbox_drained_cpu_s_per_1000": 11.946123,
+              "stack_end_mib": 1829.04,
+              "stack_response_cpu_s_per_1000": 215.019693,
+              "stack_drained_cpu_s_per_1000": 215.830955
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "go": {
+            "metrics": {
+              "list_p50_ms": 197.87,
+              "list_p95_ms": 528.4,
+              "list_p99_ms": 1797.38,
+              "list_max_ms": 1797.38,
+              "send_p95_ms": 779.37,
+              "history_p95_ms": 155.12,
+              "inbox_end_mib": 22.88,
+              "inbox_response_cpu_s_per_1000": 4.477695,
+              "inbox_drained_cpu_s_per_1000": 4.48375,
+              "stack_end_mib": 1786.88,
+              "stack_response_cpu_s_per_1000": 207.887915,
+              "stack_drained_cpu_s_per_1000": 209.526675
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "order": [
+            "go",
+            "python"
+          ],
+          "change": {
+            "list_p50_ms": -28.4324,
+            "list_p95_ms": -46.6559,
+            "list_p99_ms": -27.95,
+            "list_max_ms": -27.95,
+            "send_p95_ms": -10.443,
+            "history_p95_ms": 15.8736,
+            "inbox_end_mib": -61.89,
+            "inbox_response_cpu_s_per_1000": -62.4868,
+            "inbox_drained_cpu_s_per_1000": -62.4669,
+            "stack_end_mib": -42.16,
+            "stack_response_cpu_s_per_1000": -3.3168,
+            "stack_drained_cpu_s_per_1000": -2.9209
+          }
+        }
+      ],
+      "idle_pairs": 1,
+      "medians": {
+        "python": {
+          "list_p50_ms": 276.48,
+          "list_p95_ms": 990.55,
+          "list_p99_ms": 2494.63,
+          "list_max_ms": 2494.63,
+          "send_p95_ms": 1237.39,
+          "history_p95_ms": 140.07,
+          "inbox_end_mib": 84.89,
+          "inbox_response_cpu_s_per_1000": 11.936315,
+          "inbox_drained_cpu_s_per_1000": 11.946123,
+          "stack_end_mib": 1841.22,
+          "stack_response_cpu_s_per_1000": 213.319303,
+          "stack_drained_cpu_s_per_1000": 214.271608,
+          "idle_inbox_end_mib": 84.08,
+          "idle_inbox_cpu_pct": 0.744056,
+          "idle_stack_end_mib": 1738.27,
+          "idle_stack_cpu_pct": 37.397218
+        },
+        "go": {
+          "list_p50_ms": 195.53,
+          "list_p95_ms": 670.85,
+          "list_p99_ms": 1567.59,
+          "list_max_ms": 1567.59,
+          "send_p95_ms": 877.2,
+          "history_p95_ms": 131.12,
+          "inbox_end_mib": 22.88,
+          "inbox_response_cpu_s_per_1000": 4.617398,
+          "inbox_drained_cpu_s_per_1000": 4.622807,
+          "stack_end_mib": 1786.88,
+          "stack_response_cpu_s_per_1000": 207.603988,
+          "stack_drained_cpu_s_per_1000": 208.452845,
+          "idle_inbox_end_mib": 20.23,
+          "idle_inbox_cpu_pct": 0.336821,
+          "idle_stack_end_mib": 1650.48,
+          "idle_stack_cpu_pct": 34.023751
+        },
+        "change": {
+          "list_p50_ms": -28.4324,
+          "list_p95_ms": -40.3933,
+          "list_p99_ms": -27.95,
+          "list_max_ms": -27.95,
+          "send_p95_ms": -12.32,
+          "history_p95_ms": -7.5462,
+          "inbox_end_mib": -61.95,
+          "inbox_response_cpu_s_per_1000": -61.7877,
+          "inbox_drained_cpu_s_per_1000": -61.7812,
+          "stack_end_mib": -42.16,
+          "stack_response_cpu_s_per_1000": -2.6792,
+          "stack_drained_cpu_s_per_1000": -2.7156,
+          "idle_inbox_end_mib": -63.85,
+          "idle_inbox_cpu_pct": -0.4072,
+          "idle_stack_end_mib": -87.79,
+          "idle_stack_cpu_pct": -3.3735
+        }
+      }
+    },
+    "split": {
+      "pairs": [
+        {
+          "python": {
+            "metrics": {
+              "list_p50_ms": 447.13,
+              "list_p95_ms": 2526.21,
+              "list_p99_ms": 4602.74,
+              "list_max_ms": 4602.74,
+              "send_p95_ms": 2065.43,
+              "history_p95_ms": 442.55,
+              "inbox_end_mib": 85.21,
+              "inbox_response_cpu_s_per_1000": 12.720362,
+              "inbox_drained_cpu_s_per_1000": 12.733043,
+              "stack_end_mib": 1821.46,
+              "stack_response_cpu_s_per_1000": 240.394833,
+              "stack_drained_cpu_s_per_1000": 241.507325
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "go": {
+            "metrics": {
+              "list_p50_ms": 311.28,
+              "list_p95_ms": 1497.47,
+              "list_p99_ms": 2224.14,
+              "list_max_ms": 2224.14,
+              "send_p95_ms": 2395.96,
+              "history_p95_ms": 415.7,
+              "inbox_end_mib": 22.14,
+              "inbox_response_cpu_s_per_1000": 4.899597,
+              "inbox_drained_cpu_s_per_1000": 4.90557,
+              "stack_end_mib": 1760.98,
+              "stack_response_cpu_s_per_1000": 237.753315,
+              "stack_drained_cpu_s_per_1000": 238.57835
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "order": [
+            "python",
+            "go"
+          ],
+          "change": {
+            "list_p50_ms": -30.3827,
+            "list_p95_ms": -40.7227,
+            "list_p99_ms": -51.6779,
+            "list_max_ms": -51.6779,
+            "send_p95_ms": 16.003,
+            "history_p95_ms": -6.0671,
+            "inbox_end_mib": -63.07,
+            "inbox_response_cpu_s_per_1000": -61.4823,
+            "inbox_drained_cpu_s_per_1000": -61.4737,
+            "stack_end_mib": -60.48,
+            "stack_response_cpu_s_per_1000": -1.0988,
+            "stack_drained_cpu_s_per_1000": -1.2128
+          }
+        },
+        {
+          "python": {
+            "metrics": {
+              "list_p50_ms": 516.42,
+              "list_p95_ms": 2856.67,
+              "list_p99_ms": 3763.75,
+              "list_max_ms": 3763.75,
+              "send_p95_ms": 2401.46,
+              "history_p95_ms": 782.15,
+              "inbox_end_mib": 84.95,
+              "inbox_response_cpu_s_per_1000": 12.78897,
+              "inbox_drained_cpu_s_per_1000": 12.800825,
+              "stack_end_mib": 1813.19,
+              "stack_response_cpu_s_per_1000": 237.462313,
+              "stack_drained_cpu_s_per_1000": 238.212743
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": false
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "go": {
+            "metrics": {
+              "list_p50_ms": 272.25,
+              "list_p95_ms": 1210.4,
+              "list_p99_ms": 2326.87,
+              "list_max_ms": 2326.87,
+              "send_p95_ms": 1142.39,
+              "history_p95_ms": 258.12,
+              "inbox_end_mib": 22.45,
+              "inbox_response_cpu_s_per_1000": 4.567087,
+              "inbox_drained_cpu_s_per_1000": 4.572228,
+              "stack_end_mib": 1731.74,
+              "stack_response_cpu_s_per_1000": 224.061225,
+              "stack_drained_cpu_s_per_1000": 224.801602
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "order": [
+            "go",
+            "python"
+          ],
+          "change": {
+            "list_p50_ms": -47.2813,
+            "list_p95_ms": -57.629,
+            "list_p99_ms": -38.1768,
+            "list_max_ms": -38.1768,
+            "send_p95_ms": -52.4294,
+            "history_p95_ms": -66.9987,
+            "inbox_end_mib": -62.5,
+            "inbox_response_cpu_s_per_1000": -64.2889,
+            "inbox_drained_cpu_s_per_1000": -64.2818,
+            "stack_end_mib": -81.45,
+            "stack_response_cpu_s_per_1000": -5.6435,
+            "stack_drained_cpu_s_per_1000": -5.6299
+          }
+        },
+        {
+          "python": {
+            "metrics": {
+              "list_p50_ms": 396.73,
+              "list_p95_ms": 2350.11,
+              "list_p99_ms": 4045.21,
+              "list_max_ms": 4045.21,
+              "send_p95_ms": 1118.59,
+              "history_p95_ms": 525.79,
+              "inbox_end_mib": 85.32,
+              "inbox_response_cpu_s_per_1000": 12.700687,
+              "inbox_drained_cpu_s_per_1000": 12.711735,
+              "stack_end_mib": 1814.11,
+              "stack_response_cpu_s_per_1000": 239.551793,
+              "stack_drained_cpu_s_per_1000": 240.529458
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": false
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "go": {
+            "metrics": {
+              "list_p50_ms": 329.86,
+              "list_p95_ms": 721.74,
+              "list_p99_ms": 1292.88,
+              "list_max_ms": 1292.88,
+              "send_p95_ms": 1072.18,
+              "history_p95_ms": 233.05,
+              "inbox_end_mib": 22.93,
+              "inbox_response_cpu_s_per_1000": 4.815882,
+              "inbox_drained_cpu_s_per_1000": 4.820847,
+              "stack_end_mib": 1734.14,
+              "stack_response_cpu_s_per_1000": 227.924908,
+              "stack_drained_cpu_s_per_1000": 228.98863
+            },
+            "goals_met": {
+              "send": false,
+              "list": false,
+              "history": true
+            },
+            "correctness": {
+              "confirmed": 600,
+              "lists": 60,
+              "notifications": 6540,
+              "queues_drained": true
+            },
+            "wal_init_writes": 1,
+            "wal_boundary": true
+          },
+          "order": [
+            "python",
+            "go"
+          ],
+          "change": {
+            "list_p50_ms": -16.8553,
+            "list_p95_ms": -69.2891,
+            "list_p99_ms": -68.0392,
+            "list_max_ms": -68.0392,
+            "send_p95_ms": -4.149,
+            "history_p95_ms": -55.6762,
+            "inbox_end_mib": -62.39,
+            "inbox_response_cpu_s_per_1000": -62.0817,
+            "inbox_drained_cpu_s_per_1000": -62.0756,
+            "stack_end_mib": -79.97,
+            "stack_response_cpu_s_per_1000": -4.8536,
+            "stack_drained_cpu_s_per_1000": -4.7981
+          }
+        }
+      ],
+      "idle_pairs": 0,
+      "medians": {
+        "python": {
+          "list_p50_ms": 447.13,
+          "list_p95_ms": 2526.21,
+          "list_p99_ms": 4045.21,
+          "list_max_ms": 4045.21,
+          "send_p95_ms": 2065.43,
+          "history_p95_ms": 525.79,
+          "inbox_end_mib": 85.21,
+          "inbox_response_cpu_s_per_1000": 12.720362,
+          "inbox_drained_cpu_s_per_1000": 12.733043,
+          "stack_end_mib": 1814.11,
+          "stack_response_cpu_s_per_1000": 239.551793,
+          "stack_drained_cpu_s_per_1000": 240.529458
+        },
+        "go": {
+          "list_p50_ms": 311.28,
+          "list_p95_ms": 1210.4,
+          "list_p99_ms": 2224.14,
+          "list_max_ms": 2224.14,
+          "send_p95_ms": 1142.39,
+          "history_p95_ms": 258.12,
+          "inbox_end_mib": 22.45,
+          "inbox_response_cpu_s_per_1000": 4.815882,
+          "inbox_drained_cpu_s_per_1000": 4.820847,
+          "stack_end_mib": 1734.14,
+          "stack_response_cpu_s_per_1000": 227.924908,
+          "stack_drained_cpu_s_per_1000": 228.98863
+        },
+        "change": {
+          "list_p50_ms": -30.3827,
+          "list_p95_ms": -57.629,
+          "list_p99_ms": -51.6779,
+          "list_max_ms": -51.6779,
+          "send_p95_ms": -4.149,
+          "history_p95_ms": -55.6762,
+          "inbox_end_mib": -62.5,
+          "inbox_response_cpu_s_per_1000": -62.0817,
+          "inbox_drained_cpu_s_per_1000": -62.0756,
+          "stack_end_mib": -79.97,
+          "stack_response_cpu_s_per_1000": -4.8536,
+          "stack_drained_cpu_s_per_1000": -4.7981
+        }
+      }
+    }
+  }
+}

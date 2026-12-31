@@ -27,6 +27,8 @@ jobs:
             binary: chat-write
           - service: Session
             binary: session
+          - service: Inbox
+            binary: inbox
     runs-on: ubuntu-24.04
     container: golang:1.27.1-bookworm
     timeout-minutes: 15
@@ -132,6 +134,11 @@ jobs:
             tests/integration/test_forwarding.py tests/integration/test_read_receipts.py \
             tests/integration/test_chat_write.py tests/integration/test_saved_messages.py \
             tests/integration/test_groups.py tests/integration/test_api.py
+      - name: Verify the Go Inbox cache on PostgreSQL
+        env:
+          GOTOOLCHAIN: go1.27.1
+          SIMPLECHAT_TEST_INBOX_DSN: postgresql://simplechat:ci-only@127.0.0.1:5432/postgres
+        run: go -C inbox-go test -race -count=1 ./internal/cache
       - name: Exercise combined Identity and Go Session on PostgreSQL
         env:
           GOTOOLCHAIN: go1.27.1
@@ -212,6 +219,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      SIMPLECHAT_INBOX_IMPL: 'go'
       SIMPLECHAT_VOICE_MESSAGES: '1'
       SIMPLECHAT_E2E_VOICE: '1'
     steps:

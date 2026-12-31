@@ -29,6 +29,14 @@ type sessionRequest struct {
 	IP          *string `json:"ip"`
 }
 
+// SessionRequest and ParseSession expose the same credentials policy to Inbox.
+// Inbox uses a dedicated resolver which can also return the security preview.
+type SessionRequest = sessionRequest
+
+func ParseSession(r *http.Request, origin string) (SessionRequest, error) {
+	return session(r, origin)
+}
+
 func identifier(s string) (string, error) {
 	if uuid.Validate(s) != nil {
 		return "", invalidRequest
