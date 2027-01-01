@@ -41,8 +41,9 @@ async def recreate_peer(stack, service):
 
 
 @asynccontextmanager
-async def legacy_peer(stack, service, image):
-    """Run just one side of the private API from a local pre-v2 image."""
+async def legacy_chat(stack, image):
+    """Exercise Go Inbox with a local Chat image predating snapshot v2."""
+    service = "chat"
     current = await stack.compose("images", "--quiet", service)
     original = stack.command
     try:
@@ -80,12 +81,7 @@ async def verify_inbox_protocols(stack, api, reader, expected, legacy_image):
         await verify_inbox_mode(stack, mode)
 
     try:
-        if legacy_image:
-            stack.env[key] = "v1"
-            async with legacy_peer(stack, "inbox", legacy_image):
-                await compare()
-            await verify_inbox_mode(stack, "v1")
-        elif requested != "v1":
+        if requested != "v1":
             await switch("v1")
         await compare()
         for mode in ("v2", "v2-preview", "v2", "v1"):
@@ -93,10 +89,10 @@ async def verify_inbox_protocols(stack, api, reader, expected, legacy_image):
             await compare()
         if legacy_image:
             # Only downgrade Chat after Inbox has gone back to the original protocol.
-            async with legacy_peer(stack, "chat", legacy_image):
+            async with legacy_chat(stack, legacy_image):
                 await compare()
             await compare()
-            print("Old Inbox with new Chat and new Inbox with old Chat passed", flush=True)
+            print("Go Inbox with old and current Chat passed", flush=True)
     finally:
         if stack.env[key] != requested:
             await switch(requested)
@@ -567,7 +563,7 @@ if __name__ == "__main__":
     add_inbox_mode(parser)
     parser.add_argument("--fetch-wait-ms", type=int, choices=(500, 1000, 2000))
     parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
-    parser.add_argument("--legacy-inbox-image", help="Local pre-snapshot-v2 backend image")
+    parser.add_argument("--legacy-inbox-image", help="Local pre-snapshot-v2 image for Chat only")
     args = parser.parse_args()
     asyncio.run(
         main(

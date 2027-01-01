@@ -9,8 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from simplechat.bootstrap import directory, transport
-from simplechat.shared.errors import AppError
+from simplechat.bootstrap import directory
 from tests.integration import test_api
 from tests.integration.go_service import session_service
 from tests.integration.test_api import auth
@@ -120,19 +119,20 @@ async def test_combined_activation_and_counters(rpc, admin, identity_engine):
 
 
 async def test_concurrent_lists_do_not_share_preview_or_repeat_authentication(
-    api, users, alice_other_device, monkeypatch
+    app, api, users, alice_other_device, monkeypatch
 ):
     alice, bob = users
-    original = directory.post
+    original = app.inbox_rpc.post
     calls = []
 
     async def observe(owner, path, body):
-        calls.append((owner, path))
+        if owner in ("session", "identity"):
+            calls.append((owner, path))
         value = await original(owner, path, body)
         await asyncio.sleep(0)
         return value
 
-    monkeypatch.setattr(directory, "post", observe)
+    monkeypatch.setattr(app.inbox_rpc, "post", observe)
     clients = [alice, bob, alice_other_device, bob]
     pages = await asyncio.gather(*(api.get("chats", headers=auth(user)) for user in clients))
     systems = [page.raise_for_status().json()["system"] for page in pages]
@@ -162,7 +162,6 @@ async def test_preview_failure_preserves_activity_and_aborts_list(
 ):
     sid = UUID(admin["session_id"])
     previous = datetime.now(UTC) - timedelta(minutes=5)
-    owner = os.environ["SIMPLECHAT_SESSION_OWNER"]
     # Keep the session table available. Make the subsequent preview query
     # fail in the same way for both implementations on this disposable DB.
     async with identity_engine.begin() as conn:
@@ -172,17 +171,17 @@ async def test_preview_failure_preserves_activity_and_aborts_list(
         )
         await conn.exec_driver_sql("ALTER TABLE security_preferences RENAME TO unavailable_prefs")
     try:
-        # Match the actual HTTP boundary when the Python handler fails.
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app.apps[owner], raise_app_exceptions=False)
-        ) as failed:
-            with monkeypatch.context() as patch:
-                patch.setattr(transport, "_http", failed)
-                with pytest.raises(AppError) as error:
-                    await directory.InboxSessions().resolve(
-                        admin["access_token"], "ios", expected_id=sid, activity=True
-                    )
-                assert error.value.status == 503
+        called = []
+        post = app.inbox_rpc.post
+
+        async def observe(owner, path, request):
+            called.append(path)
+            return await post(owner, path, request)
+
+        monkeypatch.setattr(app.inbox_rpc, "post", observe)
+        response = await api.get("chats", headers=auth(admin) | {"X-User-Activity": "1"})
+        assert response.status_code == 503
+        assert called == ["/internal/resolve-inbox"]
     finally:
         async with identity_engine.begin() as conn:
             await conn.exec_driver_sql(

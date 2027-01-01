@@ -74,13 +74,13 @@ _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
 }
 _CLIENTS = {
     "calls": "CALLS_IDENTITY_RPC_KEY",
-    "inbox": "INBOX_IDENTITY_RPC_KEY",
     "presence": "PRESENCE_IDENTITY_RPC_KEY",
 }
 _SHARED = {
     "/internal/push/session": ("CALLS_IDENTITY_RPC_KEY",),
     "/internal/resolve": (
         *_CLIENTS.values(),
+        "INBOX_IDENTITY_RPC_KEY",
         "PROFILE_RPC_KEY",
         "FILES_IDENTITY_RPC_KEY",
         "CHAT_READ_IDENTITY_RPC_KEY",
@@ -119,22 +119,12 @@ def _session_key(name: str) -> None:
         raise ValueError(f"SIMPLECHAT_{name} must be a dedicated Session credential")
 
 
-def configure_sessions(service: str) -> bool:
-    """Validate startup settings and select the request-scoped Inbox resolver."""
+def configure_sessions(service: str) -> None:
+    """Validate the credentials for Session clients and Identity's Inbox endpoint."""
     if service == "identity" and os.getenv("SIMPLECHAT_SESSION_INBOX_RPC_KEY"):
         _session_key("SESSION_INBOX_RPC_KEY")
-    if service not in {"chat", "calls", "inbox", "presence"}:
-        return False
-    owner = session_owner()
-    combined = False
-    if service == "inbox":
-        mode = os.getenv("SIMPLECHAT_INBOX_SESSION_MODE", "split")
-        if mode not in ("split", "combined") or (owner == "session" and mode != "combined"):
-            raise ValueError("Invalid SIMPLECHAT_INBOX_SESSION_MODE")
-        combined = mode == "combined"
-    if owner == "session" or combined:
+    if service in {"chat", "calls", "presence"} and session_owner() == "session":
         _session_key("SESSION_RPC_KEY")
-    if owner == "session":
         origin = os.getenv("SIMPLECHAT_SESSION_URL", "http://session:8000")
         url = urlsplit(origin)
         if (
@@ -144,7 +134,6 @@ def configure_sessions(service: str) -> bool:
             or origin != f"{url.scheme}://{url.netloc}"
         ):
             raise ValueError("SIMPLECHAT_SESSION_URL must be an HTTP origin without a path")
-    return combined
 
 
 async def internal_auth(request: Request) -> None:

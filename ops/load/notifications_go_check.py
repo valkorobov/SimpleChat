@@ -263,7 +263,6 @@ async def check():
         os.environ,
         LOAD_CHAT_READ="both",
         LOAD_SESSION="go",
-        LOAD_INBOX_IMPL="python",
         LOAD_CHAT_WORKERS="1",
         LOAD_CHAT_SEND_CONCURRENCY="4",
         LOAD_SESSION_WORKLOAD="standard",

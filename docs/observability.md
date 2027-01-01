@@ -19,7 +19,7 @@
 
 Маршрут `/health` на шлюзе отвечает за сам Caddy. Для диагностики конкретного приложения используйте его проверку в Compose и [метрики зависимостей](../backend/src/simplechat/bootstrap/observability.py). При старте каждая из семи ролей с PostgreSQL проверяет имя базы, логин и привязку к владельцу.
 
-После запуска Docker опрашивает `/health` каждого приложения раз в 30 секунд. Приложения на Python используют `curl`, File Delivery — `wget`, а у Profile проверка встроена в бинарник. Для статуса `unhealthy` нужны три последовательные ошибки. [Проверка Kafka](../backend/kafka-health.sh) отправляет запрос Metadata для одного брокера и проверяет выбранный контроллер. На этапе `kafka-init` штатная утилита Kafka по-прежнему проверяет список топиков и создаёт недостающие. При обновлении образа Kafka проверьте наличие Bash, `dd` и `xxd` и совместимость ответа Metadata с проверкой.
+После запуска Docker опрашивает `/health` каждого приложения раз в 30 секунд. Приложения на Python используют `curl`, File Delivery — `wget`, а у Profile и Inbox проверка встроена в бинарник. Для статуса `unhealthy` нужны три последовательные ошибки. [Проверка Kafka](../backend/kafka-health.sh) отправляет запрос Metadata для одного брокера и проверяет выбранный контроллер. На этапе `kafka-init` штатная утилита Kafka по-прежнему проверяет список топиков и создаёт недостающие. При обновлении образа Kafka проверьте наличие Bash, `dd` и `xxd` и совместимость ответа Metadata с проверкой.
 
 ## Как найти задержку
 
@@ -85,7 +85,7 @@
 | Пропали статусы, сообщения приходят | В Realtime проверьте `presence.queue` и `http.presence`. В Presence сравните длительность `POST /internal/presence/renew` и `GET /v1/presence`. При потере подписки Redis появится `redis.listen`, число сокетов упадёт |
 | Поиск или `GET /v1/me` замедлился | В трейсе проверьте `POST /internal/profiles/lookup` в Identity. Каждый запрос подтверждает текущие данные у владельца |
 | После правки в чате видно прежнее имя | Сравните отставание обеих групп профилей, ошибки `profile.reconcile`, `chat.profiles.reconcile` и ответы `POST /internal/profiles/snapshot`. В Loki ищите `profile.reconciled` после сверки Profile и `chat.profiles.reconciled` после загрузки при запуске Chat |
-| Долго открывается список | В трейсе `GET /v1/chats` проверьте `/internal/security-preview` и `/internal/inbox/snapshot`. Ошибки кэша отмечены как `inbox.read`, `inbox.write` и `inbox.cleanup` |
+| Долго открывается список | В трейсе `GET /v1/chats` проверьте `/internal/resolve-inbox` или пару `/internal/resolve` и `/internal/security-preview`, затем `/internal/inbox/snapshot` или `/internal/inbox/snapshot-v2`. Ошибки кэша ищите у Inbox по метке `component="postgres"` |
 | Не открывается файл | Проверьте `/internal/files/resolve` в Chat. Ошибка `file.open` возникает при открытии объекта, `file.stream` — во время передачи. Если заголовки уже ушли, в метрике HTTP может остаться 200 или 206 |
 
 ## Запуск проверки

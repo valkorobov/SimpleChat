@@ -18,7 +18,6 @@ DATABASES = {
     "calls": None,
     "media": "media",
     "presence": "realtime",  # Retain the original visit table, migration history and grants.
-    "inbox": "inbox",
 }
 ROLES = tuple(DATABASES)
 

@@ -64,7 +64,8 @@ class RollbackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mixed_versions_then_protocol_and_image_rollback(self):
         changed = await self.drill()
-        self.assertEqual(changed[0], ("inbox", "older", "v1"))
+        self.assertEqual(changed[0], ("inbox", "current", "v1"))
+        self.assertFalse(any(role == "inbox" and tag != "current" for role, tag, _ in changed))
         self.assertEqual(changed[-3], ("chat", "older", "v1"))
         self.assertEqual(changed[-2], ("chat", "current", "v1"))
         for series in (changed, await self.drill(image=None)):

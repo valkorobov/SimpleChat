@@ -56,7 +56,7 @@ def clients(session):
 def client_url(mode, owner, login, password):
     driver = (
         "postgresql"
-        if login in ("session", "chat_read", "chat_write", "notifications", "profile")
+        if login in ("session", "chat_read", "chat_write", "notifications", "profile", "inbox")
         else "postgresql+asyncpg"
     )
     return f"{driver}://sc_{login}:{password}@{destination(mode, owner)}/{owner}_db"
@@ -127,13 +127,8 @@ def overlay(stack, repeat):
             "LOAD_REPEAT_MIGRATIONS": "1" if repeat else "0",
         },
     }
-    if not stack.storage_diagnostics and getattr(stack, "inbox_impl", "python") == "go":
+    if not stack.storage_diagnostics:
         services["inbox"] = {"environment": {"SIMPLECHAT_LOAD_LIST_PROBE": "1"}}
-    elif not stack.storage_diagnostics:
-        services["inbox"] = {
-            "command": ["python", "/tmp/list_probe.py"],
-            "volumes": ["../ops/load/list_probe.py:/tmp/list_probe.py:ro"],
-        }
     if getattr(stack, "profile_owner", None):
         services.setdefault("profile", {}).setdefault("environment", {})[
             "SIMPLECHAT_LOAD_PROFILE_TIMINGS"
@@ -179,8 +174,6 @@ def verify_routes(stack, services):
         url = services[app]["environment"]["SIMPLECHAT_DATABASE_URL"]
         password = stack.env["SIMPLECHAT_" + login.upper() + "_PASSWORD"]
         target = client_url(mode, owner, login, password)
-        if app == "inbox" and getattr(stack, "inbox_impl", None) == "go":
-            target = target.replace("postgresql+asyncpg://", "postgresql://")
         if url != target:
             raise RuntimeError(f"Unexpected database URL for {app}")
 

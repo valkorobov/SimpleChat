@@ -128,7 +128,6 @@ async def _fetch[T](
 
 
 _session = TypeAdapter(Session)
-_session_preview = TypeAdapter(SessionPreview)
 _preview = TypeAdapter(Preview)
 _profiles = TypeAdapter(list[profile.Record])
 _SNAPSHOT = "/internal/profiles/snapshot"
@@ -155,7 +154,7 @@ class RemoteSessions:
             expected_id=expected_id,
             ip=ip,
         )
-        result = await self._request(body)
+        result = await _fetch("resolve", body.model_dump(), _session, owner=self.owner)
         if (
             result.client != client
             or result.revoked_at is not None
@@ -163,27 +162,6 @@ class RemoteSessions:
         ):
             raise AppError("service_unavailable", 503)
         return result
-
-    async def _request(self, body: Resolve) -> Session:
-        return await _fetch("resolve", body.model_dump(), _session, owner=self.owner)
-
-
-@dataclass(slots=True)
-class InboxSessions(RemoteSessions):
-    """FastAPI creates this dependency once per request, shared by actor and list."""
-
-    result: SessionPreview | None = field(default=None, init=False, repr=False)
-
-    async def _request(self, body: Resolve) -> Session:
-        self.result = await _fetch(
-            "resolve-inbox", body.model_dump(), _session_preview, owner=self.owner
-        )
-        return self.result.session
-
-    async def preview(self, account_id: UUID) -> SecurityPreview | None:
-        if self.result is None or self.result.session.account_id != account_id:
-            raise AppError("service_unavailable", 503)
-        return self.result.preview
 
 
 class RemoteSecurity:

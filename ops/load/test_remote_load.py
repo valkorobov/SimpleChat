@@ -47,30 +47,34 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(await remote_load.clock_offset(), {"rtt_us": 10, "offset_us": 6})
 
-    async def test_notifications_always_uses_the_base_go_image(self):
+    async def test_go_inbox_and_notifications_use_base_go_images(self):
         with patch.dict(os.environ, {}, clear=True):
             stack = Stack(None)
-        self.assertFalse(
-            any(
-                os.path.basename(arg).startswith("notifications")
-                for arg in stack.command
-                if arg.endswith(".yaml")
+        for service, verify, metadata in (
+            ("notifications", stack.verify_notifications_image, stack.notifications_metadata),
+            ("inbox", stack.verify_inbox_image, stack.inbox_metadata),
+        ):
+            self.assertFalse(
+                any(
+                    os.path.basename(arg).startswith(service)
+                    for arg in stack.command
+                    if arg.endswith(".yaml")
+                )
             )
-        )
-        self.assertEqual(stack.notifications_metadata["notifications_impl"], "go")
-        self.assertRegex(stack.notifications_metadata["notifications_sha256"], "^[0-9a-f]{64}$")
-        stack.compose = AsyncMock(return_value="container")
-        path = "/usr/local/bin/notifications"
-        for actual in ("id uvicorn", f"other {path}"):
-            with (
-                patch("read_metrics.inspect", side_effect=[actual, "id"]),
-                self.assertRaises(RuntimeError),
-            ):
-                await stack.verify_notifications_image()
-        with patch("read_metrics.inspect", side_effect=[f"id {path}", "id"]) as inspect:
-            await stack.verify_notifications_image()
-            self.assertEqual(inspect.await_args.args[-1], f"{stack.name}-notifications-go:local")
-        self.assertEqual(stack.notifications_metadata["notifications_image"], "id")
+            self.assertEqual(metadata[f"{service}_impl"], "go")
+            self.assertRegex(metadata[f"{service}_sha256"], "^[0-9a-f]{64}$")
+            stack.compose = AsyncMock(return_value="container")
+            path = f"/usr/local/bin/{service}"
+            for actual in ("id uvicorn", f"other {path}"):
+                with (
+                    patch("read_metrics.inspect", side_effect=[actual, "id"]),
+                    self.assertRaises(RuntimeError),
+                ):
+                    await verify()
+            with patch("read_metrics.inspect", side_effect=[f"id {path}", "id"]) as inspect:
+                await verify()
+                self.assertEqual(inspect.await_args.args[-1], f"{stack.name}-{service}-go:local")
+            self.assertEqual(metadata[f"{service}_image"], "id")
 
     async def test_writer_is_always_go_and_has_isolated_credentials(self):
         for mode, budget in (("off", 15), ("both", 30)):

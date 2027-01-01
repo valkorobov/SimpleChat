@@ -34,7 +34,9 @@ from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration.go_service import (
     SESSION_CLIENTS,
+    InboxRPC,
     go_service,
+    inbox_service,
     notification_service,
     profile_service,
     session_service,
@@ -97,6 +99,7 @@ class Cluster:
     go_session_url: str | None = field(default=None, repr=False)
 
     go_notifications_url: str | None = field(default=None, repr=False)
+    go_inbox_url: str | None = field(default=None, repr=False)
     go_profile_url: str | None = field(default=None, repr=False)
     registration_env: dict[str, str] = field(default_factory=dict, repr=False)
     push_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
@@ -231,6 +234,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         owner = "chat-read" if cluster.go_reader_url else "chat"
         patch.setenv("SIMPLECHAT_CHAT_READ_OWNER", owner)
         patch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", owner)
+        patch.setenv("SIMPLECHAT_INBOX_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_VOIP_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_WEB_CALL_RPC_KEY", secrets.token_hex(32))
         for key in ("TYPING", "PROFILE", "CHAT_PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
@@ -288,7 +292,11 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                 continue
             config = cluster.config(owner)
             if owner == "chat":
-                config = replace(config, legacy_files=True)
+                config = replace(
+                    config,
+                    legacy_files=True,
+                    legacy_list=config.legacy_list or not cluster.go_inbox_url,
+                )
             if owner == "identity" and not cluster.go_profile_url:
                 # The read-only restore check uses a second DB without service logins.
                 config = replace(config, legacy_profiles=True)
@@ -319,6 +327,11 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                     session_url=session_url,
                 )
             )
+        inbox_rpc = InboxRPC(apps)
+        if cluster.go_inbox_url:
+            apps["inbox"] = await stack.enter_async_context(inbox_service(cluster, inbox_rpc))
+        else:
+            apps["inbox"] = apps["chat"]
         if cluster.go_notifications_url:
             apps["notifications"] = await stack.enter_async_context(
                 notification_service(cluster, apps, session_url)
@@ -342,5 +355,6 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         gateway = Gateway(apps, broker, cluster)
         gateway.prefix = prefix
         gateway.redis = redis
+        gateway.inbox_rpc = inbox_rpc
         gateway.session_url = session_url
         yield gateway

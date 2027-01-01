@@ -324,7 +324,6 @@ async def check():
         os.environ,
         LOAD_SESSION="go",
         LOAD_PROFILE_OWNER="profile",
-        LOAD_INBOX_IMPL="go",
         LOAD_CHAT_READ="both",
         LOAD_PROFILE_SESSION_OWNER="session",
     ):

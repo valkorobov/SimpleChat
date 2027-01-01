@@ -33,7 +33,6 @@ def measure(options, series, name, variant, stopped):
         LOAD_CHAT_READ="both",
         LOAD_CHAT_WORKERS="1",
         LOAD_CHAT_SEND_CONCURRENCY="4",
-        LOAD_INBOX_IMPL="go",
         LOAD_SESSION="go",
         LOAD_SESSION_WORKLOAD="standard",
         LOAD_PROFILE_OWNER=OWNERS[variant],

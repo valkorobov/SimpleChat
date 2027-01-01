@@ -13,8 +13,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import event, text
 
 from simplechat.bootstrap.services import Services
-from simplechat.conversations.application.ports.inbound import ChatSnapshotV2
-from simplechat.inbox.infrastructure.integrations import PreviewCache, resolve_snapshot
+from simplechat.conversations.application.ports.inbound import ChatSnapshotV2, chat_item
 
 pytestmark = pytest.mark.integration
 # Smaller than any v4 UUID, so every pair stores the reader first.
@@ -151,7 +150,6 @@ async def test_chat_snapshot_v2_sql_work_and_parity(cluster, engine, record_prop
         await _seed(conn)
 
     previous = {}
-    cache = PreviewCache()
 
     def capture(conn, cursor, statement, params, context, many):
         if statement.startswith("SELECT") and any(
@@ -169,8 +167,10 @@ async def test_chat_snapshot_v2_sql_work_and_parity(cluster, engine, record_prop
         if phase != "cold":
             async with engine.begin() as conn:
                 await _change(conn, changed)
-        known = {mid: count.version for mid, count in previous.items()}
-        offered = cache.capture(READER, previous)
+        known = {
+            mid: (item.chat_id, item.last_event_seq, item.last_read_seq)
+            for mid, item in previous.items()
+        }
         async with cluster.database("chat")() as session:
             service = Services(session, cluster.config("chat")).conversations
             async with service.uow.transaction(snapshot=True):
@@ -182,7 +182,7 @@ async def test_chat_snapshot_v2_sql_work_and_parity(cluster, engine, record_prop
                 before = await service.snapshot(READER, known)
                 original = captured
                 captured = []
-                after = await service.snapshot_v2(READER, known, set(offered))
+                after = await service.snapshot_v2(READER, known, set(previous))
                 event.remove(conn.sync_connection, "before_cursor_execute", capture)
                 if phase == "warm":
                     await _compare_v1_queries(service, known, record_property)
@@ -207,7 +207,22 @@ async def test_chat_snapshot_v2_sql_work_and_parity(cluster, engine, record_prop
             for item in before.items
         ]
         decoded = WIRE.validate_json(WIRE.dump_json(after))
-        items, previous = resolve_snapshot(READER, previous, decoded, offered, cache)
+        # Compare the real Chat contracts on one SQL snapshot. The end-to-end
+        # Inbox tests exercise the Go preview cache across successive requests.
+        items = []
+        for row in decoded.items:
+            mid = row.entry.membership_id
+            assert (row.unread_count is None) == (row.last_message == "reuse") == (mid in reuse)
+            items.append(
+                chat_item(
+                    row.entry,
+                    row.peer,
+                    row.avatar_id,
+                    previous[mid].last_message if mid in reuse else row.last_message,
+                    previous[mid].unread_count if mid in reuse else row.unread_count,
+                )
+            )
+        previous = {item.membership_id: item for item in items}
         assert sorted(items, key=lambda x: x.sort_key) == sorted(expected, key=lambda x: x.sort_key)
         assert all(
             item.unread_count == item.last_event_seq - 1

@@ -127,6 +127,8 @@ jobs:
           CGO_ENABLED=0 go -C chat-write-go build -mod=readonly -o "$RUNNER_TEMP/chat-write" ./cmd/chat-write
           CGO_ENABLED=0 go -C notifications-go build -mod=readonly -o "$RUNNER_TEMP/notifications" ./cmd/notifications
           CGO_ENABLED=0 go -C profile-go build -mod=readonly -o "$RUNNER_TEMP/profile" ./cmd/profile
+          CGO_ENABLED=0 go -C inbox-go build -mod=readonly -o "$RUNNER_TEMP/inbox" ./cmd/inbox
+          echo "SIMPLECHAT_TEST_INBOX_GO=$RUNNER_TEMP/inbox" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_PROFILE_GO=$RUNNER_TEMP/profile" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_NOTIFICATIONS_GO=$RUNNER_TEMP/notifications" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_CHAT_WRITE_GO=$RUNNER_TEMP/chat-write" >> "$GITHUB_ENV"
@@ -237,7 +239,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      SIMPLECHAT_INBOX_IMPL: 'go'
       SIMPLECHAT_VOICE_MESSAGES: '1'
       SIMPLECHAT_E2E_VOICE: '1'
     steps:

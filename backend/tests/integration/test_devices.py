@@ -209,8 +209,13 @@ async def test_inactive_session_and_network_expire_together(
     assert (await native.get("me", headers=auth(target))).status_code == 401
 
 
+# Identity receives the synthetic ASGI peer directly. Go Inbox receives an
+# actual loopback connection. Neither may trust the supplied X-Forwarded-For.
+@pytest.mark.parametrize(
+    ("route", "peer_ip"), [("security/events", "192.0.2.1"), ("chats", "127.0.0.1")]
+)
 async def test_only_explicit_activity_advances_last_seen(
-    native: AsyncClient, owner: Session, identity_engine: AsyncEngine
+    native: AsyncClient, owner: Session, identity_engine: AsyncEngine, route: str, peer_ip: str
 ) -> None:
     headers = auth(owner)
     previous = SystemClock().now() - timedelta(minutes=5)
@@ -232,9 +237,9 @@ async def test_only_explicit_activity_advances_last_seen(
     assert idle["ip"] is None
 
     active = {**headers, "X-User-Activity": "1"}
-    assert (await native.get("chats", headers=active)).is_success
+    assert (await native.get(route, headers=active)).is_success
     seen = await current()
     assert datetime.fromisoformat(seen["last_user_activity_at"]) > previous
-    assert seen["ip"] == "192.0.2.1"
-    assert (await native.get("chats", headers=active)).is_success
+    assert seen["ip"] == peer_ip
+    assert (await native.get(route, headers=active)).is_success
     assert (await current())["last_user_activity_at"] == seen["last_user_activity_at"]

@@ -273,7 +273,6 @@ async def drive():
             else []
         ),
         f"LOAD_CHAT_READ={settings.read_mode}",
-        f"LOAD_INBOX_IMPL={settings.inbox_impl}",
         *(
             [
                 f"LOAD_PROFILE_OWNER={settings.profile_owner}",

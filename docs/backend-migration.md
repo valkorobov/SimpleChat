@@ -68,7 +68,7 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует общий образ для шести приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для пяти приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile), [Inbox](../backend/inbox-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
@@ -80,12 +80,12 @@
 | Calls | Комнаты Redis, сигнализация, билеты и временный доступ к TURN | `/v1/calls` и `/v1/calls/*`, включая WSS `/v1/calls/signal`. Без Kafka |
 | Presence · `sc_realtime` | Временные подключения в Redis, последний подтверждённый визит в PostgreSQL, видимость статусов по правилам Chat | `GET /v1/presence` |
 | Profile · `sc_profile` | Каталог публичных полей из Identity | `GET /v1/me`, `GET /v1/profiles/by-username/{username}`. Группа `profile.directory.v1` |
-| Inbox · `sc_inbox` | Список чатов, системная карточка и кэш подтверждённых счётчиков | `GET /v1/chats` |
+| Inbox · `sc_inbox` | Go, список чатов, системная карточка и кэш подтверждённых счётчиков | `GET /v1/chats` |
 | File Delivery | Проверка разрешения на запрос и потоковая выдача подготовленных объектов S3 | `GET /v1/messages/{id}/attachment`, `GET /v1/chats/{id}/avatar`, `GET /v1/profiles/{id}/avatar` |
 | Media · `sc_media` | Сканирование, преобразование и физическое удаление объектов | Группа `media`, публичных операций нет |
 | Notifications · `sc_notifications` | Go, привязки устройств, APNs, PushKit, Web Push и Live Activities | `/v1/notifications/*`, группа `notifications.v1` |
 
-Шлюз [Caddy](../backend/Gateway.Caddyfile) доступен внутри Compose по адресу `api:8000`. Он удаляет заголовок `X-Internal-Token` и маршрутизирует только разрешённые публичные запросы. Для аватара чата `GET` идёт в File Delivery, а `PUT` — в Chat. Поиск пользователя `avatar` имеет приоритет над маской аватара. [Проверка владельцев](../backend/tests/unit/test_service_api.py) сопоставляет метод и путь. [Генератор](../backend/src/simplechat/openapi.py) собирает [общий контракт](../contracts/openapi.json) без внутренних маршрутов. Описание трёх операций чтения для Go берётся из резервных маршрутов Chat. [Проверка через Caddy](../ops/check-file-delivery.py) выполняется с настоящим Go-сервисом.
+Шлюз [Caddy](../backend/Gateway.Caddyfile) доступен внутри Compose по адресу `api:8000`. Он удаляет заголовок `X-Internal-Token` и маршрутизирует только разрешённые публичные запросы. Для аватара чата `GET` идёт в File Delivery, а `PUT` — в Chat. Поиск пользователя `avatar` имеет приоритет над маской аватара. [Проверка владельцев](../backend/tests/unit/test_service_api.py) сопоставляет метод и путь. [Генератор](../backend/src/simplechat/openapi.py) собирает [общий контракт](../contracts/openapi.json) без внутренних маршрутов. Описание операций чтения для Go берётся из резервных маршрутов Chat и Identity. [Проверка через Caddy](../ops/check-file-delivery.py) выполняется с настоящим Go-сервисом.
 
 ### Пилот Chat Read
 
@@ -205,14 +205,13 @@ done
 
 ### Inbox на Go
 
-Один контейнер `inbox` обслуживает `GET /v1/chats`. Переключатель `SIMPLECHAT_INBOX_IMPL` меняет только его реализацию. Сохраняются имя в сети, URL, заголовки, права роли `sc_inbox`, таблица `inbox_db.inbox_counts` и ключи RPC. Перенос данных, очистка счётчиков и повторный вход не нужны.
+[Inbox](../backend/inbox-go/) собирается только на Go из [основного файла Compose](../backend/compose.yaml). Имя сервиса `inbox:8000`, метод `GET /v1/chats`, роль `sc_inbox`, таблица `inbox_db.inbox_counts` и ключи RPC сохраняются. Переносить данные, очищать счётчики и заново входить в приложение не требуется.
 
-1. Для первого запуска обновите весь стек через `./simplechat backend-up` или `./simplechat up`. Для проверки обеих версий в одинаковых условиях оставьте текущие параметры [Session](#session), [источника](#пилот-chat-read) и [версии снимка](#версия-снимка-inbox). Проверьте, что `SIMPLECHAT_INBOX_OWNER` имеет значение `inbox` или отсутствует.
-2. Запишите `SIMPLECHAT_INBOX_IMPL=go` в `backend/.env` и выполните `./simplechat inbox-up`. Команда собирает Go в Docker, пересоздаёт только Inbox и проверяет исполняемый файл и готовность. Во время замены отдельные запросы списка могут прерваться.
-3. Проверьте открытие списка, непрочитанные, закрепление и отзыв доступа. Для полной проверки доступен [отдельный стенд](../ops/load/README.md#сравнение-python-и-go-inbox). Работоспособность `/health` сама по себе не подтверждает доступ к Chat и Session.
-4. Для отката верните `SIMPLECHAT_INBOX_IMPL=python` (значение по умолчанию) и выполните `./simplechat inbox-up`. Команда использует имеющийся Python-образ бэкенда. В режиме `v2-preview` локальный кэш превью прогреется заново.
+1. Для первого запуска или обновления всего стека используйте `./simplechat backend-up` или `./simplechat up`. Сохраните параметры [Session](#session), [источника](#пилот-chat-read) и [версии снимка](#версия-снимка-inbox). В обычном режиме `SIMPLECHAT_INBOX_OWNER` имеет значение `inbox` или отсутствует.
+2. Для замены только Inbox выполните `./simplechat inbox-up`. Команда собирает образ, пересоздаёт контейнер и проверяет исполняемый файл и готовность. Во время замены отдельные запросы списка могут прерваться. В режиме `v2-preview` локальный кэш превью прогреется заново.
+3. Проверьте открытие списка, непрочитанные, закрепление и отзыв доступа. Для полной проверки доступен [отдельный стенд](../ops/load/README.md#проверка-inbox-на-go). Проверка `/health` не обращается к источнику снимков и сервису сессий.
 
-При ручном запуске Compose добавляйте `-f backend/inbox-go.compose.yaml` после `-f backend/compose.yaml` для Go. Сам Compose не выбирает файлы по `SIMPLECHAT_INBOX_IMPL`. При передаче параметра только в окружении одной команды следующий запуск без него снова прочитает настройку из `backend/.env`.
+Если нужно временно передать список чатов напрямую в Chat, задайте `SIMPLECHAT_INBOX_OWNER=chat` и [обновите Chat и шлюз](delivery-recovery.md#возврат-маршрутов). Это отдельный маршрут. Для возврата самого Inbox на Python потребуется предыдущая версия приложения.
 
 Go запрашивает актуальный снимок даже при полном попадании в кэш. На чтение и запись счётчиков отводится по 250 мс. Ошибка чтения после запуска отключает подсказки для этого запроса. Для ответа с данными сессии или системного превью установлен предел 64 КиБ, для внутреннего снимка 64 МиБ. Превышение даёт 503, частичный список клиенту не возвращается. Подробные пробы включаются только на тестовом стенде.
 

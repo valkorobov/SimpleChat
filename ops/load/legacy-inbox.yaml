@@ -1,8 +1,5 @@
-# failures.py recreates ONE service at a time with --no-deps.
+# Only Chat is downgraded. Inbox keeps its Go binary and uses snapshot v1.
 services:
-  inbox:
-    image: ${LOAD_LEGACY_INBOX:?use failures.py --legacy-inbox-image}
-    pull_policy: never
   chat:
     image: ${LOAD_LEGACY_INBOX:?use failures.py --legacy-inbox-image}
     pull_policy: never

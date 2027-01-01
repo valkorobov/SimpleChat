@@ -26,24 +26,20 @@ _acquire = AsyncPoolRequest.wait_for_connection
 _send = httpx.AsyncClient.send
 _RPC = {
     "/internal/resolve": "resolve",
-    "/internal/resolve-inbox": "resolve_inbox",
     "/internal/security-preview": "system",
-    "/internal/inbox/snapshot": "list",
-    "/internal/inbox/snapshot-v2": "list",
 }
-# The route probe and Inbox's own aggregate hooks measure some of the same
+# The route probe and Chat's own aggregate hooks measure some of the same
 # intervals. Keep one source per name, and never copy arbitrary metric keys.
 _ROUTE_STAGES = frozenset(
     "dependencies handler render resolve acquire sql commit validate lookup touch "
     "access find views flush pool_wait connect ping preview".split()
 )
-_INBOX_STAGES = frozenset("security cache_read cache_write chat decode assemble sort".split())
 _RPC_STAGES = {
     f"{rpc}_{part}"
     for rpc in _RPC.values()
     for part in ("encode", "pool_wait", "before_io", "connect", "headers", "body", "total")
 }
-_COUNTS = {"rows", "preview_hits", "count_hits"} | {
+_COUNTS = {
     f"{rpc}_{direction}_bytes" for rpc in _RPC.values() for direction in ("request", "response")
 }
 
@@ -55,7 +51,7 @@ def detail(name, value):
     timings = ctx["timings"]
     if name in _COUNTS:
         timings[name] += int(value)
-    elif name in _INBOX_STAGES or name in _RPC_STAGES:
+    elif name in _RPC_STAGES:
         timings[name] += round(value * 1_000_000)
     elif name.startswith(ctx["route"] + ".") and (stage := name.partition(".")[2]) in _ROUTE_STAGES:
         prefix = "preview_" if ctx.get("preview") and stage != "preview" else ""
@@ -241,7 +237,6 @@ def instrument(stack):
     from simplechat.bootstrap import inbox_metrics as metrics
     from simplechat.bootstrap import transport
     from simplechat.bootstrap.directory import RemoteSessions
-    from simplechat.bootstrap.inbox import InboxService
     from simplechat.conversations.application.use_cases import ConversationService
     from simplechat.conversations.infrastructure.persistence.repository import (
         SqlConversationRepository,
@@ -319,7 +314,6 @@ def instrument(stack):
 
     for obj, name, stage in (
         (RemoteSessions, "resolve", "resolve"),
-        (InboxService, "chat_list", "handler"),
         (ConversationService, "snapshot", "handler"),
         (ConversationService, "snapshot_v2", "handler"),
         (MessagingService, "history", "handler"),

@@ -1,6 +1,5 @@
 """List error attribution on the isolated workload, including timeouts before a reply."""
 
-import asyncio
 import os
 import unittest
 from unittest.mock import patch
@@ -12,37 +11,25 @@ from inbox import DiagnosticLoad
 
 
 class ListProbeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_cancelled_rpc_retains_only_safe_fields(self):
-        async def hold(request):
-            await asyncio.Event().wait()
-
-        async def application(scope, receive, send):
-            async with httpx.AsyncClient(transport=httpx.MockTransport(hold)) as client:
-                try:
-                    async with asyncio.timeout(0.01):
-                        await client.post(
-                            "http://private/internal/inbox/snapshot", content="secret"
-                        )
-                except TimeoutError:
-                    await send({"type": "http.response.start", "status": 503})
-
-        result = []
-
-        async def response(msg):
-            result.append(msg)
-
-        with patch.object(httpx.AsyncClient, "send", list_probe.send):
-            await list_probe.measured(application)(
-                {"type": "http", "path": "/v1/chats"}, None, response
-            )
-        header = result[0]["headers"][0][1].decode()
-        self.assertNotIn("secret", header)
-        self.assertNotIn("private", header)
+    def test_go_and_archived_attempts_retain_only_safe_fields(self):
+        header = "resolve_inbox/complete/response/200/41/581,snapshot/headers/timeout/0/27/4000001"
         parsed = list_probe.decode(header)
-        self.assertEqual(parsed["attempts"][0]["op"], "snapshot")
-        self.assertEqual(parsed["attempts"][0]["outcome"], "cancelled")
-        self.assertEqual(list_probe.decode("arbitrary/header"), {"source": "unknown"})
-        self.assertEqual(list_probe.decode(None), {"source": "unknown"})
+        first, last = parsed["attempts"]
+        self.assertEqual(first["op"], "resolve_inbox")
+        self.assertEqual(last["op"], "snapshot")
+        self.assertEqual(last["outcome"], "timeout")
+        self.assertEqual(last["total_us"], 4000001)
+        self.assertEqual(list_probe.failure_header(parsed["attempts"]), header)
+        legacy = "snapshot/headers/cancelled/0/0/4211111"
+        self.assertEqual(list_probe.decode(legacy)["attempts"][0]["outcome"], "cancelled")
+        self.assertEqual(list_probe.decode("inbox"), {"source": "inbox", "attempts": []})
+        for malformed in (
+            None,
+            "arbitrary/header",
+            "private/headers/timeout/0/0/1",
+            header + "/secret",
+        ):
+            self.assertEqual(list_probe.decode(malformed), {"source": "unknown"})
 
     @unittest.skipUnless(
         os.getenv("SIMPLECHAT_TEST_TOPOLOGY_LIST") == "1", "opt-in local Docker test"

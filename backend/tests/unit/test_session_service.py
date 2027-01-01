@@ -1,14 +1,11 @@
 """Routing, authorization and retries of the private Session protocol."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import httpx
 import pytest
 
-from simplechat.bootstrap import directory, transport
+from simplechat.bootstrap import transport
 from simplechat.bootstrap.settings import Settings
 from simplechat.main import create_app
 from simplechat.shared.errors import AppError
@@ -18,24 +15,17 @@ SESSION_KEY = "s" * 64
 
 
 @pytest.mark.parametrize(
-    ("owner", "mode", "key", "error"),
-    [
-        ("bad", "split", "", "SESSION_OWNER"),
-        ("identity", "unknown", "", "INBOX_SESSION_MODE"),
-        ("session", "split", SESSION_KEY, "INBOX_SESSION_MODE"),
-        ("identity", "combined", "", "SESSION_RPC_KEY"),
-        ("session", "combined", "", "SESSION_RPC_KEY"),
-    ],
+    ("owner", "error"),
+    [("bad", "SESSION_OWNER"), ("session", "SESSION_RPC_KEY")],
 )
-def test_invalid_routing_fails_before_serving(monkeypatch, owner, mode, key, error):
+def test_invalid_routing_fails_before_serving(monkeypatch, owner, error):
     monkeypatch.setenv("SIMPLECHAT_SESSION_OWNER", owner)
-    monkeypatch.setenv("SIMPLECHAT_INBOX_SESSION_MODE", mode)
-    monkeypatch.setenv("SIMPLECHAT_SESSION_RPC_KEY", key)
+    monkeypatch.delenv("SIMPLECHAT_SESSION_RPC_KEY", raising=False)
     with pytest.raises(ValueError, match=error):
-        create_app(replace(CONFIG, service="inbox"))
+        create_app(replace(CONFIG, service="chat"))
 
 
-def test_identity_pool_limit_and_combined_public_contract(monkeypatch):
+def test_identity_pool_limit_and_direct_list_contract(monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
     monkeypatch.setenv("SIMPLECHAT_REFRESH_KEY", "a" * 64)
     monkeypatch.setenv("SIMPLECHAT_IDENTITY_POOL_SIZE", "7")
@@ -44,10 +34,9 @@ def test_identity_pool_limit_and_combined_public_contract(monkeypatch):
         monkeypatch.setenv("SIMPLECHAT_IDENTITY_POOL_SIZE", limit)
         with pytest.raises(ValueError, match="IDENTITY_POOL_SIZE"):
             Settings.from_env("identity")
-    config = replace(CONFIG, service="inbox")
+    config = replace(CONFIG, service="chat", legacy_list=True)
     before = create_app(config).openapi()
     monkeypatch.setenv("SIMPLECHAT_SESSION_OWNER", "session")
-    monkeypatch.setenv("SIMPLECHAT_INBOX_SESSION_MODE", "combined")
     monkeypatch.setenv("SIMPLECHAT_SESSION_RPC_KEY", SESSION_KEY)
     assert create_app(config).openapi() == before
 
@@ -58,10 +47,10 @@ def test_combined_credential_cannot_reuse_a_legacy_key(monkeypatch, name):
     monkeypatch.setenv("SIMPLECHAT_SESSION_INBOX_RPC_KEY", SESSION_KEY)
     with pytest.raises(ValueError, match="dedicated"):
         create_app(CONFIG)
-    monkeypatch.setenv("SIMPLECHAT_INBOX_SESSION_MODE", "combined")
+    monkeypatch.setenv("SIMPLECHAT_SESSION_OWNER", "session")
     monkeypatch.setenv("SIMPLECHAT_SESSION_RPC_KEY", SESSION_KEY)
     with pytest.raises(ValueError, match="dedicated"):
-        create_app(replace(CONFIG, service="inbox"))
+        create_app(replace(CONFIG, service="chat"))
 
 
 @pytest.mark.parametrize(
@@ -97,6 +86,11 @@ async def test_combined_identity_only_accepts_a_single_inbox_key(monkeypatch):
         for path in ("/internal/resolve", "/internal/security-preview", "/internal/profiles"):
             assert (await client.post(path, headers=headers, json={})).status_code == 403
         assert (await client.get("/internal/stats", headers=headers)).status_code == 403
+        # Split Inbox still calls the two original Identity endpoints with its own key.
+        split = {"X-Internal-Token": "b" * 64}
+        for path in ("/internal/resolve", "/internal/security-preview"):
+            assert (await client.post(path, headers=split, json={})).status_code == 422
+        assert (await client.post("/internal/profiles", headers=split, json={})).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -134,29 +128,3 @@ async def test_no_fallback_or_duplicate_touch(monkeypatch, owner, path, activity
     for request in requests:
         assert str(request.url) == f"http://{owner}:8000{path}"
         assert request.headers.get_list("x-internal-token") == [SESSION_KEY]
-
-
-@pytest.mark.parametrize("invalid", [{}, {"preview": {"kind": "unknown"}}])
-async def test_failed_or_missing_preview_cannot_be_used_as_empty(monkeypatch, invalid):
-    sid = uuid4()
-    now = datetime.now(UTC)
-    session = {
-        "account_id": uuid4(),
-        "session_id": sid,
-        "client": "ios",
-        "generation": 1,
-        "created_at": now,
-        "last_user_activity_at": now,
-        "access_expires_at": now + timedelta(minutes=30),
-        "revoked_at": None,
-    }
-    post = AsyncMock(return_value={"session": session, **invalid})
-    monkeypatch.setattr(directory, "post", post)
-    sessions = directory.InboxSessions()
-    with pytest.raises(AppError) as error:
-        await sessions.resolve("token", "ios", expected_id=sid)
-    assert error.value.status == 503
-    with pytest.raises(AppError) as error:
-        await sessions.preview(uuid4())
-    assert error.value.status == 503
-    post.assert_awaited_once()

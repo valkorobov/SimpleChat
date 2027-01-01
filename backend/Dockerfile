@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg poppler-
 COPY --from=writer /usr/local/bin/chat-write /usr/local/bin/chat-write
 COPY --from=notifier /usr/local/bin/notifications /usr/local/bin/notifications
 COPY --from=directory /usr/local/bin/profile /usr/local/bin/profile
+COPY --from=inbox /usr/local/bin/inbox /usr/local/bin/inbox
 
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS build
 WORKDIR /app

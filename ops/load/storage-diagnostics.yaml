@@ -6,7 +6,6 @@ x-scratch: &scratch
     - /tmp:rw,nosuid,nodev,size=16m,mode=1777
 services:
   chat: *scratch
-  inbox: *scratch
   identity: *scratch
   db:
     command:

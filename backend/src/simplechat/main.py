@@ -102,7 +102,7 @@ async def _verify_database(database: transport.Database, service: str) -> None:
 
 def create_app(config: Settings) -> FastAPI:
     service = config.service
-    combined = transport.configure_sessions(service)
+    transport.configure_sessions(service)
     observe = bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
     owner = DATABASES[service]
     listen_url = config.database_url if service == "chat" else None
@@ -154,8 +154,6 @@ def create_app(config: Settings) -> FastAPI:
             if database is None:
                 yield
                 return
-            if service == "inbox":
-                await stack.enter_async_context(inbox.running(database, preview_cache))
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
@@ -193,7 +191,7 @@ def create_app(config: Settings) -> FastAPI:
     async def health() -> dict[str, str] | CallHealth:
         if service == "calls":
             return await call_runtime.health()
-        if database is not None and service != "inbox":
+        if database is not None:
             async with database() as session:
                 await session.execute(text("SELECT 1"))
         if service == "realtime" and not app.state.runtime.available:
@@ -270,12 +268,7 @@ def create_app(config: Settings) -> FastAPI:
     async def remote_sessions() -> directory.RemoteSessions:
         return directory.RemoteSessions()
 
-    async def inbox_sessions() -> directory.InboxSessions:
-        return directory.InboxSessions()
-
-    resolver = (
-        get_sessions if service == "identity" else (inbox_sessions if combined else remote_sessions)
-    )
+    resolver = get_sessions if service == "identity" else remote_sessions
     current = sessions.make_current(resolver, config.web_origin)
     passive = sessions.make_current(resolver, config.web_origin, allow_activity=False)
 
@@ -359,27 +352,6 @@ def create_app(config: Settings) -> FastAPI:
                 files.chat_router(get_media),
                 inbox.chat_router(graph),
             ]
-        )
-    elif service == "inbox":
-        from simplechat.inbox.infrastructure.integrations import PreviewCache
-
-        assert database is not None
-        mode = os.getenv("SIMPLECHAT_INBOX_SNAPSHOT", "v1")
-        if mode not in {"v1", "v2", "v2-preview"}:
-            raise ValueError("Invalid SIMPLECHAT_INBOX_SNAPSHOT")
-        snapshot_owner = os.getenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", "chat")
-        if snapshot_owner not in {"chat", "chat-read"}:
-            raise ValueError("Invalid SIMPLECHAT_INBOX_SNAPSHOT_OWNER")
-        preview_cache = PreviewCache() if mode == "v2-preview" else None
-        public.append(
-            inbox.router(
-                database,
-                actor,
-                mode != "v1",
-                preview_cache,
-                snapshot_owner,
-                inbox_sessions if combined else None,
-            )
         )
     elif service == "realtime":
         from simplechat.calls.infrastructure.config import CallPilot

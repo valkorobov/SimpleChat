@@ -85,6 +85,36 @@ def _verify_notification_tables(connection: Connection) -> None:
     assert "ix_push_jobs_ready" in {index["name"] for index in schema.get_indexes("push_jobs")}
 
 
+def _verify_inbox_tables(connection: Connection) -> None:
+    schema = inspect(connection)
+    assert databases.TABLES["inbox"] == ["inbox_counts"]
+    columns = schema.get_columns("inbox_counts")
+    assert {col["name"]: str(col["type"]) for col in columns} == {
+        "account_id": "UUID",
+        "chat_id": "UUID",
+        "membership_id": "UUID",
+        "last_event_seq": "BIGINT",
+        "last_read_seq": "BIGINT",
+        "unread_count": "BIGINT",
+        "cached_at": "TIMESTAMP",
+    }
+    assert all(not col["nullable"] for col in columns)
+    cached = next(col for col in columns if col["name"] == "cached_at")
+    assert cached["type"].timezone and cached["default"] == "now()"
+    assert schema.get_pk_constraint("inbox_counts")["constrained_columns"] == [
+        "account_id",
+        "chat_id",
+        "membership_id",
+    ]
+    assert {c["name"] for c in schema.get_check_constraints("inbox_counts")} == {
+        "ck_inbox_counts_cursors"
+    }
+    assert any(
+        idx["column_names"] == ["cached_at"] and not idx["unique"]
+        for idx in schema.get_indexes("inbox_counts")
+    )
+
+
 def _verify_profile_tables(connection: Connection) -> None:
     schema = inspect(connection)
     assert databases.TABLES["profile"] == ["public_profiles"]
@@ -116,6 +146,7 @@ async def test_service_schema_matches_contract_and_is_repeatable(
     verify_go = {
         "notifications": _verify_notification_tables,
         "profile": _verify_profile_tables,
+        "inbox": _verify_inbox_tables,
     }.get(service)
     go_tables = databases.TABLES[service] if verify_go else []
     for table in databases.tables(service):

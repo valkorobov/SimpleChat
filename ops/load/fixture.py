@@ -217,15 +217,14 @@ class Stack:
             )
         elif "LOAD_PROFILE_SESSION_OWNER" in os.environ:
             raise ValueError("LOAD_PROFILE_SESSION_OWNER requires LOAD_PROFILE_OWNER")
-        self.inbox_impl = os.getenv("LOAD_INBOX_IMPL", "python")
-        if self.inbox_impl not in {"go", "python"}:
-            raise ValueError("LOAD_INBOX_IMPL must be python or go")
-        self.inbox_metadata = {"inbox_impl": self.inbox_impl}
-        if self.inbox_impl == "go":
-            self.command += ["-f", str(self.backend / "inbox-go.compose.yaml")]
-            files = go_sources(self.backend / "inbox-go", reader)
-            self.inbox_metadata["inbox_sha256"] = source_digest(files, self.backend)
-        # Calls can explicitly build a baseline predating the Go service.
+        # Calls may be comparing a checkout that predates Go Inbox.
+        self.inbox_metadata = {}
+        inbox = self.backend / "inbox-go"
+        if self.backend == BACKEND or inbox.exists():
+            self.inbox_metadata = {
+                "inbox_impl": "go",
+                "inbox_sha256": source_digest(go_sources(inbox, reader), self.backend),
+            }
         self.notifications_metadata = {}
         notifier = self.backend / "notifications-go"
         if self.backend == BACKEND or notifier.exists():
@@ -287,9 +286,7 @@ class Stack:
         return process.stdout.decode().strip()
 
     async def verify_inbox_image(self):
-        self.inbox_metadata["inbox_image"] = await self.verify_image(
-            "inbox", go=self.inbox_impl == "go"
-        )
+        self.inbox_metadata["inbox_image"] = await self.verify_image("inbox")
 
     async def verify_notifications_image(self):
         self.notifications_metadata["notifications_image"] = await self.verify_image(
@@ -309,7 +306,7 @@ class Stack:
             if await self.compose("exec", "-T", service, "printenv", key) != expected:
                 raise RuntimeError(f"Unexpected {key} in {service}")
 
-    async def verify_image(self, service, *, go=True):
+    async def verify_image(self, service):
         from read_metrics import inspect
 
         container = await self.compose("ps", "--status", "running", "-q", service)
@@ -318,11 +315,10 @@ class Stack:
         image, path = (
             await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
         ).split()
-        suffix = service + "-go" if go else "backend"
         expected = await inspect(
-            self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-{suffix}:local"
+            self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-{service}-go:local"
         )
-        if image != expected or (go and path != "/usr/local/bin/" + service):
+        if image != expected or path != "/usr/local/bin/" + service:
             raise RuntimeError(f"Unexpected {service} implementation")
         return image
 
@@ -477,8 +473,6 @@ async def environment(
         stack.env["SIMPLECHAT_INBOX_SNAPSHOT"] = inbox_mode
     if inbox_diagnostics:
         stack.command += ["-f", str(HERE / "inbox-diagnostics.yaml")]
-        if stack.inbox_impl == "go":
-            stack.command += ["-f", str(HERE / "inbox-go-diagnostics.yaml")]
     if storage_diagnostics:
         stack.command += ["-f", str(HERE / "storage-diagnostics.yaml")]
     if group_calls:
@@ -535,6 +529,7 @@ async def environment(
             await session_metrics.verify(stack)
         if inbox_mode:
             await verify_inbox_mode(stack, inbox_mode)
+        if stack.inbox_metadata:
             await stack.verify_inbox_image()
         if stack.notifications_metadata:
             await stack.verify_notifications_image()

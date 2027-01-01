@@ -443,8 +443,14 @@ async def voice_clip() -> bytes:
     )
 
 
+@pytest.fixture
+def voice_enabled(monkeypatch):
+    # Inbox advertises capabilities captured at process startup.
+    monkeypatch.setenv("SIMPLECHAT_VOICE_MESSAGES", "1")
+
+
 async def test_voice_roundtrip_and_legacy_history(
-    objects: Storage, api: AsyncClient, users, monkeypatch
+    voice_enabled, objects: Storage, api: AsyncClient, users, monkeypatch
 ):
     alice, bob = users
     chat = await group(api, alice)

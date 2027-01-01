@@ -15,18 +15,18 @@ def metrics(monkeypatch):
     values = {}
     monkeypatch.setattr(inbox_metrics, "enabled", True)
     monkeypatch.setattr(inbox_metrics, "_values", values)
-    monkeypatch.setenv("SIMPLECHAT_INBOX_RPC_KEY", "s" * 64)
     return values
 
 
-async def test_snapshot_trace_counts_retry_without_recording_payloads(metrics, monkeypatch):
+async def test_session_trace_counts_retry_without_recording_payloads(metrics, monkeypatch):
+    monkeypatch.setenv("SIMPLECHAT_SESSION_RPC_KEY", "s" * 64)
     attempts = 0
 
     async def send(request):
         nonlocal attempts
         attempts += 1
         assert request.headers["x-internal-token"] == "s" * 64
-        assert json.loads(request.content) == {"secret": "payload"}
+        assert json.loads(request.content) == {"access_token": "payload", "activity": False}
         trace = request.extensions["trace"]
         await trace("pool.wait", {"seconds": 0.125})
         for event in (
@@ -42,12 +42,12 @@ async def test_snapshot_trace_counts_retry_without_recording_payloads(metrics, m
     async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
         monkeypatch.setattr(transport, "_http", client)
         assert await transport.post(
-            "chat", "/internal/inbox/snapshot-v2", {"secret": "payload"}
+            "session", "/internal/resolve", {"access_token": "payload", "activity": False}
         ) == {"data": "private"}
-    assert metrics["list_retry"][0] == metrics["list_5xx"][0] == 1
-    assert metrics["list_pool_wait"] == [2, 0.25, 0.125]
+    assert metrics["resolve_retry"][0] == metrics["resolve_5xx"][0] == 1
+    assert metrics["resolve_pool_wait"] == [2, 0.25, 0.125]
     for suffix in ("connect", "before_io", "headers", "body", "request_bytes", "response_bytes"):
-        assert metrics["list_" + suffix][0] == 2
+        assert metrics["resolve_" + suffix][0] == 2
     assert all(value not in json.dumps(metrics) for value in ("s" * 64, "payload", "private"))
 
 
@@ -68,15 +68,14 @@ async def test_cancellation_before_io_is_not_necessarily_a_pool_timeout(
     assert "not recorded" not in json.dumps(metrics)
 
 
-async def test_list_timing_ignores_other_requests_and_restores_context(metrics):
+@pytest.mark.parametrize("snapshot", ["/internal/inbox/snapshot", "/internal/inbox/snapshot-v2"])
+async def test_list_timing_ignores_other_requests_and_restores_context(metrics, snapshot):
     async def handler(scope, receive, send):
-        if scope["path"] == "/v1/chats":
-            with inbox_metrics.stage("cache_read"):
+        if scope["path"] == snapshot:
+            with inbox_metrics.stage("snapshot"):
                 inbox_metrics._checkout()
                 inbox_metrics._before_sql()
                 inbox_metrics._after_sql()
-            with inbox_metrics.stage("sort"):
-                pass
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"[]"})
 
@@ -84,8 +83,8 @@ async def test_list_timing_ignores_other_requests_and_restores_context(metrics):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:
-        for path in ("/v1/chats", "/health"):
-            assert (await c.get(path)).json() == []
+        for path in (snapshot, "/health"):
+            assert (await c.post(path)).json() == []
             assert inbox_metrics._request.get() is None
-    assert set(metrics) == {"handler", "render", "cache_read", "db_acquire", "sql", "sort"}
+    assert set(metrics) == {"handler", "render", "snapshot", "db_acquire", "sql"}
     assert all(row[0] == 1 for row in metrics.values())

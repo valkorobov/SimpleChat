@@ -116,6 +116,14 @@ func get(t *testing.T, s *Server, path string, status int) string {
 	return w.Body.String()
 }
 
+func TestRejectUnknownSnapshotModeAtStartup(t *testing.T) {
+	t.Setenv("SIMPLECHAT_SERVICE", "inbox")
+	t.Setenv("SIMPLECHAT_INBOX_SNAPSHOT", "typo")
+	if _, err := New(t.Context(), nil); err == nil || err.Error() != "invalid Inbox snapshot mode" {
+		t.Fatalf("expected snapshot configuration error, got %v", err)
+	}
+}
+
 func TestHealthDoesNotReadDependencies(t *testing.T) {
 	s, f, c := fixture(t)
 	if got := get(t, s, "/health", 200); got != `{"service":"inbox"}` {

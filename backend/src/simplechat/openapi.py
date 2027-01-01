@@ -21,6 +21,7 @@ def contract() -> dict[str, Any]:
             role,
             # Identity and Chat retain direct routes with the same contract as the Go readers.
             legacy_profiles=role == "identity",
+            legacy_list=role == "chat",
             legacy_files=role == "chat",
             redis_url="redis://localhost",
         )

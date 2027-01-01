@@ -26,7 +26,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
                 )
             return "{}"
 
-        after = await probe_results.diagnostics(SimpleNamespace(inbox_impl="go", compose=compose))
+        after = await probe_results.diagnostics(SimpleNamespace(compose=compose))
         traces = dict.fromkeys(("first", "second"), ("list", 200))
         report = probe_results.difference(dict.fromkeys(after, {}), after, traces)
         self.assertEqual(report["inbox"]["count_hits"], {"n": 2, "sum": 199})
@@ -62,13 +62,17 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             async with probe_results.probe_database(stack, {}):
                 pass
 
-    async def test_python_probe_skips_go_reader_and_profile(self):
+    async def test_probes_use_files_only_for_chat_and_identity(self):
         trace = "e" * 32
         for mode in ("off", "snapshot", "public", "both"):
             stack = SimpleNamespace(read_mode=mode, compose=AsyncMock(return_value="{}"))
             after = await probe_results.diagnostics(stack)
             self.assertEqual(set(after), {"chat", "inbox", "identity"})
             self.assertEqual(stack.compose.await_count, 3)
+            self.assertEqual(
+                {call.args[2]: call.args[3] for call in stack.compose.await_args_list},
+                {"chat": "cat", "identity": "cat", "inbox": "wget"},
+            )
             report = probe_results.difference(
                 dict.fromkeys(after, {}), after, {trace: ("history", 200)}
             )

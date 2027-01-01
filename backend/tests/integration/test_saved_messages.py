@@ -21,7 +21,8 @@ alice_other_device = test_api.alice_other_device
 
 @pytest.fixture(autouse=True)
 def forwarding(monkeypatch):
-    # Go reads this setting when the gateway fixture starts the writer.
+    # The Go services read these settings at startup. The test can toggle Chat separately.
+    monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
     monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
 
 

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from math import ceil
 from uuid import uuid4
 
-# Go Inbox exports its own ring in place of the Python probe.
+# Chat and Identity publish files, Inbox exposes an in-memory trace ring.
 PROBED_ROLES = ("inbox", "chat", "identity")
 
 
@@ -159,7 +159,7 @@ async def probe_database(stack, result):
 
 async def diagnostics(stack):
     async def read(role):
-        if role == "inbox" and getattr(stack, "inbox_impl", "python") == "go":
+        if role == "inbox":
             return await go_requests(stack, role)
         raw = await stack.compose("exec", "-T", role, "cat", "/tmp/inbox-metrics.json")
         return role, json.loads(raw)
@@ -247,7 +247,6 @@ def difference(before, after, traces=None):
             }
 
     if traces:
-        # Go records per-request counters, Python exports cumulative totals.
         # Only account for this window's traces, excluding warmup and prior windows.
         inbox = after.get("inbox", {})
         if inbox.keys() == {"_requests"}:

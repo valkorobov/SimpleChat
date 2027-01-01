@@ -288,7 +288,7 @@ backend/.venv/bin/python ops/load/inbox.py --modes v1,v2-preview \
 
 Флаг `--diagnostics` включает измерения в тестовых Chat, Identity и Inbox. В `server` для каждого окна есть число измерений `n` и сумма `sum`. Длительности указаны в секундах, объёмы в байтах. Максимум `max_since_start` накопительный с запуска процесса. Таймеры этапов могут быть вложенными. `db_acquire` включает создание и проверку подключения, `sql` измеряет выполнение через драйвер. `*_before_io` включает ожидание пула и планирование до первого сетевого события. `*_no_io` означает отсутствие такого события, только `*_pool_timeout` подтверждает тайм-аут пула. Тестовая [точка входа](inbox_probe.py) отдельно измеряет `*_pool_wait` в запросах, которые попали в очередь пула HTTP. Интервал включает возобновление корутины. Проба зависит от внутреннего API версии httpcore из `uv.lock` и подключается через отдельный файл Compose только при `--diagnostics`. Очереди, паузы цикла событий и ошибки смотрите вместе. Для итоговых сравнений CPU отключите диагностику.
 
-Проверка отката и смешанных версий с локальным образом до v2, затем файловая и полная нагрузка на выбранном режиме выполняются отдельно.
+Для проверки отката `--legacy-inbox-image` подставляет локальный образ прежнего Chat. Go Inbox остаётся запущен с протоколом v1. После проверки стенд возвращает текущий Chat и исходный режим Inbox. Нагрузку со скачиванием и полную серию запускайте отдельно.
 
 ```sh
 git archive 2f0ed43:backend | docker build -t sc-inbox-legacy:2f0ed43 -
@@ -533,7 +533,7 @@ backend/.venv/bin/python ops/load/compare_topology.py --background "$results/qui
 ```sh
 results=$(mktemp -d)
 backend/.venv/bin/python ops/load/profile_go_check.py --output "$results/parity.json"
-SIMPLECHAT_TEST_TOPOLOGY_LIST=1 LOAD_INBOX_IMPL=go \
+SIMPLECHAT_TEST_TOPOLOGY_LIST=1 \
   backend/.venv/bin/python -m unittest discover -s ops/load -p test_list_probe.py
 ```
 
@@ -591,53 +591,39 @@ backend/.venv/bin/python ops/load/notifications_bindings_check.py
 
 Стенд всегда собирает Notifications на Go. Параметр `compare_inbox.py --service notifications` оставлен для обработки архивных пар замеров Python и Go, полученных до удаления Python-сервиса.
 
-## Сравнение Python и Go Inbox
+## Проверка Inbox на Go
 
-[Результаты](REPORT.md#inbox-на-go) · [Включение и откат](../../docs/backend-migration.md#inbox-на-go)
+[Результаты пилота](REPORT.md#inbox-на-go) · [Обновление сервиса](../../docs/backend-migration.md#inbox-на-go)
 
-Для проверки совместимости нужен локальный Docker. Команды создают одноразовые проекты. Первая прогоняет одинаковые запросы через Caddy до и после замены контейнера. Вторая проверяет причину 503 при блокировке Chat Read и восстановление после снятия блокировки.
+Проверки используют одноразовые проекты Docker. Первая выполняет запросы через Caddy на одних данных в шести конфигурациях Go Inbox. Ответы сверяются с базовым маршрутом через Identity и Chat с протоколом v1. Проверяются оба источника снимка, режимы `v1`, `v2`, `v2-preview`, раздельные и объединённые запросы к Identity и Go Session. В конце скрипт восстанавливает исходную конфигурацию и проверяет повторное использование счётчиков. Вторая команда проверяет причину 503 при блокировке Chat Read и восстановление после снятия блокировки.
 
 ```sh
 results=$(mktemp -d)
 backend/.venv/bin/python ops/load/inbox_go_check.py --output "$results/parity.json"
-LOAD_INBOX_IMPL=go SIMPLECHAT_TEST_TOPOLOGY_LIST=1 \
+SIMPLECHAT_TEST_TOPOLOGY_LIST=1 \
   backend/.venv/bin/python -m unittest discover -s ops/load -p test_list_probe.py
 ```
 
-Переменная `LOAD_INBOX_IMPL` действует только на генератор. Значение по умолчанию `python`. Для Go генератор сверяет образ и путь к исполняемому файлу. С флагом `--diagnostics` он получает измерения из памяти Go-процесса и сопоставляет с запросами по случайному идентификатору. В обычных окнах подробная диагностика выключена.
+Генератор сверяет образ Inbox и путь к исполняемому файлу. С флагом `--diagnostics` он получает измерения из памяти Go-процесса и сопоставляет с запросами по случайному идентификатору. В обычных окнах подробная диагностика выключена.
 
-Для [замера на Pi](#postgresql-и-диск-на-raspberry-pi) подготовьте отдельную копию проекта и функцию `measure_storage` из раздела выше. Общий PostgreSQL, версия v1, оба маршрута Chat Read, 10 отправок в секунду и один запрос списка в секунду. Используйте Bash. Каждое окно создаёт новый проект. Обработка остановится при незавершённой сверке. Превышение порога p95 попадёт в отчёт.
+Для [замера на Pi](#postgresql-и-диск-на-raspberry-pi) подготовьте отдельную копию проекта и функцию `measure_storage` из раздела выше. Следующий пример использует общий PostgreSQL, снимок v1, оба маршрута Chat Read, 10 отправок в секунду и один запрос списка в секунду. В каждом окне работает Go Inbox. Чередуется только способ проверки сессии.
 
 ```bash
 set -e
 export LOAD_CHAT_READ=both LOAD_CHAT_WORKERS=1 LOAD_CHAT_SEND_CONCURRENCY=4
 export LOAD_SESSION_WORKLOAD=standard STORAGE_RATES=10
 results=$(mktemp -d)
-inbox_window() {
-  local resolver=$1 variant=$2 round=$3 idle=$4
-  LOAD_SESSION="$resolver" LOAD_INBOX_IMPL="$variant" \
-    measure_storage "$resolver-$variant-$round" combined 60 --pairs 1 \
-      --storage-topology shared --storage-settle-seconds 30 --idle-seconds "$idle"
-}
-pairs=()
-for resolver in go split; do
-  for round in 1 2 3; do
-    idle=0
-    if [[ $resolver == go && $round == 1 ]]; then idle=90; fi
-    order=(python go)
-    if [[ $resolver == go && $round != 2 || $resolver == split && $round == 2 ]]; then
-      order=(go python)
-    fi
-    for variant in "${order[@]}"; do
-      inbox_window "$resolver" "$variant" "$round" "$idle"
-    done
-    pairs+=(--pair "$results/$resolver-python-$round.json" "$results/$resolver-go-$round.json")
-    backend/.venv/bin/python ops/load/compare_inbox.py "${pairs[@]}" --output "$results/inbox-go.json"
+for round in 1 2 3; do
+  order=(go split)
+  if [[ $round == 2 ]]; then order=(split go); fi
+  for resolver in "${order[@]}"; do
+    LOAD_SESSION="$resolver" measure_storage "$resolver-inbox-$round" combined 60 --pairs 1 \
+      --storage-topology shared --storage-settle-seconds 30 --idle-seconds 90
   done
 done
 ```
 
-Передавайте `--pair` всегда в порядке Python, Go. Фактический порядок запуска определяется по времени в отчётах. Сравнение проверяет одинаковые версии остальных сервисов, режим проверки сессии, активность рабочей установки, подтверждения отправок, получателей уведомлений, очереди и удаление стенда. Для каждого режима выводятся медианы результатов отдельных окон и парных изменений. Процентили независимых окон не объединяются.
+Для обработки [архивных пар](inbox-go-results.json) сохранена команда `compare_inbox.py --pair PYTHON.json GO.json`. Она сравнивает разные реализации Inbox при одной конфигурации сессий. Новые замеры с разными способами проверки сессии анализируйте отдельно.
 
 ## Сравнение Session
 

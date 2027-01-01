@@ -170,6 +170,64 @@ async def _binary(service, database_url, config):
                     await process.wait()
 
 
+class InboxRPC:
+    """Expose the loopback dependencies of Inbox, including its real scoped credentials."""
+
+    def __init__(self, apps):
+        self.apps = apps
+        self.resolver = os.environ["SIMPLECHAT_SESSION_OWNER"]
+        self.reader = os.environ["SIMPLECHAT_INBOX_SNAPSHOT_OWNER"]
+        self.combined = os.environ["SIMPLECHAT_INBOX_SESSION_MODE"] == "combined"
+
+    async def post(self, service, path, request):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.apps[service], raise_app_exceptions=False),
+            base_url=f"http://{service}:8000",
+        ) as client:
+            return await client.post(
+                path, headers=request.headers.raw, content=await request.body()
+            )
+
+    async def __call__(self, scope, receive, send):
+        path = scope["path"]
+        if path in {"/internal/inbox/snapshot", "/internal/inbox/snapshot-v2"}:
+            owner = self.reader
+        elif path == "/internal/resolve-inbox" and self.combined:
+            owner = self.resolver
+        elif path in {"/internal/resolve", "/internal/security-preview"} and not self.combined:
+            owner = self.resolver
+        else:
+            await Response(status_code=404)(scope, receive, send)
+            return
+        result = await self.post(owner, path, Request(scope, receive))
+        await Response(result.content, result.status_code, media_type="application/json")(
+            scope, receive, send
+        )
+
+
+@asynccontextmanager
+async def inbox_service(cluster, rpc):
+    async with _rpc_url(rpc) as url:
+        config = {
+            "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
+            f"SIMPLECHAT_{rpc.resolver.upper()}_URL": url,
+            f"SIMPLECHAT_{rpc.reader.upper().replace('-', '_')}_URL": url,
+            "SIMPLECHAT_SESSION_OWNER": rpc.resolver,
+            "SIMPLECHAT_INBOX_SNAPSHOT_OWNER": rpc.reader,
+            "SIMPLECHAT_INBOX_SESSION_MODE": os.environ["SIMPLECHAT_INBOX_SESSION_MODE"],
+            "SIMPLECHAT_SESSION_RPC_KEY": os.environ["SIMPLECHAT_SESSION_INBOX_RPC_KEY"],
+            "SIMPLECHAT_INBOX_RPC_KEY": os.environ["SIMPLECHAT_INBOX_RPC_KEY"],
+            "SIMPLECHAT_INBOX_IDENTITY_RPC_KEY": os.environ["SIMPLECHAT_INBOX_IDENTITY_RPC_KEY"],
+            "SIMPLECHAT_INBOX_SNAPSHOT": os.getenv("SIMPLECHAT_INBOX_SNAPSHOT", "v1"),
+            **{
+                "SIMPLECHAT_" + key: os.getenv("SIMPLECHAT_" + key, "0")
+                for key in ("SAVED_MESSAGES", "FORWARDING", "VOICE_MESSAGES")
+            },
+        }
+        async with _binary("inbox", cluster.go_inbox_url, config) as (proxy, _):
+            yield proxy
+
+
 @asynccontextmanager
 async def profile_service(cluster, identity, session_url):
     # Keep Kafka offline to exercise the authoritative reads during projection lag.

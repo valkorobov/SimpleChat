@@ -1,4 +1,4 @@
-"""Compare Python and Go Inbox through Caddy on a single disposable fixture."""
+"""Verify the Go Inbox routes through Caddy on a single disposable fixture."""
 
 import argparse
 import asyncio
@@ -36,7 +36,7 @@ def compare_response(name, baseline, candidate):
     for key, value in baseline.items():
         if json.dumps(value, sort_keys=True) == json.dumps(candidate[key], sort_keys=True):
             continue
-        message = f"Python/Go mismatch in {name}, {key}"
+        message = f"Inbox route mismatch in {name}, {key}"
         if key == "headers":
             expected, actual = Counter(value), Counter(candidate[key])
             changed = {header for header, _ in (expected - actual) + (actual - expected)}
@@ -44,17 +44,7 @@ def compare_response(name, baseline, candidate):
         raise RuntimeError(message)
 
 
-async def switch(stack, base, impl, session, mode, owner):
-    stack.inbox_impl = impl
-    stack.command = list(base)
-    if impl == "go":
-        # Only Inbox is recreated. The last overlay removes the Python launcher.
-        for overlay in (
-            stack.backend / "inbox-go.compose.yaml",
-            HERE / "inbox-diagnostics.yaml",
-            HERE / "inbox-go-diagnostics.yaml",
-        ):
-            stack.command += ["-f", str(overlay)]
+async def switch(stack, session, mode, owner):
     stack.env.update(
         SIMPLECHAT_INBOX_SNAPSHOT=mode,
         SIMPLECHAT_INBOX_SNAPSHOT_OWNER=owner,
@@ -187,7 +177,7 @@ async def replay(stack, api, data, session, *, outage):
         await identity.execute("UPDATE sessions SET revoked_at=NULL WHERE id=$1", sid)
 
     # The same committed fixture states and microsecond timestamps are replayed
-    # on both implementations. Keep the edits out of the public write pipeline.
+    # with each route. Keep the edits out of the public write pipeline.
     target = UUID(chats[51])
     async with chat.transaction():
         await chat.execute("UPDATE chats SET last_event_seq=2 WHERE id=$1", target)
@@ -246,8 +236,7 @@ async def replay(stack, api, data, session, *, outage):
         async with stopped(stack, "chat-read"):
             await read("chat_read_offline", status=503)
         require(await read("chat_read_recovered") == cold, "Wrong list after reader recovery")
-    if stack.inbox_impl == "go":
-        await check_hits(stack, traces)
+    await check_hits(stack, traces)
     return steps
 
 
@@ -257,42 +246,57 @@ async def compare(stack, api, data):
     base = stack.command
     original_env = stack.env
     stack.env = original_env.copy()
-    stack.command = [*base, "-f", str(stack.backend / "inbox-go.compose.yaml")]
+    stack.command = [*base, "-f", str(HERE / "inbox-diagnostics.yaml")]
     try:
-        await stack.compose("build", "inbox")
+        # Keep the default route as reference. Only the snapshot producer and
+        # session resolver change, never the public contract or the database.
         results = []
+        baseline = None
         for session, mode, owner in CASES:
             print(f"Checking {session}, {mode}, {owner}", flush=True)
+            await switch(stack, session, mode, owner)
             outage = (session, mode) == ("go", "v2-preview")
-            await switch(stack, base, "python", session, mode, owner)
-            baseline = await replay(stack, api, data, session, outage=outage)
-            await switch(stack, base, "go", session, mode, owner)
-            image = stack.inbox_metadata["inbox_image"]
-            candidate = await replay(stack, api, data, session, outage=outage)
-            require(baseline.keys() == candidate.keys(), "Different request collections")
-            for name, response in baseline.items():
-                compare_response(name, response, candidate[name])
-            await switch(stack, base, "python", session, mode, owner)
-            rollback = await api.get("/v1/chats", headers=data[0][200])
-            require(
-                rollback.status_code == 200 and rollback.json() == baseline["warm"]["body"],
-                "Python could not reuse Go cache after rollback",
-            )
+            steps = await replay(stack, api, data, session, outage=outage)
+            if baseline is None:
+                baseline = steps
+            else:
+                extra = {"chat_read_offline", "chat_read_recovered"} if outage else set()
+                require(steps.keys() == baseline.keys() | extra, "Different request collections")
+                for name, response in baseline.items():
+                    compare_response(name, response, steps[name])
             results.append(
                 {
                     "session": session,
                     "snapshot": mode,
                     "owner": owner,
-                    "matched": len(baseline),
-                    "rollback": True,
-                    "statuses": Counter(s["status"] for s in baseline.values()),
+                    "checked": len(steps),
+                    "statuses": Counter(s["status"] for s in steps.values()),
                 }
             )
-        return {"cases": results, "backend_sha256": stack.source, "go_image": image}
+
+        # Switch from Go Session and v2-preview back to the default route
+        # without truncating the counters. The new process must reuse them.
+        rows = "SELECT membership_id,cached_at FROM inbox_counts ORDER BY membership_id"
+        db = stack.databases["inbox"]
+        cached = await db.fetch(rows)
+        require(len(cached) >= 200, "Missing cache entries before restart")
+        await switch(stack, *CASES[0])
+        restored = await api.get("/v1/chats", headers=data[0][200])
+        require(
+            restored.status_code == 200 and restored.json() == baseline["warm"]["body"],
+            "Incorrect list after restoring the default route",
+        )
+        require(await db.fetch(rows) == cached, "Unexpected cache writes after restart")
+        await guard(stack)
+        return {
+            "cases": results,
+            "backend_sha256": stack.source,
+            "go_image": stack.inbox_metadata["inbox_image"],
+            "cache_reused": True,
+        }
     finally:
         stack.command = base
         stack.env = original_env
-        stack.inbox_impl = "python"
 
 
 async def check():
@@ -300,7 +304,6 @@ async def check():
         os.environ,
         LOAD_CHAT_READ="both",
         LOAD_SESSION="go",
-        LOAD_INBOX_IMPL="python",
         LOAD_CHAT_WORKERS="1",
         LOAD_CHAT_SEND_CONCURRENCY="4",
         LOAD_SESSION_WORKLOAD="standard",

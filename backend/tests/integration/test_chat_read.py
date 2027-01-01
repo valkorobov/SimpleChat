@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -284,25 +284,26 @@ async def test_snapshot_parity_and_outage(pilot, app, api, users, monkeypatch):
     await join(api, alice, room, bob)
     await send(api, alice, room, command("Новости"))
     saved = (await api.post("chats/saved", headers=auth(bob))).raise_for_status().json()
-    post = transport.post
+    post = app.inbox_rpc.post
     calls = []
     fault = None
 
-    async def intercept(service, path, body):
+    async def intercept(service, path, request):
         if path not in (inbox.PATH, inbox.PATH_V2):
-            return await post(service, path, body)
+            return await post(service, path, request)
         assert service == app.chat_read
-        calls.append((path, body))
+        calls.append((path, await request.json()))
         if fault == "offline":
-            raise AppError("service_unavailable", 503)
-        result = await post(service, path, body)
+            return Response(503)
+        result = await post(service, path, request)
         if service == "chat-read":
-            assert _ordered(result) == _ordered(await post("chat", path, body))
+            expected = await post("chat", path, request)
+            assert _ordered(result.json()) == _ordered(expected.json())
         if path == inbox.PATH_V2 and fault == "version":
-            return {**result, "version": 1}
+            return Response(200, json={**result.json(), "version": 1})
         return result
 
-    monkeypatch.setattr(transport, "post", intercept)
+    monkeypatch.setattr(app.inbox_rpc, "post", intercept)
     headers = auth(bob)
     url = "chats?include_saved=true"
     cold = (await api.get(url, headers=headers)).raise_for_status().json()

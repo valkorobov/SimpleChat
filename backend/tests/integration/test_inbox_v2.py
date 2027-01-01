@@ -1,14 +1,15 @@
 """List parity across Inbox modes, including the actual private HTTP wire format."""
 
+from dataclasses import replace
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from pydantic import TypeAdapter
 from sqlalchemy import text
 
-from simplechat.bootstrap import directory, inbox, transport
+from simplechat.bootstrap import inbox
 from simplechat.conversations.application.ports.inbound import ChatSnapshotV2
-from simplechat.shared.errors import AppError
 from tests.integration import test_api, test_media
 from tests.integration.test_api import auth, open_direct
 from tests.integration.test_forwarding import forward
@@ -23,7 +24,10 @@ objects = test_media.objects
 
 
 @pytest.fixture(autouse=True, params=["v2", "v2-preview"])
-def mode(request, monkeypatch):
+def mode(request, cluster, monkeypatch):
+    # Enable the authoritative list route for direct HTTP parity checks only.
+    cluster.settings = replace(cluster.settings, legacy_list=True)
+    monkeypatch.setenv("SIMPLECHAT_VOICE_MESSAGES", "1")
     monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT", request.param)
     monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
     monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
@@ -33,22 +37,19 @@ def mode(request, monkeypatch):
 
 
 @pytest.fixture
-def compare(api, mode, monkeypatch):
-    """Compare every public field and the order against a full, uncached v1 read."""
-    post = transport.post
+async def compare(app, api, mode, monkeypatch):
+    """Compare every public field and the order against Chat's full, uncached list."""
+    post = app.inbox_rpc.post
     wire = TypeAdapter(ChatSnapshotV2)
     calls = []
 
     async def observe(service, path, body):
         reply = await post(service, path, body)
         if path in (inbox.PATH, inbox.PATH_V2):
-            calls.append((path, reply))
+            calls.append((path, reply.json()))
         return reply
 
-    async def reference(owner, account_id, known, cache):
-        return await inbox._fetch(owner, account_id, {})
-
-    monkeypatch.setattr(transport, "post", observe)
+    monkeypatch.setattr(app.inbox_rpc, "post", observe)
 
     async def read(user, *, include_saved=True, reuse=None):
         url = "chats?include_saved=true" if include_saved else "chats"
@@ -63,14 +64,16 @@ def compare(api, mode, monkeypatch):
             assert not hits
         elif reuse is not None:
             assert hits == {chat["chat_id"] for chat in reuse}
-        with monkeypatch.context() as legacy:
-            legacy.setattr(inbox, "_fetch_v2", reference)
-            expected = (await api.get(url, headers=auth(user))).raise_for_status().json()
-        assert [path for path, _ in calls] == [inbox.PATH_V2, inbox.PATH]
+        expected = (await reference.get(url, headers=auth(user))).raise_for_status().json()
         assert actual == expected
         return actual, {str(r.entry.chat_id): r for r in page.items}
 
-    return read
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app.apps["chat"]),
+        base_url=api.base_url,
+        headers=api.headers,
+    ) as reference:
+        yield read
 
 
 @pytest.mark.parametrize("mode", ["v2-preview"], indirect=True)
@@ -234,32 +237,34 @@ async def test_live_fields_on_warm_rows_and_group_changes_without_broker(
 
 
 @pytest.mark.parametrize("mode", ["v2-preview"], indirect=True)
-async def test_invalid_snapshots_and_unavailable_dependencies(api, users, cluster, monkeypatch):
+async def test_invalid_snapshots_and_unavailable_dependencies(
+    app, api, users, cluster, monkeypatch
+):
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     await send(api, alice, direct, command("first"))
     headers = auth(bob)
     expected = (await api.get("chats", headers=headers)).raise_for_status().json()
-    post = transport.post
+    post = app.inbox_rpc.post
     calls = []
     fault = None
 
-    async def intercept(service, path, body):
+    async def intercept(service, path, request):
+        body = await request.json() if path in (inbox.PATH, inbox.PATH_V2) else None
         calls.append((path, body))
         if fault == path:
-            raise AppError("service_unavailable", 503)
-        result = await post(service, path, body)
+            return httpx.Response(503)
+        result = await post(service, path, request)
         if path == inbox.PATH_V2 and fault == "version":
-            return {**result, "version": 1}
+            return httpx.Response(200, json={**result.json(), "version": 1})
         if path in (inbox.PATH, inbox.PATH_V2) and fault == "truncated":
-            return {**result, "items": []}
+            return httpx.Response(200, json={**result.json(), "items": []})
         return result
 
-    monkeypatch.setattr(transport, "post", intercept)
-    monkeypatch.setattr(directory, "post", intercept)
+    monkeypatch.setattr(app.inbox_rpc, "post", intercept)
     identity = (
         ["/internal/resolve-inbox"]
-        if transport.configure_sessions("inbox")
+        if app.inbox_rpc.combined
         else ["/internal/resolve", "/internal/security-preview"]
     )
     for fault in ("version", "truncated", inbox.PATH_V2, *reversed(identity)):
@@ -270,9 +275,10 @@ async def test_invalid_snapshots_and_unavailable_dependencies(api, users, cluste
             assert paths == [*identity, inbox.PATH_V2, inbox.PATH]
             assert next(body for path, body in calls if path == inbox.PATH)["known"] == {}
         elif fault == inbox.PATH_V2:
-            assert paths == [*identity, inbox.PATH_V2]
+            assert paths == [*identity, inbox.PATH_V2, inbox.PATH_V2]
         else:
-            assert paths == identity[: identity.index(fault) + 1]
+            # The Go client retries an unavailable, passive read once.
+            assert paths == [*identity[: identity.index(fault)], fault, fault]
         if fault == "version":
             assert response.raise_for_status().json() == expected
         else:
@@ -298,8 +304,7 @@ async def test_invalid_snapshots_and_unavailable_dependencies(api, users, cluste
 
 
 @pytest.mark.parametrize("mode", ["v2-preview"], indirect=True)
-async def test_media_and_avatar_refresh(objects, api, users, compare, monkeypatch):
-    monkeypatch.setenv("SIMPLECHAT_VOICE_MESSAGES", "1")
+async def test_media_and_avatar_refresh(objects, api, users, compare):
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     owner = membership(alice, direct)

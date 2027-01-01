@@ -33,7 +33,7 @@ def routes(stack):
         host = topology.destination(stack.storage_topology, name)
         driver = (
             "postgresql"
-            if role in {"chat-read", "chat-write", "session", "notifications", "profile"}
+            if role in {"chat-read", "chat-write", "session", "notifications", "profile", "inbox"}
             else "postgresql+asyncpg"
         )
         key = stack.env[f"SIMPLECHAT_{login.upper()}_PASSWORD"]
@@ -73,7 +73,9 @@ class LayoutTests(unittest.TestCase):
                     if k.endswith("_PASSWORD"):
                         self.assertNotIn(v, raw)
                 data = json.loads(raw)
-                self.assertIn("list_probe.py", data["services"]["inbox"]["command"][-1])
+                self.assertEqual(
+                    data["services"]["inbox"], {"environment": {"SIMPLECHAT_LOAD_LIST_PROBE": "1"}}
+                )
                 self.assertEqual(
                     data["services"]["migrate"]["environment"]["LOAD_REPEAT_MIGRATIONS"], "0"
                 )
@@ -123,16 +125,17 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             topology.verify_routes(stack, data)
 
-    def test_go_profile_requires_native_dsn_on_the_same_database(self):
+    def test_profile_and_inbox_require_native_dsn_on_the_same_database(self):
         stack = fixture("shared")
-        data = routes(stack)
-        topology.verify_routes(stack, data)
-        settings = data["profile"]["environment"]
-        settings["SIMPLECHAT_DATABASE_URL"] = settings["SIMPLECHAT_DATABASE_URL"].replace(
-            "postgresql://", "postgresql+asyncpg://"
-        )
-        with self.assertRaisesRegex(RuntimeError, "profile"):
+        for role in ("profile", "inbox"):
+            data = routes(stack)
             topology.verify_routes(stack, data)
+            settings = data[role]["environment"]
+            settings["SIMPLECHAT_DATABASE_URL"] = settings["SIMPLECHAT_DATABASE_URL"].replace(
+                "postgresql://", "postgresql+asyncpg://"
+            )
+            with self.assertRaisesRegex(RuntimeError, role):
+                topology.verify_routes(stack, data)
 
     def test_profile_timings_keep_the_default_binary_on_both_routes(self):
         stack = fixture("shared")

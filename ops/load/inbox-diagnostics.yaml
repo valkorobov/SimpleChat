@@ -17,5 +17,7 @@ services:
   session:
     environment:
       SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
-  inbox: *measured
+  inbox:
+    environment:
+      SIMPLECHAT_INBOX_DIAGNOSTICS: "1"
   identity: *measured

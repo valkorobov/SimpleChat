@@ -47,8 +47,8 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
                 assert route_owner(method.upper(), path) == role, (method, path)
     # Only Go serves these GETs in normal operation. The rollback handlers must
     # expose the same contract without changing the owner of the avatar writes.
-    fallback = create_app(replace(CONFIG, service="chat", legacy_files=True))
-    file_contract = _operations(fallback.openapi())
+    fallback = create_app(replace(CONFIG, service="chat", legacy_files=True, legacy_list=True))
+    chat_contract = _operations(fallback.openapi())
     for path in (
         "/v1/messages/{message_id}/attachment",
         "/v1/chats/{chat_id}/avatar",
@@ -56,7 +56,11 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
     ):
         assert route_owner("GET", path) == "file-delivery"
         assert "get" not in combined.setdefault(path, {})
-        combined[path]["get"] = file_contract[path]["get"]
+        combined[path]["get"] = chat_contract[path]["get"]
+    assert "inbox" not in ROLES
+    assert route_owner("GET", "/v1/chats") == "inbox"
+    assert "get" not in combined.setdefault("/v1/chats", {})
+    combined["/v1/chats"]["get"] = chat_contract["/v1/chats"]["get"]
     assert "profile" not in ROLES
     identity = create_app(replace(CONFIG, service="identity", legacy_profiles=True))
     profile_contract = _operations(identity.openapi())
@@ -264,7 +268,8 @@ async def test_chat_read_rejects_duplicate_credentials_and_cannot_handle_writes(
 
 
 @pytest.mark.parametrize(
-    "role", ["all", "api", "", "unknown", "file-delivery", "chat-read", "chat-write", "profile"]
+    "role",
+    ["all", "api", "", "unknown", "file-delivery", "chat-read", "chat-write", "profile", "inbox"],
 )
 def test_invalid_role_never_exposes_a_combined_api(
     role: str, monkeypatch: pytest.MonkeyPatch
@@ -280,14 +285,14 @@ def test_entry_point_requires_an_explicit_role(monkeypatch: pytest.MonkeyPatch) 
         create_service()
 
 
-@pytest.mark.parametrize("name", ["SIMPLECHAT_INBOX_SNAPSHOT", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"])
-def test_invalid_snapshot_option_rejected_by_inbox_only(
-    monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    monkeypatch.setenv(name, "typo")
-    with pytest.raises(ValueError, match=name):
-        create_app(replace(CONFIG, service="inbox"))
-    create_app(replace(CONFIG, service="chat"))
+def test_chat_exposes_the_list_only_for_explicit_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SIMPLECHAT_DATABASE_URL", CONFIG.database_url)
+    monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT", "v2-preview")
+    monkeypatch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", "chat-read")
+    for owner in ("inbox", "chat"):
+        monkeypatch.setenv("SIMPLECHAT_INBOX_OWNER", owner)
+        app = create_app(Settings.from_env("chat"))
+        assert ("get" in app.openapi()["paths"].get("/v1/chats", {})) == (owner == "chat")
 
 
 def test_only_identity_requires_the_refresh_key(monkeypatch: pytest.MonkeyPatch) -> None:

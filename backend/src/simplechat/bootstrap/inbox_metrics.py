@@ -37,14 +37,14 @@ def record(name: str, value: float) -> None:
 def _timed(name: str) -> Iterator[None]:
     start = monotonic()
     ctx = _request.get()
-    if ctx is not None and name in ("snapshot", "cache_read", "cache_write"):
+    if ctx is not None and name == "snapshot":
         ctx["db"] = start
     try:
         yield
     finally:
         end = monotonic()
         record(name, end - start)
-        if ctx is not None and name in ("snapshot", "sort"):
+        if ctx is not None and name == "snapshot":
             ctx["render"] = end
 
 
@@ -92,10 +92,7 @@ async def request(
 ) -> httpx.Response:
     prefix = {
         "/internal/resolve": "resolve",
-        "/internal/resolve-inbox": "resolve_inbox",
         "/internal/security-preview": "system",
-        "/internal/inbox/snapshot": "list",
-        "/internal/inbox/snapshot-v2": "list",
     }.get(path)
     if prefix is None:
         return await client.post(url + path, json=jsonable_encoder(body), headers=headers)

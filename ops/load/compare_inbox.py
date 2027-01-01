@@ -1,4 +1,4 @@
-"""Compare paired Inbox runs or archived Notifications runs on a guarded Raspberry Pi stand."""
+"""Compare archived Inbox or Notifications pairs from a guarded Raspberry Pi stand."""
 
 import argparse
 import json

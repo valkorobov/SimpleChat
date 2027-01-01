@@ -272,9 +272,19 @@ services:
       SIMPLECHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_PROFILE_RPC_KEY:-}
 
   inbox:
-    <<: *service
+    build: {context: ., dockerfile: inbox-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-inbox-go:local
+    pull_policy: never
+    networks: [default, telemetry]
+    labels:
+      com.simplechat.inbox.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/inbox", "-healthcheck"]
+      start_interval: 1s
+    stop_grace_period: 15s
     environment:
-      <<: *env
+      <<: *http-env
       SIMPLECHAT_SERVICE: inbox
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_INBOX_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_INBOX_RPC_KEY:-}
@@ -284,7 +294,7 @@ services:
       SIMPLECHAT_SAVED_MESSAGES: ${SIMPLECHAT_SAVED_MESSAGES:-0}
       SIMPLECHAT_FORWARDING: ${SIMPLECHAT_FORWARDING:-0}
       SIMPLECHAT_VOICE_MESSAGES: ${SIMPLECHAT_VOICE_MESSAGES:-0}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_inbox:${SIMPLECHAT_INBOX_PASSWORD:-}@db/inbox_db
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_inbox:${SIMPLECHAT_INBOX_PASSWORD:-}@db/inbox_db
       SIMPLECHAT_INBOX_IDENTITY_RPC_KEY: ${SIMPLECHAT_INBOX_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_INBOX_RPC_KEY: ${SIMPLECHAT_INBOX_RPC_KEY:-}
     depends_on:
@@ -493,6 +503,7 @@ services:
         writer: service:chat-write
         notifier: service:notifications
         directory: service:profile
+        inbox: service:inbox
     working_dir: /app
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
@@ -503,6 +514,7 @@ services:
       SIMPLECHAT_TEST_CHAT_WRITE_GO: /usr/local/bin/chat-write
       SIMPLECHAT_TEST_NOTIFICATIONS_GO: /usr/local/bin/notifications
       SIMPLECHAT_TEST_PROFILE_GO: /usr/local/bin/profile
+      SIMPLECHAT_TEST_INBOX_GO: /usr/local/bin/inbox
     volumes:
       - .:/app
       - ../contracts:/contracts:ro

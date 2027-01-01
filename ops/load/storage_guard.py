@@ -339,10 +339,15 @@ async def verify_containers(stack, db):
     else:
         meta.update(await postgres_paths(stack, "db", db))
     meta["binary_sha256"] = {}
-    binaries = ["chat-write", "chat-read", "file-delivery", "session", "notifications", "profile"]
-    if getattr(stack, "inbox_impl", None) == "go":
-        binaries.append("inbox")
-    for role in binaries:
+    for role in (
+        "chat-write",
+        "chat-read",
+        "file-delivery",
+        "session",
+        "notifications",
+        "profile",
+        "inbox",
+    ):
         if role in meta["images"]:
             digest = await stack.compose("exec", "-T", role, "sha256sum", "/usr/local/bin/" + role)
             if not re.fullmatch(r"[a-f0-9]{64}", digest.split()[0]):

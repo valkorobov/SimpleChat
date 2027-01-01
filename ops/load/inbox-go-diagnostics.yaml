@@ -1,5 +1,0 @@
-# The Go service exposes the load-only trace ring without the Python launcher.
-services:
-  inbox:
-    command: !reset []
-    volumes: !reset []

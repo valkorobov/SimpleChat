@@ -14,7 +14,6 @@ MODULES = {
     "messaging",
     "sync",
     "media",
-    "inbox",
     "file_delivery",
     "presence",
 }
