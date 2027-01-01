@@ -1,0 +1,15 @@
+The SimpleChat transcription image includes the following components.
+
+tinyasr-server and its vendored TinyASR engine (Apache-2.0)
+https://github.com/alesha-pro/tinyasr-server/tree/2e45ef69587fa4644ea64aba48ce5c7b118be7d7
+See LICENSE and tinyasr-server.NOTICE in this directory.
+
+TinyASR-RU-IT, by alesha-pro, derived from Telegram Messenger's TinyASR (Apache-2.0)
+https://huggingface.co/alesha-pro/TinyASR-RU-IT/tree/f485418f3326d2b9c07fa233f4f529b9678b3b40
+
+Silero VAD (MIT, see Silero.LICENSE)
+https://huggingface.co/TelegramMessenger/TinyASR/tree/688bb321efd4609a4ff1378647faba0a6ce4e48e/models
+
+FFmpeg 8.0.1, a separate executable built from unmodified sources (LGPL-2.1-or-later)
+https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.gz
+See COPYING.LGPLv2.1. The source archive is included for redistribution.

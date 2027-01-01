@@ -1,10 +1,11 @@
 """Use locally available runtime layers in a disposable, offline Pi checkout."""
 
+import re
 import tempfile
 from contextlib import contextmanager
 
 
-def overlay():
+def overlay(worker=None):
     python = """FROM simplechat-backend:1647648
 COPY src /app/src
 COPY arm64/sniffio /app/src/sniffio
@@ -18,6 +19,10 @@ COPY session-go/internal/server/grants.sql /app/session-go/internal/server/grant
         "minio": "FROM simplechat-minio:latest",
         "storage-init": "FROM simplechat-storage-init:latest",
     }
+    if worker:
+        if not re.fullmatch(r"sc-asr-integration-[a-z0-9]{8,24}:worker", worker):
+            raise ValueError("Expected an isolated ARM64 worker tag")
+        images["transcription"] = f"FROM {worker}"
     services = [
         "chat-read",
         "chat-write",
@@ -45,7 +50,12 @@ ENTRYPOINT ["/usr/local/bin/{role}"]
 @contextmanager
 def offline_builds(stack):
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as file:
-        file.write(overlay())
+        worker = None
+        if getattr(stack, "transcription", False):
+            worker = (stack.backend / "arm64/transcription-image").read_text().strip()
+            if not worker:
+                raise ValueError("Missing worker image")
+        file.write(overlay(worker))
         file.flush()
         stack.command += ["-f", file.name]
         try:

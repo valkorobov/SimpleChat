@@ -1,7 +1,175 @@
 import { randomBytes } from 'node:crypto'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import type { ChatList } from '../src/api/chat'
 import { button, field, find, register } from './chat'
 import { invitePair } from './invites'
+import { openFixture } from './fixture'
+
+const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+
+async function openVoice(page: Page, enabled = true) {
+  const first = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/chats')
+  const notify = await openFixture(page)
+  const list: ChatList = await (await first).json()
+  const chat = list.items.find(row => row.chat_id === id(201))!
+  const capabilities = { ...list.capabilities, voice_transcription: enabled }
+  await page.route(url => url.pathname === '/v1/chats', route => route.fulfill({ json: { ...list, capabilities } }))
+  const items = [false, true].map((voice, i) => ({
+    kind: 'file', chat_id: chat.chat_id, sender_id: id(101), message_id: id(500 + i),
+    created_seq: String(i + 7), updated_seq: String(i + 7), created_at: new Date().toISOString(),
+    text: '', can_edit: false, can_delete: false, content_version: 1,
+    attachment: { asset_id: id(600 + i), name: 'voice.m4a', mime: 'audio/mp4', duration: 30,
+      size: 125, has_preview: false, height: null, width: null, voice },
+  }))
+  await page.route('**/v1/chats/*/messages', route => route.fulfill({ json: {
+    membership_id: chat.membership_id, snapshot_seq: '8', has_more: false, items,
+  } }))
+  await page.getByRole('button', { name: /^Максим Лебедев,/ }).click()
+  await expect(button(page, 'Воспроизвести голосовое сообщение')).toBeVisible()
+  return { notify, chat, capabilities, voice: items[1] }
+}
+
+test('Обычный аудиофайл и запись без разрешения на расшифровку остаются без кнопки', async ({ page }) => {
+  await openVoice(page, false)
+  await expect(button(page, 'Расшифровать')).toHaveCount(0)
+})
+
+test('Текст открывается по кнопке, сворачивается и не попадает в локальное хранилище', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const copied: string[] = []
+  await page.exposeFunction('copyTranscript', (value: string) => { copied.push(value) })
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: (text: string) => Reflect.get(window, 'copyTranscript')(text) },
+  }))
+  const sent: string[] = []
+  const text = 'Синтетическое сообщение. ' + 'Читаем без перехода по ссылке https://example.org. '.repeat(22)
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/transcription')) sent.push(request.method())
+  })
+  await openVoice(page)
+  // An uncompressed silent audio fixture keeps the real player running across
+  // transcript layout changes without requiring the media service or FFmpeg.
+  const wav = Buffer.alloc(44 + 30 * 8000, 128)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(8000, 24)
+  wav.writeUInt32LE(8000, 28)
+  wav.writeUInt16LE(1, 32)
+  wav.writeUInt16LE(8, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(wav.length - 44, 40)
+  await page.route('**/v1/messages/*/attachment?variant=content', route =>
+    route.fulfill({ contentType: 'audio/wav', body: wav }))
+  await page.route('**/v1/messages/*/transcription', route => {
+    const request = route.request()
+    expect(new URL(request.url()).pathname).toBe('/v1/messages/' + id(501) + '/transcription')
+    expect(request.headers()['x-membership-id']).toBe(id(301))
+    expect(request.headers()['x-user-activity']).toBe(request.method() === 'POST' ? '1' : undefined)
+    if (request.method() === 'POST') expect(request.postDataJSON()).toEqual({})
+    if (sent.length === 1) return route.fulfill({ status: 202, json: { state: 'queued', poll_after_ms: 2000 } })
+    return route.fulfill({ json: { state: 'ready', text } })
+  })
+  const action = button(page, 'Расшифровать')
+  await expect(action).toHaveCount(1)
+  await expect(page.getByText('На сервере SimpleChat')).toBeVisible()
+  await button(page, 'Воспроизвести голосовое сообщение').click()
+  await expect(button(page, 'Пауза')).toBeVisible()
+  const position = page.getByLabel('Позиция воспроизведения', { exact: true })
+  await position.press('ArrowRight')
+  expect(sent).toEqual([])
+  await action.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('В очереди', { exact: true })).toBeVisible()
+  await expect(page.getByText('Автоматическая расшифровка, возможны ошибки')).toBeVisible()
+  expect(copied).toEqual([])
+  await button(page, 'Копировать текст').click()
+  await expect(page.getByText('Скопировано', { exact: true })).toBeVisible()
+  expect(copied).toEqual([text])
+  await button(page, 'Показать полностью').click()
+  await expect(page.getByText(text.trim(), { exact: true })).toBeVisible()
+  await expect(button(page, 'Свернуть расшифровку')).toBeInViewport()
+  await expect(page.getByTestId('message-history').getByRole('link')).toHaveCount(0)
+  await expect(button(page, 'Пауза')).toBeVisible()
+  await expect(page.getByText(/^0:(0[6-9]|[12]\d) \/ 0:30$/)).toBeVisible()
+  await button(page, 'Свернуть расшифровку').click()
+  await expect(page.getByText(/Синтетическое сообщение/)).toHaveCount(0)
+  await action.click()
+  await expect(page.getByText(/Синтетическое сообщение/)).toBeVisible()
+  expect(sent).toEqual(['POST', 'GET', 'POST'])
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('Синтетическое сообщение')
+})
+
+test('Скрытая расшифровка не опрашивается, после возвращения проверяется доступ', async ({ page }) => {
+  await openVoice(page)
+  const calls: string[] = []
+  await page.route('**/v1/messages/*/transcription', route => {
+    calls.push(route.request().method())
+    if (calls.length === 1) return route.fulfill({ status: 202, json: { state: 'running', poll_after_ms: 2000 } })
+    return route.fulfill({ status: 404, json: { code: 'transcription_not_found' } })
+  })
+  await button(page, 'Расшифровать').click()
+  await expect(page.getByText('Расшифровываем…', { exact: true })).toBeVisible()
+  await page.context().setOffline(true)
+  await expect(page.getByText('Нужно подключение к сети', { exact: true })).toBeVisible()
+  await page.waitForTimeout(2600)
+  expect(calls).toEqual(['POST'])
+  await page.context().setOffline(false)
+  await expect(page.getByText('Расшифровка недоступна', { exact: true })).toBeVisible()
+  expect(calls).toEqual(['POST', 'GET'])
+})
+
+test('После ошибки явный повтор передаёт версию попытки, тишина не выдаётся за текст', async ({ page }) => {
+  await openVoice(page)
+  const requests: unknown[] = []
+  await page.route('**/v1/messages/*/transcription', route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: requests.length === 1
+      ? { state: 'failed', retryable: true, retry_of: id(800) } : { state: 'no_speech' } })
+  })
+  await button(page, 'Расшифровать').click()
+  await expect(page.getByText('Не удалось расшифровать', { exact: true })).toBeVisible()
+  await button(page, 'Повторить').click()
+  await expect(page.getByText('Речь не распознана', { exact: true })).toBeVisible()
+  await expect(button(page, 'Копировать текст')).toHaveCount(0)
+  expect(requests).toEqual([{}, { retry_of: id(800) }])
+})
+
+for (const reason of ['удаление сообщения', 'смена участия', 'выход в соседней вкладке', 'отключение функции']) {
+  test('Открытая расшифровка очищается при изменении доступа — ' + reason, async ({ page }) => {
+    const { notify, chat, capabilities, voice } = await openVoice(page)
+    const text = 'Этот текст должен исчезнуть.'
+    await page.route('**/v1/messages/*/transcription', route => route.fulfill({ json: { state: 'ready', text } }))
+    await button(page, 'Расшифровать').click()
+    await expect(page.getByText(text, { exact: true })).toBeVisible()
+    if (reason === 'удаление сообщения') {
+      chat.last_event_seq = '9'
+      await page.route('**/v1/chats/*/events*', route => route.fulfill({ json: {
+        membership_id: chat.membership_id, last_event_seq: '9', next_after: '9', has_more: false,
+        events: [{ kind: 'message.deleted', seq: '9', entity_id: voice.message_id }],
+        messages: [{ ...voice, updated_seq: '9', attachment: null, deleted_at: new Date().toISOString(), content_version: 2 }],
+      } }))
+      notify({ type: 'chat.changed', chat_id: chat.chat_id, last_event_seq: '9' })
+      await expect(button(page, 'Воспроизвести голосовое сообщение')).toHaveCount(0)
+    } else if (reason === 'выход в соседней вкладке') {
+      await page.evaluate(() => {
+        const key = 'simplechat.session.v1'
+        const oldValue = localStorage.getItem(key)
+        localStorage.removeItem(key)
+        window.dispatchEvent(new StorageEvent('storage', { key, oldValue }))
+      })
+    } else {
+      if (reason === 'смена участия') chat.membership_id = id(811)
+      else capabilities.voice_transcription = false
+      notify({ type: 'user.changed' })
+    }
+    await expect(page.getByText(text, { exact: true })).toHaveCount(0)
+    await expect(button(page, 'Свернуть расшифровку')).toHaveCount(0)
+  })
+}
 
 test('Голосовые сообщения — удержание, отмена, фиксация и совместимость с черновиком', async ({
   page, browser, baseURL,
@@ -130,5 +298,24 @@ test('Голосовые сообщения — удержание, отмена
     await expect(button(bob, 'Пауза')).toBeVisible()
     await expect(button(bob, play)).toBeVisible()
     await expect(bob.getByTestId('message-history').getByText('Мой черновик', { exact: true })).toBeVisible()
+    if (process.env.SIMPLECHAT_E2E_TRANSCRIPTION === '1') {
+      // The test recorder emits silence. A no_speech result is cacheable too.
+      const read = (owner: Page) => owner.waitForResponse(async response =>
+        new URL(response.url()).pathname.endsWith('/transcription') && response.status() === 200 &&
+        ['ready', 'no_speech', 'failed'].includes((await response.json()).state),
+      { timeout: 45_000 })
+      const [first] = await Promise.all([read(bob), button(bob, 'Расшифровать').click()])
+      const result = await first.json()
+      expect(['no_speech', 'ready']).toContain(result.state)
+      expect(Object.keys(result).sort()).toEqual(result.state === 'ready' ? ['state', 'text'] : ['state'])
+      const label = result.state === 'no_speech' ? 'Речь не распознана' : 'Автоматическая расшифровка, возможны ошибки'
+      await expect(bob.getByText(label, { exact: true })).toBeVisible()
+      await page.bringToFront()
+      await expect(button(page, 'Свернуть расшифровку')).toHaveCount(0)
+      const [second] = await Promise.all([read(page), button(page, 'Расшифровать').click()])
+      expect(second.request().method()).toBe('POST')
+      expect(await second.json()).toEqual(result)
+      await expect(page.getByText(label, { exact: true })).toBeVisible()
+    }
   } finally { await bob.close() }
 })

@@ -80,6 +80,12 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
     return { id, offset: area && cell ? cell.top - area.top : 0 }
   }, [viewport])
 
+  // A five-minute transcript can be several screens tall. At the end of
+  // the feed keep its beginning visible when expanding, not the last line.
+  const anchorExpansion = useCallback((id: string) => {
+    if (pinned.current && cells.current.has(id)) positions.set(membershipId, capture(id))
+  }, [capture, positions, membershipId])
+
   const remember = useCallback((nearEnd: boolean) => {
     const current = positions.get(membershipId)
     if (nearEnd) positions.delete(membershipId)
@@ -264,5 +270,5 @@ export function useFeedPosition({ membershipId, positions, rows, read, loadEarli
     align()
   }
 
-  return { list, divider, pinned, away, attach, capture, align, latest, seek, beginDrag, onScroll }
+  return { list, divider, pinned, away, attach, capture, anchorExpansion, align, latest, seek, beginDrag, onScroll }
 }

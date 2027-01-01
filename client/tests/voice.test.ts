@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { claimPlayback, clock, holdDelay, isRecording, levels, lockRecording, movement, observeRecording, stopPlayback } from '../src/features/voice/model.ts';
+import { claimPlayback, clock, holdDelay, isRecording, levels, lockRecording, movement, observeRecording,
+  stopPlayback, voiceAttachment } from '../src/features/voice/model.ts';
 import { fileInfo, MiB } from '../src/sync/media.ts';
 import { Outbox, sendBody } from '../src/sync/outbox.ts';
+import type { Message } from '../src/api/chat.ts'
+
+test('the transcript and player share the same server-backed voice eligibility', () => {
+  const file = { mime: 'audio/mp4', duration: 30, voice: true, size: 2123, waveform: [1, 3] }
+  const row = { kind: 'file', attachment: file } as Message
+  assert.deepEqual(voiceAttachment(row), { duration: 30, waveform: [1, 3] })
+  assert.equal(voiceAttachment({ ...row, deleted_at: '2027-01-01' }), undefined)
+  for (const change of [{ voice: false }, { duration: 0 }, { duration: 301 }, { mime: 'audio/webm' }, { size: 0 }]) {
+    assert.equal(voiceAttachment({ ...row, attachment: { ...row.attachment!, ...change } }), undefined)
+  }
+})
 
 test('release tolerates jitter, previews partial slides and resolves diagonal ties towards cancellation', () => {
   assert.equal(holdDelay, 350);

@@ -472,9 +472,22 @@ async def environment(
     storage_topology=None,
     presence_probe=False,
     offline_arm64=False,
+    transcription=False,
 ):
     stack = Stack(ratio, backend=backend)
     stack.storage = storage
+    stack.transcription = transcription
+    if transcription:
+        if not (presence_probe and storage and guard_simplechat):
+            raise ValueError("Transcription needs a guarded disposable load project")
+        stack.command += ["--profile", "transcription"]
+        stack.env.update(
+            SIMPLECHAT_VOICE_MESSAGES="1",
+            SIMPLECHAT_VOICE_TRANSCRIPTION="1",
+            SIMPLECHAT_TRANSCRIPTION_RPC_KEY=secrets.token_hex(32),
+            SIMPLECHAT_TRANSCRIPTION_RESOLVE_RPC_KEY=secrets.token_hex(32),
+            SIMPLECHAT_TRANSCRIPTION_FILES_RPC_KEY=secrets.token_hex(32),
+        )
     if presence_probe:
         stack.command += ["-f", str(HERE / "presence-probe.yaml")]
         stack.env["LOAD_PROBE_TOKEN"] = secrets.token_hex(32)

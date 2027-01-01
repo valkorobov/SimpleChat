@@ -122,6 +122,15 @@ $invitations$;
 DELETE FROM security_events WHERE created_at<now()-interval '90 days';
 
 -- @chat
+-- A previous job or result must never become visible on a restored server.
+DO $transcriptions$
+BEGIN
+    IF to_regclass('public.voice_transcriptions') IS NOT NULL THEN
+        TRUNCATE public.voice_transcriptions;
+    END IF;
+END
+$transcriptions$;
+
 UPDATE group_invites SET resolved_at=now() WHERE resolved_at IS NULL;
 CREATE TEMP TABLE current_members ON COMMIT DROP AS
 SELECT m.* FROM restore_policy,

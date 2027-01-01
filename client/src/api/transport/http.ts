@@ -44,15 +44,20 @@ export class ApiError extends Error {
   readonly current?: Schema['MessageResponse'];
   readonly profile?: Schema['OwnProfile'];
   readonly usernameChangeAvailableAt?: string;
+  readonly retryAfterMs?: number;
 
   constructor(status: number, code: string, current?: Schema['MessageResponse'],
-    conflict?: { profile?: Schema['OwnProfile']; username_change_available_at?: string }) {
+    conflict?: { profile?: Schema['OwnProfile']; username_change_available_at?: string }, retryAfter?: string | null) {
     super(code);
     this.status = status;
     this.code = code;
     this.current = current;
     if (code === 'profile_conflict') this.profile = conflict?.profile;
     if (code === 'username_cooldown') this.usernameChangeAvailableAt = conflict?.username_change_available_at;
+    if (status === 429 && retryAfter) {
+      const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+      if (Number.isSafeInteger(delay) && delay > 0) this.retryAfterMs = delay;
+    }
     this.name = 'ApiError';
   }
 }
@@ -196,7 +201,8 @@ export class Transport {
         const code = data?.code ?? data?.error?.code ?? 'http_error';
         throw new ApiError(response.status, code,
           response.status === 409 && code === 'version_conflict' ? data?.current : undefined,
-          response.status === 409 && path === '/me/profile' ? data : undefined);
+          response.status === 409 && path === '/me/profile' ? data : undefined,
+          response.headers.get('Retry-After'));
       }
       if (options.binary === 'image') {
         // Only the two raster formats emitted by our media worker are displayable.

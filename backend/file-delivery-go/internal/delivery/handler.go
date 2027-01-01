@@ -12,25 +12,31 @@ import (
 	"github.com/google/uuid"
 )
 
-type handler struct {
+type Handler struct {
 	origin    string
 	resolver  Resolver
 	store     Store
 	onFailure func(context.Context, string)
+	voice     ResolveVoice
+	voiceKey  string
 }
 
-func New(webOrigin string, resolver Resolver, store Store, onFailure func(context.Context, string)) http.Handler {
+func New(webOrigin string, resolver Resolver, store Store, onFailure func(context.Context, string)) *Handler {
 	if onFailure == nil {
 		onFailure = func(context.Context, string) {}
 	}
-	return &handler{webOrigin, resolver, store, onFailure}
+	return &Handler{origin: webOrigin, resolver: resolver, store: store, onFailure: onFailure}
 }
 
-func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	target, id := matchRoute(r)
+	var err error
 	switch {
+	case h.voice != nil && r.URL.Path == "/internal/transcription/audio":
+		r.Pattern = "/internal/transcription/audio"
+		err = h.readVoice(w, r)
 	case r.Pattern == "":
 		writeJSON(w, http.StatusNotFound, `{"detail":"Not Found"}`)
 	case r.Method != http.MethodGet:
@@ -39,14 +45,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Pattern == "/health":
 		writeJSON(w, http.StatusOK, `{"service":"file-delivery"}`)
 	default:
-		if err := h.read(w, r, target, id); err != nil {
-			var public *Error
-			if !errors.As(err, &public) {
-				public = &Error{"service_unavailable", http.StatusServiceUnavailable}
-			}
-			body, _ := json.Marshal(public)
-			writeJSON(w, public.Status, string(body))
+		err = h.read(w, r, target, id)
+	}
+	if err != nil {
+		var public *Error
+		if !errors.As(err, &public) {
+			public = &Error{"service_unavailable", http.StatusServiceUnavailable}
 		}
+		body, _ := json.Marshal(public)
+		writeJSON(w, public.Status, string(body))
 	}
 }
 
@@ -105,7 +112,7 @@ func param(q url.Values, name, fallback string) string {
 	return fallback
 }
 
-func (h *handler) read(w http.ResponseWriter, r *http.Request, target, id string) error {
+func (h *Handler) read(w http.ResponseWriter, r *http.Request, target, id string) error {
 	attachment := target == "message"
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {

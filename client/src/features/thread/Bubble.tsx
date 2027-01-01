@@ -17,6 +17,8 @@ import type { MessageMode } from '../chatContext'
 import { ReadMark } from '../ReadMark'
 import { canReplyTo, messageRights } from '../groups/permissions'
 import { Attachment } from '../media/Attachment'
+import { voiceAttachment } from '../voice/model'
+import { Transcript } from '../voice/Transcript'
 import { StickerImage, useSticker } from '../media/Picker'
 import { LinkedText } from './LinkedText'
 import { messageParts } from './links'
@@ -61,6 +63,8 @@ type BubbleProps = Actions & {
   onMenuVisible: (id: string, open: boolean) => void
   onView: (id: string) => void
   sessionId: string
+  transcriptViewport?: RefObject<ViewInstance | null>
+  anchorExpansion?: (id: string) => void
   onReaction: (id: string, emoji: string, add: boolean) => Promise<void>
 }
 
@@ -198,7 +202,7 @@ function StickerBubble({ id, pendingLabel, ...props }: BubbleProps & { id: strin
 }
 
 function BubbleContent({
-  row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider,
+  row, day, joinedAbove, joinedBelow, mine, receipt, author, showAuthor, blocked, divider, transcriptViewport, anchorExpansion,
   onRetry, onDiscard, track, attach, onMenu, onReaction, onView, sessionId, moderate, onMenuVisible,
   savedChat, onSave, canForward, capture, canReply, quote, quoteAuthor, onReply, onJump, onSendWithoutReply, highlighted, sticker,
 }: BubbleProps & { sticker?: ReturnType<typeof useSticker> }) {
@@ -334,6 +338,8 @@ function BubbleContent({
                   details={fileButton ? description : undefined} menu={isIOS ? menu : undefined} />}
             </View>
           )}
+          {message && voiceAttachment(message) &&
+            <Transcript row={message} viewport={transcriptViewport} onExpand={() => anchorExpansion?.(key)} />}
           <View style={styles.line} aria-hidden={fileButton && !linked}
             {...(separate && !linked && !fileButton && { accessible: true, accessibilityLabel: description, ...menu })}>
             {(deleted || !!pending?.forward || !!row.text || (!!pending?.media && !sticker)) &&

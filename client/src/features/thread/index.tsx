@@ -227,6 +227,8 @@ function History({
     return <Bubble
       row={item}
       sessionId={session.session_id}
+      transcriptViewport={active && (!!contextRows || !context) ? read.viewport : undefined}
+      anchorExpansion={contextRows ? undefined : position.anchorExpansion}
       day={newDay(item, sequence[index - 1])}
       joinedAbove={joins(sequence[index - 1], item, accountId, index === unread)}
       joinedBelow={joins(item, sequence[index + 1], accountId, index + 1 === unread)}

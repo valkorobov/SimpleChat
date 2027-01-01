@@ -1102,6 +1102,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/messages/{message_id}/transcription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Transcription */
+        get: operations["get_transcription_v1_messages__message_id__transcription_get"];
+        put?: never;
+        /** Transcribe */
+        post: operations["transcribe_v1_messages__message_id__transcription_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notifications/call-activities/{binding_id}": {
         parameters: {
             query?: never;
@@ -1993,6 +2011,8 @@ export interface components {
             saved_messages?: boolean | null;
             /** Voice Messages */
             voice_messages?: boolean | null;
+            /** Voice Transcription */
+            voice_transcription?: boolean | null;
         };
         /** ChatListResponse */
         ChatListResponse: {
@@ -3659,6 +3679,11 @@ export interface components {
             /** Ticket */
             ticket: string;
         };
+        /** TranscriptionRequest */
+        TranscriptionRequest: {
+            /** Retry Of */
+            retry_of?: string | null;
+        };
         /** Upload */
         Upload: {
             /**
@@ -3725,6 +3750,22 @@ export interface components {
              * @description Hex PushKit token. Omit while pending to preserve this device's registration. Null disables push.
              */
             token?: string | null;
+        };
+        /** VoiceTranscription */
+        VoiceTranscription: {
+            /** Poll After Ms */
+            poll_after_ms?: number | null;
+            /** Retry Of */
+            retry_of?: string | null;
+            /** Retryable */
+            retryable?: boolean | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "queued" | "running" | "ready" | "no_speech" | "failed";
+            /** Text */
+            text?: string | null;
         };
         /** WebBinding */
         WebBinding: {
@@ -6451,6 +6492,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_transcription_v1_messages__message_id__transcription_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTranscription"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transcribe_v1_messages__message_id__transcription_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Membership-Id": string;
+                "X-SimpleChat-Client": "web" | "ios";
+                "X-Session-Id"?: string | null;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTranscription"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTranscription"];
                 };
             };
             /** @description Validation Error */

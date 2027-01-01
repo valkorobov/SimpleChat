@@ -40,6 +40,7 @@ LAYOUTS = {
 
 # The current backup tool must also be able to take the pre-upgrade snapshot.
 ADDITIONAL_TABLES = {
+    "chat": {"0009_voice_transcriptions.sql": {"voice_transcriptions"}},
     "identity": {
         "0003_profile_edit.sql": {"username_claims", "username_history"},
         "0004_service_invites.sql": {"invite_policy", "invite_grants", "invite_audit"},

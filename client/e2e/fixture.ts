@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import type { Page } from '@playwright/test'
+import type { Page, WebSocketRoute } from '@playwright/test'
 import { button, field } from './chat'
 
 // Serve the existing synthetic chats behind the web export. Each page owns
@@ -14,7 +14,9 @@ export async function prepareFixture(page: Page) {
   if (!address || typeof address === 'string') throw new Error('Missing fixture port')
   const origin = 'http://127.0.0.1:' + address.port
   let signedIn = false
+  let connection: WebSocketRoute | undefined
   await page.routeWebSocket('**/v1/events*', socket => {
+    connection = socket
     socket.onMessage(() => socket.send(JSON.stringify({ v: 1, type: 'ready' })))
   })
   await page.route('**/v1/**', async route => {
@@ -36,12 +38,17 @@ export async function prepareFixture(page: Page) {
   })
   await page.goto('/')
   await button(page, 'Войти').waitFor()
+  return (event: object) => {
+    if (!connection) throw new Error('Missing fixture connection')
+    connection.send(JSON.stringify({ v: 1, ...event }))
+  }
 }
 
 export async function openFixture(page: Page) {
-  await prepareFixture(page)
+  const notify = await prepareFixture(page)
   await field(page, 'Логин').fill('usermobile')
   await field(page, 'Пароль').fill('local-qa-test-only')
   await button(page, 'Войти').click()
   await button(page, 'Новый чат').waitFor()
+  return notify
 }

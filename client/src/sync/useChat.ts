@@ -8,6 +8,7 @@ import {
   type Chat, type ChatList, type History, type Message, type MessageAction, type MessageContext,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
+import { transcribe } from '../api/media';
 import { profileKey, profileQuery } from '../api/profile';
 import { acceptInvite, chatCommands, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory, readContext } from './catchUp';
@@ -21,6 +22,7 @@ import { TypingTracker } from './typing';
 import { eligible, PresenceTracker } from './presence';
 import { canOpenPush, type ChatHint } from './push';
 import { ReactionQueue } from './reactions';
+import { Transcriptions } from './transcription';
 import { ReplyCache } from './replies';
 import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
@@ -220,6 +222,14 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     item.chat_id === chat.chat_id && item.membership_id === chat.membership_id);
   const writable = (chat: Chat) => current(controller.signal) && ready(chat) &&
     chats().some(row => row.membership_id === chat.membership_id && !row.blocked);
+  const transcriptions = new Transcriptions((id, message, signal, body) => {
+    const chat = chats().find(row => row.membership_id === id && row.chat_id === selected);
+    if (!chat || !ready(chat) || !current(controller.signal) || !foreground || !online() ||
+      client.getQueryData<ChatList>(listKey)?.capabilities?.voice_transcription !== true) {
+      return Promise.reject(new ApiError(409, 'stale_membership'));
+    }
+    return transcribe(sessionId, id, message, AbortSignal.any([signal, memberSignal(id)]), body);
+  });
 
   async function context(chat: Chat, target: string, visit?: AbortSignal): Promise<MessageContext> {
     if (!member(chat) || !current(controller.signal)) throw new ApiError(409, 'stale_membership');
@@ -304,6 +314,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   function applyReceipt(chat: Chat, message: Message) {
     if (message.chat_id !== chat.chat_id || !member(chat)) return;
+    if (message.deleted_at) transcriptions.forget(chat, message.message_id);
     const cache = cacheFor(chat);
     cache.observe([message]);
     client.setQueryData<History>(historyKey(chat), data => {
@@ -484,6 +495,11 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
             events: async after => {
               verifiedAt = Date.now();
               const delta = await getEvents(sessionId, chat.chat_id, after, signal, activity);
+              if (Array.isArray(delta?.messages)) {
+                for (const row of delta.messages) {
+                  if (row?.deleted_at) transcriptions.forget(chat, row.message_id);
+                }
+              }
               if (Array.isArray(delta?.events) && delta.events.some(event =>
                 event?.kind === 'membership.changed' || event?.kind === 'chat.updated')) {
                 void client.invalidateQueries({ queryKey: ['groups', sessionId, chat.membership_id] });
@@ -594,6 +610,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     // When a foreground refresh and a push tap share one query, its initiator
     // reconciles removed memberships before either caller opens any history.
     if (!request) return rows;
+    if (!page.capabilities?.voice_transcription) transcriptions.forget();
     if (boot) {
       rechecking = !foreground || !online();
       // Use the entire list, including inactive chats whose queries were GC'd.
@@ -707,6 +724,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   function forget(chat: Chat) {
     const id = chat.membership_id;
+    transcriptions.forget(chat);
     if (reading?.id === id) reading = undefined;
     resetting.delete(id);
     verified.delete(id);
@@ -917,6 +935,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     function activate(active: boolean) {
       if (foreground === active) return;
       foreground = active;
+      if (!controller.signal.aborted && client.getQueryData<ChatList>(listKey)?.capabilities?.voice_transcription) render();
       if (active) {
         justOpened = true;
         connect();
@@ -1008,6 +1027,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       client.removeQueries({ queryKey: profileKey(sessionId) });
       queue.clear();
       reads.clear();
+      transcriptions.forget();
       verified.clear();
       resetting.clear();
       reading = undefined;
@@ -1229,6 +1249,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
       reload();
     },
     start, listKey, historyKey, reload, open, actions, checkPush, presence, typing, checkedAt, ready, preview, canTrackRead, online,
+    transcriptions, get foreground() { return foreground; },
     get callRevision() { return callRevision; },
     get roomRevision() { return roomRevision; },
     sendRoomLink,
@@ -1293,6 +1314,8 @@ export function useChat(session: Session, selectedId?: string) {
     checkOrigin: sync.checkOrigin, forward: sync.forward, transfer: sync.latestTransfer(chat?.membership_id),
     dismissTransfer: sync.dismissTransfer, retryTransfer: sync.retryTransfer,
     voiceEnabled: list.data?.capabilities?.voice_messages === true,
+    transcriptions: !locked && list.data?.capabilities?.voice_transcription === true ? sync.transcriptions : undefined,
+    canTranscribe: sync.foreground && sync.online(),
     chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,
     roomRevision: sync.roomRevision, sendRoomLink: sync.sendRoomLink,

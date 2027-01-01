@@ -135,9 +135,13 @@ services:
 
   chat:
     <<: *service
+    networks: [default, events, telemetry, voice-jobs]
     environment:
       <<: [*rpc, *objects]
       SIMPLECHAT_SERVICE: chat
+      SIMPLECHAT_VOICE_TRANSCRIPTION: ${SIMPLECHAT_VOICE_TRANSCRIPTION:-0}
+      SIMPLECHAT_TRANSCRIPTION_RPC_KEY: ${SIMPLECHAT_TRANSCRIPTION_RPC_KEY:-}
+      SIMPLECHAT_TRANSCRIPTION_RESOLVE_RPC_KEY: ${SIMPLECHAT_TRANSCRIPTION_RESOLVE_RPC_KEY:-}
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_CHAT_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_CHAT_RPC_KEY:-}
       WEB_CONCURRENCY: ${SIMPLECHAT_CHAT_WORKERS:-1}
@@ -226,7 +230,7 @@ services:
     build: ./file-delivery-go
     image: ${COMPOSE_PROJECT_NAME:-simplechat}-file-delivery-go:local
     pull_policy: never
-    networks: [default, telemetry]
+    networks: [default, telemetry, voice-jobs]
     labels:
       com.simplechat.file-delivery.impl: go
     healthcheck:
@@ -239,6 +243,9 @@ services:
     environment:
       <<: [*http-env, *bucket]
       SIMPLECHAT_SERVICE: file-delivery
+      SIMPLECHAT_VOICE_TRANSCRIPTION: ${SIMPLECHAT_VOICE_TRANSCRIPTION:-0}
+      SIMPLECHAT_TRANSCRIPTION_FILES_RPC_KEY: ${SIMPLECHAT_TRANSCRIPTION_FILES_RPC_KEY:-}
+      SIMPLECHAT_TRANSCRIPTION_RESOLVE_RPC_KEY: ${SIMPLECHAT_TRANSCRIPTION_RESOLVE_RPC_KEY:-}
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_FILE_DELIVERY_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_FILE_DELIVERY_RPC_KEY:-}
       SIMPLECHAT_S3_ACCESS_KEY: simplechat-delivery
@@ -248,6 +255,32 @@ services:
     depends_on:
       storage-init: {condition: service_completed_successfully}
       migrate: {condition: service_completed_successfully}
+
+  transcription:
+    profiles: [transcription]
+    networks: [voice-jobs]
+    build: ./transcription-go
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-transcription:local
+    pull_policy: never
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    cpus: 0.75
+    cpu_shares: 128
+    pids_limit: 64
+    stop_grace_period: 15s
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/transcription", "-healthcheck"]
+      start_interval: 2s
+    environment:
+      SIMPLECHAT_SERVICE: transcription
+      SIMPLECHAT_VOICE_TRANSCRIPTION: ${SIMPLECHAT_VOICE_TRANSCRIPTION:-0}
+      SIMPLECHAT_TRANSCRIPTION_RPC_KEY: ${SIMPLECHAT_TRANSCRIPTION_RPC_KEY:-}
+      SIMPLECHAT_TRANSCRIPTION_FILES_RPC_KEY: ${SIMPLECHAT_TRANSCRIPTION_FILES_RPC_KEY:-}
 
   profile:
     build: {context: ., dockerfile: profile-go/Dockerfile}
@@ -286,6 +319,7 @@ services:
     environment:
       <<: *http-env
       SIMPLECHAT_SERVICE: inbox
+      SIMPLECHAT_VOICE_TRANSCRIPTION: ${SIMPLECHAT_TRANSCRIPTION_PUBLISH:-${SIMPLECHAT_VOICE_TRANSCRIPTION:-0}}
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_INBOX_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_INBOX_RPC_KEY:-}
       SIMPLECHAT_INBOX_SESSION_MODE: ${SIMPLECHAT_INBOX_SESSION_MODE:-split}
@@ -538,6 +572,9 @@ services:
       test-db:
         condition: service_healthy
     command: ["uv", "run", "--frozen", "pytest", "-q"]
+
+networks:
+  voice-jobs: {internal: true}
 
 volumes:
   caddydata:

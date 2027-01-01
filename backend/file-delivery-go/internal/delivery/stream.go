@@ -37,7 +37,7 @@ func byteRange(header string, size int64) *ByteRange {
 
 var unavailable = &Error{"storage_unavailable", http.StatusServiceUnavailable}
 
-func (h *handler) serveObject(w http.ResponseWriter, r *http.Request, file File) error {
+func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, file File) error {
 	if h.store == nil {
 		return unavailable
 	}

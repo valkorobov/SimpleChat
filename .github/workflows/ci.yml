@@ -21,6 +21,8 @@ jobs:
         include:
           - service: File Delivery
             binary: file-delivery
+          - service: Transcription
+            binary: transcription
           - service: Chat Read
             binary: chat-read
           - service: Chat Write

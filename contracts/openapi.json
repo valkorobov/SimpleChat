@@ -588,6 +588,17 @@
               }
             ],
             "title": "Voice Messages"
+          },
+          "voice_transcription": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Transcription"
           }
         },
         "required": [
@@ -5047,6 +5058,25 @@
         "title": "Ticket",
         "type": "object"
       },
+      "TranscriptionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "retry_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Of"
+          }
+        },
+        "title": "TranscriptionRequest",
+        "type": "object"
+      },
       "Upload": {
         "properties": {
           "asset_id": {
@@ -5200,6 +5230,72 @@
           "device_secret"
         ],
         "title": "VoIPRegistration",
+        "type": "object"
+      },
+      "VoiceTranscription": {
+        "properties": {
+          "poll_after_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poll After Ms"
+          },
+          "retry_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Of"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryable"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "queued",
+              "running",
+              "ready",
+              "no_speech",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "VoiceTranscription",
         "type": "object"
       },
       "WebBinding": {
@@ -11440,6 +11536,190 @@
           }
         },
         "summary": "Put Reaction",
+        "tags": [
+          "messaging"
+        ]
+      }
+    },
+    "/v1/messages/{message_id}/transcription": {
+      "get": {
+        "operationId": "get_transcription_v1_messages__message_id__transcription_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTranscription"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Transcription",
+        "tags": [
+          "messaging"
+        ]
+      },
+      "post": {
+        "operationId": "transcribe_v1_messages__message_id__transcription_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Membership-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Membership-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-SimpleChat-Client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "web",
+                "ios"
+              ],
+              "title": "X-Simplechat-Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Session-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscriptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTranscription"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTranscription"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Transcribe",
         "tags": [
           "messaging"
         ]

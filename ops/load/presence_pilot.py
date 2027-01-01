@@ -261,7 +261,8 @@ async def benchmark(series, report):
         inbox_mode="v1",
         presence_probe=True,
         offline_arm64=report["offline_arm64"],
-    ) as (chat, data, _, endpoint, stack):
+        transcription=series == "transcription",
+    ) as (chat, data, tls, endpoint, stack):
         if (
             stack.read_mode != "both"
             or stack.session_mode != "go"
@@ -287,6 +288,11 @@ async def benchmark(series, report):
         ):
             raise RuntimeError("Missing seed pair")
         report["drain"] = await drain(stack)
+        if series == "transcription":
+            from tinyasr.integration import prepare
+
+            await prepare(stack, report)
+
         port = await stack.port("realtime", 8000)
         async with (
             httpx.AsyncClient(
@@ -306,6 +312,21 @@ async def benchmark(series, report):
                 if phase != "idle" and r["wss"] != kwargs["count"]:
                     raise RuntimeError(f"Presence verification failed in {name}")
                 return r
+
+            if series == "transcription":
+                from tinyasr.integration import integrated
+
+                async with httpx.AsyncClient(
+                    base_url=f"https://{endpoint}/v1/", verify=tls, trust_env=False, timeout=10
+                ) as client:
+                    await integrated(window, report, stack, chat, data, client, close_and_check)
+                return
+
+            if series == "asr":
+                from tinyasr.contend import paired
+
+                await paired(window, report)
+                return await close_and_check(chat, report)
 
             if series == "scout":
                 for count in (50, 100):
@@ -344,14 +365,17 @@ async def benchmark(series, report):
                     await window("transition", "transition", 60)
                 if series == "main":
                     await window("large", "large", 60)
-            report["close"] = await request("close")
-            expected = (
-                BASE_MESSAGES
-                + 50
-                + sum(item["accepted"] for item in windows.values() if item["phase"] == "mixed")
-            )
-            if await chat.fetchval("SELECT count(*) FROM messages") != expected:
-                raise RuntimeError("Message count mismatch")
+            await close_and_check(chat, report)
+
+
+async def close_and_check(chat, report):
+    report["close"] = await request("close")
+    mixed = (item for item in report["windows"].values() if item["phase"] == "mixed")
+    expected = (
+        BASE_MESSAGES + 50 + report.get("voice_count", 0) + sum(item["accepted"] for item in mixed)
+    )
+    if await chat.fetchval("SELECT count(*) FROM messages") != expected:
+        raise RuntimeError("Message count mismatch")
 
 
 async def coordinate(args):
@@ -364,7 +388,11 @@ async def coordinate(args):
             "connections": args.connections,
         }
         try:
-            await benchmark(args.series, report)
+            # On the Pi, building the offline stack and seeding history can take
+            # seven minutes alone. Leave room for all four windows and cleanup.
+            budget = {"asr": 1500, "transcription": 3600}.get(args.series)
+            async with asyncio.timeout(budget):
+                await benchmark(args.series, report)
             report["metrics"] = {name: metrics(w) for name, w in report["windows"].items()}
             report["complete"] = True
         except Exception as exc:  # noqa: BLE001 - preserve partial results after teardown
@@ -455,7 +483,7 @@ if __name__ == "__main__":
     if "--remote-generator" in sys.argv:
         parser.add_argument("--remote-generator", action="store_true")
         parser.add_argument("--output", type=Path, required=True)
-        parser.add_argument("--series", choices=SERIES, required=True)
+        parser.add_argument("--series", choices=(*SERIES, "asr", "transcription"), required=True)
         sys.exit(asyncio.run(coordinate(parser.parse_args())))
     parser.add_argument("--ssh", required=True)
     parser.add_argument("--root", required=True)

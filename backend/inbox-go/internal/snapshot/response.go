@@ -165,14 +165,15 @@ func ValidatePreview(raw json.RawMessage) error {
 }
 
 type Capabilities struct {
-	IncludeSaved, SavedMessages, Forwarding, VoiceMessages bool
+	IncludeSaved, SavedMessages, Forwarding, VoiceMessages, VoiceTranscription bool
 }
 
 type flags struct {
-	Replies    bool `json:"replies"`
-	Saved      bool `json:"saved_messages,omitempty"`
-	Forwarding bool `json:"forwarding,omitempty"`
-	Voice      bool `json:"voice_messages,omitempty"`
+	Replies       bool `json:"replies"`
+	Saved         bool `json:"saved_messages,omitempty"`
+	Forwarding    bool `json:"forwarding,omitempty"`
+	Voice         bool `json:"voice_messages,omitempty"`
+	Transcription bool `json:"voice_transcription,omitempty"`
 }
 
 func (p *Page) Render(system json.RawMessage, caps Capabilities) ([]byte, error) {
@@ -190,6 +191,7 @@ func (p *Page) Render(system json.RawMessage, caps Capabilities) ([]byte, error)
 		Capabilities: flags{
 			Replies: true, Saved: caps.IncludeSaved && caps.SavedMessages,
 			Forwarding: caps.Forwarding, Voice: caps.VoiceMessages,
+			Transcription: caps.VoiceTranscription,
 		},
 	}
 	if !caps.IncludeSaved {

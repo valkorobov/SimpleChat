@@ -1,8 +1,12 @@
 # Нагрузочная проверка SimpleChat
 
+[Автономный пилот TinyASR](tinyasr/README.md) проверяет распознавание голосовых сообщений на Raspberry Pi 4B и его влияние на отдельную копию SimpleChat. [Результаты и ограничения](REPORT.md#tinyasr-на-raspberry-pi-4b).
+
 [run.py](run.py) воспроизводит нагрузку из [ADR-009.6](../../docs/adr/ADR-009-delivery.md#0096-измеримые-цели-и-сигналы-эксплуатации), [calls.py](calls.py) добавляет сигнализацию звонков, [reads.py](reads.py) сравнивает время чтения списка, поиска и скачивания, [failures.py](failures.py) проверяет поведение при отказах. Каждый из этих сценариев создаёт отдельный локальный проект Compose. Для [замеров в Chromium](#звонки-в-chromium) нужен заранее запущенный тестовый стенд. [Отчёт](REPORT.md) указывает состав стенда для каждого измерения.
 
 За шлюзом по умолчанию работают одиннадцать приложений. Chat Write и Chat используют общую `chat_db`. Identity, Chat, Media, Notifications, Profile и Inbox подключаются к своим базам. Presence использует прежнюю `realtime_db`. Realtime, Calls и File Delivery работают без SQL. Всего у стенда семь рабочих БД в одном кластере PostgreSQL, Kafka, Redis и MinIO. Распределение запросов описано в [плане сервисов](../../docs/backend-services-plan.md#владельцы-публичных-операций).
+
+[Интеграционный тест TinyASR](tinyasr/README.md#проверка-интеграции-с-simplechat) проходит через API Chat, очередь и File Delivery. [Результаты шести пар](REPORT.md#расшифровка-в-simplechat-на-raspberry-pi-4b).
 
 ## Замер на работающем стенде
 

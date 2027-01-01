@@ -101,6 +101,7 @@ async def test_publisher_reconciles_commits_without_local_hints(engine, monkeypa
 
 async def test_chat_write_listener_requires_commit_and_resubscribes(engine, monkeypatch):
     ready = asyncio.Event()
+    voice = asyncio.Event()
     listeners = []
     connect = transport.asyncpg.connect
 
@@ -113,7 +114,7 @@ async def test_chat_write_listener_requires_commit_and_resubscribes(engine, monk
     monkeypatch.setattr(transport.asyncpg, "connect", observe)
     monkeypatch.setattr(transport.dead_letters, "jitter", lambda _: 0)
     listener = asyncio.create_task(
-        transport._listen_chat_write(engine.url.render_as_string(hide_password=False), ready)
+        transport._listen_chat_write(engine.url.render_as_string(hide_password=False), ready, voice)
     )
     notify = text("SELECT pg_notify('chat_write_outbox','')")
     try:
@@ -122,7 +123,15 @@ async def test_chat_write_listener_requires_commit_and_resubscribes(engine, monk
                 # The first wake on each connection reconciles missed commits.
                 await ready.wait()
                 assert len(listeners) == attempt
+                assert voice.is_set()
                 ready.clear()
+                voice.clear()
+                async with engine.begin() as writer:
+                    await writer.execute(text("NOTIFY voice_transcription"))
+                    assert not voice.is_set()
+                await voice.wait()
+                assert not ready.is_set()
+                voice.clear()
                 async with engine.begin() as writer:
                     await writer.execute(notify)
                     await writer.rollback()

@@ -65,6 +65,10 @@ _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
     "/internal/profiles/export": ("identity", "PROFILE_RPC_KEY"),
     "/internal/profiles/snapshot": ("identity", "CHAT_PROFILE_RPC_KEY"),
     "/internal/files/resolve": ("chat", "FILES_RPC_KEY"),
+    "/internal/transcription/claim": ("chat", "TRANSCRIPTION_RPC_KEY"),
+    "/internal/transcription/renew": ("chat", "TRANSCRIPTION_RPC_KEY"),
+    "/internal/transcription/finish": ("chat", "TRANSCRIPTION_RPC_KEY"),
+    "/internal/transcription/resolve": ("chat", "TRANSCRIPTION_RESOLVE_RPC_KEY"),
     "/internal/inbox/snapshot": (("chat", "chat-read"), "INBOX_RPC_KEY"),
     "/internal/inbox/snapshot-v2": (("chat", "chat-read"), "INBOX_RPC_KEY"),
     "/internal/realtime/peers": ("chat", "PRESENCE_RPC_KEY"),
@@ -97,6 +101,26 @@ def _token(name: str) -> str:
     if len(value) < 32 or not value.isascii():
         raise ValueError(f"Missing or invalid SIMPLECHAT_{name}")
     return value
+
+
+def configure_transcription() -> None:
+    jobs = _token("TRANSCRIPTION_RPC_KEY")
+    files = _token("TRANSCRIPTION_RESOLVE_RPC_KEY")
+    own = {"SIMPLECHAT_TRANSCRIPTION_RPC_KEY", "SIMPLECHAT_TRANSCRIPTION_RESOLVE_RPC_KEY"}
+    reserved = {
+        val
+        for key, val in os.environ.items()
+        if key.startswith("SIMPLECHAT_")
+        and (key.endswith("_RPC_KEY") or key == "SIMPLECHAT_INTERNAL_TOKEN")
+        and key not in own
+    }
+    if (
+        jobs == files
+        or jobs in reserved
+        or files in reserved
+        or any(not key.isprintable() or " " in key for key in (jobs, files))
+    ):
+        raise ValueError("Voice transcription requires dedicated RPC credentials")
 
 
 def session_owner() -> str:
@@ -429,7 +453,7 @@ def _outbox_wakeup(database: Database) -> asyncio.Event:
     # Both explicit inserts and trigger-generated events (e.g. media status
     # updates) matter. Inbox deduplication and Media leases have no outbox
     # triggers. Any explicit emit in the same transaction still wakes us.
-    silent = {"service_inbox", "media_jobs"}
+    silent = {"service_inbox", "media_jobs", "voice_transcriptions"}
 
     @event.listens_for(sessions, "do_orm_execute")
     def statement(state: ORMExecuteState) -> None:
@@ -461,7 +485,9 @@ def _outbox_wakeup(database: Database) -> asyncio.Event:
     return ready
 
 
-async def _listen_chat_write(url: str, ready: asyncio.Event) -> None:
+async def _listen_chat_write(
+    url: str, ready: asyncio.Event, voice: asyncio.Event | None = None
+) -> None:
     """Translate Go commit hints to the publisher's local wakeup event."""
     dsn = url.replace("postgresql+asyncpg://", "postgresql://", 1)
     delay = 1
@@ -474,6 +500,9 @@ async def _listen_chat_write(url: str, ready: asyncio.Event) -> None:
             try:
                 conn.add_termination_listener(lambda _, event=closed: event.set())
                 await conn.add_listener("chat_write_outbox", lambda *_: ready.set())
+                if voice is not None:
+                    await conn.add_listener("voice_transcription", lambda *_: voice.set())
+                    voice.set()
                 # Check immediately for commits missed during (re)connection.
                 ready.set()
                 delay = 1
@@ -488,13 +517,15 @@ async def _listen_chat_write(url: str, ready: asyncio.Event) -> None:
         delay = min(delay * 2, 15)
 
 
-async def publish(database: Database, listen_url: str | None = None) -> None:
+async def publish(
+    database: Database, listen_url: str | None = None, voice: asyncio.Event | None = None
+) -> None:
     ready = _outbox_wakeup(database)
     if listen_url is None:
         await _publish(database, ready)
         return
     async with asyncio.TaskGroup() as group:
-        group.create_task(_listen_chat_write(listen_url, ready))
+        group.create_task(_listen_chat_write(listen_url, ready, voice))
         group.create_task(_publish(database, ready))
 
 

@@ -155,6 +155,7 @@ class ChatCapabilities(BaseModel):
     replies: bool
     saved_messages: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
     forwarding: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
+    voice_transcription: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
     voice_messages: bool | None = Field(default=None, exclude_if=lambda enabled: not enabled)
 
 
@@ -250,6 +251,7 @@ def add_list_route(
                 replies=True,
                 saved_messages=include_saved and os.getenv("SIMPLECHAT_SAVED_MESSAGES") == "1",
                 forwarding=os.getenv("SIMPLECHAT_FORWARDING") == "1",
+                voice_transcription=os.getenv("SIMPLECHAT_VOICE_TRANSCRIPTION") == "1",
                 voice_messages=os.getenv("SIMPLECHAT_VOICE_MESSAGES") == "1",
             ),
         )

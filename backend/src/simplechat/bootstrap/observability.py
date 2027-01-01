@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from simplechat.bootstrap import transcription
 from simplechat.bootstrap.transport import Database
 from simplechat.shared import telemetry
 
@@ -94,6 +95,17 @@ async def _observe(database: Database, service: str) -> None:
                     ).one()
                     telemetry.metrics.pending.set(total)
                     telemetry.metrics.oldest.set(max(0.0, float(age)))
+                    if service == "chat" and transcription.enabled():
+                        total, age = (
+                            await session.execute(
+                                text("""
+                                SELECT count(*), coalesce(extract(epoch from now()-min(created_at)),0)
+                                FROM voice_transcriptions WHERE state IN ('queued','running')
+                            """)
+                            )
+                        ).one()
+                        telemetry.metrics.transcription_depth.set(total)
+                        telemetry.metrics.transcription_age.set(max(0.0, float(age)))
                 else:
                     await session.execute(text("SELECT 1"))
                 telemetry.metrics.up.set(1)

@@ -23,12 +23,14 @@ from simplechat.bootstrap import (
     profile,
     push_queries,
     realtime,
+    transcription,
     transport,
 )
 from simplechat.bootstrap.call_health import Availability, CallHealth
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
+from simplechat.bootstrap.voice_jobs import VoiceJobs
 from simplechat.conversations.application.use_cases import ConversationService
 from simplechat.conversations.application.use_cases.groups import GroupService
 from simplechat.identity.api.http import approvals, recovery, security, sessions
@@ -67,7 +69,9 @@ class PrivateResponses:
         async def respond(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers["Cache-Control"] = "no-store"
+                headers["Cache-Control"] = (
+                    "private, no-store" if scope["path"].endswith("/transcription") else "no-store"
+                )
                 headers["X-Content-Type-Options"] = "nosniff"
             await send(message)
 
@@ -155,7 +159,17 @@ def create_app(config: Settings) -> FastAPI:
             async with asyncio.TaskGroup() as group:
                 workers: list[asyncio.Task[None]] = []
                 if service in {"identity", "chat", "media"}:
-                    workers.append(group.create_task(transport.publish(database, listen_url)))
+                    if service == "chat":
+                        wake = voice_jobs.ready if transcription.enabled() else None
+                        if wake:
+                            transport.configure_transcription()
+                        else:
+                            await voice_jobs.disable()
+                        workers.append(
+                            group.create_task(transport.publish(database, listen_url, wake))
+                        )
+                    else:
+                        workers.append(group.create_task(transport.publish(database, listen_url)))
                 if service in {"identity", "chat"}:
                     from simplechat.bootstrap.maintenance import _purge, _purge_journal
 
@@ -318,8 +332,10 @@ def create_app(config: Settings) -> FastAPI:
         from simplechat.messaging.api import http as messaging
 
         assert database is not None
+        voice_jobs = VoiceJobs(database)
         public.extend(
             [
+                transcription.public(voice_jobs, actor, passive, limits),
                 conversations.make_router(
                     get_conversations, actor, include_list=config.legacy_list
                 ),
@@ -343,6 +359,7 @@ def create_app(config: Settings) -> FastAPI:
                 call_queries.chat_router(database),
                 push_queries.chat_router(database),
                 files.chat_router(get_media),
+                transcription.internal(voice_jobs),
                 inbox.chat_router(graph),
             ]
         )

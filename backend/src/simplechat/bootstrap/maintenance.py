@@ -8,6 +8,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from simplechat.bootstrap import transcription, voice_jobs
 from simplechat.conversations.infrastructure.persistence.models import ChatRow
 from simplechat.identity.infrastructure.persistence.approvals import ApprovalRow, ProtectionRow
 from simplechat.identity.infrastructure.persistence.factors import ChallengeRow
@@ -67,7 +68,10 @@ async def _purge(database: async_sessionmaker[AsyncSession], service: str) -> No
             if service == "chat":
                 async with database.begin() as session:
                     if await purge_closed_group(session):
+                        # Commit a potentially large purge before taking the queue
+                        # lock. An idle pass still uses a single transaction.
                         continue
+                    await voice_jobs.cleanup(session, disabled=not transcription.enabled())
         except (OSError, SQLAlchemyError, TimeoutError):
             logger.warning("Session or group cleanup unavailable, retrying on next interval")
         await asyncio.sleep(30)

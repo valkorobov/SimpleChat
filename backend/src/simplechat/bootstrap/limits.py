@@ -63,6 +63,8 @@ class RequestLimits:
         self.errors: OrderedDict[bytes, list[float]] = OrderedDict()
         self.social: OrderedDict[bytes, list[float]] = OrderedDict()
         self.approvals = BucketSet(_per_minute("APPROVAL", 180), clock)
+        self.transcript_requests = BucketSet(_per_minute("TRANSCRIPTION_REQUEST", 30), clock)
+        self.transcript_reads = BucketSet(_per_minute("TRANSCRIPTION_READ", 120), clock)
         self.logins = BucketSet(_per_minute("LOGIN", 30), clock)
         self.factors = BucketSet(_per_minute("FACTOR", 40), clock)
         self.registrations = BucketSet(_per_minute("REGISTRATION", 20), clock)

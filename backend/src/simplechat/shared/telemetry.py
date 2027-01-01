@@ -51,6 +51,9 @@ class Instruments:
             explicit_bucket_boundaries_advisory=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60),
         )
         self.events = meter.create_counter("simplechat.events")
+        self.transcriptions = meter.create_counter("simplechat.transcription.events")
+        self.transcription_depth = meter.create_gauge("simplechat.transcription.pending")
+        self.transcription_age = meter.create_gauge("simplechat.transcription.oldest", unit="s")
         self.failures = meter.create_counter("simplechat.failures")
         self.dead_letters = meter.create_counter("simplechat.dead.letters")
         self.retries = meter.create_counter("simplechat.retries")

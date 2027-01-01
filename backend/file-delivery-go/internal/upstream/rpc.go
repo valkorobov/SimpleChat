@@ -231,3 +231,34 @@ func validKey(key string, preview bool) bool {
 	}
 	return (preview && parts[2] == "preview") || (!preview && parts[2] == "content")
 }
+
+// Transcription only accepts a worker lease. Chat reauthorizes the voice
+// message on every call, and only the delivery process receives an S3 key.
+func (r *Resolver) Transcription(workerToken, resolveToken string) (delivery.ResolveVoice, error) {
+	for _, token := range []string{workerToken, resolveToken} {
+		if !tokenFormat.MatchString(token) || workerToken == resolveToken ||
+			token == r.chat.token || token == r.session.token ||
+			token == os.Getenv("SIMPLECHAT_FILES_IDENTITY_RPC_KEY") ||
+			token == os.Getenv("SIMPLECHAT_SESSION_RPC_KEY") ||
+			token == os.Getenv("SIMPLECHAT_INTERNAL_TOKEN") {
+			return nil, errors.New("invalid transcription RPC credentials")
+		}
+	}
+	dest := endpoint{"chat", r.chat.origin, "/internal/transcription/resolve", resolveToken}
+	return func(ctx context.Context, job delivery.VoiceLease) (delivery.File, error) {
+		body, err := r.post(ctx, dest, job, true)
+		if err != nil {
+			return delivery.File{}, err
+		}
+		var item struct {
+			Key  string `json:"key"`
+			Size int64  `json:"size"`
+		}
+		d := json.NewDecoder(bytes.NewReader(body))
+		d.DisallowUnknownFields()
+		if d.Decode(&item) != nil || !validKey(item.Key, false) || item.Size <= 0 || item.Size >= 4<<20 {
+			return delivery.File{}, unavailable("chat_unavailable")
+		}
+		return delivery.File{Key: item.Key, Size: item.Size, Kind: "voice", MIME: "audio/mp4"}, nil
+	}, nil
+}

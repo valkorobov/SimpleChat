@@ -49,6 +49,20 @@ function environment(
   return { api: create(), create, storage, requests };
 }
 
+test('rate limiting preserves Retry-After on both passive reads and active requests', async t => {
+  const { api } = environment(t, 'web', (path, req) => {
+    if (path === '/v1/sessions') return Response.json(session)
+    return Response.json({ code: 'rate_limited' }, {
+      status: 429, headers: { 'Retry-After': req.method === 'POST' ? '12' : '5' },
+    })
+  })
+  await api.login(login)
+  for (const method of ['GET', 'POST'] as const) {
+    await assert.rejects(api.request('/messages/1/transcription', { sessionId: session.session_id, method }),
+      { code: 'rate_limited', status: 429, retryAfterMs: method === 'POST' ? 12000 : 5000 })
+  }
+})
+
 test('only newer owner profiles for this session replace its public fields, even across token rotation', async t => {
   const { api, storage } = environment(t, 'ios', (path, req) => {
     if (path === '/v1/sessions') return Response.json(grant);

@@ -239,6 +239,7 @@ async def test_chat_upgrade_keeps_old_messages_and_allows_purging_reply_chains(
             raw = (await conn.get_raw_connection()).driver_connection
             with monkeypatch.context() as patch:
                 patch.setattr(databases, "SCHEMAS", tmp_path)
+                patch.setitem(databases.TABLES, "chat", databases.LEGACY_TABLES["chat"])
                 await databases._schema(raw, "chat", False)
             await raw.execute(
                 "INSERT INTO chats (id, kind, created_at) VALUES ($1, 'group', now())", chat_id

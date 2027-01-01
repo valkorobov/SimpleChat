@@ -4,6 +4,15 @@ import { api } from './transport'
 
 type Schema = components['schemas']
 export type Ticket = Schema['Grant']
+export type VoiceTranscription = Schema['VoiceTranscription']
+
+export function transcribe(sessionId: string, membershipId: string, messageId: string, signal: AbortSignal,
+  body?: Schema['TranscriptionRequest']) {
+  return api.request<VoiceTranscription>(`/messages/${encodeURIComponent(messageId)}/transcription`, {
+    sessionId, signal, headers: { 'X-Membership-Id': membershipId },
+    ...(body && { method: 'POST', body, activity: true }),
+  })
+}
 
 export function stickerPacks(sessionId: string, signal: AbortSignal) {
   return api.request<Schema['Packs']>('/sticker-packs', { sessionId, signal })

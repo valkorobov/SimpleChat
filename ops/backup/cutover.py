@@ -82,6 +82,10 @@ def table_fingerprints(db, owners, *, split, complete=True):
         database = owner + "_db" if split else "simplechat"
         queries = []
         for name in tables(owner):
+            # Migrations discard ASR leases and cached results on restore.
+            # This table may also be absent on the pre-upgrade database.
+            if name == "voice_transcriptions":
+                continue
             row = fingerprint_row_sql(name)
             if complete:
                 # Adding a new empty table must preserve older archive fingerprints.
@@ -301,6 +305,8 @@ def capture(archive):
         "chat-read",
         "--profile",
         "session",
+        "--profile",
+        "transcription",
         "ps",
         "--status",
         "running",
@@ -316,6 +322,7 @@ def capture(archive):
                 "chat",
                 "chat-read",
                 "chat-write",
+                "transcription",
                 "media",
                 "notifications",
                 "realtime",
@@ -457,6 +464,10 @@ def main():
                 "Restore mismatch",
             )
             sp.check_call([*upgrade, "restore" if split else "split"])
+            require(
+                sql(db, "SELECT count(*) FROM voice_transcriptions", "chat_db") == "0",
+                "Restored voice transcription queue is not empty",
+            )
             require(
                 fingerprint(db, s3, owners, complete=complete)
                 == snapshot["fingerprint"],

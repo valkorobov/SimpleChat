@@ -139,11 +139,14 @@ test('voice history survives a restart with waveform but without the local recor
   const attachment = { asset_id: 'asset', name: 'voice.m4a', mime: 'audio/mp4', duration: 2.5,
     size: 125, has_preview: false, height: null, width: null, voice: true, waveform: Array(48).fill(7) }
   const row: Message = { ...message('1'), text: '', kind: 'file', attachment: { ...attachment } }
-  Object.assign(row.attachment!, { uri: 'local', url: 'private' })
+  Object.assign(row.attachment!, { uri: 'local', url: 'private', transcription: 'private voice' })
+  Object.assign(row, { transcription: { state: 'ready', text: 'private voice' } })
   await store.saveHistory(chat, { ...page(), items: [row] }, now)
   const reopened = repository(db)
   await reopened.initialize('owner')
-  assert.deepEqual((await reopened.read(chat))?.history.items[0].attachment, attachment)
+  const restored = (await reopened.read(chat))?.history.items[0]
+  assert.deepEqual(restored?.attachment, attachment)
+  assert.doesNotMatch(JSON.stringify(restored), /private voice|transcription/)
   await db.closeAsync()
 })
 

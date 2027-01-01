@@ -82,3 +82,44 @@ class ReactionRow(Base):
     )
     account_id: Mapped[UUID] = mapped_column(primary_key=True)
     emoji_id: Mapped[str] = mapped_column(String(12), primary_key=True)
+
+
+class VoiceTranscriptionRow(Base):
+    """Pending jobs depend on the requesting membership. Completed results do not."""
+
+    __tablename__ = "voice_transcriptions"
+    __table_args__ = (
+        Index("uq_voice_running", "state", unique=True, postgresql_where=text("state='running'")),
+        Index(
+            "ix_voice_pending", "created_at", postgresql_where=text("state IN ('queued','running')")
+        ),
+        Index("ix_voice_expires", "expires_at"),
+        Index(
+            "ix_voice_requester",
+            "membership_id",
+            postgresql_where=text("membership_id IS NOT NULL"),
+        ),
+    )
+
+    message_id: Mapped[UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    asset_id: Mapped[UUID]
+    job_id: Mapped[UUID] = mapped_column(unique=True)
+    model: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text)
+    account_id: Mapped[UUID | None]
+    membership_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("memberships.id", ondelete="CASCADE")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int]
+    lease: Mapped[UUID | None]
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    receipt: Mapped[bytes | None] = mapped_column(LargeBinary)
+    transcript: Mapped[str | None] = mapped_column(Text)
+    failure: Mapped[str | None] = mapped_column(Text)

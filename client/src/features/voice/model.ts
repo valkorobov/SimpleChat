@@ -1,7 +1,18 @@
 import type { LocalFile } from '../../sync/media'
+import type { Message } from '../../api/chat'
 
 export const holdDelay = 350
 export const limitSeconds = 300
+
+// Old clients and imported audio files may have the same MIME and filename.
+// Only the server's voice marker authorizes the dedicated controls.
+export function voiceAttachment(row: Message) {
+  const file = row.attachment
+  if (!row.deleted_at && row.kind === 'file' && file?.voice === true && file.mime === 'audio/mp4' &&
+    file.duration && file.duration >= 1 && file.duration <= limitSeconds && file.size > 0 && file.size < 4 * 1024 * 1024) {
+    return { duration: file.duration, waveform: file.waveform }
+  }
+}
 export type Clip = { file: LocalFile; duration: number; waveform: number[] }
 export type Sample = { time: number; level: number; running: boolean }
 export type Recording = {

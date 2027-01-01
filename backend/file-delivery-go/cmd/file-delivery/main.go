@@ -57,9 +57,19 @@ func run(ctx context.Context) error {
 	}
 	defer store.Close()
 
+	handler := delivery.New(origin, resolver, store, monitor.Failure)
+	if setting("VOICE_TRANSCRIPTION", "0") == "1" {
+		key := setting("TRANSCRIPTION_FILES_RPC_KEY", "")
+		resolve, err := resolver.Transcription(key, setting("TRANSCRIPTION_RESOLVE_RPC_KEY", ""))
+		if err != nil {
+			return err
+		}
+		handler.EnableTranscription(key, resolve)
+	}
 	server := &http.Server{
 		Addr:              ":8000",
-		Handler:           monitor.Wrap(delivery.New(origin, resolver, store, monitor.Failure)),
+		Handler:           monitor.Wrap(handler),
+		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,

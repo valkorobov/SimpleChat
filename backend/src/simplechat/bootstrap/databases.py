@@ -31,6 +31,7 @@ LEGACY_TABLES = {
 }
 TABLES = {
     **LEGACY_TABLES,
+    "chat": [*LEGACY_TABLES["chat"], "voice_transcriptions"],
     "identity": [
         *LEGACY_TABLES["identity"],
         "username_claims",
@@ -522,6 +523,8 @@ async def migrate(
                         await conn.execute("SELECT sc_seed_usernames()")
                     if name == "identity" and split and "invite_grants" in TABLES[name]:
                         await conn.execute("SELECT sc_verify_invites()")
+                    if restore and name == "chat":
+                        await conn.execute("TRUNCATE voice_transcriptions")
                     if restore:
                         await conn.execute(f"COMMENT ON DATABASE {name}_db IS 'SimpleChat/{name}'")
                     await _grant(conn, name)
