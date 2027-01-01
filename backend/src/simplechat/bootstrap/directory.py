@@ -22,7 +22,6 @@ from simplechat.bootstrap.transport import Event, post
 from simplechat.identity.application.ports.inbound import Profile
 from simplechat.identity.application.ports.inbound.security import SecurityPreview
 from simplechat.identity.domain.sessions import Client, DeviceInfo, Session
-from simplechat.profile.application import PAGE_SIZE
 from simplechat.shared import telemetry
 from simplechat.shared.database import Base
 from simplechat.shared.errors import AppError
@@ -53,11 +52,24 @@ class SessionPreview(BaseModel):
     preview: SecurityPreview | None
 
 
-def router(graph: Callable[..., object]) -> APIRouter:
+def session_stats() -> dict[str, int] | None:
+    if os.getenv("SIMPLECHAT_SESSION_STATS") != "1":
+        return None
+    return {
+        "resolve": 0,
+        "resolve_inbox": 0,
+        "security_preview": 0,
+        "updated": 0,
+        "profile_lookup": 0,
+        "profile_export": 0,
+        "profile_me": 0,
+        "profile_search": 0,
+    }
+
+
+def router(graph: Callable[..., object], stats: dict[str, int] | None) -> APIRouter:
     api = APIRouter(prefix="/internal")
-    stats: dict[str, int] | None = None
-    if os.getenv("SIMPLECHAT_SESSION_STATS") == "1":
-        stats = {"resolve": 0, "resolve_inbox": 0, "security_preview": 0, "updated": 0}
+    if stats is not None:
 
         @api.get("/stats")
         async def counters() -> dict[str, object]:
@@ -190,7 +202,7 @@ class ChatProfile(Base):
 
 async def _snapshot(ids: set[UUID]) -> list[profile.Record]:
     result: list[profile.Record] = []
-    for batch in batched(sorted(ids), PAGE_SIZE, strict=False):
+    for batch in batched(sorted(ids), profile.PAGE_SIZE, strict=False):
         rows = await _fetch("profiles/snapshot", {"ids": set(batch)}, _profiles)
         seen = {row.account_id for row in rows}
         if len(rows) != len(seen) or not seen.issubset(batch):

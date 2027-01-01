@@ -154,8 +154,6 @@ def create_app(config: Settings) -> FastAPI:
             if database is None:
                 yield
                 return
-            if service == "profile":
-                await stack.enter_async_context(profile.running(database))
             if service == "inbox":
                 await stack.enter_async_context(inbox.running(database, preview_cache))
             async with asyncio.TaskGroup() as group:
@@ -195,7 +193,7 @@ def create_app(config: Settings) -> FastAPI:
     async def health() -> dict[str, str] | CallHealth:
         if service == "calls":
             return await call_runtime.health()
-        if database is not None and service not in {"profile", "inbox"}:
+        if database is not None and service != "inbox":
             async with database() as session:
                 await session.execute(text("SELECT 1"))
         if service == "realtime" and not app.state.runtime.available:
@@ -281,8 +279,15 @@ def create_app(config: Settings) -> FastAPI:
     current = sessions.make_current(resolver, config.web_origin)
     passive = sessions.make_current(resolver, config.web_origin, allow_activity=False)
 
+    stats = directory.session_stats() if service == "identity" else None
+
     async def actor(request: Request, session: Session = Depends(current)) -> UUID:
         limits.check_account(request.scope["path"], session.account_id)
+        if stats is not None and config.legacy_profiles:
+            if request.scope["path"] == "/v1/me":
+                stats["profile_me"] += 1
+            elif request.scope["path"].startswith("/v1/profiles/by-username/"):
+                stats["profile_search"] += 1
         return session.account_id
 
     public = []
@@ -312,8 +317,8 @@ def create_app(config: Settings) -> FastAPI:
         )
         internal.extend(
             [
-                directory.router(graph),
-                profile.identity_router(graph),
+                directory.router(graph, stats),
+                profile.identity_router(graph, stats),
                 realtime.identity_router(graph),
                 call_queries.identity_router(database),
                 push_queries.identity_router(database),
@@ -355,9 +360,6 @@ def create_app(config: Settings) -> FastAPI:
                 inbox.chat_router(graph),
             ]
         )
-    elif service == "profile":
-        assert database is not None
-        public.append(profile.router(database, actor))
     elif service == "inbox":
         from simplechat.inbox.infrastructure.integrations import PreviewCache
 

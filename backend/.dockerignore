@@ -10,6 +10,7 @@ dist
 file-delivery-go/
 inbox-go/
 notifications-go/
+profile-go/
 chat-read-go/
 chat-write-go/
 session-go/

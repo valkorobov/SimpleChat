@@ -10,6 +10,7 @@ from statistics import median
 import profile_chat
 import topology
 from compare_chat_read import require
+from fixture import GROUPS
 from read_metrics import postgres_usage
 from run import summary
 from storage_totals import elapsed_ms, totals
@@ -270,7 +271,7 @@ def instance_observations(storage, tail):
 def window(row, profile, device):
     storage = row["storage"]
     phases = storage["phases"]
-    n = row["accepted"]
+    n = row["profile_reads"] if row["case"] == "profile" else row["accepted"]
     d = totals(storage)
     require(row["milliseconds"]["schedule"]["p95"] <= 50, "Generator arrived late")
     require(d["disk"][device]["write_bytes"] is not None, "Missing disk counters")
@@ -291,8 +292,8 @@ def window(row, profile, device):
         "http_ms": row["client"]["milliseconds_by_status"],
         "above_300_ms": row["client"]["above_300_ms"],
         "schedule_p95_ms": row["milliseconds"]["schedule"]["p95"],
-        "confirmed": row["send_audit"]["confirmed"],
-        "pushes": row["send_audit"]["pushes"],
+        "confirmed": 0 if row["case"] == "profile" else row["send_audit"]["confirmed"],
+        "pushes": 0 if row["case"] == "profile" else row["send_audit"]["pushes"],
         "notifications_received": row["drain"]["notifications"] - row["settle"]["notifications"],
         "outbox_at_responses": row["outbox_end"]["pending"],
         "postgres_peak": row["postgres_peak"],
@@ -318,6 +319,8 @@ def window(row, profile, device):
     }
     if "postgres_limits" in row:
         stats["postgres_usage"] = postgres_usage(row)
+    if row["case"] == "profile":
+        stats["profile_reads"] = n
     for key in ("notification_tail", "list_failures"):
         if key in row:
             stats[key] = row[key]
@@ -402,6 +405,50 @@ def topology_metadata(report):
     return result
 
 
+def check_profile_reads(report):
+    queues = report["queues"]
+    background = report["profile_background_pair"]
+    stopped = report["profile_stopped"]
+    require(
+        report["passed"]
+        and report["strict"]
+        and not report["diagnostics"]
+        and not report["recover"]
+        and report["publication"] == "normal"
+        and report["chat_read"] == "both"
+        and report["chat_workers"] == 1
+        and report["chat_send_concurrency"] == 4
+        and report["chat_pool_limits"] == {"chat": 7, "chat-read": 15, "chat-write": 8}
+        and report["written"] == report["accepted"] == 0
+        and (not background or (report["profile_owner"] == "identity" and report["rounds"] == 1))
+        and (not stopped or background)
+        and queues["inbox"] == int(background) + int(stopped)
+        and not queues["outbox"]
+        and set(queues["lag"]) == GROUPS
+        and not any(queues["lag"].values())
+        and report["messages_per_second"] == [8]
+        and report["modes"] == ["v1"]
+        and len(report["runs"]) == report["rounds"] > 0,
+        "Invalid profile workload or queue drain",
+    )
+    for i, row in enumerate(report["runs"], 1):
+        require(
+            row["complete"]
+            and row["case"] == "profile"
+            and row["round"] == i
+            and row["profile_reads"] == row["scheduled"] == report["seconds"] * 8
+            and row["rate"] == 8
+            and row["accepted"] == row["retries"] == 0
+            and row["settle"]["notifications"] == row["drain"]["notifications"] == int(background)
+            and not row["errors"]
+            and row["reference"]["unchanged"]
+            and row["admission"]["admitted"] == row["admission"]["rejected"] == 0
+            and row["operations"]
+            == {op: {"200": report["seconds"] * 4} for op in ("me", "search")},
+            "Incomplete profile read window",
+        )
+
+
 def summarize(report, *, stopped=False):
     if stopped and "warmup_failure" in report and not report["runs"]:
         meta = report["storage_meta"]
@@ -441,7 +488,11 @@ def summarize(report, *, stopped=False):
         profiles = [{} for _ in report["runs"]]
     else:
         require(report["complete"] and "queues" in report, "Incomplete benchmark")
-        profiles = profile_chat.summarize(report)["windows"]
+        if report["cases"] == ["profile"]:
+            check_profile_reads(report)
+            profiles = [{} for _ in report["runs"]]
+        else:
+            profiles = profile_chat.summarize(report)["windows"]
     meta = report["storage_meta"]
     require(
         report["generator"] == "ssh"
@@ -492,6 +543,18 @@ def summarize(report, *, stopped=False):
             "host": idle["host"],
             "postgres_usage": postgres_usage(idle),
         }
+    if "profile_impl" in report:
+        for key in (
+            "profile_impl",
+            "profile_owner",
+            "profile_session_owner",
+            "profile_background_pair",
+            "profile_stopped",
+            "profile_image",
+            "profile_recovery",
+        ):
+            if key in report:
+                result[key] = report[key]
     return result
 
 

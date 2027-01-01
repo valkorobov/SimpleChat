@@ -56,7 +56,7 @@ def clients(session):
 def client_url(mode, owner, login, password):
     driver = (
         "postgresql"
-        if login in ("session", "chat_read", "chat_write", "notifications")
+        if login in ("session", "chat_read", "chat_write", "notifications", "profile")
         else "postgresql+asyncpg"
     )
     return f"{driver}://sc_{login}:{password}@{destination(mode, owner)}/{owner}_db"
@@ -72,7 +72,11 @@ def overlay(stack, repeat):
             f"max_connections={connections}",
         ]
         if stack.storage_diagnostics:
-            params += ["track_io_timing=on", "track_wal_io_timing=on", "log_checkpoints=on"]
+            params += [
+                "track_io_timing=on",
+                "track_wal_io_timing=on",
+                "log_checkpoints=on",
+            ]
         db = services[service] = {
             "command": ["postgres", *(arg for p in params for arg in ("-c", p))],
             # The image also starts a socket-only server during initdb.
@@ -130,6 +134,10 @@ def overlay(stack, repeat):
             "command": ["python", "/tmp/list_probe.py"],
             "volumes": ["../ops/load/list_probe.py:/tmp/list_probe.py:ro"],
         }
+    if getattr(stack, "profile_owner", None):
+        services.setdefault("profile", {}).setdefault("environment", {})[
+            "SIMPLECHAT_LOAD_PROFILE_TIMINGS"
+        ] = "1"
     return {"services": services, "volumes": volumes}
 
 
@@ -171,7 +179,7 @@ def verify_routes(stack, services):
         url = services[app]["environment"]["SIMPLECHAT_DATABASE_URL"]
         password = stack.env["SIMPLECHAT_" + login.upper() + "_PASSWORD"]
         target = client_url(mode, owner, login, password)
-        if app == "inbox" and getattr(stack, "inbox_impl", "python") == "go":
+        if app == "inbox" and getattr(stack, "inbox_impl", None) == "go":
             target = target.replace("postgresql+asyncpg://", "postgresql://")
         if url != target:
             raise RuntimeError(f"Unexpected database URL for {app}")
@@ -248,7 +256,11 @@ async def verify_instance(stack, service, owners):
                        current_setting('reserved_connections')::int AS reserved_connections
         """)
         )
-        actual = (info["shared_buffers_kib"], info["wal_buffers_kib"], info["max_connections"])
+        actual = (
+            info["shared_buffers_kib"],
+            info["wal_buffers_kib"],
+            info["max_connections"],
+        )
         if actual != BUDGETS[stack.storage_topology][service]:
             raise RuntimeError(f"Unexpected buffer or connection budget on {service}")
         # Account for all per-owner fixture connections and three additional observers.

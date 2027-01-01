@@ -13,6 +13,7 @@ from uuid import UUID
 import admission
 import host_guard
 import httpx
+import profile_metrics
 import remote_load
 import session_metrics
 import topology
@@ -27,11 +28,16 @@ from probe_results import (
     probe_database,
 )
 from read_metrics import chat_usage, host_window, identity_usage, observers
-from reads import directory, require
+from reads import directory, require, verify_directory
 from run import Load, summary
 from send_audit import reconcile, replay, wait_for_writers
 from storage_analysis import storage_window
-from topology_window import checkpoints, notification_tail, wait_checkpoints, warmup_activity
+from topology_window import (
+    checkpoints,
+    notification_tail,
+    wait_checkpoints,
+    warmup_activity,
+)
 from window_metrics import Timeline
 
 MODES = ("v1", "v2", "v2-preview")
@@ -55,11 +61,21 @@ def parse_args(argv=None):
     parser.add_argument(
         "--cases",
         default=",".join(CASES),
-        help=", ".join(CASES) + ", single or capacity alone",
+        help=", ".join(CASES) + ", single, capacity or profile alone",
     )
     parser.add_argument("--pairs", type=int, default=1)
     parser.add_argument("--seconds", type=int, default=15)
-    parser.add_argument("--messages-per-second", default="20", help="Rates, e.g. 5,10,15,20")
+    parser.add_argument("--messages-per-second", help="Rates, e.g. 5,10,15,20 (default 20)")
+    parser.add_argument(
+        "--profile-background-pair",
+        action="store_true",
+        help="Prime the same Profile event in both direct Identity background measurements",
+    )
+    parser.add_argument(
+        "--profile-stop-after-warmup",
+        action="store_true",
+        help="Stop only the background Profile in the isolated direct Identity read scenario",
+    )
     parser.add_argument(
         "--recover",
         action="store_true",
@@ -72,7 +88,9 @@ def parse_args(argv=None):
     parser.add_argument("--idle-seconds", type=int, default=0)
     parser.add_argument("--storage-settle-seconds", type=int, default=0)
     parser.add_argument(
-        "--guard-simplechat", action="store_true", help="Check reference containers between windows"
+        "--guard-simplechat",
+        action="store_true",
+        help="Check reference containers between windows",
     )
     parser.add_argument("--remote-generator", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostics", action="store_true")
@@ -92,17 +110,32 @@ def parse_args(argv=None):
         help="Diagnostic control on the disposable Chat database only",
     )
     args = parser.parse_args(argv)
-    for name, choices in (("modes", MODES), ("cases", (*CASES, "single", "capacity"))):
+    for name, choices in (
+        ("modes", MODES),
+        ("cases", (*CASES, "single", "capacity", "profile")),
+    ):
         selected = getattr(args, name).split(",")
         if len(set(selected)) != len(selected) or not set(selected) <= set(choices):
             parser.error(f"--{name}: expected unique comma-separated values from {choices}")
         setattr(args, name, selected)
     if "capacity" in args.cases and len(args.cases) > 1:
         parser.error("Use --cases capacity alone. It requires a different seed.")
+    if "profile" in args.cases:
+        if args.cases != ["profile"] or args.diagnostics or args.recover:
+            parser.error("Use --cases profile alone, without write diagnostics or recovery")
+        if args.messages_per_second not in (None, "8"):
+            parser.error("Profile has a fixed rate of 8 reads/s. Omit --messages-per-second.")
+        args.messages_per_second = "8"
+    args.profile_background_pair |= args.profile_stop_after_warmup
+    if args.profile_background_pair and (
+        args.cases != ["profile"] or args.pairs != 1 or args.modes != ["v1"]
+    ):
+        parser.error("Background comparisons require a single v1 Profile round")
     if args.publication != "normal" and (args.strict or set(args.cases) - {"private", "write"}):
         parser.error("Publication controls are for private/write diagnosis only, not acceptance")
+    requested_rates = "20" if args.messages_per_second is None else args.messages_per_second
     try:
-        rates = [int(x) for x in args.messages_per_second.split(",")]
+        rates = [int(x) for x in requested_rates.split(",")]
     except ValueError:
         parser.error("Expected comma-separated integer rates")
     if len(set(rates)) != len(rates) or not all(1 <= r <= 20 for r in rates):
@@ -136,7 +169,7 @@ def parse_args(argv=None):
         or (args.remote_generator and not args.guard_simplechat)
         or not args.strict
         or args.recover
-        or set(args.cases) - {"private", "write", "list", "combined"}
+        or set(args.cases) - {"private", "write", "list", "combined", "profile"}
         or args.modes != ["v1"]
         or args.seconds > 60
         or max(rates) > 10
@@ -190,11 +223,12 @@ class DiagnosticLoad(Load):
 
     async def search(self, profiles, seconds):
         async def lookup(i):
+            self.metrics["search_schedule"].append(max(0, clock() - begin - i / 4))
             name = f"load{i % len(profiles):04}"
             row = await self.api(
                 20 + i % 280, "/profiles/by-username/@" + name.upper(), label="search"
             )
-            if row and (row["username"] != name or row["account_id"] != profiles[name]):
+            if row != profile_metrics.expected(profiles, name):
                 self.errors["wrong_profile"] += 1
 
         begin = clock()
@@ -205,6 +239,9 @@ class DiagnosticLoad(Load):
 
     async def writes(self, case, seconds, profiles, rate=20, *, strict=False, on_responses=None):
         self.traffic.begin = clock()
+        if case == "profile":
+            await profile_metrics.reads(self, profiles, seconds)
+            return
         async with asyncio.TaskGroup() as jobs:
             jobs.create_task(
                 self.phase(
@@ -335,7 +372,11 @@ async def window(stack, snapshot, result, detailed, traffic):
     result["outbox_start"] = await outbox(db)
     before, _ = await snapshot()
     start = host()
-    timeline = Timeline(snapshot, before)
+    timeline = Timeline(
+        snapshot,
+        before,
+        sample_memory=bool(stack.storage_topology and stack.profile_owner),
+    )
     try:
         async with (
             host_window() as metrics,
@@ -622,6 +663,7 @@ async def measure(options, report):
         else:
             reference_state = await host_guard.state(stack) if options.guard_simplechat else None
         report["chat_read"] = stack.read_mode
+        report.update(stack.profile_metadata)
         report.update(stack.inbox_metadata)
         report.update(stack.notifications_metadata)
         report.update(writer_metadata(stack))
@@ -637,8 +679,22 @@ async def measure(options, report):
         if activity:
             await session_metrics.activity_fixture(stack, http, data[0])
         profiles = {}
-        if set(options.cases) & {"search", "combined", "staggered"}:
+        if set(options.cases) & {"search", "combined", "staggered", "profile"}:
             profiles = await directory(stack, http, data[0])
+        if options.cases == ["profile"] or (stack.profile_owner and profiles):
+            require(
+                stack.profile_owner and stack.session_mode,
+                "Set LOAD_PROFILE_OWNER and LOAD_SESSION",
+            )
+            await profile_metrics.warmup(
+                stack,
+                http,
+                data[0],
+                profiles,
+                report,
+                background=options.profile_background_pair,
+                stop=options.profile_stop_after_warmup,
+            )
         await extend_sessions(stack)
         if options.remote_generator:
             report["latency_401_ms"] = await remote_load.initialize(stack, endpoint, data, profiles)
@@ -656,7 +712,9 @@ async def measure(options, report):
             await prepare_capacity(db)
         reference = {}
         ids = [UUID(data[1][1]), *(UUID(v) for v in data[1][51:])]
-        target = 0
+        # Notifications deduplicates identity.events.v1, including the single
+        # profile event used to prime both sides of the background comparison.
+        target = int(options.profile_background_pair)
         for pair, mode, cases in schedule(options):
             if options.after_checkpoint and pair == 2:
                 # Require a completion after the first window has fully drained.
@@ -695,7 +753,9 @@ async def measure(options, report):
                         if activity:
                             marker = await session_metrics.reset_activity(stack, data[0])
                         async with (
-                            notification_tail(stack, result) as tail,
+                            notification_tail(stack, result)
+                            if case != "profile"
+                            else nullcontext() as tail,
                             storage_window(options, stack, result, load) as probe,
                         ):
                             async with (
@@ -737,9 +797,27 @@ async def measure(options, report):
                                     )
                                 if probe:
                                     await probe.snapshot("responses")
-                            if "scheduled" in result:
+                            if case == "profile":
+                                timings = load.result()["client"]["milliseconds_by_status"]
+                                result["profile_reads"] = sum(
+                                    timings.get(op, {}).get("n", 0)
+                                    for op in ("me 200", "search 200")
+                                )
+                                if result["profile_reads"] != result["scheduled"]:
+                                    load.errors["incomplete_profile_reads"] += 1
+                                if probe:
+                                    await probe.snapshot("audit")
+                                    await probe.snapshot("drain")
+                                result["drain"] = await settle(stack, target, result)
+                                result["until_drained"] = await timeline.sample()
+                            elif "scheduled" in result:
                                 target = await finish_writes(
-                                    stack, load, result, timeline, options.recover, probe
+                                    stack,
+                                    load,
+                                    result,
+                                    timeline,
+                                    options.recover,
+                                    probe,
                                 )
                                 if tail:
                                     await tail.finish(target)
@@ -756,7 +834,11 @@ async def measure(options, report):
                             if gate["admitted"] + gate["rejected"] != attempted:
                                 load.errors["admission_count_mismatch"] += 1
                         if options.remote_generator:
-                            for boundary in (result, *result["offered"], result["until_drained"]):
+                            for boundary in (
+                                result,
+                                *result["offered"],
+                                result["until_drained"],
+                            ):
                                 cpu = boundary["cpu"]
                                 cpu["coordinator_seconds"] = cpu.pop("generator_seconds")
                             result["cpu"]["generator_seconds"] = generator
@@ -767,14 +849,19 @@ async def measure(options, report):
                                 session_before, await session_metrics.counters(stack)
                             )
                             if "scheduled" in result and not options.recover:
-                                session_metrics.check_routing(
-                                    stack.session_mode,
+                                session_metrics.check_profile_routing(
+                                    stack,
                                     result["session_rpc"],
                                     load.result()["operations"],
                                 )
                             if activity:
                                 await session_metrics.audit_activity(
-                                    stack, data[0], marker, load.sends, result, load.errors
+                                    stack,
+                                    data[0],
+                                    marker,
+                                    load.sends,
+                                    result,
+                                    load.errors,
                                 )
                         await host_guard.check(stack, reference_state, result)
                         if reads is not None and not load.errors:
@@ -846,14 +933,21 @@ async def measure(options, report):
                     check_warmup(report, warmup, pair, mode, "combined")
                     report.setdefault("warmup", []).append(warmup.result())
                     if options.storage:
-                        await asyncio.sleep(10)
+                        # The pre-warmup pause protects the first cold query from
+                        # autovacuum. Profile needs its own pause after warmup,
+                        # including any Kafka probe and stop in the paired runs.
+                        delay = 10
+                        if stack.profile_owner and options.idle_seconds:
+                            delay = max(delay, options.storage_settle_seconds)
+                            report["profile_post_warmup_seconds"] = delay
+                        await asyncio.sleep(delay)
                     if options.idle_seconds and "idle" not in report:
                         idle = report["idle"] = {"settle": await settle(stack, target)}
                         async with (
                             host_guard.protect(stack, reference_state),
-                            window(stack, snapshot, idle, False, warmup.traffic),
+                            window(stack, snapshot, idle, False, warmup.traffic) as timeline,
                         ):
-                            await asyncio.sleep(options.idle_seconds)
+                            await timeline.idle(options.idle_seconds)
                         idle["cpu"]["coordinator_seconds"] = idle["cpu"].pop("generator_seconds")
                         idle["chat_total"] = chat_usage(idle)
                         idle["identity_total"] = identity_usage(idle)
@@ -863,6 +957,9 @@ async def measure(options, report):
                         for rate in options.messages_per_second:
                             await extend_sessions(stack)
                             await run(case, rate=rate)
+        if options.profile_stop_after_warmup:
+            await profile_metrics.restore(stack, http, data[0], profiles, report)
+            target += 1  # Additional profile change for the recovery check.
         if activity:
             report["session_denials"] = await session_metrics.check_revocation(stack, http, data[0])
         if set(options.cases) - {"lists", "capacity"}:
@@ -873,6 +970,8 @@ async def measure(options, report):
                 report["queues"]["inbox"] == target,
                 "Notification count changed after drain",
             )
+            if options.profile_background_pair:
+                report["profile_directory_rows_after_drain"] = len(await verify_directory(stack))
     report["complete"] = True
 
 

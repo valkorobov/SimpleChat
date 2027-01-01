@@ -159,13 +159,17 @@ func (r *Resolver) attempt(ctx context.Context, dest endpoint, payload []byte) (
 	}
 	defer resp.Body.Close()
 	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
-	// Limit the size of untrusted session metadata.
-	const maxMetadata = 64 << 10
+	// Directory exports contain up to 250 display names with up to 80 Unicode
+	// code points each. Allow full JSON escaping only for this paginated RPC.
+	maxMetadata := int64(64 << 10)
+	if dest.path == "/internal/profiles/export" {
+		maxMetadata = 512 << 10
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadata+1))
-	if resp.StatusCode >= 500 || len(body) > maxMetadata || err != nil {
+	if resp.StatusCode >= 500 || int64(len(body)) > maxMetadata || err != nil {
 		span.SetStatus(codes.Error, "")
 	}
-	if len(body) > maxMetadata {
+	if int64(len(body)) > maxMetadata {
 		body = nil
 	}
 	return resp.StatusCode, body, err
@@ -218,4 +222,16 @@ func (r *Resolver) Authenticate(req *http.Request, origin string) (string, error
 func (r *Resolver) ProfileSnapshot(ctx context.Context, key string, ids []string) ([]byte, error) {
 	dest := endpoint{"identity", r.identityOrigin, "/internal/profiles/snapshot", key}
 	return r.post(ctx, dest, map[string][]string{"ids": ids}, true)
+}
+
+// ProfileLookup and ProfileExport stay on Identity even when session checks
+// move to the Go resolver. Only the public directory holds the required key.
+func (r *Resolver) ProfileLookup(ctx context.Context, key string, lookup map[string]string) ([]byte, error) {
+	dest := endpoint{"identity", r.identityOrigin, "/internal/profiles/lookup", key}
+	return r.post(ctx, dest, lookup, true)
+}
+
+func (r *Resolver) ProfileExport(ctx context.Context, key string, after *uuid.UUID) ([]byte, error) {
+	dest := endpoint{"identity", r.identityOrigin, "/internal/profiles/export", key}
+	return r.post(ctx, dest, map[string]*uuid.UUID{"after": after}, true)
 }

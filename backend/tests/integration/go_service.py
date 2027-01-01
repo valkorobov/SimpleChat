@@ -12,13 +12,18 @@ from starlette.responses import Response
 
 
 @asynccontextmanager
-async def _identity_url(identity, writer, session_url):
-    # Expose only the required RPCs to the binary. Identity verifies the real per-service
-    # key, session, activity and revocations in the same fixture as the writer.
+async def _identity_url(identity, service, session_url):
+    # Expose only the RPCs each binary needs. Identity verifies the real per-service keys.
+    paths = set()
+    if not session_url:
+        paths.add("/internal/resolve")
+    if service == "chat-write":
+        paths.add("/internal/profiles/snapshot")
+    elif service == "profile":
+        paths.update({"/internal/profiles/lookup", "/internal/profiles/export"})
+
     async def resolve(scope, receive, send):
-        if (not session_url and scope["path"] == "/internal/resolve") or (
-            writer and scope["path"] == "/internal/profiles/snapshot"
-        ):
+        if scope["path"] in paths:
             await identity(scope, receive, send)
         else:
             await Response(status_code=404)(scope, receive, send)
@@ -86,7 +91,7 @@ async def go_service(database_url, web_origin, identity, *, writer=False, sessio
         prefix + "_IDENTITY_RPC_KEY",
         "CHAT_WRITE_PROFILE_RPC_KEY" if writer else "INBOX_RPC_KEY",
     ]
-    async with _identity_url(identity, writer, session_url) as identity_url:
+    async with _identity_url(identity, service, session_url) as identity_url:
         config = {
             "SIMPLECHAT_IDENTITY_URL": identity_url,
             "SIMPLECHAT_WEB_ORIGIN": web_origin,
@@ -163,6 +168,32 @@ async def _binary(service, database_url, config):
                 except TimeoutError:
                     process.kill()
                     await process.wait()
+
+
+@asynccontextmanager
+async def profile_service(cluster, identity, session_url):
+    # Keep Kafka offline to exercise the authoritative reads during projection lag.
+    with socket.socket() as kafka:
+        kafka.bind(("127.0.0.1", 0))
+        async with _identity_url(identity, "profile", session_url) as url:
+            config = {
+                "SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS": f"127.0.0.1:{kafka.getsockname()[1]}",
+                "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
+                "SIMPLECHAT_IDENTITY_URL": url,
+                "SIMPLECHAT_PROFILE_RPC_KEY": os.environ["SIMPLECHAT_PROFILE_RPC_KEY"],
+                "SIMPLECHAT_DLQ_KEY": os.environ["SIMPLECHAT_DLQ_KEY"],
+            }
+            for key in ("SIMPLECHAT_LOOKUP_PER_MINUTE", "SIMPLECHAT_ACCOUNT_LOOKUP_PER_MINUTE"):
+                if key in os.environ:
+                    config[key] = os.environ[key]
+            if session_url:
+                config.update(
+                    SIMPLECHAT_SESSION_OWNER="session",
+                    SIMPLECHAT_SESSION_URL=session_url,
+                    SIMPLECHAT_SESSION_RPC_KEY=os.environ["SIMPLECHAT_SESSION_PROFILE_RPC_KEY"],
+                )
+            async with _binary("profile", cluster.go_profile_url, config) as (proxy, _):
+                yield proxy
 
 
 @asynccontextmanager

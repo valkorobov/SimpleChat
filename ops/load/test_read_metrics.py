@@ -147,8 +147,13 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(result["stack_pss"]["stack"]["end_mib"])
                 stack.storage_topology = "shared"
                 stack.pg_owners = {"db": ("chat",)}
-                for detailed, expected in ((False, 4), (True, 6)):
+                for detailed, pilot, expected in (
+                    (False, None, 4),
+                    (True, None, 6),
+                    (False, "profile", 6),
+                ):
                     stack.storage_diagnostics = detailed
+                    stack.profile_owner = pilot
                     async with metrics.observers(stack, memory_roles=("db",)) as sample:
                         (proc / "2" / "smaps_rollup").write_text("Pss: 1024 kB\n")
                         await sample()
@@ -156,7 +161,7 @@ class ObserverTests(unittest.IsolatedAsyncioTestCase):
                         await sample(cpu_only=True)
                         (proc / "2" / "smaps_rollup").write_text("Pss: 2048 kB\n")
                         _, result = await sample()
-                        self.assertEqual(result["stack_pss"]["periodic"], detailed)
+                        self.assertEqual(result["stack_pss"]["periodic"], detailed or bool(pilot))
                         self.assertEqual(result["stack_pss"]["postgres"]["peak_mib"], expected)
                         self.assertEqual(result["db"]["pss_end_mib"], 4)
 

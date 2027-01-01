@@ -250,13 +250,24 @@ services:
       migrate: {condition: service_completed_successfully}
 
   profile:
-    <<: *service
+    build: {context: ., dockerfile: profile-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-profile-go:local
+    pull_policy: never
+    networks: [default, events, telemetry]
+    depends_on: *required
+    labels:
+      com.simplechat.profile.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/profile", "-healthcheck"]
+      start_interval: 1s
+    stop_grace_period: 15s
     environment:
       <<: *env
       SIMPLECHAT_SERVICE: profile
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_PROFILE_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_PROFILE_RPC_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_profile:${SIMPLECHAT_PROFILE_PASSWORD:-}@db/profile_db
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_profile:${SIMPLECHAT_PROFILE_PASSWORD:-}@db/profile_db
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_PROFILE_DLQ_KEY:-}
       SIMPLECHAT_PROFILE_RPC_KEY: ${SIMPLECHAT_PROFILE_RPC_KEY:-}
 
@@ -456,7 +467,7 @@ services:
     ports:
       - "127.0.0.1:${SIMPLECHAT_WEB_PORT:-8443}:8443"
 
-  # The writer checks for chat_db and fixed login names. Keep the tests
+  # Go services check their database and login names. Keep the tests
   # completely separate from the application's database cluster.
   test-db:
     profiles: [dev]
@@ -481,6 +492,7 @@ services:
       additional_contexts:
         writer: service:chat-write
         notifier: service:notifications
+        directory: service:profile
     working_dir: /app
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
@@ -490,6 +502,7 @@ services:
       SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/postgres
       SIMPLECHAT_TEST_CHAT_WRITE_GO: /usr/local/bin/chat-write
       SIMPLECHAT_TEST_NOTIFICATIONS_GO: /usr/local/bin/notifications
+      SIMPLECHAT_TEST_PROFILE_GO: /usr/local/bin/profile
     volumes:
       - .:/app
       - ../contracts:/contracts:ro

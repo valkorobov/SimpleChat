@@ -8,7 +8,7 @@ from math import ceil
 from uuid import uuid4
 
 # Go Inbox exports its own ring in place of the Python probe.
-PROBED_ROLES = ("inbox", "chat", "identity", "profile")
+PROBED_ROLES = ("inbox", "chat", "identity")
 
 
 async def explain_writes(db):

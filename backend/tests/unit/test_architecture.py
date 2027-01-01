@@ -17,7 +17,6 @@ MODULES = {
     "inbox",
     "file_delivery",
     "presence",
-    "profile",
 }
 
 

@@ -524,6 +524,59 @@ backend/.venv/bin/python ops/load/compare_topology.py --background "$results/qui
 
 В `comparisons` каждая пара указывает изменение второй стороны относительно первой. Для памяти это МиБ, для долей процентные пункты, для остальных показателей проценты. Сводка сохраняет медиану и диапазон изменений внутри блоков. Диагностические окна исключены из сравнения скорости. В контрольном окне при HTTP 5xx от Inbox поле `list_failures` содержит только название внутренней операции, последнюю стадию, исход, статус и длительности. Если шлюз не получил ответ Inbox, источник остаётся неизвестным.
 
+## Сравнение Profile на Raspberry Pi
+
+[План](../../docs/profile-go-plan.md) · [Результаты](REPORT.md#profile-на-go) · [Обновление и смена маршрута](../../docs/backend-migration.md#profile-на-go)
+
+Проверку совместимости запускайте из корня проекта на машине с Docker. Скрипт создаёт отдельный проект, использует синтетические аккаунты и реальные PostgreSQL, Kafka, Caddy. Он проверяет Web и iOS через шлюз, смену владельца имени, лимиты, отзыв сессий, недоступность Identity и Kafka, повтор из DLQ после перезапуска и возврат маршрута из Identity в Profile. Каждый из 16 запросов выполняется через Go Profile с проверкой сессии в Session и в Identity, затем напрямую через Identity.
+
+```sh
+results=$(mktemp -d)
+backend/.venv/bin/python ops/load/profile_go_check.py --output "$results/parity.json"
+SIMPLECHAT_TEST_TOPOLOGY_LIST=1 LOAD_INBOX_IMPL=go \
+  backend/.venv/bin/python -m unittest discover -s ops/load -p test_list_probe.py
+```
+
+Для сравнения подготовьте на Pi [отдельную копию без рабочего окружения](#postgresql-и-диск-на-raspberry-pi). Генератор работает на MacBook. Задайте `PI_TEST_ROOT` равным пути к этой копии на Pi. По умолчанию используется её `backend/.venv/bin/python`. Можно передать абсолютный путь к подготовленному интерпретатору на Pi через `--python`. Каждый запуск создаёт новый проект `sc-load-*` с собственными томами, портами и ключами. Стенды работают по очереди, вместе с основным приложением. Полная серия занимает несколько часов.
+
+```bash
+set -e
+py=backend/.venv/bin/python
+pilot=("$py" ops/load/profile_pilot.py --ssh raspberry-global --root "${PI_TEST_ROOT:?}" --output-dir "$results")
+"${pilot[@]}" --series scout
+# После успешной сверки на 5 и 10 сообщениях/с
+"${pilot[@]}" --series read mixed control fast background
+```
+
+Вариант B отправляет оба GET в Go Profile, C — напрямую в Identity. Для ручного запуска задайте `LOAD_PROFILE_OWNER=profile` или `identity` соответственно. В обоих случаях каталог обновляет Go Profile. Основной сценарий использует Go Session, Chat Read, Chat Write, Inbox v1 и Notifications, один Python Chat, общий PostgreSQL. В `control` у B проверка сессии переходит в Identity. В C проверку всегда выполняет сам Identity.
+
+В `read` и `mixed` порядок BC и CB чередуется в шести парах. Для `control` и `fast` предусмотрены первые три пары. Если вывод зависит от порядка или всплеска записи WAL, выполните для нужной серии также `--block 4`, `--block 5`, `--block 6`. В `background` сравниваются три пары C с работающим и остановленным Profile. Прогрев обоих включает одно событие. После измерения с остановленным процессом меняется имя, проверяется прямая выдача и измеряется восстановление от запуска до применения события. В конце сверяются все 1 000 карточек.
+
+После прогрева стенд ждёт 30 с. Каждое основное окно включает 90 с простоя и 60 с нагрузки. Для чтения запускается по 4 запроса/с к каждому методу. В `mixed` и `fast` выполняются 5 и 10 отправок/с соответственно, списки, история и 4 поиска/с. Таймеры на стороне Profile измеряют проверку сессии и получение карточки, включая ожидание и повторы внутри операции. Заголовки с длительностями включаются только в тестовом дополнении Compose. Счётчики на принимающей стороне отдельно фиксируют вызовы. Пиковая PSS рассчитана по одновременным выборкам с шагом около 10 с и на границах окна.
+
+При сбое посмотрите последний JSON, проверьте состояние основной установки и отсутствие ресурсов тестового проекта. Скрипт отказывается перезаписывать файлы. Сохраните все результаты прерванного блока вне основной серии и после устранения причины повторите его целиком через `--series read --start-block N` либо `--series read --block N`. Превышение цели задержки при полной сверке сохраняется в сравнении. Непредвиденные статусы, пропуски запросов, ошибки сверки и срабатывания защиты прерывают серию.
+
+```bash
+args=()
+for side in B C; do args+=(--extra "$results/scout1$side.json"); done
+for series in read mixed control fast; do
+  for i in {1..6}; do
+    label=$series$i
+    if [[ -f $results/${label}B.json ]]; then
+      args+=(--route-pair "$label" "$results/$label"{B,C}.json)
+    fi
+  done
+done
+for i in {1..3}; do
+  args+=(--background-pair "$results/background$i"{On,Off}.json)
+done
+"$py" ops/load/compare_profile.py "${args[@]}" --output "$results/profile-go-results.json"
+```
+
+Для дополнительных полных окон используйте `--extra FILE`, для прерванных или отклонённых из-за неполных измерений PSS — `--stopped FILE`. Они остаются вне парной статистики. В JSON `BC` показывает изменение C относительно B, `CP` — эффект остановки фонового Profile. Смотрите `groups.<series>.complete` отдельно для каждой серии. Сырые отчёты оставляйте в закрытом каталоге.
+
+Для [архивного сравнения A/B/C](profile-go-results.json) сохранён режим `--block NAME A.json B.json C.json`. В нём A — прежний Python Profile, а C оставлял Python Profile в фоне. Анализируйте такие блоки отдельно от новых пар `--route-pair`.
+
 ## Проверка Notifications на Go
 
 [Обновление сервиса](../../docs/backend-migration.md#notifications-на-go) · [Результаты переноса](REPORT.md#notifications-на-go)

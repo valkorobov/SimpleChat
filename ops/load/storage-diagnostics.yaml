@@ -8,7 +8,6 @@ services:
   chat: *scratch
   inbox: *scratch
   identity: *scratch
-  profile: *scratch
   db:
     command:
       - postgres

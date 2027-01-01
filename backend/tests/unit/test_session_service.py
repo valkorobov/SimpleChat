@@ -72,7 +72,7 @@ def test_session_credential_sent_only_to_a_service_origin(monkeypatch, url):
     monkeypatch.setenv("SIMPLECHAT_SESSION_RPC_KEY", SESSION_KEY)
     monkeypatch.setenv("SIMPLECHAT_SESSION_URL", url)
     with pytest.raises(ValueError, match="SESSION_URL"):
-        create_app(replace(CONFIG, service="profile"))
+        create_app(replace(CONFIG, service="chat"))
 
 
 async def test_combined_identity_only_accepts_a_single_inbox_key(monkeypatch):

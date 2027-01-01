@@ -74,7 +74,6 @@ _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
 }
 _CLIENTS = {
     "calls": "CALLS_IDENTITY_RPC_KEY",
-    "profile": "PROFILE_RPC_KEY",
     "inbox": "INBOX_IDENTITY_RPC_KEY",
     "presence": "PRESENCE_IDENTITY_RPC_KEY",
 }
@@ -82,6 +81,7 @@ _SHARED = {
     "/internal/push/session": ("CALLS_IDENTITY_RPC_KEY",),
     "/internal/resolve": (
         *_CLIENTS.values(),
+        "PROFILE_RPC_KEY",
         "FILES_IDENTITY_RPC_KEY",
         "CHAT_READ_IDENTITY_RPC_KEY",
         "CHAT_WRITE_IDENTITY_RPC_KEY",
@@ -123,7 +123,7 @@ def configure_sessions(service: str) -> bool:
     """Validate startup settings and select the request-scoped Inbox resolver."""
     if service == "identity" and os.getenv("SIMPLECHAT_SESSION_INBOX_RPC_KEY"):
         _session_key("SESSION_INBOX_RPC_KEY")
-    if service not in {"chat", "calls", "inbox", "profile", "presence"}:
+    if service not in {"chat", "calls", "inbox", "presence"}:
         return False
     owner = session_owner()
     combined = False

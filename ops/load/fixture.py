@@ -190,6 +190,33 @@ class Stack:
         ]
         session_metrics.configure(self)
         reader = self.backend / "chat-read-go"
+        self.profile_owner = os.getenv("LOAD_PROFILE_OWNER")
+        self.profile_metadata = {}
+        # Calls may be comparing a checkout that predates Go Profile.
+        directory = self.backend / "profile-go"
+        if self.backend == BACKEND or directory.exists():
+            self.profile_metadata.update(
+                profile_impl="go",
+                profile_sha256=source_digest(go_sources(directory, reader), self.backend),
+            )
+        if self.profile_owner is not None:
+            if self.profile_owner not in {"profile", "identity"} or not self.profile_metadata:
+                raise ValueError("LOAD_PROFILE_OWNER must be profile or identity with Go Profile")
+            resolver = os.getenv(
+                "LOAD_PROFILE_SESSION_OWNER", self.env.get("SIMPLECHAT_SESSION_OWNER", "identity")
+            )
+            if resolver != "identity" and not (resolver == "session" and self.session_mode == "go"):
+                raise ValueError("Invalid LOAD_PROFILE_SESSION_OWNER for the active Session mode")
+            self.env.update(
+                SIMPLECHAT_PROFILE_OWNER=self.profile_owner,
+                SIMPLECHAT_PROFILE_SESSION_OWNER=resolver,
+            )
+            self.profile_metadata.update(
+                profile_owner=self.profile_owner,
+                profile_session_owner="local" if self.profile_owner == "identity" else resolver,
+            )
+        elif "LOAD_PROFILE_SESSION_OWNER" in os.environ:
+            raise ValueError("LOAD_PROFILE_SESSION_OWNER requires LOAD_PROFILE_OWNER")
         self.inbox_impl = os.getenv("LOAD_INBOX_IMPL", "python")
         if self.inbox_impl not in {"go", "python"}:
             raise ValueError("LOAD_INBOX_IMPL must be python or go")
@@ -268,6 +295,19 @@ class Stack:
         self.notifications_metadata["notifications_image"] = await self.verify_image(
             "notifications"
         )
+
+    async def verify_profile(self):
+        self.profile_metadata["profile_image"] = await self.verify_image("profile")
+        if self.profile_owner is None:
+            return
+        for service, key in (
+            ("api", "SIMPLECHAT_PROFILE_OWNER"),
+            ("identity", "SIMPLECHAT_PROFILE_OWNER"),
+            ("profile", "SIMPLECHAT_SESSION_OWNER"),
+        ):
+            expected = self.env["SIMPLECHAT_PROFILE_SESSION_OWNER" if service == "profile" else key]
+            if await self.compose("exec", "-T", service, "printenv", key) != expected:
+                raise RuntimeError(f"Unexpected {key} in {service}")
 
     async def verify_image(self, service, *, go=True):
         from read_metrics import inspect
@@ -498,6 +538,8 @@ async def environment(
             await stack.verify_inbox_image()
         if stack.notifications_metadata:
             await stack.verify_notifications_image()
+        if stack.profile_metadata:
+            await stack.verify_profile()
         certificate = await stack.compose(
             "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
         )

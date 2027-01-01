@@ -75,7 +75,7 @@ func NewService(ctx context.Context, service string) (*Monitor, error) {
 		meters: sdkmetric.NewMeterProvider(sdkmetric.WithResource(res), sdkmetric.WithReader(sdkmetric.NewPeriodicReader(me, sdkmetric.WithInterval(5*time.Second)))),
 	}
 	otel.SetTracerProvider(m.traces)
-	if service == "notifications" {
+	if service == "notifications" || service == "profile" {
 		otel.SetMeterProvider(m.meters)
 	}
 	meter := m.meters.Meter("simplechat")
@@ -123,6 +123,8 @@ func (m *Monitor) Failure(ctx context.Context, component string) {
 		class = "KafkaError"
 	case "calls.activity", "calls.group_push", "notifications.delivery":
 		class = "DeliveryError"
+	case "profile.reconcile":
+		class = "ReconciliationError"
 	default:
 		component, class = "unknown", "RuntimeError"
 	}
@@ -136,6 +138,12 @@ func (m *Monitor) Failure(ctx context.Context, component string) {
 	m.failures.Add(ctx, 1, metric.WithAttributes(fields...))
 	trace.SpanFromContext(ctx).SetStatus(codes.Error, "")
 	m.emit(ctx, "operation.failed", true, fields...)
+}
+
+func (m *Monitor) ProfileReconciled(ctx context.Context) {
+	if m != nil {
+		m.emit(ctx, "profile.reconciled", false)
+	}
 }
 
 func (m *Monitor) emit(ctx context.Context, name string, failed bool, fields ...attribute.KeyValue) {

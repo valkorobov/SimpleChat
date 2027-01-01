@@ -16,8 +16,8 @@ fi
 chat_read=0
 session=0
 go_inbox=0
-if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|INBOX_IMPL)=' ||
-   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|INBOX_IMPL)' backend/.env; }; then
+if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|INBOX_IMPL|PROFILE_OWNER)=' ||
+   { [ -f backend/.env ] && grep -Eq 'SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|INBOX_IMPL|PROFILE_OWNER)' backend/.env; }; then
   selected_profiles=$(node -e '
     const fs = require("node:fs");
     const config = fs.existsSync("backend/.env") ? require("node:util").parseEnv(fs.readFileSync("backend/.env", "utf8")) : {};
@@ -25,6 +25,8 @@ if env | grep -Eq '^SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_O
     const inbox = owner("SIMPLECHAT_INBOX_IMPL") || "python";
     if (!["go","python"].includes(inbox)) throw Error("Invalid SIMPLECHAT_INBOX_IMPL");
     if (inbox === "go") console.log("inbox-go");
+    if (!["profile", "identity"].includes(owner("SIMPLECHAT_PROFILE_OWNER") || "profile"))
+      throw Error("Invalid SIMPLECHAT_PROFILE_OWNER");
     if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
       console.log("chat-read");
     const target = owner("SIMPLECHAT_SESSION_OWNER") || "identity";
@@ -187,7 +189,7 @@ case "${1:-up}" in
     use_telemetry
     start_stack api
     ;;
-  inbox-up|notifications-up)
+  inbox-up|notifications-up|profile-up)
     use_telemetry
     service=${1%-up}
     expected=uvicorn
@@ -202,7 +204,7 @@ case "${1:-up}" in
         fi
       fi
     fi
-    if [ "$service" = notifications ] || [ "$go_inbox" = 1 ]; then
+    if [ "$service" != inbox ] || [ "$go_inbox" = 1 ]; then
       compose build "$service"
       expected=/usr/local/bin/$service
     fi
@@ -287,8 +289,8 @@ case "${1:-up}" in
       notifications.v1) owner=notifications ;;
       *) echo 'Использование: ./simplechat dlq show|replay GROUP PARTITION OFFSET' >&2; exit 2 ;;
     esac
-    if [ "$owner" = notifications ]; then
-      compose exec -T notifications /usr/local/bin/notifications dlq "$@"
+    if [ "$owner" = notifications ] || [ "$owner" = profile ]; then
+      compose exec -T "$owner" "/usr/local/bin/$owner" dlq "$@"
     else
       compose exec -T "$owner" python -m simplechat.bootstrap.replay "$@"
     fi
@@ -361,7 +363,7 @@ case "${1:-up}" in
     compose --profile events --profile observability --profile chat-read --profile session --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|profile-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

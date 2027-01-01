@@ -120,6 +120,11 @@ class Load:
             self.errors[f"expected_{expected}_got_{response.status_code}"] += 1
             return None
         result = response.json()
+        if operation in ("me", "search") and self.traffic:
+            for name in ("resolve", "lookup"):
+                elapsed = response.headers.get(f"X-Load-{name}-Us")
+                if elapsed is not None:
+                    self.metrics[f"{operation}_{name}_rpc"].append(int(elapsed) / 1e6)
         if trace:
             self.traffic.timings[trace]["json"] = round((clock() - end) * 1_000_000)
         if label:

@@ -20,3 +20,7 @@ func NewInboxMonitor(ctx context.Context) (*Monitor, error) {
 func NewNotificationsMonitor(ctx context.Context) (*Monitor, error) {
 	return observe.NewService(ctx, "notifications")
 }
+
+func NewProfileMonitor(ctx context.Context) (*Monitor, error) {
+	return observe.NewService(ctx, "profile")
+}

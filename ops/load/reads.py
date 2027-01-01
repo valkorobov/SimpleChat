@@ -198,10 +198,21 @@ async def directory(stack, http, headers):
         response.status_code == 404 and response.json().get("code") == "profile_not_found",
         "Profile lookup was confused with the avatar route",
     )
-    return {
-        r["username"]: str(r["account_id"])
-        for r in await profiles.fetch("SELECT account_id, username FROM public_profiles")
-    }
+    return await verify_directory(stack)
+
+
+async def verify_directory(stack):
+    """Compare every public row without restarting or repairing the projection."""
+    # Never use the projection as the oracle for the service that maintains it.
+    fields = "account_id, username, display_name, profile_version"
+    expected = await stack.databases["identity"].fetch(
+        f"SELECT {fields} FROM profiles ORDER BY account_id"
+    )
+    actual = await stack.databases["profile"].fetch(
+        f"SELECT {fields} FROM public_profiles ORDER BY account_id"
+    )
+    require(len(expected) == 1000 and actual == expected, "Incorrect synthetic profile directory")
+    return {r["username"]: str(r["account_id"]) for r in expected}
 
 
 @asynccontextmanager

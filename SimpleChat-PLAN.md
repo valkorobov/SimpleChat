@@ -115,6 +115,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
+[Profile на Go](docs/backend-migration.md#profile-на-go) — единственная сборка сервиса. Для двух методов чтения сохранён прямой маршрут через Identity. [План](docs/profile-go-plan.md) и [результаты пилота на Raspberry Pi 4B](ops/load/REPORT.md#profile-на-go) охватывают прежний Python, Go, прямой маршрут и стоимость фонового каталога.
+
 [Notifications на Go](docs/backend-migration.md#notifications-на-go) — единственная реализация. Регистрация устройств, очередь APNs и Web Push, PushKit, приглашения в звонки и Live Activities используют прежние контракты, ключи и данные. В [одном парном замере](ops/load/REPORT.md#notifications-на-go) при 5 сообщениях в секунду сэкономили 58 МиБ PSS и 65,5% CPU самого сервиса. [Проверки на стенде](ops/load/README.md#проверка-notifications-на-go) используют синтетические подписки. Доставку на устройства нужно проверить отдельно.
 
 [Inbox на Go](docs/backend-migration.md#inbox-на-go) реализован как сменный образ сервиса `inbox`. Поддерживает оба источника снимка, все режимы Session и существующий кэш. [Сравнение на Raspberry Pi](ops/load/REPORT.md#inbox-на-go) проводится отдельно от выбора версии снимка.

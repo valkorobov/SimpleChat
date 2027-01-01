@@ -57,6 +57,13 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
         assert route_owner("GET", path) == "file-delivery"
         assert "get" not in combined.setdefault(path, {})
         combined[path]["get"] = file_contract[path]["get"]
+    assert "profile" not in ROLES
+    identity = create_app(replace(CONFIG, service="identity", legacy_profiles=True))
+    profile_contract = _operations(identity.openapi())
+    for path in ("/v1/me", "/v1/profiles/by-username/{username}"):
+        assert route_owner("GET", path) == "profile"
+        assert "get" not in combined.setdefault(path, {})
+        combined[path]["get"] = profile_contract[path]["get"]
     # Chat Write and Notifications have schema declarations only in Python.
     for path, methods in _operations(contract).items():
         for method, operation in methods.items():
@@ -257,7 +264,7 @@ async def test_chat_read_rejects_duplicate_credentials_and_cannot_handle_writes(
 
 
 @pytest.mark.parametrize(
-    "role", ["all", "api", "", "unknown", "file-delivery", "chat-read", "chat-write"]
+    "role", ["all", "api", "", "unknown", "file-delivery", "chat-read", "chat-write", "profile"]
 )
 def test_invalid_role_never_exposes_a_combined_api(
     role: str, monkeypatch: pytest.MonkeyPatch

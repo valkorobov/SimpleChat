@@ -36,6 +36,7 @@ from tests.integration.go_service import (
     SESSION_CLIENTS,
     go_service,
     notification_service,
+    profile_service,
     session_service,
 )
 
@@ -96,6 +97,7 @@ class Cluster:
     go_session_url: str | None = field(default=None, repr=False)
 
     go_notifications_url: str | None = field(default=None, repr=False)
+    go_profile_url: str | None = field(default=None, repr=False)
     registration_env: dict[str, str] = field(default_factory=dict, repr=False)
     push_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
 
@@ -287,6 +289,9 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             config = cluster.config(owner)
             if owner == "chat":
                 config = replace(config, legacy_files=True)
+            if owner == "identity" and not cluster.go_profile_url:
+                # The read-only restore check uses a second DB without service logins.
+                config = replace(config, legacy_profiles=True)
             apps[owner] = main.create_app(config)
         for service in apps.values():
             await stack.enter_async_context(service.router.lifespan_context(service))
@@ -318,8 +323,18 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             apps["notifications"] = await stack.enter_async_context(
                 notification_service(cluster, apps, session_url)
             )
+        if cluster.go_profile_url:
+            apps["profile"] = await stack.enter_async_context(
+                profile_service(cluster, apps["identity"], session_url)
+            )
+        else:
+            apps["profile"] = apps["identity"]
         async with asyncio.timeout(5):
-            expected = {group for group, (owner, _) in dead_letters.OWNERS.items() if owner in apps}
+            expected = {
+                group
+                for group, (owner, _) in dead_letters.OWNERS.items()
+                if owner in ROLES and owner in apps
+            }
             while broker.consumers.keys() != expected:
                 await broker.ready.wait()
                 broker.ready.clear()

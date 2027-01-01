@@ -106,9 +106,34 @@ def verify(raw, result):
         require(raw["idle"]["reference"]["unchanged"], "Unverified idle period")
         resources(result["idle"]["postgres_usage"], layout)
     for row, w in zip(raw["runs"], result["windows"], strict=True):
-        check_routing(result["session"], w["session_rpc"], row["operations"])
+        check_routing(
+            result["session"],
+            w["session_rpc"],
+            row["operations"],
+            profile_owner=raw.get("profile_owner"),
+            profile_session_owner=raw.get("profile_session_owner"),
+        )
         resources(w["postgres_usage"], layout, diagnostic=result["diagnostics"])
         seconds, n = result["seconds"], w["confirmed"]
+        if w["case"] == "profile":
+            require(
+                w["profile_reads"] == 8 * seconds
+                and {key: val["n"] for key, val in w["http_ms"].items()}
+                == {"me 200": seconds * 4, "search 200": seconds * 4}
+                and n == w["admitted"] == w["pushes"] == w["notifications_received"] == 0
+                and not w.get("notification_tail")
+                and ("profile" in w["postgres_usage"]["pss"]["services"]) != raw["profile_stopped"]
+                and (
+                    not raw["profile_stopped"]
+                    or (
+                        raw["profile_owner"] == "identity"
+                        and raw["profile_recovery"]["lag"] == 1
+                        and raw["profile_recovery"]["recovered_ms"] > 0
+                    )
+                ),
+                "Invalid profile traffic or background process",
+            )
+            continue
         expected = {"send 201": n, "retry 200": seconds}
         if w["case"] == "combined":
             expected.update(
@@ -248,7 +273,7 @@ def series(case, blocks, runs):
 def comparable(r):
     meta = r["stand"]
     # Locally built manifests can change for every BuildKit invocation. The
-    # executable layers, application sources and four binaries must match.
+    # executable layers, application sources and service binaries must match.
     pinned = {"db", "kafka", "redis", "api", "web"}
     images = {k: v for k, v in meta["images"].items() if k in pinned}
     return (

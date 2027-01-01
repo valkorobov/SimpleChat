@@ -19,7 +19,8 @@ def contract() -> dict[str, Any]:
             "postgresql+asyncpg://localhost/schema",
             bytes(32),
             role,
-            # Chat's fallback routes declare the three GETs served by Go in production.
+            # Identity and Chat retain direct routes with the same contract as the Go readers.
+            legacy_profiles=role == "identity",
             legacy_files=role == "chat",
             redis_url="redis://localhost",
         )

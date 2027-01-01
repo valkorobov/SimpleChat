@@ -26,9 +26,10 @@ def pressure():
 
 
 class Timeline:
-    def __init__(self, snapshot, baseline):
+    def __init__(self, snapshot, baseline, *, sample_memory=False):
         self.snapshot = snapshot
         self.baseline = baseline
+        self.sample_memory = sample_memory
         self.begin = clock()
         self.process = process_time()
 
@@ -41,6 +42,13 @@ class Timeline:
     async def sample(self):
         return self.elapsed((await self.snapshot(cpu_only=True))[0])
 
+    async def idle(self, seconds):
+        if self.sample_memory:
+            for offset in range(10, seconds, 10):
+                await asyncio.sleep(max(0, self.begin + offset - clock()))
+                await self.sample()
+        await asyncio.sleep(max(0, self.begin + seconds - clock()))
+
     @asynccontextmanager
     async def during(self, result, queues, *, detailed=False):
         # Keep the one-shot memory observers open until the last response.
@@ -50,7 +58,7 @@ class Timeline:
             seconds = result["scheduled"] // result["rate"]
             previous = {}
             stalls = pressure() if detailed else {}
-            step = 1 if detailed else 60
+            step = 1 if detailed else 10 if self.sample_memory else 60
             for offset in (*range(step, seconds, step), seconds):
                 await asyncio.sleep(max(0, self.begin + offset - clock()))
                 row = await self.sample()
@@ -69,8 +77,8 @@ class Timeline:
                         }
                     )
                     previous, stalls = usage, current
-                    if offset % 60 and offset != seconds:
-                        continue
+                if offset % 60 and offset != seconds:
+                    continue
                 row.update(await queues())
                 result.setdefault("offered", []).append(row | {"deadline_s": offset})
 

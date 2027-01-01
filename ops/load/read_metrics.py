@@ -212,6 +212,10 @@ def stack_pss(samples, postgres=()):
     if postgres:
         values = [[row.get(role) for role in postgres] for row in samples]
         data["postgres"] = summary([None if None in row else sum(row) for row in values])
+    if "identity" in roles:
+        group = roles & {"identity", "profile", "session"}
+        values = [[row.get(role) for role in group] for row in samples]
+        data["profile_group"] = summary([None if None in row else sum(row) for row in values])
     return data
 
 
@@ -235,7 +239,7 @@ def postgres_usage(window):
     if "until_drained" in window:
         drained = window["until_drained"]
         report["cpu_drained_s"] = cpu(drained)
-        if count := window["send_audit"].get("confirmed", 0):
+        if count := window.get("profile_reads") or window.get("send_audit", {}).get("confirmed"):
             report["cpu_per_1000"] = cpu(window, 1000 / count)
             report["cpu_drained_per_1000"] = cpu(drained, 1000 / count)
     return report
@@ -307,9 +311,10 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
             samples = {} if cpu_only else memory
             # Include the per-second Timeline samples between the two memory
             # boundaries. Leave the post-window drain observation CPU-only.
-            with_pss = (diagnostic and bool(readings)) or (
-                not cpu_only and (diagnostic or topology)
-            )
+            # Profile uses these same synchronized shell reads every ten
+            # seconds even with expensive request diagnostics disabled.
+            periodic = diagnostic or (topology and getattr(stack, "profile_owner", None))
+            with_pss = (periodic and bool(readings)) or (not cpu_only and (diagnostic or topology))
             for process in cpu.values():
                 process.stdin.write(b"pss\n" if with_pss else b"sample\n")
             for role, process in samples.items():
@@ -380,7 +385,7 @@ def chat_usage(window):
         total = window["until_drained"]["cpu"]
         drained = sum(total["seconds"][role] for role in roles)
         usage["cpu_until_drained_seconds"] = round(drained, 6)
-        count = window["send_audit"].get("confirmed", 0)
+        count = 0 if "profile_reads" in window else window["send_audit"].get("confirmed", 0)
         if count:
             usage["cpu_seconds_per_1000_confirmed"] = {
                 "chat_total": round(1000 * drained / count, 3),
@@ -412,7 +417,7 @@ def identity_usage(window):
         drained = window["until_drained"]["cpu"]
         consumed = sum(drained["seconds"][role] for role in roles)
         usage["cpu_until_drained_seconds"] = round(consumed, 6)
-        if count := window["send_audit"].get("confirmed", 0):
+        if "profile_reads" not in window and (count := window["send_audit"].get("confirmed", 0)):
             usage["cpu_seconds_per_1000_confirmed"] = {
                 "identity_total": round(1000 * consumed / count, 3),
                 "stack": round(1000 * drained["stack_seconds"] / count, 3),

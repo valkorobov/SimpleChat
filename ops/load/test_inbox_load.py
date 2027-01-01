@@ -193,7 +193,9 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(code, json=body | {"message_id": key})
             if request.url.path.startswith("/v1/profiles/"):
                 name = request.url.path.split("@")[-1].lower()
-                return httpx.Response(200, json={"account_id": profiles[name], "username": name})
+                return httpx.Response(
+                    200, json={"account_id": profiles[name], "username": name, "display_name": name}
+                )
             if request.url.path == "/v1/chats":
                 return httpx.Response(status, json={"items": [None] * 200})
             if request.url.query == b"limit=50":

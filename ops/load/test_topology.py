@@ -33,7 +33,7 @@ def routes(stack):
         host = topology.destination(stack.storage_topology, name)
         driver = (
             "postgresql"
-            if role in {"chat-read", "chat-write", "session", "notifications"}
+            if role in {"chat-read", "chat-write", "session", "notifications", "profile"}
             else "postgresql+asyncpg"
         )
         key = stack.env[f"SIMPLECHAT_{login.upper()}_PASSWORD"]
@@ -122,6 +122,27 @@ class LayoutTests(unittest.TestCase):
         data["migrate"]["depends_on"]["db-chat"]["condition"] = "service_started"
         with self.assertRaises(RuntimeError):
             topology.verify_routes(stack, data)
+
+    def test_go_profile_requires_native_dsn_on_the_same_database(self):
+        stack = fixture("shared")
+        data = routes(stack)
+        topology.verify_routes(stack, data)
+        settings = data["profile"]["environment"]
+        settings["SIMPLECHAT_DATABASE_URL"] = settings["SIMPLECHAT_DATABASE_URL"].replace(
+            "postgresql://", "postgresql+asyncpg://"
+        )
+        with self.assertRaisesRegex(RuntimeError, "profile"):
+            topology.verify_routes(stack, data)
+
+    def test_profile_timings_keep_the_default_binary_on_both_routes(self):
+        stack = fixture("shared")
+        self.assertNotIn("profile", topology.overlay(stack, False)["services"])
+        for owner in ("profile", "identity"):
+            stack.profile_owner = owner
+            services = topology.overlay(stack, False)["services"]
+            self.assertEqual(
+                services["profile"], {"environment": {"SIMPLECHAT_LOAD_PROFILE_TIMINGS": "1"}}
+            )
 
     def test_live_routes_cover_all_and_only_sql_clients(self):
         stack = fixture()

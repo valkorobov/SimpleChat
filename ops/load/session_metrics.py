@@ -21,6 +21,7 @@ CLIENTS = (
     "inbox",
 )
 COUNTERS = ("resolve", "resolve_inbox", "security_preview", "updated")
+PROFILE_COUNTERS = ("profile_lookup", "profile_export", "profile_me", "profile_search")
 
 
 def configure(stack):
@@ -92,7 +93,10 @@ async def verify(stack):
         *([("session", "SESSION_POOL_SIZE")] if go else []),
     ]:
         variable = "SIMPLECHAT_" + key
-        if role not in actual or actual[role][2].get(variable) != stack.env[variable]:
+        expected = stack.env[variable]
+        if role == "profile":
+            expected = stack.env.get("SIMPLECHAT_PROFILE_SESSION_OWNER", expected)
+        if role not in actual or actual[role][2].get(variable) != expected:
             raise RuntimeError(f"Unexpected {key} in {role}")
     if actual["identity"][2].get("SIMPLECHAT_SESSION_STATS") != "1":
         raise RuntimeError("Missing pilot counters")
@@ -120,6 +124,8 @@ async def verify(stack):
 
 
 async def counters(stack):
+    profile = getattr(stack, "profile_owner", None)
+    values = {}
     if stack.session_mode == "go":
         raw = await stack.compose(
             "exec",
@@ -133,7 +139,7 @@ async def counters(stack):
         )
         values = json.loads(raw)
         values.setdefault("security_preview", 0)
-    else:
+    if stack.session_mode != "go" or profile:
         raw = await stack.compose(
             "exec",
             "-T",
@@ -144,20 +150,28 @@ async def counters(stack):
             'curl -q --noproxy "*" -fsS --max-time 5 -H @- '
             "http://127.0.0.1:8000/internal/stats",
         )
-        values = json.loads(raw)
-    if any(type(values.get(name)) is not int or values[name] < 0 for name in COUNTERS):
+        identity = json.loads(raw)
+        if stack.session_mode != "go":
+            values = identity
+        if profile:
+            values.update({k: identity.get(k) for k in PROFILE_COUNTERS})
+            values["identity_resolve"] = identity.get("resolve")
+    keys = COUNTERS + ((*PROFILE_COUNTERS, "identity_resolve") if profile else ())
+    if any(type(values.get(name)) is not int or values[name] < 0 for name in keys):
         raise RuntimeError("Invalid Session counters")
-    return {name: values[name] for name in COUNTERS}
+    return {name: values[name] for name in keys}
 
 
 def delta(before, after):
-    result = {name: after[name] - before[name] for name in COUNTERS}
+    if before.keys() != after.keys():
+        raise RuntimeError("Session observer changed between samples")
+    result = {name: after[name] - before[name] for name in before}
     if min(result.values()) < 0:
         raise RuntimeError("Session counters changed or reset")
     return result
 
 
-def check_routing(mode, counts, operations):
+def check_routing(mode, counts, operations, *, profile_owner=None, profile_session_owner=None):
     # Every acknowledged operation reached the resolver at least once.
     # Retries may increase this count and are retained in the report.
     def successful(operation, status=None):
@@ -166,7 +180,30 @@ def check_routing(mode, counts, operations):
         return sum(n for code, n in rows.items() if str(code) in allowed)
 
     lists = successful("list")
-    checks = sum(successful(op) for op in ("send", "retry", "history", "search"))
+    checks = sum(successful(op) for op in ("send", "retry", "history"))
+    me, search = successful("me"), successful("search")
+    reads = me + search
+    if profile_owner is None:
+        checks += reads
+    elif profile_owner == "identity" and profile_session_owner == "local":
+        if (
+            counts["profile_lookup"]
+            or counts["profile_me"] != me
+            or counts["profile_search"] != search
+        ):
+            raise RuntimeError("Direct profile requests did not reach Identity locally")
+    elif profile_owner == "profile" and profile_session_owner in ("identity", "session"):
+        if counts["profile_me"] or counts["profile_search"] or counts["profile_lookup"] < reads:
+            raise RuntimeError("Missing or misrouted Profile lookup")
+        if profile_session_owner == "identity" and mode == "go":
+            if counts["identity_resolve"] < reads:
+                raise RuntimeError("Missing Profile session requests in Identity")
+        elif profile_session_owner == "session" and mode != "go":
+            raise RuntimeError("Invalid Profile session destination")
+        else:
+            checks += reads
+    else:
+        raise RuntimeError("Unknown Profile route")
     checks += successful("denied", "404")
     if mode == "split":
         checks += lists
@@ -176,6 +213,19 @@ def check_routing(mode, counts, operations):
         raise RuntimeError("Missing combined Inbox requests")
     if counts["resolve"] < checks:
         raise RuntimeError("Missing Session requests for authenticated operations")
+    if reads and not checks and counts["resolve"]:
+        raise RuntimeError("Unexpected remote session requests for direct profile reads")
+
+
+def check_profile_routing(stack, counts, operations):
+    route = stack.profile_metadata
+    check_routing(
+        stack.session_mode,
+        counts,
+        operations,
+        profile_owner=route.get("profile_owner"),
+        profile_session_owner=route.get("profile_session_owner"),
+    )
 
 
 WEB_LIST = 200

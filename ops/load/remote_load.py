@@ -124,7 +124,7 @@ async def generate(load, case, seconds, rate, strict, *, on_responses=None):
     load.remote_result = reply["result"]
     load.generator_bounds = reply.get("bounds")
     if (
-        len(load.sends) != seconds * rate
+        len(load.sends) != (0 if case == "profile" else seconds * rate)
         or sum(bool(s.ack) for s in load.sends) != load.remote_result["accepted"]
     ):
         raise RuntimeError("Incomplete generator sample")
@@ -274,6 +274,14 @@ async def drive():
         ),
         f"LOAD_CHAT_READ={settings.read_mode}",
         f"LOAD_INBOX_IMPL={settings.inbox_impl}",
+        *(
+            [
+                f"LOAD_PROFILE_OWNER={settings.profile_owner}",
+                f"LOAD_PROFILE_SESSION_OWNER={settings.env['SIMPLECHAT_PROFILE_SESSION_OWNER']}",
+            ]
+            if settings.profile_owner
+            else []
+        ),
         f"LOAD_CHAT_WORKERS={settings.chat_workers}",
         f"LOAD_CHAT_SEND_CONCURRENCY={settings.send_concurrency}",
         args.python,

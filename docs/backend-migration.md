@@ -68,7 +68,7 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует общий образ для семи приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для шести приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
@@ -167,6 +167,30 @@ for owner in identity chat media; do
     -c 'SELECT owner, count(*), min(created_at) FROM service_outbox GROUP BY owner'
 done
 ./simplechat down
+```
+
+### Profile на Go
+
+[Profile](../backend/profile-go/) собирается только на Go из [основного файла Compose](../backend/compose.yaml). Контейнер `profile:8000` обслуживает `GET /v1/me` и `GET /v1/profiles/by-username/{username}`. Он запрашивает актуальную карточку у Identity даже при совпадении в локальном каталоге. При недоступности Identity возвращает 503. Изменение профиля, резервирование имени и чтение по UUID остаются в Identity.
+
+1. Для новой установки или обновления всего стека используйте `./simplechat backend-up` или `./simplechat up`. Сохраните параметры [Session](#session), текущие ключи RPC и DLQ. Оставьте `SIMPLECHAT_PROFILE_OWNER=profile`. За проверку сессии отвечает `SIMPLECHAT_PROFILE_SESSION_OWNER`, по умолчанию наследующий `SIMPLECHAT_SESSION_OWNER`. Для значения `session` нужен работающий Session и его отдельный ключ `SIMPLECHAT_SESSION_PROFILE_RPC_KEY`.
+2. На работающем стеке для замены одного Profile выполните `./simplechat profile-up`. Команда собирает Go, заменяет контейнер и сверяет путь процесса и статус здоровья. В момент замены возможен краткий перерыв. Дополнительный файл Compose и настройка языка не требуются.
+3. Проверьте с действующей сессией свою карточку, поиск другого пользователя и повторную выдачу после правки имени. Проверка `/health` не читает БД. Отдельно сверьте отставание `profile.directory.v1` в `identity.events.v1` и завершение обновления каталога. [Локальная проверка](../ops/load/README.md#сравнение-profile-на-raspberry-pi) выполняет эти операции на синтетических данных.
+
+Сервис использует прежние `profile_db`, роль `sc_profile`, смещения Kafka и ключ `SIMPLECHAT_PROFILE_DLQ_KEY`. Миграция данных и сброс смещений при переходе с Python не требуются. Для группы `profile.directory.v1` команды `./simplechat dlq show` и `./simplechat dlq replay` [запускают Go-бинарник](delivery-recovery.md). Он читает и прежние записи из DLQ. Повторяйте запись только после устранения причины. Для возврата самого процесса на Python потребуется предыдущая версия приложения.
+
+**Прямой маршрут через Identity** меняет владельца двух GET. В этом режиме Identity сам проверяет сессию, а Go Profile продолжает обновлять каталог по Kafka. Переключение выполняйте на изолированной установке с сохранением прежних профилей Compose, дополнений, переменных окружения, телеметрии и лимита пула Identity. Для Go Session это обычно `--profile session` и `SIMPLECHAT_IDENTITY_POOL_SIZE=7`.
+
+1. В `backend/.env` задайте `SIMPLECHAT_PROFILE_OWNER=identity`. Сначала выполните `docker compose -f backend/compose.yaml up -d --wait --no-deps --no-build identity` с параметрами своего стенда. Из Identity проверьте оба обработчика по адресу `http://identity:8000` командой ниже. До переключения шлюза оба ответа должны иметь код 401.
+2. Только после проверки пересоздайте `api` той же командой вместо `identity`. Сверьте значение `SIMPLECHAT_PROFILE_OWNER` в обоих контейнерах через `docker compose -f backend/compose.yaml exec -T SERVICE printenv SIMPLECHAT_PROFILE_OWNER`. Проверьте оба GET с авторизацией через шлюз. Владелец списка чатов остаётся `inbox`.
+3. Для возврата проверьте запущенный Profile, повторив проверку ниже с `http://profile:8000`. Установите `SIMPLECHAT_PROFILE_OWNER=profile`, сначала пересоздайте `api`, проверьте выдачу через шлюз, затем пересоздайте `identity`. Не отключайте потребителя Kafka на рабочей установке. Длительная остановка может потребовать восстановления каталога и пересмотра мониторинга и [резервного копирования](databases.md).
+
+```sh
+for path in me profiles/by-username/avatar; do
+  docker compose -f backend/compose.yaml exec -T identity curl -q --noproxy '*' -sS -o /dev/null \
+    -w '%{http_code}\n' --max-time 5 -H 'X-SimpleChat-Client: ios' \
+    -H 'X-Session-Id: 00000000-0000-0000-0000-000000000001' "http://identity:8000/v1/$path"
+done
 ```
 
 ### Notifications на Go

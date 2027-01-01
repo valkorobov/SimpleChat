@@ -10,13 +10,14 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from simplechat.bootstrap import directory, media, profile, realtime, transport
+from simplechat.bootstrap import directory, media, realtime, transport
 from simplechat.bootstrap.dead_letters import OWNERS, TOPIC, Letter, key_from_env
-from simplechat.bootstrap.settings import database_url
+from simplechat.bootstrap.settings import ROLES, database_url
 from simplechat.bootstrap.transport import Event, Handler, apply_once, decode_event
 from simplechat.shared import telemetry
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
+REPLAY_GROUPS = {group for group, (owner, _) in OWNERS.items() if owner in ROLES}
 HANDLERS: dict[str, Handler] = {
     "chat-media": media.receive_result,
     "media": media.receive_command,
@@ -45,10 +46,9 @@ async def apply(group: str, event: Event) -> None:
             ):
                 raise ValueError("Wrong service login")
         database = async_sessionmaker(engine, expire_on_commit=False)
-        if group in (profile.GROUP, directory.GROUP):
-            receive = profile.receive if group == profile.GROUP else directory.receive
+        if group == directory.GROUP:
             async with transport.http_pool():
-                await receive(database, event)
+                await directory.receive(database, event)
         else:
             await apply_once(database, group, HANDLERS[group], event)
     finally:
@@ -56,7 +56,11 @@ async def apply(group: str, event: Event) -> None:
 
 
 async def run(action: str, group: str, partition: int, offset: int) -> None:
-    if os.getenv("SIMPLECHAT_SERVICE") != OWNERS[group][0] or min(partition, offset) < 0:
+    if (
+        group not in REPLAY_GROUPS
+        or os.getenv("SIMPLECHAT_SERVICE") != OWNERS[group][0]
+        or min(partition, offset) < 0
+    ):
         raise ValueError("Wrong service or position")
     consumer = AIOKafkaConsumer(
         bootstrap_servers=os.environ["SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS"],
@@ -89,7 +93,7 @@ async def run(action: str, group: str, partition: int, offset: int) -> None:
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("show", "replay"))
-    parser.add_argument("group", choices=sorted(OWNERS))
+    parser.add_argument("group", choices=sorted(REPLAY_GROUPS))
     parser.add_argument("partition", type=int)
     parser.add_argument("offset", type=int)
     args = parser.parse_args()

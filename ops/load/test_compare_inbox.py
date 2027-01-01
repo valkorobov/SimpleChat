@@ -102,6 +102,27 @@ class CompareInbox(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unmatched builds"):
             compare_inbox.compare([windows])
 
+    def test_inbox_pair_verifies_go_profile_binary(self, _):
+        windows = pair()
+        for raw in windows:
+            raw.update(profile_impl="go", profile_image="profile-id")
+            stand = raw["result"]["stand"]
+            stand["images"]["profile"] = raw["profile_image"]
+            stand["rootfs_sha256"]["profile"] = OTHER
+            stand["binary_sha256"]["profile"] = OTHER
+            raw["result"]["source"]["profile_sha256"] = OTHER
+        compare_inbox.compare([windows])
+        binaries = windows[1]["result"]["stand"]["binary_sha256"]
+        binaries["profile"] = HASH
+        with self.assertRaisesRegex(ValueError, "Unmatched builds"):
+            compare_inbox.compare([windows])
+        del binaries["profile"]
+        with self.assertRaisesRegex(ValueError, "peer implementation"):
+            compare_inbox.compare([windows])
+        del windows[1]["profile_impl"]
+        with self.assertRaisesRegex(ValueError, "Missing Profile"):
+            compare_inbox.compare([windows])
+
     def test_archived_notifications_pair_keeps_inbox_constant(self, _):
         windows = pair()
         for raw in windows:

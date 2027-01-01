@@ -85,20 +85,46 @@ def _verify_notification_tables(connection: Connection) -> None:
     assert "ix_push_jobs_ready" in {index["name"] for index in schema.get_indexes("push_jobs")}
 
 
+def _verify_profile_tables(connection: Connection) -> None:
+    schema = inspect(connection)
+    assert databases.TABLES["profile"] == ["public_profiles"]
+    columns = schema.get_columns("public_profiles")
+    assert {col["name"]: str(col["type"]) for col in columns} == {
+        "account_id": "UUID",
+        "username": "VARCHAR(32)",
+        "display_name": "VARCHAR(80)",
+        "profile_version": "BIGINT",
+    }
+    assert all(not col["nullable"] for col in columns)
+    assert schema.get_pk_constraint("public_profiles")["constrained_columns"] == ["account_id"]
+    # Events for the former and current owner of a name can arrive out of order.
+    assert not schema.get_unique_constraints("public_profiles")
+    assert not any(idx["unique"] for idx in schema.get_indexes("public_profiles"))
+    assert {c["name"] for c in schema.get_check_constraints("public_profiles")} == {
+        "ck_public_profiles_username_format",
+        "ck_public_profiles_name_length",
+        "ck_public_profiles_positive_version",
+    }
+
+
 @pytest.mark.parametrize("service", databases.TABLES)
 async def test_service_schema_matches_contract_and_is_repeatable(
     settings: Settings, service: str
 ) -> None:
     engine = create_async_engine(settings.database_url)
     metadata = MetaData()
-    go_tables = databases.TABLES["notifications"] if service == "notifications" else []
+    verify_go = {
+        "notifications": _verify_notification_tables,
+        "profile": _verify_profile_tables,
+    }.get(service)
+    go_tables = databases.TABLES[service] if verify_go else []
     for table in databases.tables(service):
         if table not in go_tables:
             Base.metadata.tables[table].to_metadata(metadata)
 
     def verify(connection: Connection) -> None:
-        if service == "notifications":
-            _verify_notification_tables(connection)
+        if verify_go:
+            verify_go(connection)
         context = MigrationContext.configure(
             connection,
             opts={

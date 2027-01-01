@@ -6,10 +6,8 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select, text
 
-from simplechat.bootstrap import dead_letters, profile, transport
 from simplechat.bootstrap import directory as chat
-from simplechat.profile.application import Directory
-from simplechat.profile.infrastructure.persistence import SqlProjection
+from simplechat.bootstrap import transport
 from tests.integration import test_api, test_groups
 from tests.integration.test_api import auth, invite, register
 
@@ -22,11 +20,10 @@ def limited_lookups(monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_ACCOUNT_LOOKUP_PER_MINUTE", "3")
 
 
-async def test_profile_lookup_during_consumer_lag(limited_lookups, app, api, admin, cluster):
-    app.broker.consumers.pop(profile.GROUP)
+async def test_profile_lookup_during_consumer_lag(limited_lookups, api, admin, cluster):
     alice = (await register(api, await invite(api, admin), "alice")).raise_for_status().json()
     async with cluster.engines["profile"].begin() as connection:
-        await connection.execute(text("DELETE FROM public_profiles WHERE username='alice'"))
+        assert await connection.scalar(text("SELECT count(*) FROM public_profiles")) == 0
     assert (await api.get("me", headers=auth(alice))).json() == alice["profile"]
     path = "profiles/by-username/"
     assert (await api.get(path + "@ALIce", headers=auth(admin))).json() == alice["profile"]
@@ -40,7 +37,6 @@ async def test_profile_lookup_during_consumer_lag(limited_lookups, app, api, adm
 
 async def test_username_ownership_and_sessions_do_not_depend_on_profile(app, api, admin):
     app.apps.pop("profile")
-    app.broker.consumers.pop(profile.GROUP)
     code = await invite(api, admin, 2)
 
     async def create(login, username):
@@ -65,58 +61,16 @@ async def test_username_ownership_and_sessions_do_not_depend_on_profile(app, api
     assert rotated["profile"] == admin["profile"]
 
 
-async def test_profile_versions_inbox_rollback_and_rebuild(api, cluster, users):
-    alice = users[0]
-    uid = UUID(alice["profile"]["account_id"])
-    database = cluster.database("profile")
-    projection = SqlProjection(database)
-    assert (await projection.cached(uid)).profile_version == 1
-    async with cluster.engines["identity"].begin() as db:
-        await db.execute(text("UPDATE profiles SET display_name='New' WHERE username='alice'"))
-    await api.get("me", headers=auth(alice))
-    updated = await projection.cached(uid)
-    assert updated.profile_version == 2 and updated.display_name == "New"
-
-    def change(version):
-        return transport.Event(
-            uuid4(),
-            "identity.events.v1",
-            uid,
-            "profile.changed",
-            {"username": "alice", "display_name": "Older", "profile_version": version},
-            datetime.now(UTC),
-        )
-
-    rejected = change(0)
-    with pytest.raises(dead_letters.InvalidRecord):
-        await profile.receive(database, rejected)
-    async with database() as session:
-        assert await session.get(transport.Inbox, (profile.GROUP, rejected.event_id)) is None
-    older = change(1)
-    await profile.receive(database, older)
-    await profile.receive(database, change(2))
-    assert await projection.cached(uid) == updated
-    async with database.begin() as session:
-        await session.execute(text("DELETE FROM public_profiles"))
-    await profile.receive(database, older)
-    assert await projection.cached(uid) is None
-    directory = Directory(profile.Identity(), projection)
-    await directory.reconcile()
-    await directory.reconcile()
-    assert await projection.cached(uid) == updated
-
-
-async def test_lookup_and_me_cannot_use_even_an_exact_stale_hit(api, app, users, cluster):
+async def test_lookup_and_me_cannot_use_even_an_exact_stale_hit(api, users, cluster):
     alice, bob = users
-    app.broker.consumers.pop(profile.GROUP)
     async with cluster.engines["profile"].begin() as connection:
-        # A previous owner, stale display names, and a now-unassigned name.
+        # Seed a previous owner, stale display names, and a now-unassigned name.
         await connection.execute(
             text("""
-                UPDATE public_profiles SET
-                    username=CASE WHEN username='alice' THEN 'released' ELSE 'alice' END,
-                    display_name='Stale' WHERE username IN ('alice','boris')
-            """)
+                INSERT INTO public_profiles(account_id,username,display_name,profile_version)
+                VALUES (:alice,'released','Stale',1),(:bob,'alice','Stale',1)
+            """),
+            {"alice": UUID(test_groups.account(alice)), "bob": UUID(test_groups.account(bob))},
         )
     assert (await api.get("me", headers=auth(alice))).json() == alice["profile"]
     path = "profiles/by-username/"
@@ -165,30 +119,6 @@ async def test_members_rechecks_access_after_profile_refresh(monkeypatch, api, u
 
     monkeypatch.setattr(chat.Directory, "refresh_members", remove_during_refresh)
     assert (await api.get(path, headers=auth(bob))).status_code == 404
-
-
-async def test_reassignment_events_can_arrive_in_reverse_owner_order(api, cluster, users):
-    alice, bob = [UUID(test_groups.account(user)) for user in users]
-    database = cluster.database("profile")
-    projection = SqlProjection(database)
-
-    def event(account, username, version):
-        return transport.Event(
-            uuid4(),
-            "identity.events.v1",
-            account,
-            "profile.changed",
-            {"username": username, "display_name": "Name", "profile_version": version},
-            datetime.now(UTC),
-        )
-
-    await profile.receive(database, event(alice, "alice", 12))
-    await profile.receive(database, event(bob, "alice", 2))
-    assert (await projection.cached(bob)).username == "alice"
-    await profile.receive(database, event(alice, "newname", 13))
-    await profile.receive(database, event(alice, "alice", 12))
-    assert (await projection.cached(alice)).username == "newname"
-    assert (await projection.cached(bob)).username == "alice"
 
 
 async def test_profile_change_notifies_each_active_peer_once_without_chat_events(
