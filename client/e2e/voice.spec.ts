@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { ChatList } from '../src/api/chat'
 import { button, field, find, register } from './chat'
@@ -7,19 +8,23 @@ import { openFixture } from './fixture'
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 
-async function openVoice(page: Page, enabled = true) {
+async function openVoice(page: Page, enabled = true, local = false, clip?: Buffer) {
   const first = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/chats')
   const notify = await openFixture(page)
   const list: ChatList = await (await first).json()
   const chat = list.items.find(row => row.chat_id === id(201))!
-  const capabilities = { ...list.capabilities, voice_transcription: enabled }
+  const capabilities = { ...list.capabilities, voice_transcription: enabled, local_voice_transcription: local }
+  const duration = clip ? await page.evaluate(async data => {
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
+    return (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes.buffer)).duration
+  }, clip.toString('base64')) : 30
   await page.route(url => url.pathname === '/v1/chats', route => route.fulfill({ json: { ...list, capabilities } }))
   const items = [false, true].map((voice, i) => ({
     kind: 'file', chat_id: chat.chat_id, sender_id: id(101), message_id: id(500 + i),
     created_seq: String(i + 7), updated_seq: String(i + 7), created_at: new Date().toISOString(),
     text: '', can_edit: false, can_delete: false, content_version: 1,
-    attachment: { asset_id: id(600 + i), name: 'voice.m4a', mime: 'audio/mp4', duration: 30,
-      size: 125, has_preview: false, height: null, width: null, voice },
+    attachment: { asset_id: id(600 + i), name: 'voice.m4a', mime: 'audio/mp4', duration,
+      size: clip?.length ?? 125, has_preview: false, height: null, width: null, voice },
   }))
   await page.route('**/v1/chats/*/messages', route => route.fulfill({ json: {
     membership_id: chat.membership_id, snapshot_seq: '8', has_more: false, items,
@@ -32,6 +37,57 @@ async function openVoice(page: Page, enabled = true) {
 test('Обычный аудиофайл и запись без разрешения на расшифровку остаются без кнопки', async ({ page }) => {
   await openVoice(page, false)
   await expect(button(page, 'Расшифровать')).toHaveCount(0)
+})
+
+test('Слабое устройство использует сервер без загрузки модели или аудио', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 2 }))
+  const events: string[] = []
+  page.on('request', request => {
+    if (/\/asr[/-]|\/attachment\?/.test(request.url())) events.push(request.url())
+  })
+  await openVoice(page, true, true)
+  await page.route('**/v1/messages/*/transcription', route => {
+    events.push(route.request().method())
+    return route.fulfill({ json: events.length === 1 ? { state: 'absent' } : { state: 'ready', text: 'Текст сервера' } })
+  })
+  await button(page, 'Расшифровать').click()
+  await expect(page.getByText('Текст сервера', { exact: true })).toBeVisible()
+  expect(events).toEqual(['GET', 'POST'])
+})
+
+test('Кнопка запускает локальный TinyASR, повторное открытие проверяет права без нового вычисления', async ({ page }) => {
+  const path = process.env.SIMPLECHAT_E2E_ASR_CLIP
+  test.skip(!path, 'Requires a synthetic M4A and a web build with local TinyASR')
+  const clip = readFileSync(path!)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 })
+    Object.defineProperty(navigator, 'deviceMemory', { value: 8 })
+  })
+  const calls: string[] = []
+  const models: string[] = []
+  page.on('request', request => {
+    if (request.url().endsWith('/asr/model.tzf.gz')) models.push(request.method())
+  })
+  await openVoice(page, true, true, clip)
+  await page.route('**/v1/messages/*/attachment?variant=content', route => {
+    expect(route.request().headers()['x-membership-id']).toBe(id(301))
+    calls.push('audio')
+    return route.fulfill({ body: clip, contentType: 'audio/mp4', headers: { 'Content-Length': String(clip.length) } })
+  })
+  await page.route('**/v1/messages/*/transcription', route => {
+    calls.push(route.request().method())
+    return route.fulfill({ json: { state: 'absent' } })
+  })
+  const result = page.getByText('Распознано на устройстве, возможны ошибки', { exact: true })
+  expect(models).toEqual([])
+  await button(page, 'Расшифровать').click()
+  await expect(result).toBeVisible({ timeout: 30000 })
+  await button(page, 'Свернуть расшифровку').click()
+  await expect(result).toHaveCount(0)
+  await button(page, 'Расшифровать').click()
+  await expect(result).toBeVisible()
+  expect(calls).toEqual(['GET', 'audio', 'GET', 'GET'])
+  expect(models).toEqual(['GET'])
 })
 
 test('Текст открывается по кнопке, сворачивается и не попадает в локальное хранилище', async ({ page }) => {
@@ -180,6 +236,17 @@ test('Голосовые сообщения — удержание, отмена
   const suffix = randomBytes(6).toString('hex')
   const peer = 'boris_' + suffix
   const bob = await browser.newPage({ baseURL, ignoreHTTPSErrors: true, serviceWorkers: 'block' })
+  const local = process.env.SIMPLECHAT_E2E_LOCAL_TRANSCRIPTION === '1'
+  if (local) {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 })
+      Object.defineProperty(navigator, 'deviceMemory', { value: 8 })
+    })
+  }
+  if (process.env.SIMPLECHAT_E2E_TRANSCRIPTION === '1') {
+    // Force a real server fallback, then let the other client reuse the result.
+    await bob.addInitScript(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 2 }))
+  }
   // Keep the browser's real recorder and container. No microphone or real speech.
   await page.addInitScript(() => {
     let graph: AudioContext
@@ -298,6 +365,20 @@ test('Голосовые сообщения — удержание, отмена
     await expect(button(bob, 'Пауза')).toBeVisible()
     await expect(button(bob, play)).toBeVisible()
     await expect(bob.getByTestId('message-history').getByText('Мой черновик', { exact: true })).toBeVisible()
+    if (local) {
+      await page.bringToFront()
+      const methods: string[] = []
+      page.on('request', request => {
+        if (request.url().endsWith('/transcription')) methods.push(request.method())
+      })
+      const model = page.waitForResponse(response => response.url().endsWith('/asr/model.tzf.gz') && response.ok())
+      await button(page, 'Расшифровать').click()
+      await model
+      await expect(page.getByText('Речь не распознана', { exact: true })).toBeVisible()
+      expect(methods).toEqual(['GET', 'GET'])
+      await button(page, 'Свернуть расшифровку').click()
+      await bob.bringToFront()
+    }
     if (process.env.SIMPLECHAT_E2E_TRANSCRIPTION === '1') {
       // The test recorder emits silence. A no_speech result is cacheable too.
       const read = (owner: Page) => owner.waitForResponse(async response =>
@@ -313,7 +394,7 @@ test('Голосовые сообщения — удержание, отмена
       await page.bringToFront()
       await expect(button(page, 'Свернуть расшифровку')).toHaveCount(0)
       const [second] = await Promise.all([read(page), button(page, 'Расшифровать').click()])
-      expect(second.request().method()).toBe('POST')
+      if (local) expect(second.request().method()).toBe('GET')
       expect(await second.json()).toEqual(result)
       await expect(page.getByText(label, { exact: true })).toBeVisible()
     }

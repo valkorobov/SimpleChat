@@ -221,7 +221,13 @@ async def inbox_service(cluster, rpc):
             "SIMPLECHAT_INBOX_SNAPSHOT": os.getenv("SIMPLECHAT_INBOX_SNAPSHOT", "v1"),
             **{
                 "SIMPLECHAT_" + key: os.getenv("SIMPLECHAT_" + key, "0")
-                for key in ("SAVED_MESSAGES", "FORWARDING", "VOICE_MESSAGES", "VOICE_TRANSCRIPTION")
+                for key in (
+                    "SAVED_MESSAGES",
+                    "FORWARDING",
+                    "VOICE_MESSAGES",
+                    "VOICE_TRANSCRIPTION",
+                    "LOCAL_TRANSCRIPTION",
+                )
             },
         }
         async with _binary("inbox", cluster.go_inbox_url, config) as (proxy, _):

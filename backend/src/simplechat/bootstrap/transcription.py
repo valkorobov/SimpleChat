@@ -39,7 +39,8 @@ def check_enabled() -> None:
 
 
 def check_public(request: Request) -> None:
-    check_enabled()
+    if request.method != "GET" or os.getenv("SIMPLECHAT_LOCAL_TRANSCRIPTION") != "1":
+        check_enabled()
     if request.query_params or len(request.headers.getlist("x-membership-id")) > 1:
         raise AppError("invalid_request", 422)
 
@@ -60,7 +61,9 @@ def public(
         session: Session = Depends(passive),
     ) -> VoiceTranscription:
         limits.transcript_reads.charge(session.account_id.bytes)
-        result = await queue.status(session.account_id, membership_id, message_id)
+        result = await queue.status(
+            session.account_id, membership_id, message_id, include_result=enabled()
+        )
         return VoiceTranscription.model_validate(result)
 
     @router.post(

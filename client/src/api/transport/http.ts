@@ -35,7 +35,7 @@ export type RequestOptions = {
   signal?: AbortSignal;
   sessionId?: string;
   activity?: boolean;
-  binary?: boolean | 'image';
+  binary?: boolean | 'image' | 'voice';
 };
 
 export class ApiError extends Error {
@@ -209,6 +209,17 @@ export class Transport {
         const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
         if (mime !== 'image/png' && mime !== 'image/jpeg') throw new ApiError(0, 'invalid_image');
         return { mime, data: await response.arrayBuffer() } satisfies ImageBytes as T;
+      }
+      if (options.binary === 'voice') {
+        const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        const length = Number(response.headers.get('content-length'));
+        if (response.status !== 200 || mime !== 'audio/mp4' || !Number.isInteger(length) ||
+            length < 12 || length >= 4 * 1024 ** 2) throw new ApiError(422, 'invalid_voice');
+        const audio = await response.arrayBuffer();
+        if (audio.byteLength !== length || new DataView(audio).getUint32(4) !== 0x66747970) {
+          throw new ApiError(422, 'invalid_voice');
+        }
+        return audio as T;
       }
       if (options.binary) return await response.blob() as T;
       return response.status === 204 ? undefined as T : await response.json();

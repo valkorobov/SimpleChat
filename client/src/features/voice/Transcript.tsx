@@ -2,7 +2,7 @@ import { ChevronUp, TextQuote } from 'lucide-react-native'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { Platform, Pressable, StyleSheet, View, type ViewInstance } from 'react-native'
 import type { Message } from '../../api/chat'
-import type { Transcriptions } from '../../sync/transcription'
+import type { Transcriptions, TranscriptionMode } from '../../sync/transcription'
 import { AppText, StatusText } from '../../ui/controls'
 import { getCopyText } from '../../ui/interactions'
 import { space, target } from '../../ui/metrics'
@@ -15,6 +15,9 @@ type Viewport = RefObject<ViewInstance | null>
 
 const status = {
   checking: 'Проверяем…',
+  local: 'Распознаём на устройстве…',
+  local_failed: 'Не удалось распознать на устройстве',
+  server: 'Обращаемся к серверу…',
   queued: 'В очереди',
   running: 'Расшифровываем…',
   failed: 'Не удалось расшифровать',
@@ -33,7 +36,7 @@ function Action({ label, press }: { label: string; press: () => void }) {
   </Pressable>
 }
 
-function TextResult({ text, onExpand }: { text: string; onExpand: () => void }) {
+function TextResult({ text, local, onExpand }: { text: string; local?: boolean; onExpand: () => void }) {
   const [full, setFull] = useState(false)
   const [copied, setCopied] = useState<string>()
   const copy = getCopyText()
@@ -43,7 +46,9 @@ function TextResult({ text, onExpand }: { text: string; onExpand: () => void }) 
   const long = text.length > preview.length
   return <>
     <AppText selectable>{long && !full ? preview.trimEnd() + '…' : text}</AppText>
-    <AppText variant="caption" tone="secondary">Автоматическая расшифровка, возможны ошибки</AppText>
+    <AppText variant="caption" tone="secondary">
+      {local ? 'Распознано на устройстве, возможны ошибки' : 'Автоматическая расшифровка, возможны ошибки'}
+    </AppText>
     {long && <Action label={full ? 'Показать меньше' : 'Показать полностью'} press={() => {
       if (!full) onExpand()
       setFull(!full)
@@ -55,8 +60,9 @@ function TextResult({ text, onExpand }: { text: string; onExpand: () => void }) 
   </>
 }
 
-function Panel({ reader, online, viewport, onExpand }: {
+function Panel({ reader, online, mode, viewport, onExpand }: {
   reader: ReturnType<Transcriptions['reader']>; online: boolean; viewport?: Viewport; onExpand: () => void
+  mode?: TranscriptionMode
 }) {
   const { colors } = useTheme()
   const node = useRef<ViewInstance>(null)
@@ -72,8 +78,11 @@ function Panel({ reader, online, viewport, onExpand }: {
     })
   }, [reader, active, viewport])
   const label = value ? 'Свернуть расшифровку' : 'Расшифровать'
-  const hint = online ? 'На сервере SimpleChat' : 'Нужно подключение к сети'
-  const retry = value?.state === 'offline' || value?.state === 'absent' || (value?.state === 'failed' && value.retry)
+  const where = mode === 'device' ? 'На устройстве' : 'На устройстве или сервере SimpleChat'
+  const hint = !online ? 'Нужно подключение к сети' : mode === 'server' ? 'На сервере SimpleChat'
+    : Platform.OS === 'web' ? where + ' · модель ≈34 МБ' : where
+  const retry = value?.state === 'offline' || value?.state === 'absent' || value?.state === 'local_failed' ||
+    (value?.state === 'failed' && value.retry)
   return <View style={styles.panel} collapsable={false} ref={node}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={!value ? hint : undefined}
       accessibilityState={{ expanded: !!value }} disabled={!value && !active}
@@ -87,7 +96,7 @@ function Panel({ reader, online, viewport, onExpand }: {
       </View>
     </Pressable>
     {value && !online && <AppText variant="caption" tone="secondary">{hint}</AppText>}
-    {value && active && (value.state === 'ready' ? <TextResult text={value.text} onExpand={onExpand} /> : <>
+    {value && active && (value.state === 'ready' ? <TextResult text={value.text} local={value.local} onExpand={onExpand} /> : <>
       <StatusText variant="callout">{status[value.state]}</StatusText>
       {(value.state === 'queued' || value.state === 'running') &&
         <AppText variant="caption" tone="secondary">Можно вернуться позже</AppText>}
@@ -97,13 +106,14 @@ function Panel({ reader, online, viewport, onExpand }: {
 }
 
 export function Transcript({ row, viewport, onExpand }: { row: Message; viewport?: Viewport; onExpand: () => void }) {
-  const { chat, transcriptions, canTranscribe } = useChats()
+  const { chat, transcriptions, transcriptionMode, canTranscribe } = useChats()
   const chatId = chat?.chat_id
   const membership = chat?.membership_id
   const reader = useMemo(() => transcriptions && chatId === row.chat_id && membership
-    ? transcriptions.reader({ chat_id: chatId, membership_id: membership }, row.message_id) : undefined,
-  [transcriptions, chatId, membership, row.chat_id, row.message_id])
-  return reader && <Panel reader={reader} online={canTranscribe} viewport={viewport} onExpand={onExpand} />
+    ? transcriptions.reader({ chat_id: chatId, membership_id: membership }, row.message_id, row.attachment?.duration ?? 0)
+    : undefined, [transcriptions, chatId, membership, row.chat_id, row.message_id, row.attachment?.duration])
+  return reader && <Panel reader={reader} online={canTranscribe} mode={transcriptionMode}
+    viewport={viewport} onExpand={onExpand} />
 }
 
 const styles = StyleSheet.create({

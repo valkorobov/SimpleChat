@@ -8,7 +8,8 @@ import {
   type Chat, type ChatList, type History, type Message, type MessageAction, type MessageContext,
 } from '../api/chat';
 import { api, ApiError, watchEvents, type Session } from '../api/transport';
-import { transcribe } from '../api/media';
+import { transcribe, voiceBytes } from '../api/media';
+import { recognizeLocal, supportsLocal } from '../platform/transcription';
 import { profileKey, profileQuery } from '../api/profile';
 import { acceptInvite, chatCommands, createGroup, incomingInvites } from '../api/groups';
 import { catchUp, prependHistory, readContext } from './catchUp';
@@ -22,7 +23,7 @@ import { TypingTracker } from './typing';
 import { eligible, PresenceTracker } from './presence';
 import { canOpenPush, type ChatHint } from './push';
 import { ReactionQueue } from './reactions';
-import { Transcriptions } from './transcription';
+import { transcriptionMode, Transcriptions } from './transcription';
 import { ReplyCache } from './replies';
 import { applyRead, mergeChatList, ReadPositions } from './read';
 import { strings } from './strings';
@@ -222,13 +223,20 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     item.chat_id === chat.chat_id && item.membership_id === chat.membership_id);
   const writable = (chat: Chat) => current(controller.signal) && ready(chat) &&
     chats().some(row => row.membership_id === chat.membership_id && !row.blocked);
-  const transcriptions = new Transcriptions((id, message, signal, body) => {
+  const voiceMode = () => transcriptionMode(client.getQueryData<ChatList>(listKey)?.capabilities);
+  function voiceSignal(id: string, signal: AbortSignal, operation: 'server' | 'device' | 'check') {
     const chat = chats().find(row => row.membership_id === id && row.chat_id === selected);
-    if (!chat || !ready(chat) || !current(controller.signal) || !foreground || !online() ||
-      client.getQueryData<ChatList>(listKey)?.capabilities?.voice_transcription !== true) {
-      return Promise.reject(new ApiError(409, 'stale_membership'));
+    const mode = voiceMode();
+    if (!chat || !ready(chat) || !current(controller.signal) || !foreground || !online() || !mode ||
+      (operation !== 'check' && mode !== 'hybrid' && mode !== operation)) {
+      throw new ApiError(409, 'stale_membership');
     }
-    return transcribe(sessionId, id, message, AbortSignal.any([signal, memberSignal(id)]), body);
+    return AbortSignal.any([signal, memberSignal(id), controller.signal]);
+  }
+  const transcriptions = new Transcriptions((id, message, signal, body) =>
+    transcribe(sessionId, id, message, voiceSignal(id, signal, body ? 'server' : 'check'), body), {
+    mode: voiceMode, supports: supportsLocal, recognize: recognizeLocal,
+    audio: (id, message, signal) => voiceBytes(sessionId, id, message, voiceSignal(id, signal, 'device')),
   });
 
   async function context(chat: Chat, target: string, visit?: AbortSignal): Promise<MessageContext> {
@@ -592,6 +600,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
 
   async function syncList(signal: AbortSignal) {
     const before = chats();
+    const previousMode = voiceMode();
     const checked = Date.now();
     let request: AbortSignal | undefined;
     const page = await client.fetchQuery({
@@ -610,7 +619,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     // When a foreground refresh and a push tap share one query, its initiator
     // reconciles removed memberships before either caller opens any history.
     if (!request) return rows;
-    if (!page.capabilities?.voice_transcription) transcriptions.forget();
+    if (previousMode !== transcriptionMode(page.capabilities)) transcriptions.forget();
     if (boot) {
       rechecking = !foreground || !online();
       // Use the entire list, including inactive chats whose queries were GC'd.
@@ -935,7 +944,7 @@ function createSync(client: QueryClient, accountId: string, sessionId: string, r
     function activate(active: boolean) {
       if (foreground === active) return;
       foreground = active;
-      if (!controller.signal.aborted && client.getQueryData<ChatList>(listKey)?.capabilities?.voice_transcription) render();
+      if (!controller.signal.aborted && voiceMode()) render();
       if (active) {
         justOpened = true;
         connect();
@@ -1314,7 +1323,8 @@ export function useChat(session: Session, selectedId?: string) {
     checkOrigin: sync.checkOrigin, forward: sync.forward, transfer: sync.latestTransfer(chat?.membership_id),
     dismissTransfer: sync.dismissTransfer, retryTransfer: sync.retryTransfer,
     voiceEnabled: list.data?.capabilities?.voice_messages === true,
-    transcriptions: !locked && list.data?.capabilities?.voice_transcription === true ? sync.transcriptions : undefined,
+    transcriptionMode: transcriptionMode(list.data?.capabilities),
+    transcriptions: !locked && transcriptionMode(list.data?.capabilities) ? sync.transcriptions : undefined,
     canTranscribe: sync.foreground && sync.online(),
     chats, chat, presence: sync.presence, typing: sync.typing, securitySelected, system: list.data?.system, avatar: list.data?.own_avatar_id,
     loadingChats: list.isPending, chatsError, callRevision: sync.callRevision, videoCalls: sync.videoCalls,

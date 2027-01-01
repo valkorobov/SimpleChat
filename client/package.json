@@ -8,11 +8,13 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "asr:web": "bash asr/build.sh web",
+    "asr:ios": "bash asr/build.sh ios",
     "start": "node prepare-effects.mjs && expo start",
     "web": "node prepare-effects.mjs && expo start --web",
     "ios": "expo run:ios",
     "build:web": "node prepare-effects.mjs && expo export --platform web",
-    "export:ios": "expo export --platform ios --output-dir dist-ios",
+    "export:ios": "EXPO_PUBLIC_FOLDER=public-ios expo export --platform ios --output-dir dist-ios",
     "generate": "openapi-typescript ../contracts/openapi.json -o src/api/generated/schema.ts",
     "check:api": "pnpm generate --check",
     "typecheck": "tsc --noEmit",

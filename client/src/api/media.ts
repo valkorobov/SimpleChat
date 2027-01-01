@@ -6,6 +6,12 @@ type Schema = components['schemas']
 export type Ticket = Schema['Grant']
 export type VoiceTranscription = Schema['VoiceTranscription']
 
+export function voiceBytes(sessionId: string, membershipId: string, messageId: string, signal: AbortSignal) {
+  return api.request<ArrayBuffer>(`/messages/${encodeURIComponent(messageId)}/attachment?variant=content`, {
+    sessionId, signal, headers: { 'X-Membership-Id': membershipId }, binary: 'voice',
+  })
+}
+
 export function transcribe(sessionId: string, membershipId: string, messageId: string, signal: AbortSignal,
   body?: Schema['TranscriptionRequest']) {
   return api.request<VoiceTranscription>(`/messages/${encodeURIComponent(messageId)}/transcription`, {

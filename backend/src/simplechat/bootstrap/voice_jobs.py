@@ -196,12 +196,18 @@ class VoiceJobs:
         async with _transaction(self.database) as db:
             await db.execute(delete(Job).where(Job.state.in_(PENDING)))
 
-    async def status(self, account: UUID, membership: UUID, message: UUID) -> dict[str, object]:
+    async def status(
+        self, account: UUID, membership: UUID, message: UUID, *, include_result: bool
+    ) -> dict[str, object]:
         async with _transaction(self.database) as db:
             await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             audio = await _audio(db, message, account, membership)
             if not audio:
                 raise AppError("transcription_not_found", 404)
+            # Local-only readers still need fresh authorization, even when they
+            # hold a transcript in memory. Keep previous server results private.
+            if not include_result:
+                return {"state": "absent"}
             return _view(await db.get(Job, message), audio, SystemClock().now())
 
     async def request(

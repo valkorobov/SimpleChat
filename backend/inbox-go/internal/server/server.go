@@ -52,10 +52,11 @@ func New(ctx context.Context, monitor *shared.Monitor) (*Server, error) {
 	s := &Server{
 		monitor: monitor, diagnostics: probe.New(),
 		caps: snapshot.Capabilities{
-			SavedMessages:      os.Getenv("SIMPLECHAT_SAVED_MESSAGES") == "1",
-			Forwarding:         os.Getenv("SIMPLECHAT_FORWARDING") == "1",
-			VoiceMessages:      os.Getenv("SIMPLECHAT_VOICE_MESSAGES") == "1",
-			VoiceTranscription: os.Getenv("SIMPLECHAT_VOICE_TRANSCRIPTION") == "1",
+			SavedMessages:           os.Getenv("SIMPLECHAT_SAVED_MESSAGES") == "1",
+			Forwarding:              os.Getenv("SIMPLECHAT_FORWARDING") == "1",
+			VoiceMessages:           os.Getenv("SIMPLECHAT_VOICE_MESSAGES") == "1",
+			VoiceTranscription:      os.Getenv("SIMPLECHAT_VOICE_TRANSCRIPTION") == "1",
+			LocalVoiceTranscription: os.Getenv("SIMPLECHAT_LOCAL_TRANSCRIPTION") == "1",
 		},
 	}
 	switch os.Getenv("SIMPLECHAT_INBOX_SNAPSHOT") {

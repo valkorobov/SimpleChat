@@ -1,0 +1,11 @@
+SimpleChat uses the following components for local speech recognition.
+
+TinyASR engine (Apache-2.0) from tinyasr-server
+https://github.com/alesha-pro/tinyasr-server/tree/2e45ef69587fa4644ea64aba48ce5c7b118be7d7/crates/tinyasr
+See LICENSE and tinyasr-server.NOTICE in this directory.
+
+TinyASR-RU-IT, by alesha-pro, derived from Telegram Messenger's TinyASR (Apache-2.0)
+https://huggingface.co/alesha-pro/TinyASR-RU-IT/tree/f485418f3326d2b9c07fa233f4f529b9678b3b40
+
+Silero VAD (MIT, see Silero.LICENSE)
+https://huggingface.co/TelegramMessenger/TinyASR/tree/688bb321efd4609a4ff1378647faba0a6ce4e48e/models

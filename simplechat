@@ -16,7 +16,8 @@ fi
 chat_read=0
 session=0
 transcription=0
-switches='SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|PROFILE_OWNER|VOICE_TRANSCRIPTION|TRANSCRIPTION_WORKER|TRANSCRIPTION_PUBLISH)'
+local_asr=0
+switches='SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|PROFILE_OWNER|VOICE_TRANSCRIPTION|LOCAL_TRANSCRIPTION|TRANSCRIPTION_WORKER|TRANSCRIPTION_PUBLISH)'
 if env | grep -Eq "^${switches}=" ||
    { [ -f backend/.env ] && grep -Eq "$switches" backend/.env; }; then
   selected_profiles=$(node -e '
@@ -26,11 +27,13 @@ if env | grep -Eq "^${switches}=" ||
     const asr = owner("SIMPLECHAT_VOICE_TRANSCRIPTION") || "0";
     const worker = owner("SIMPLECHAT_TRANSCRIPTION_WORKER") || asr;
     const publish = owner("SIMPLECHAT_TRANSCRIPTION_PUBLISH") || asr;
-    if (![asr, worker, publish].every(flag => ["0", "1"].includes(flag)) ||
+    const local = owner("SIMPLECHAT_LOCAL_TRANSCRIPTION") || publish;
+    if (![asr, worker, publish, local].every(flag => ["0", "1"].includes(flag)) ||
         (publish === "1" && asr !== "1") ||
         (asr === "1" && (worker !== "1" || (owner("SIMPLECHAT_FILES_OWNER") || "file-delivery") !== "file-delivery")))
       throw Error("Invalid voice transcription configuration");
     if (worker === "1") console.log("transcription");
+    if (local === "1") console.log("local-asr");
     if (!["profile", "identity"].includes(owner("SIMPLECHAT_PROFILE_OWNER") || "profile"))
       throw Error("Invalid SIMPLECHAT_PROFILE_OWNER");
     if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
@@ -54,6 +57,7 @@ if env | grep -Eq "^${switches}=" ||
   case "$selected_profiles" in *chat-read*) chat_read=1 ;; esac
   case "$selected_profiles" in *session*) session=1 ;; esac
   case "$selected_profiles" in *transcription*) transcription=1 ;; esac
+  case "$selected_profiles" in *local-asr*) local_asr=1 ;; esac
   case "$selected_profiles" in *split-pool*) export SIMPLECHAT_IDENTITY_POOL_SIZE=7 ;; esac
 fi
 
@@ -193,6 +197,7 @@ case "${1:-up}" in
     prepare_env
     use_telemetry
     frontend install --frozen-lockfile
+    if [ "$local_asr" = 1 ]; then frontend run asr:web; fi
     frontend run build:web
     start_stack web
     printf '%s\n' "SimpleChat — https://localhost:${SIMPLECHAT_WEB_PORT:-8443}" 'Для двух тестовых приглашений выполните ./simplechat invites'

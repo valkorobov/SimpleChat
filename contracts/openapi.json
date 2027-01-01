@@ -563,6 +563,17 @@
             ],
             "title": "Forwarding"
           },
+          "local_voice_transcription": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Voice Transcription"
+          },
           "replies": {
             "title": "Replies",
             "type": "boolean"

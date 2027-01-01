@@ -1,0 +1,15 @@
+[package]
+name = "simplechat-asr"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# build.sh stages the verified server's engine in a temporary build directory.
+[dependencies]
+tinyasr = { path = "tinyasr" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

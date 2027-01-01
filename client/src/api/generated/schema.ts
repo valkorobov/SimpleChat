@@ -2005,6 +2005,8 @@ export interface components {
         ChatCapabilities: {
             /** Forwarding */
             forwarding?: boolean | null;
+            /** Local Voice Transcription */
+            local_voice_transcription?: boolean | null;
             /** Replies */
             replies: boolean;
             /** Saved Messages */

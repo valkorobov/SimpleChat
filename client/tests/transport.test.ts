@@ -502,3 +502,25 @@ test('typing is negotiated, does not trigger HTTP resync and cannot cross socket
   assert.deepEqual(sent.map(data => JSON.parse(data)),
     [{ v: 1, type: 'typing', chat_id: signal.chat_id, membership_id: 'own', active: true }]);
 });
+
+test('the recognizer receives only bounded full M4A attachments from the active session', async t => {
+  const audio = Uint8Array.of(0, 0, 0, 12, 102, 116, 121, 112, 77, 52, 65, 32);
+  let length = audio.byteLength;
+  let mime = 'audio/mp4';
+  const { api } = environment(t, 'ios', (path, request) => {
+    if (path === '/v1/sessions') return Response.json(grant);
+    assert.equal(request.headers.get('authorization'), 'Bearer access-1');
+    assert.equal(request.headers.get('x-session-id'), session.session_id);
+    return new Response(audio, { headers: { 'content-type': mime, 'content-length': String(length) } });
+  });
+  await api.login(login);
+  const read = () => api.request<ArrayBuffer>('/messages/1/attachment?variant=content', { binary: 'voice' });
+  assert.deepEqual(new Uint8Array(await read()), audio);
+  for (length of [0, 24, 4 * 1024 ** 2]) await assert.rejects(read(), { code: 'invalid_voice' });
+  length = audio.byteLength;
+  mime = 'audio/mpeg';
+  await assert.rejects(read(), { code: 'invalid_voice' });
+  mime = 'audio/mp4';
+  audio[4] = 0;
+  await assert.rejects(read(), { code: 'invalid_voice' });
+});

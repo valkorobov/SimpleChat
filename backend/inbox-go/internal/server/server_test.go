@@ -225,7 +225,7 @@ func TestCacheOffline(t *testing.T) {
 }
 
 func TestCapabilitiesAndCacheWriteFailure(t *testing.T) {
-	s, f, c := fixture(t, savedV2, savedV2, savedV2, savedV2)
+	s, f, c := fixture(t, savedV2, savedV2, savedV2, savedV2, savedV2, savedV2)
 	c.writeErr = errors.New("offline")
 	f.system = `{"kind":"login","id":9,"created_at":"2026-01-01T00:00:00Z","count":1,"unread_count":1,"private":"hidden-value"}`
 	enabled := snapshot.Capabilities{SavedMessages: true, Forwarding: true, VoiceMessages: true}
@@ -239,6 +239,9 @@ func TestCapabilitiesAndCacheWriteFailure(t *testing.T) {
 		{enabled, "", map[string]bool{"replies": true, "forwarding": true, "voice_messages": true}, 0},
 		{snapshot.Capabilities{}, "?include_saved=yes", map[string]bool{"replies": true}, 1},
 		{snapshot.Capabilities{VoiceTranscription: true}, "?include_saved=yes", map[string]bool{"replies": true, "voice_transcription": true}, 1},
+		{snapshot.Capabilities{LocalVoiceTranscription: true}, "", map[string]bool{"replies": true, "local_voice_transcription": true}, 0},
+		{snapshot.Capabilities{VoiceTranscription: true, LocalVoiceTranscription: true}, "",
+			map[string]bool{"replies": true, "voice_transcription": true, "local_voice_transcription": true}, 0},
 	} {
 		s.caps = tc.caps
 		body := get(t, s, "/v1/chats"+tc.query, 200)
@@ -251,7 +254,7 @@ func TestCapabilitiesAndCacheWriteFailure(t *testing.T) {
 			t.Fatalf("unexpected public list %s", body)
 		}
 	}
-	if c.writes != 4 || f.resolves != 4 {
+	if c.writes != 6 || f.resolves != 6 {
 		t.Error("wrong number of attempts")
 	}
 }

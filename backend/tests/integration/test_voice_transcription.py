@@ -23,8 +23,10 @@ admin = test_api.admin
 
 
 @pytest.fixture(autouse=True)
-def configured(monkeypatch):
-    monkeypatch.setenv("SIMPLECHAT_VOICE_TRANSCRIPTION", "1")
+def configured(monkeypatch, request):
+    server, local = getattr(request, "param", ("1", "0"))
+    monkeypatch.setenv("SIMPLECHAT_VOICE_TRANSCRIPTION", server)
+    monkeypatch.setenv("SIMPLECHAT_LOCAL_TRANSCRIPTION", local)
     monkeypatch.setenv("SIMPLECHAT_SAVED_MESSAGES", "1")
     monkeypatch.setenv("SIMPLECHAT_FORWARDING", "1")
     monkeypatch.setenv("SIMPLECHAT_TRANSCRIPTION_RPC_KEY", secrets.token_hex(32))
@@ -86,6 +88,31 @@ async def voice(chat_admin, api, actor, chat, kind="voice"):
     return f"messages/{message}/transcription", asset
 
 
+@pytest.mark.parametrize("configured", [("0", "1")], indirect=True)
+async def test_local_only_checks_access_without_queue_or_server_result(
+    api, users, admin, chat_admin, worker
+):
+    alice, bob = users
+    chat = await group(api, alice)
+    member = membership(bob, await join(api, alice, chat, bob))
+    path, _ = await voice(chat_admin, api, alice, chat)
+    caps = (await api.get("chats", headers=auth(bob))).json()["capabilities"]
+    assert caps["local_voice_transcription"] and "voice_transcription" not in caps
+    check = await api.get(path, headers=member)
+    assert check.status_code == 200 and check.json() == {"state": "absent"}
+    assert check.headers["cache-control"] == "private, no-store"
+    assert (await api.get(path, headers=membership(admin, chat))).status_code == 404
+    assert (await api.get(path, headers=membership(bob, chat))).status_code == 409
+    assert (await api.get(path, headers=auth(bob))).status_code == 422
+    assert (await api.post(path, headers=member, json={})).status_code == 404
+    await worker("claim", {}, 404)
+    assert not await chat_admin.fetchval("SELECT count(*) FROM voice_transcriptions")
+    owner = membership(alice, chat)
+    assert (await api.delete(path.removesuffix("/transcription"), headers=owner)).status_code == 200
+    assert (await api.get(path, headers=member)).status_code == 404
+
+
+@pytest.mark.parametrize("configured", [("1", "0"), ("1", "1")], indirect=True)
 async def test_two_readers_share_one_job_without_disclosing_requester_or_changing_chat(
     api, users, admin, chat_admin, worker, monkeypatch
 ):
@@ -96,10 +123,14 @@ async def test_two_readers_share_one_job_without_disclosing_requester_or_changin
     path, asset = await voice(chat_admin, api, alice, chat)
     caps = (await api.get("chats", headers=auth(bob))).json()["capabilities"]
     assert caps["voice_transcription"] and "voice_messages" not in caps
+    assert caps.get("local_voice_transcription", False) == (
+        os.environ["SIMPLECHAT_LOCAL_TRANSCRIPTION"] == "1"
+    )
     history = f"chats/{chat['chat_id']}/messages"
     before = (await api.get(history, headers=member)).json()
     assert (await api.get(path, headers=member)).json() == {"state": "absent"}
     assert (await api.post(path, headers=member, json={"asset_id": str(asset)})).status_code == 422
+    assert (await api.post(path, headers=member, json={"text": "Подмена"})).status_code == 422
     assert (await api.post(path + "?model=other", headers=member, json={})).status_code == 422
     duplicate = [*member.items(), ("X-Membership-Id", str(uuid4()))]
     assert (await api.get(path, headers=duplicate)).status_code == 422
@@ -143,6 +174,10 @@ async def test_two_readers_share_one_job_without_disclosing_requester_or_changin
     assert (await api.get(history, headers=member)).json() == before
     assert (await api.post(path, headers=membership(admin, chat), json={})).status_code == 404
     monkeypatch.setenv("SIMPLECHAT_VOICE_TRANSCRIPTION", "0")
+    monkeypatch.setenv("SIMPLECHAT_LOCAL_TRANSCRIPTION", "1")
+    assert (await api.get(path, headers=member)).json() == {"state": "absent"}
+    assert (await api.post(path, headers=member, json={})).status_code == 404
+    monkeypatch.setenv("SIMPLECHAT_LOCAL_TRANSCRIPTION", "0")
     assert (await api.get(path, headers=member)).status_code == 404
     monkeypatch.setenv("SIMPLECHAT_VOICE_TRANSCRIPTION", "1")
     assert (await api.delete(path.removesuffix("/transcription"), headers=owner)).status_code == 200

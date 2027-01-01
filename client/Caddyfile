@@ -33,6 +33,13 @@ https://localhost:8443 {
 	handle /v1/* {
 		reverse_proxy api:8000
 	}
+	@asr path /asr-worker.js /asr/*
+	handle @asr {
+		root * /srv
+		header Cache-Control "no-cache"
+		header X-Content-Type-Options nosniff
+		file_server
+	}
 	@push path /sw.js /manifest.webmanifest /icons/*
 	handle @push {
 		root * /srv
