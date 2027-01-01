@@ -1,0 +1,8 @@
+# Only the disposable project publishes the aggregate RPC counters on loopback.
+services:
+  realtime:
+    environment:
+      LOAD_PROBE_TOKEN: ${LOAD_PROBE_TOKEN:?use presence_pilot.py}
+    command: ["python", "/tmp/presence_probe.py"]
+    volumes: ["../ops/load/presence_probe.py:/tmp/presence_probe.py:ro"]
+    ports: ["127.0.0.1::8000"]

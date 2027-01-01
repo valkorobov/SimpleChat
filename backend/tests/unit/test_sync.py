@@ -418,17 +418,3 @@ async def test_renewals_limit_every_request_to_500_ids() -> None:
     batches = {renewals.submit(sid) for sid in ids}
     assert set.union(*await asyncio.gather(*batches)) == ids
     assert sorted(len(call.args[0]) for call in service.renew.await_args_list) == [1, 500, 500]
-
-
-async def test_all_renewals_in_a_batch_share_one_timestamp_and_cutoff() -> None:
-    from datetime import UTC, datetime
-
-    from simplechat.presence.application.ports import PresenceStore
-    from simplechat.presence.application.use_cases import LEASE, PresenceService
-
-    now = datetime.now(UTC)
-    store = create_autospec(PresenceStore, instance=True)
-    store.renew_many.return_value = {CHAT}
-    service = PresenceService(store, Mock(), Mock(), Mock(now=lambda: now))
-    assert await service.renew({CHAT, OTHER}) == {CHAT}
-    store.renew_many.assert_awaited_once_with({CHAT, OTHER}, now, now - LEASE)

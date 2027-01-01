@@ -1,0 +1,5 @@
+# Only for the disposable, loopback-only project in presence_compat.py.
+services:
+  presence:
+    ports: ["127.0.0.1::8000"]
+    healthcheck: {start_interval: 1s}

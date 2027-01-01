@@ -137,6 +137,8 @@
 
 [Chat Write](docs/backend-migration.md#chat-write) на Go запускается автоматически и обслуживает отправку, правку, удаление и реакции. Python `chat` нужен для управления чатами, загрузок, внутренних запросов и доставки событий. Чтение по умолчанию остаётся у него, отдельно можно включить [Chat Read](docs/backend-migration.md#пилот-chat-read) на Go.
 
+[Presence](docs/backend-migration.md#presence-на-go) собирается только на Go. Для обновления одного сервиса на работающей установке выполните `./simplechat presence-up`. Realtime продолжает обслуживать открытые WebSocket. Формат ключей Redis и таблица визитов сохраняются.
+
 [Profile](docs/backend-migration.md#profile-на-go) собирается только на Go. Для обновления одного сервиса на работающем стеке выполните `./simplechat profile-up`. База каталога и смещения Kafka сохраняются. [Сравнение на Raspberry Pi](ops/load/REPORT.md#profile-на-go) включает и прямой маршрут через Identity.
 
 [Inbox](docs/backend-migration.md#inbox-на-go) собирается только на Go. Команда `./simplechat inbox-up` обновляет его на работающем стеке. Переносить данные и очищать счётчики не требуется. [Замеры на Raspberry Pi](ops/load/REPORT.md#inbox-на-go) включают проверку сессии через Identity и Go Session.
@@ -209,7 +211,7 @@ Kafka и Redis запускаются вместе с бэкендом. Пане
 
 ## Проверки
 
-`./simplechat check` и `check-media` используют отдельный PostgreSQL `test-db` и бинарники из образов Chat Write, Notifications, Profile и Inbox. Для прямого запуска pytest нужны пустой локальный кластер с правом создавать роли и базы (`SIMPLECHAT_TEST_DATABASE_URL` с адресом 127.0.0.1 или ::1, базой `postgres`), отдельный Redis (`SIMPLECHAT_TEST_REDIS_URL`) и Go либо готовые бинарники в `SIMPLECHAT_TEST_CHAT_WRITE_GO`, `SIMPLECHAT_TEST_NOTIFICATIONS_GO`, `SIMPLECHAT_TEST_PROFILE_GO` и `SIMPLECHAT_TEST_INBOX_GO`. Запускайте интеграционные тесты последовательно. Они создают `chat_db`, `notifications_db`, `profile_db`, `inbox_db` и фиксированные роли и прерываются, если имена заняты.
+`./simplechat check` и `check-media` используют отдельный PostgreSQL `test-db` и бинарники из образов Chat Write, Notifications, Profile, Inbox и Presence. Для прямого запуска pytest нужны пустой локальный кластер с правом создавать роли и базы (`SIMPLECHAT_TEST_DATABASE_URL` с адресом 127.0.0.1 или ::1, базой `postgres`), отдельный Redis (`SIMPLECHAT_TEST_REDIS_URL`) и Go либо готовые бинарники в `SIMPLECHAT_TEST_CHAT_WRITE_GO`, `SIMPLECHAT_TEST_NOTIFICATIONS_GO`, `SIMPLECHAT_TEST_PROFILE_GO`, `SIMPLECHAT_TEST_INBOX_GO` и `SIMPLECHAT_TEST_PRESENCE_GO`. Запускайте интеграционные тесты последовательно. Они создают `chat_db`, `notifications_db`, `profile_db`, `inbox_db`, `realtime_db` и фиксированные роли и прерываются, если имена заняты.
 
 ```sh
 ./simplechat check
@@ -219,7 +221,7 @@ Kafka и Redis запускаются вместе с бэкендом. Пане
 ./simplechat e2e
 ```
 
-Команда `check` запускает Ruff, mypy, pytest, TypeScript, тесты клиента и сверку OpenAPI. Для каждого серверного сценария [тестовый стенд](backend/tests/integration/stack.py) создаёт семь временных баз, выделяет префикс ключей и канал Redis. Для Chat Write, Notifications, Profile и Inbox запускаются бинарники Go с локальными HTTP-подключениями к остальным сервисам. Очередь Notifications и ротацию ключей проверяют [отдельные сценарии Docker](ops/load/README.md#проверка-notifications-на-go). Тестовый брокер передаёт записи из outbox обработчикам сервисов. Связку Caddy, Kafka и Redis в отдельных контейнерах проверяет `check-services`. Они проверяют гонки за приглашение и пару пользователей, изоляцию истории, откат записи, повтор отправки, отзыв сессии, WebSocket, одновременное чтение с нескольких устройств, целостность страниц изменений, очистку журнала и обратимость миграций.
+Команда `check` запускает Ruff, mypy, pytest, TypeScript, тесты клиента и сверку OpenAPI. Для каждого серверного сценария [тестовый стенд](backend/tests/integration/stack.py) создаёт семь временных баз, выделяет префикс ключей и канал Redis. Для Chat Write, Notifications, Profile, Inbox и Presence запускаются бинарники Go с локальными HTTP-подключениями к остальным сервисам. Очередь Notifications и ротацию ключей проверяют [отдельные сценарии Docker](ops/load/README.md#проверка-notifications-на-go). Тестовый брокер передаёт записи из outbox обработчикам сервисов. Связку Caddy, Kafka и Redis в отдельных контейнерах проверяет `check-services`. Они проверяют гонки за приглашение и пару пользователей, изоляцию истории, откат записи, повтор отправки, отзыв сессии, WebSocket, одновременное чтение с нескольких устройств, целостность страниц изменений, очистку журнала и обратимость миграций.
 
 Команда `check-media` использует отдельный бакет `simplechat-test`, Redis и временные базы для сквозной проверки S3, сканирования, частичной загрузки видео, прав и очистки. При первом запуске дождитесь готовности ClamAV. Для проверки одного браузерного сценария можно выполнить `./simplechat e2e media.spec.ts`.
 
@@ -288,7 +290,8 @@ pnpm run ios
 | [План голосовых сообщений](docs/voice-messages-plan.md) | Жесты, форматы и проверки перед включением записи на Web и iOS |
 | [План пересылки сообщений](docs/message-forwarding-plan.md) | Выбор чата, авторство, переход к оригиналу в группе и копирование вложений на Web и iOS |
 | [План «Избранного»](docs/saved-messages-plan.md) | Личный чат для заметок, сохранение пересылок и доступ с нескольких устройств |
-| [backend](backend) | Девять сервисов на Python с FastAPI, асинхронный SQLAlchemy и сборка зависимостей |
+| [backend](backend) | Сервисы на Go и Python, общая конфигурация Compose и миграции PostgreSQL |
+| [backend/presence-go](backend/presence-go) | Статусы собеседников, активные подключения и последние визиты |
 | [backend/file-delivery-go](backend/file-delivery-go) | Выдача вложений, превью и аватаров на Go |
 | [Миграция 0001](backend/migrations/versions/0001_initial.py) | Начальная схема и ограничения БД |
 | [Миграция 0002](backend/migrations/versions/0002_chat_event_retention.py) | Индекс времени событий и последняя удалённая позиция для каждого чата |

@@ -347,6 +347,7 @@ async def verify_containers(stack, db):
         "notifications",
         "profile",
         "inbox",
+        "presence",
     ):
         if role in meta["images"]:
             digest = await stack.compose("exec", "-T", role, "sha256sum", "/usr/local/bin/" + role)

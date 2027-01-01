@@ -255,6 +255,38 @@ async def profile_service(cluster, identity, session_url):
 
 
 @asynccontextmanager
+async def presence_service(cluster, apps, prefix, session_url):
+    async def resolve(scope, receive, send):
+        if scope["path"] == "/internal/realtime/peers":
+            await apps["chat"](scope, receive, send)
+        elif not session_url and scope["path"] == "/internal/resolve":
+            await apps["identity"](scope, receive, send)
+        else:
+            await Response(status_code=404)(scope, receive, send)
+
+    async with _rpc_url(resolve) as url:
+        config = {
+            "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
+            "SIMPLECHAT_IDENTITY_URL": url,
+            "SIMPLECHAT_CHAT_URL": url,
+            "SIMPLECHAT_REDIS_URL": cluster.settings.redis_url,
+            "SIMPLECHAT_TEST_PRESENCE_PREFIX": prefix,
+            **{
+                "SIMPLECHAT_" + key: os.environ["SIMPLECHAT_" + key]
+                for key in ("PRESENCE_IDENTITY_RPC_KEY", "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY")
+            },
+        }
+        if session_url:
+            config.update(
+                SIMPLECHAT_SESSION_OWNER="session",
+                SIMPLECHAT_SESSION_URL=session_url,
+                SIMPLECHAT_SESSION_RPC_KEY=os.environ["SIMPLECHAT_SESSION_PRESENCE_RPC_KEY"],
+            )
+        async with _binary("presence", cluster.go_presence_url, config) as (proxy, _):
+            yield proxy
+
+
+@asynccontextmanager
 async def notification_service(cluster, apps, session_url):
     """Expose just the private routes Notifications uses, with real RPC credentials."""
 

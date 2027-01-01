@@ -17,7 +17,6 @@ DATABASES = {
     "realtime": None,
     "calls": None,
     "media": "media",
-    "presence": "realtime",  # Retain the original visit table, migration history and grants.
 }
 ROLES = tuple(DATABASES)
 
@@ -76,7 +75,7 @@ class Settings:
             legacy_list=os.getenv("SIMPLECHAT_INBOX_OWNER") == "chat",
             legacy_files=os.getenv("SIMPLECHAT_FILES_OWNER") == "chat",
             redis_url=os.environ["SIMPLECHAT_REDIS_URL"]
-            if service in {"realtime", "presence", "calls"}
+            if service in {"realtime", "calls"}
             else "",
             failed_logins=int(os.getenv("SIMPLECHAT_FAILED_LOGINS", "5")),
             unusual_activity=int(os.getenv("SIMPLECHAT_ACTIVITY_LIMIT", "3")),

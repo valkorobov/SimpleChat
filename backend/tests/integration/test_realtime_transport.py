@@ -2,18 +2,17 @@
 
 import asyncio
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from simplechat.bootstrap.realtime import forward
+from simplechat.bootstrap.realtime import RemotePresence, forward
 from simplechat.bootstrap.transport import Event
-from simplechat.presence.application.use_cases import LEASE
-from simplechat.presence.infrastructure.redis_presence import RedisPresence
-from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.application.ports.outbound import ResyncRequired
 from simplechat.sync.domain import ChatChange, PresenceChange, UserChange
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
@@ -43,7 +42,7 @@ async def test_kafka_hint_reaches_every_replica_but_personal_signals_are_targete
                         left,
                         Event(uuid4(), "identity.events.v1", actor, "session.revoked", {}, now),
                     )
-                    await RedisSignals(db, channel).presence_changed({peer})
+                    await db.publish(channel, f"presence:{peer}")
                     await forward(
                         left,
                         Event(uuid4(), "chat.events.v1", chat, "chat.changed", {"seq": 7}, now),
@@ -58,50 +57,44 @@ async def test_kafka_hint_reaches_every_replica_but_personal_signals_are_targete
             await asyncio.gather(left.stop(), right.stop())
 
 
-async def test_concurrent_leases_expiry_and_durable_last_seen(
-    realtime_engine: AsyncEngine, admin: test_api.Session
+async def test_concurrent_leases_and_durable_last_seen(
+    app, realtime_engine: AsyncEngine, admin: test_api.Session
 ) -> None:
     account = UUID(admin["profile"]["account_id"])
-    now = datetime.now(UTC)
-    later = now + timedelta(seconds=5)
     first, second = uuid4(), uuid4()
-    prefix = f"test:{{{uuid4()}}}:"
-    async with Redis.from_url(os.environ["SIMPLECHAT_TEST_REDIS_URL"], decode_responses=True) as db:
-        store = RedisPresence(db, async_sessionmaker(realtime_engine), prefix)
-        try:
-            changes = await asyncio.gather(
-                *(store.connect(account, socket, now, now - LEASE) for socket in (first, second))
-            )
-            assert sorted(changes) == [False, True]
-            assert 0 < await db.ttl(f"{prefix}socket:{first}") <= LEASE.total_seconds()
-            assert await store.renew_many({first, second, uuid4()}, now, now - LEASE) == {
-                first,
-                second,
-            }
-            assert not await store.disconnect(first, now, now - LEASE)
-            assert not await store.renew(first, later, later - LEASE)
-            assert await store.renew(second, later, later - LEASE)
-            assert await store.snapshot({account}, later - LEASE) == {account: None}
-            assert await store.disconnect(second, None, later - LEASE) == account
-            assert await store.snapshot({account}, later - LEASE) == {account: later}
+    service = RemotePresence()
+    assert all(await asyncio.gather(*(service.connect(account, sid) for sid in (first, second))))
+    assert 0 < await app.redis.ttl(f"{app.prefix}socket:{first}") <= 30
+    assert await service.renew({first, second, uuid4()}) == {first, second}
+    await service.disconnect(first, lost=False)
+    assert await service.renew({first, second}) == {second}
+    assert await app.redis.zscore(app.prefix + "index", str(account)) is not None
+    await service.disconnect(second, lost=True)
+    assert await app.redis.zscore(app.prefix + "index", str(account)) is None
 
-            # Late connects (including a cancelled HTTP request) cannot
-            # recreate a closed socket or advance the durable visit.
-            assert await store.connect(account, first, later, later - LEASE) is None
-            before_connect = uuid4()
-            assert await store.disconnect(before_connect, now, now - LEASE) is None
-            assert await store.connect(account, before_connect, later, later - LEASE) is None
-            assert await store.snapshot({account}, later - LEASE) == {account: later}
+    # Delayed registrations cannot reopen a closed socket or advance the visit.
+    visit = text("SELECT last_seen_at FROM account_presence WHERE account_id=:user")
+    async with realtime_engine.connect() as conn:
+        last = await conn.scalar(visit, {"user": account})
+        assert last is not None
+        assert not await service.connect(account, first)
+        before_connect = uuid4()
+        await service.disconnect(before_connect, lost=False)
+        assert not await service.connect(account, before_connect)
+        assert await conn.scalar(visit, {"user": account}) == last
 
-            first = uuid4()
-            # A process disappeared before disconnect. Even before Redis evicts
-            # the socket key, the lease deadline must prevent resurrection.
-            assert await store.connect(account, first, later, later - LEASE)
-            assert not await store.renew(first, later + LEASE, later)
-            assert await store.snapshot({account}, later) == {account: later}
-            assert await store.expire(later) == account
-            assert await store.expire(later) is None
-        finally:
-            keys = [key async for key in db.scan_iter(match=prefix + "*")]
-            if keys:
-                await db.delete(*keys)
+
+async def test_go_presence_private_api_requires_own_credential_and_bounded_renewals(app) -> None:
+    path = "/internal/presence/renew"
+    key = os.environ["SIMPLECHAT_HEARTBEAT_RPC_KEY"]
+    shared = os.environ["SIMPLECHAT_INTERNAL_TOKEN"]
+    sid = str(uuid4())
+    async with AsyncClient(
+        transport=ASGITransport(app=app.apps["presence"]), base_url="http://presence"
+    ) as client:
+        for headers in ({}, {"x-internal-token": shared}):
+            denied = await client.post(path, headers=headers, json={"ids": [sid]})
+            assert denied.status_code == 403
+        for ids in ([], [sid] * 501):
+            rejected = await client.post(path, headers={"x-internal-token": key}, json={"ids": ids})
+            assert rejected.status_code == 422

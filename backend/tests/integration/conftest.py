@@ -46,9 +46,9 @@ async def settings() -> AsyncIterator[Settings]:
     admin = await asyncpg.connect(maintenance.render_as_string(hide_password=False))
     try:
         if await admin.fetchval("""
-            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db','notifications_db','profile_db','inbox_db'))
+            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db','notifications_db','profile_db','inbox_db','realtime_db'))
                 OR EXISTS(SELECT FROM pg_roles WHERE rolname IN
-                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session','sc_notifications','sc_profile','sc_inbox'))
+                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session','sc_notifications','sc_profile','sc_inbox','sc_realtime'))
         """):
             pytest.fail("Refusing to reuse service databases or logins on the test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
@@ -105,7 +105,8 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
         async with AsyncExitStack() as stack:
             # Register cleanup only after creating each role ourselves. A
             # concurrent run fails before it can touch another test database.
-            roles = ["sc_chat_write", "sc_chat", "sc_notifications", "sc_profile", "sc_inbox"]
+            go_owners = ("notifications", "profile", "inbox", "realtime")
+            roles = ["sc_chat_write", "sc_chat", *("sc_" + owner for owner in go_owners)]
             if read:
                 roles.append("sc_chat_read")
             if session:
@@ -115,7 +116,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
             for owner in databases.TABLES:
                 db = f"{name}_{owner}"
-                if owner in ("chat", "notifications", "profile", "inbox"):
+                if owner == "chat" or owner in go_owners:
                     db = f"{owner}_db"
                 elif owner == "identity" and session:
                     db = "identity_db"
@@ -129,7 +130,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 try:
                     async with conn.transaction():
                         await databases._schema(conn, owner, False)
-                        if owner in ("notifications", "profile", "inbox"):
+                        if owner in go_owners:
                             password = secrets.token_hex(32)
                             monkeypatch.setenv(f"SIMPLECHAT_{owner.upper()}_PASSWORD", password)
                             await databases._grant(conn, owner)
@@ -179,6 +180,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 go_notifications_url=go_urls["notifications"],
                 go_profile_url=go_urls["profile"],
                 go_inbox_url=go_urls["inbox"],
+                go_presence_url=go_urls["realtime"],
             )
     finally:
         await admin.close()
@@ -218,7 +220,7 @@ def go_binaries(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         pytest.skip("Set SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL for API tests")
     binaries = {}
     folder = tmp_path_factory.mktemp("binaries")
-    for service in ("chat-write", "notifications", "profile", "inbox"):
+    for service in ("chat-write", "notifications", "profile", "inbox", "presence"):
         name = "SIMPLECHAT_TEST_" + service.replace("-", "_").upper() + "_GO"
         if executable := os.getenv(name):
             binaries[name] = executable

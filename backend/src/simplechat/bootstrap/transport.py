@@ -74,12 +74,12 @@ _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
 }
 _CLIENTS = {
     "calls": "CALLS_IDENTITY_RPC_KEY",
-    "presence": "PRESENCE_IDENTITY_RPC_KEY",
 }
 _SHARED = {
     "/internal/push/session": ("CALLS_IDENTITY_RPC_KEY",),
     "/internal/resolve": (
         *_CLIENTS.values(),
+        "PRESENCE_IDENTITY_RPC_KEY",
         "INBOX_IDENTITY_RPC_KEY",
         "PROFILE_RPC_KEY",
         "FILES_IDENTITY_RPC_KEY",
@@ -123,7 +123,7 @@ def configure_sessions(service: str) -> None:
     """Validate the credentials for Session clients and Identity's Inbox endpoint."""
     if service == "identity" and os.getenv("SIMPLECHAT_SESSION_INBOX_RPC_KEY"):
         _session_key("SESSION_INBOX_RPC_KEY")
-    if service in {"chat", "calls", "presence"} and session_owner() == "session":
+    if service in {"chat", "calls"} and session_owner() == "session":
         _session_key("SESSION_RPC_KEY")
         origin = os.getenv("SIMPLECHAT_SESSION_URL", "http://session:8000")
         url = urlsplit(origin)

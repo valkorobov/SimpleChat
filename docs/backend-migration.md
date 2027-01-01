@@ -68,7 +68,7 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует общий образ для пяти приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile), [Inbox](../backend/inbox-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для четырёх приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile), [Inbox](../backend/inbox-go/Dockerfile), [Presence](../backend/presence-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
@@ -78,7 +78,7 @@
 | Chat Write · `sc_chat_write` | Обязательный обработчик записи на Go | Отправка, пересылка, изменение, удаление и реакции. Общий издатель остаётся в Chat |
 | Realtime | WebSocket, проверка сессии и участия, доставка подсказок, включая `call.changed` | `/v1/events`, группа `realtime.v1` |
 | Calls | Комнаты Redis, сигнализация, билеты и временный доступ к TURN | `/v1/calls` и `/v1/calls/*`, включая WSS `/v1/calls/signal`. Без Kafka |
-| Presence · `sc_realtime` | Временные подключения в Redis, последний подтверждённый визит в PostgreSQL, видимость статусов по правилам Chat | `GET /v1/presence` |
+| Presence на Go · `sc_realtime` | Временные подключения в Redis, последний подтверждённый визит в PostgreSQL, видимость статусов по правилам Chat | `GET /v1/presence` |
 | Profile · `sc_profile` | Каталог публичных полей из Identity | `GET /v1/me`, `GET /v1/profiles/by-username/{username}`. Группа `profile.directory.v1` |
 | Inbox · `sc_inbox` | Go, список чатов, системная карточка и кэш подтверждённых счётчиков | `GET /v1/chats` |
 | File Delivery | Проверка разрешения на запрос и потоковая выдача подготовленных объектов S3 | `GET /v1/messages/{id}/attachment`, `GET /v1/chats/{id}/avatar`, `GET /v1/profiles/{id}/avatar` |
@@ -169,6 +169,16 @@ done
 ./simplechat down
 ```
 
+### Presence на Go
+
+[Presence](../backend/presence-go/) собирается только на Go в [основном Compose](../backend/compose.yaml). Имя сервиса `presence:8000`, ключи Redis `simplechat:{presence}:`, таблица `account_presence` в `realtime_db` и роль `sc_realtime` сохраняются. Новых миграций и ключей доступа для перехода с отдельного Python Presence нет. Подключениями WebSocket по-прежнему управляет Realtime. Видимость определяет Chat.
+
+1. На работающем стенде сохраните `backend/.env` и прежние параметры подключения. Удалите из команд ручного запуска дополнительный файл Compose из пилота. Выбор Identity или Session для снимков остаётся за `SIMPLECHAT_PRESENCE_SESSION_OWNER`.
+2. Выполните `./simplechat presence-up`. Команда собирает образ, пересоздаёт только Presence и проверяет запуск `/usr/local/bin/presence` и готовность PostgreSQL и Redis. Для новой установки используйте `./simplechat up` или `./simplechat backend-up`.
+3. Проверьте статус двух участников личного чата с историей. После закрытия последней вкладки у собеседника должно появиться время визита. Во время замены снимок может кратковременно вернуть 503. Если пауза дольше 30 с, запись в Redis может истечь. Realtime зарегистрирует подключение заново после свежего подтверждения. На изолированном стенде эту проверку выполняет `./simplechat check-services` с созданием тестовых пользователей и сообщений.
+
+Для отката к Python потребуется предыдущая версия приложения с её Compose и совместимым образом. Обновляйте один и тот же сервис без параллельного запуска двух процессов очистки. Переносить визиты, очищать Redis или менять схему БД не требуется. [Замеры на Raspberry Pi](../ops/load/REPORT.md#presence-на-go) относятся к пилоту до удаления Python.
+
 ### Profile на Go
 
 [Profile](../backend/profile-go/) собирается только на Go из [основного файла Compose](../backend/compose.yaml). Контейнер `profile:8000` обслуживает `GET /v1/me` и `GET /v1/profiles/by-username/{username}`. Он запрашивает актуальную карточку у Identity даже при совпадении в локальном каталоге. При недоступности Identity возвращает 503. Изменение профиля, резервирование имени и чтение по UUID остаются в Identity.
@@ -236,7 +246,7 @@ Go запрашивает актуальный снимок даже при по
 | Карточка и поиск | Задайте `SIMPLECHAT_PROFILE_OWNER=identity` и пересоздайте `identity` и `api` |
 | Список чатов | Задайте `SIMPLECHAT_INBOX_OWNER=chat` и пересоздайте `chat` и `api` |
 | Чтение файлов | Задайте `SIMPLECHAT_FILES_OWNER=chat`, повторно выполните `storage-init` и пересоздайте `chat` и `api`. При возврате в File Delivery снова примените `storage-init`, чтобы отозвать у Chat чтение готовых объектов |
-| Присутствие | Для возврата к прежней сборке завершите WebSocket-соединения, остановите Presence и передайте старому Realtime маршрут, роль БД и управление записями Redis. Потребуется соответствующая прежняя конфигурация шлюза |
+| Присутствие | Для возврата к предыдущему отдельному Presence используйте [порядок отката](#presence-на-go). Возврат к более старому совмещённому Realtime дополнительно требует завершить WebSocket-соединения, остановить Presence и вернуть прежние маршруты и роль БД |
 
 Смена владельца GET не требует копирования данных из Profile или Inbox. Сохраните мигратор, который распознаёт семь баз. До открытия записи можно вернуть предыдущую версию с проверенной копией БД и объектов. После начала записи остановите приём новых команд, дождитесь опустошения outbox и обработки подтверждённых сообщений, сверьте задания Media и Notifications. Если нет возможности закончить обработку, сохраните новое состояние и устраните причину отказа. Откат Alembic удаляет таблицы доставки и заданий. Он годится для проверки на пустом стенде. Для рабочей базы требуется [согласованное восстановление](../ops/backup/README.md#восстановление) с учётом новых изменений и отозванных прав.
 

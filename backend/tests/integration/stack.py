@@ -23,14 +23,11 @@ from simplechat.bootstrap import (
     call_health,
     call_runtime,
     dead_letters,
-    presence,
     realtime,
     transport,
 )
 from simplechat.bootstrap.settings import DATABASES, ROLES, Settings
 from simplechat.media.infrastructure.storage import Storage
-from simplechat.presence.infrastructure.redis_presence import RedisPresence
-from simplechat.presence.infrastructure.signals import RedisSignals
 from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration.go_service import (
     SESSION_CLIENTS,
@@ -38,6 +35,7 @@ from tests.integration.go_service import (
     go_service,
     inbox_service,
     notification_service,
+    presence_service,
     profile_service,
     session_service,
 )
@@ -101,6 +99,7 @@ class Cluster:
     go_notifications_url: str | None = field(default=None, repr=False)
     go_inbox_url: str | None = field(default=None, repr=False)
     go_profile_url: str | None = field(default=None, repr=False)
+    go_presence_url: str | None = field(default=None, repr=False)
     registration_env: dict[str, str] = field(default_factory=dict, repr=False)
     push_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
 
@@ -235,6 +234,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_CHAT_READ_OWNER", owner)
         patch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", owner)
         patch.setenv("SIMPLECHAT_INBOX_IDENTITY_RPC_KEY", secrets.token_hex(32))
+        patch.setenv("SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_VOIP_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_WEB_CALL_RPC_KEY", secrets.token_hex(32))
         for key in ("TYPING", "PROFILE", "CHAT_PROFILE", "FILES", "INBOX", "HEARTBEAT", "PRESENCE"):
@@ -244,10 +244,6 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setattr(transport, "consume", broker.consume)
         patch.setattr(realtime, "consume", broker.consume)
         patch.setattr(transport, "publish", paused)
-        patch.setattr(
-            presence, "RedisSignals", lambda r, channel: RedisSignals(r, prefix + "channel")
-        )
-        patch.setattr(presence, "RedisPresence", lambda r, d: RedisPresence(r, d, prefix))
         patch.setattr(call_runtime, "CHANNEL", prefix + "channel")
         patch.setattr(realtime, "RedisRuntime", lambda r: RedisRuntime(r, prefix + "channel"))
         client = await stack.enter_async_context(
@@ -307,6 +303,10 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         if cluster.go_session_url:
             apps["session"], session_url = await stack.enter_async_context(
                 session_service(cluster.go_session_url)
+            )
+        if cluster.go_presence_url:
+            apps["presence"] = await stack.enter_async_context(
+                presence_service(cluster, apps, prefix, session_url)
             )
         if cluster.go_reader_url:
             apps["chat-read"] = await stack.enter_async_context(

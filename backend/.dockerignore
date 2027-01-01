@@ -11,6 +11,7 @@ file-delivery-go/
 inbox-go/
 notifications-go/
 profile-go/
+presence-go/
 chat-read-go/
 chat-write-go/
 session-go/

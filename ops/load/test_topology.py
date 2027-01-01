@@ -31,11 +31,7 @@ def routes(stack):
     services["migrate"]["environment"]["SIMPLECHAT_DATABASE_URL"] = admin
     for role, (name, login) in topology.clients(stack.session_mode).items():
         host = topology.destination(stack.storage_topology, name)
-        driver = (
-            "postgresql"
-            if role in {"chat-read", "chat-write", "session", "notifications", "profile", "inbox"}
-            else "postgresql+asyncpg"
-        )
+        driver = "postgresql+asyncpg" if role in {"identity", "chat", "media"} else "postgresql"
         key = stack.env[f"SIMPLECHAT_{login.upper()}_PASSWORD"]
         url = f"{driver}://sc_{login}:{key}@{host}/{name}_db"
         services[role] = {"environment": {"SIMPLECHAT_DATABASE_URL": url}}
@@ -125,9 +121,9 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             topology.verify_routes(stack, data)
 
-    def test_profile_and_inbox_require_native_dsn_on_the_same_database(self):
+    def test_go_services_require_native_dsn_on_the_same_database(self):
         stack = fixture("shared")
-        for role in ("profile", "inbox"):
+        for role in ("profile", "inbox", "presence"):
             data = routes(stack)
             topology.verify_routes(stack, data)
             settings = data[role]["environment"]

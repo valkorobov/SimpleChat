@@ -57,6 +57,7 @@ def go_sources(*packages):
         yield package / "go.mod"
         yield package / "go.sum"
         yield from package.rglob("*.sql")
+        yield from package.rglob("*.lua")
         yield from (path for path in package.rglob("*.go") if not path.name.endswith("_test.go"))
 
 
@@ -190,6 +191,11 @@ class Stack:
         ]
         session_metrics.configure(self)
         reader = self.backend / "chat-read-go"
+        self.presence_metadata = {}
+        if (owner := os.getenv("LOAD_PRESENCE_SESSION_OWNER")) is not None:
+            if owner != "identity" and not (owner == "session" and self.session_mode == "go"):
+                raise ValueError("Invalid LOAD_PRESENCE_SESSION_OWNER for the active Session mode")
+            self.env["SIMPLECHAT_PRESENCE_SESSION_OWNER"] = owner
         self.profile_owner = os.getenv("LOAD_PROFILE_OWNER")
         self.profile_metadata = {}
         # Calls may be comparing a checkout that predates Go Profile.
@@ -287,6 +293,15 @@ class Stack:
 
     async def verify_inbox_image(self):
         self.inbox_metadata["inbox_image"] = await self.verify_image("inbox")
+
+    async def verify_presence(self):
+        image = await self.verify_image("presence")
+        module = self.backend / "presence-go"
+        source = source_digest(
+            [module / "Dockerfile", *go_sources(module, self.backend / "chat-read-go")],
+            self.backend,
+        )
+        return {"impl": "go", "image": image, "source_sha256": source}
 
     async def verify_notifications_image(self):
         self.notifications_metadata["notifications_image"] = await self.verify_image(
@@ -455,9 +470,14 @@ async def environment(
     guard_simplechat=False,
     storage_diagnostics=False,
     storage_topology=None,
+    presence_probe=False,
+    offline_arm64=False,
 ):
     stack = Stack(ratio, backend=backend)
     stack.storage = storage
+    if presence_probe:
+        stack.command += ["-f", str(HERE / "presence-probe.yaml")]
+        stack.env["LOAD_PROBE_TOKEN"] = secrets.token_hex(32)
     stack.storage_diagnostics = storage_diagnostics
     if storage_topology is not None:
         if not storage or stack.read_mode != "both" or stack.session_mode not in ("go", "split"):
@@ -506,6 +526,12 @@ async def environment(
         stack.env["SIMPLECHAT_KAFKA_FETCH_WAIT_MS"] = str(fetch_wait_ms)
     print("Creating", stack.name, flush=True)
     async with AsyncExitStack() as lifetime:
+        if offline_arm64:
+            if not (presence_probe and storage and guard_simplechat):
+                raise ValueError("Offline images require the guarded Presence pilot")
+            from presence_arm64 import offline_builds
+
+            lifetime.enter_context(offline_builds(stack))
         if storage:
             import storage_guard
 
@@ -535,6 +561,9 @@ async def environment(
             await stack.verify_notifications_image()
         if stack.profile_metadata:
             await stack.verify_profile()
+        # Calls can explicitly build a checkout predating Go Presence.
+        if presence_probe or stack.backend == BACKEND or (stack.backend / "presence-go").exists():
+            stack.presence_metadata = await stack.verify_presence()
         certificate = await stack.compose(
             "exec", "-T", "web", "cat", "/data/caddy/pki/authorities/local/root.crt"
         )

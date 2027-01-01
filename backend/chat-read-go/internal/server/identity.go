@@ -164,6 +164,9 @@ func (r *Resolver) attempt(ctx context.Context, dest endpoint, payload []byte) (
 	maxMetadata := int64(64 << 10)
 	if dest.path == "/internal/profiles/export" {
 		maxMetadata = 512 << 10
+	} else if dest.path == "/internal/realtime/peers" {
+		// Chat returns all visible direct chats in a single map.
+		maxMetadata = 64 << 20
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadata+1))
 	if resp.StatusCode >= 500 || int64(len(body)) > maxMetadata || err != nil {
@@ -234,4 +237,13 @@ func (r *Resolver) ProfileLookup(ctx context.Context, key string, lookup map[str
 func (r *Resolver) ProfileExport(ctx context.Context, key string, after *uuid.UUID) ([]byte, error) {
 	dest := endpoint{"identity", r.identityOrigin, "/internal/profiles/export", key}
 	return r.post(ctx, dest, map[string]*uuid.UUID{"after": after}, true)
+}
+
+// PresencePeers uses Chat's scoped credential regardless of the session owner.
+func (r *Resolver) PresencePeers(ctx context.Context, chatOrigin, key, account string) ([]byte, error) {
+	if !validOrigin(chatOrigin) || !tokenFormat.MatchString(key) {
+		return nil, unavailable("service_unavailable")
+	}
+	dest := endpoint{"chat", strings.TrimSuffix(chatOrigin, "/"), "/internal/realtime/peers", key}
+	return r.post(ctx, dest, map[string]string{"account_id": account}, true)
 }

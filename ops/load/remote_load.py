@@ -1,4 +1,4 @@
-"""Drive inbox.py over SSH. Only the server creates projects and reconciles writes."""
+"""Drive Inbox and Presence over SSH. Only the server creates projects and reconciles writes."""
 
 import argparse
 import asyncio
@@ -10,7 +10,7 @@ import signal
 import socket
 import ssl
 import sys
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from time import monotonic_ns, perf_counter, process_time
@@ -196,7 +196,8 @@ async def tunnel(host, payload):
 async def serve(host, process, payload):
     from inbox import DiagnosticLoad
 
-    async with tunnel(host, payload) as (params, profiles):
+    async with tunnel(host, payload) as (params, profiles), AsyncExitStack() as cleanup:
+        presence = None
         reply = await latency(params[0])
         while True:
             process.stdin.write((json.dumps(reply) + "\n").encode())
@@ -212,6 +213,14 @@ async def serve(host, process, payload):
                 return payload
             if kind == "clock":
                 reply = monotonic_ns() // 1000
+                continue
+            if kind == "presence":
+                if presence is None:
+                    from presence_traffic import PresenceTraffic
+
+                    presence = PresenceTraffic(*params)
+                    cleanup.push_async_callback(presence.close)
+                reply = await presence.command(payload)
                 continue
             load = DiagnosticLoad(*params)
             if kind == "warmup":
@@ -259,9 +268,10 @@ async def drive():
     )
     parser.add_argument("--python", default="backend/.venv/bin/python")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--presence-pilot", action="store_true")
     args, options = parser.parse_known_args()
     settings = Stack(None)
-    target = ".inbox-" + uuid4().hex + ".json"
+    target = (".presence-" if args.presence_pilot else ".inbox-") + uuid4().hex + ".json"
     command = [
         "env",
         *(
@@ -283,9 +293,17 @@ async def drive():
         ),
         f"LOAD_CHAT_WORKERS={settings.chat_workers}",
         f"LOAD_CHAT_SEND_CONCURRENCY={settings.send_concurrency}",
+        *(
+            [
+                "LOAD_PRESENCE_SESSION_OWNER="
+                + settings.env.get("SIMPLECHAT_PRESENCE_SESSION_OWNER", "session"),
+            ]
+            if args.presence_pilot
+            else []
+        ),
         args.python,
         "-u",
-        "ops/load/inbox.py",
+        "ops/load/presence_pilot.py" if args.presence_pilot else "ops/load/inbox.py",
         *options,
         "--remote-generator",
         "--output",

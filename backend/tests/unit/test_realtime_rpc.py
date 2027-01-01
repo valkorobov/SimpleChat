@@ -1,20 +1,20 @@
 import asyncio
+import json
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import simplechat.bootstrap.realtime as realtime
-from simplechat.bootstrap import presence, transport
-from simplechat.identity.domain.sessions import Session
+from simplechat.bootstrap import transport
 from simplechat.shared.errors import AppError
 from simplechat.sync.application.ports.outbound import Grant, ResyncRequired
 from simplechat.sync.domain import ChatChange, UserChange
@@ -74,9 +74,12 @@ async def test_remote_active_sessions_readers_and_peers(monkeypatch: pytest.Monk
         )
         assert list(membership) == [True, False]
         conversations.readers.assert_awaited_once_with(chat_id)
-        assert await presence.RemoteContacts().presence_peers(current.account_id) == {
-            chat_id: other.account_id
-        }
+        peers = await client.post(
+            "http://chat/internal/realtime/peers",
+            headers={"X-Internal-Token": "p" * 64},
+            json={"account_id": str(current.account_id)},
+        )
+        assert peers.raise_for_status().json() == {str(chat_id): str(other.account_id)}
         conversations.presence_peers.assert_awaited_once_with(current.account_id)
 
         # A later event must check membership and session generation again.
@@ -106,18 +109,6 @@ async def test_remote_outage_or_malformed_grant_requires_resync(
     post.return_value = {"id": 42}
     with pytest.raises(ResyncRequired):
         await access.consume("secret", True)
-
-
-async def test_presence_preserves_authentication_failure() -> None:
-    async def passive() -> Session:
-        raise AppError("unauthorized", 401)
-
-    app = _app()
-    presence.install(app, async_sessionmaker(), passive, "redis://redis")
-    async with AsyncClient(transport=ASGITransport(app=app)) as client:
-        response = await client.get("https://chat.test/v1/presence")
-        assert response.status_code == 401
-        assert response.json() == {"code": "unauthorized"}
 
 
 async def test_relay_sends_only_hints_and_propagates_publish_failure() -> None:
@@ -169,42 +160,38 @@ async def test_unexpected_resubscription_forces_socket_resync() -> None:
             await runtime.stop()
 
 
-async def test_presence_private_api_requires_own_credential_and_bounded_renewals(
+async def test_realtime_sends_scoped_heartbeats_and_accepts_only_requested_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from simplechat.presence.api.http import internal_router
-
-    shared, key = "a" * 32, "b" * 32
-    monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", shared)
+    key = "b" * 32
     monkeypatch.setenv("SIMPLECHAT_HEARTBEAT_RPC_KEY", key)
-    service = AsyncMock()
+    monkeypatch.setenv("SIMPLECHAT_PRESENCE_URL", "http://presence:8000")
     account, sid, stale = uuid4(), uuid4(), uuid4()
-    service.connect.return_value = True
-    service.renew.return_value = {sid}
-    app = _app()
-    app.include_router(
-        internal_router(lambda: service), dependencies=[Depends(transport.internal_auth)]
-    )
-    assert app.openapi()["paths"] == {}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://presence") as client:
-        monkeypatch.setattr(transport, "_presence_http", client)
-        path = "/internal/presence/renew"
-        for headers in ({}, {"x-internal-token": shared}):
-            denied = await client.post(path, headers=headers, json={"ids": [str(sid)]})
-            assert denied.status_code == 403
-        for ids in ([], [str(sid)] * 501):
-            rejected = await client.post(path, headers={"x-internal-token": key}, json={"ids": ids})
-            assert rejected.status_code == 422
-        service.renew.assert_not_awaited()
+    calls = []
 
+    async def pulse(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.headers.get_list("x-internal-token") == [key]
+        body = json.loads(request.content)
+        calls.append(request.url.path)
+        if request.url.path == "/internal/presence/connect":
+            assert datetime.fromisoformat(body.pop("confirmed_at")).tzinfo
+            assert body == {"account_id": str(account), "connection_id": str(sid)}
+            return httpx.Response(200, json=True)
+        if request.url.path == "/internal/presence/renew":
+            assert set(body["ids"]) == {str(sid), str(stale)}
+            return httpx.Response(200, json=[str(sid), str(uuid4())])
+        assert request.url.path == "/internal/presence/disconnect"
+        assert body == {"connection_id": str(sid), "lost": True}
+        return httpx.Response(204)
+
+    async with AsyncClient(transport=httpx.MockTransport(pulse)) as client:
+        monkeypatch.setattr(transport, "_presence_http", client)
         access = realtime.RemotePresence()
         assert await access.connect(account, sid)
-        sent_account, sent_sid, confirmed = service.connect.await_args.args
-        assert (sent_account, sent_sid) == (account, sid) and confirmed.tzinfo
         assert await access.renew({sid, stale}) == {sid}
-        service.renew.assert_awaited_once_with({sid, stale})
         await access.disconnect(sid, lost=True)
-        service.disconnect.assert_awaited_once_with(sid, lost=True)
+        assert len(calls) == 3
 
 
 async def test_presence_outage_keeps_pings_and_a_missing_pong_still_closes_the_socket(

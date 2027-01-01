@@ -68,13 +68,17 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
         assert route_owner("GET", path) == "profile"
         assert "get" not in combined.setdefault(path, {})
         combined[path]["get"] = profile_contract[path]["get"]
-    # Chat Write and Notifications have schema declarations only in Python.
+    # These Go-only APIs have schema declarations in the Python exporter.
     for path, methods in _operations(contract).items():
         for method, operation in methods.items():
-            if route_owner(method.upper(), path) in {"chat-write", "notifications"}:
+            if route_owner(method.upper(), path) in {"chat-write", "notifications", "presence"}:
                 assert method not in combined.setdefault(path, {})
                 combined[path][method] = operation
     assert combined == _operations(contract)
+    assert "presence" not in ROLES
+    assert set(combined["/v1/presence"]) == {"get"}
+    assert route_owner("GET", "/v1/presence") == "presence"
+    assert route_owner("POST", "/internal/presence/renew") is None
     assert set(combined["/v1/notifications/web"]) == {"get", "put", "delete"}
     assert set(combined["/v1/calls/{call_id}/presented"]) == {"post"}
     assert route_owner("POST", "/internal/web-push/ring") is None
@@ -269,7 +273,18 @@ async def test_chat_read_rejects_duplicate_credentials_and_cannot_handle_writes(
 
 @pytest.mark.parametrize(
     "role",
-    ["all", "api", "", "unknown", "file-delivery", "chat-read", "chat-write", "profile", "inbox"],
+    [
+        "all",
+        "api",
+        "",
+        "unknown",
+        "file-delivery",
+        "chat-read",
+        "chat-write",
+        "profile",
+        "inbox",
+        "presence",
+    ],
 )
 def test_invalid_role_never_exposes_a_combined_api(
     role: str, monkeypatch: pytest.MonkeyPatch
@@ -306,12 +321,18 @@ def test_only_identity_requires_the_refresh_key(monkeypatch: pytest.MonkeyPatch)
     for role in ROLES:
         config = Settings.from_env(role)
         assert bool(config.refresh_key) == (role == "identity")
-        assert bool(config.redis_url) == (role in {"realtime", "presence", "calls"})
+        assert bool(config.redis_url) == (role in {"realtime", "calls"})
         assert bool(config.database_url) == (role not in {"realtime", "calls"})
 
 
 @pytest.mark.parametrize(
-    "key", ["FILES_IDENTITY_RPC_KEY", "CHAT_READ_IDENTITY_RPC_KEY", "CHAT_WRITE_IDENTITY_RPC_KEY"]
+    "key",
+    [
+        "FILES_IDENTITY_RPC_KEY",
+        "CHAT_READ_IDENTITY_RPC_KEY",
+        "CHAT_WRITE_IDENTITY_RPC_KEY",
+        "PRESENCE_IDENTITY_RPC_KEY",
+    ],
 )
 async def test_identity_key_only_authorizes_session_resolution(
     monkeypatch: pytest.MonkeyPatch, key: str
@@ -363,7 +384,6 @@ async def test_calls_can_only_resolve_and_check_sessions_on_identity(
 @pytest.mark.parametrize(
     ("role", "path", "key"),
     [
-        ("presence", "/internal/presence/renew", "HEARTBEAT_RPC_KEY"),
         ("calls", "/internal/calls/web-push-claim", "WEB_CALL_RPC_KEY"),
         ("chat", "/internal/calls/peers", "CALLS_CHAT_RPC_KEY"),
         ("chat", "/internal/calls/group-rights", "CALLS_CHAT_RPC_KEY"),

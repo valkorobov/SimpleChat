@@ -54,11 +54,9 @@ def clients(session):
 
 
 def client_url(mode, owner, login, password):
-    driver = (
-        "postgresql"
-        if login in ("session", "chat_read", "chat_write", "notifications", "profile", "inbox")
-        else "postgresql+asyncpg"
-    )
+    # Presence retains the sc_realtime role after moving to its own Go binary.
+    native = ("session", "chat_read", "chat_write", "notifications", "profile", "inbox", "realtime")
+    driver = "postgresql" if login in native else "postgresql+asyncpg"
     return f"{driver}://sc_{login}:{password}@{destination(mode, owner)}/{owner}_db"
 
 

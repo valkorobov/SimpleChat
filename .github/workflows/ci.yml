@@ -33,6 +33,8 @@ jobs:
             binary: notifications
           - service: Profile
             binary: profile
+          - service: Presence
+            binary: presence
     runs-on: ubuntu-24.04
     container: golang:1.27.1-bookworm
     timeout-minutes: 15
@@ -128,6 +130,8 @@ jobs:
           CGO_ENABLED=0 go -C notifications-go build -mod=readonly -o "$RUNNER_TEMP/notifications" ./cmd/notifications
           CGO_ENABLED=0 go -C profile-go build -mod=readonly -o "$RUNNER_TEMP/profile" ./cmd/profile
           CGO_ENABLED=0 go -C inbox-go build -mod=readonly -o "$RUNNER_TEMP/inbox" ./cmd/inbox
+          CGO_ENABLED=0 go -C presence-go build -mod=readonly -o "$RUNNER_TEMP/presence" ./cmd/presence
+          echo "SIMPLECHAT_TEST_PRESENCE_GO=$RUNNER_TEMP/presence" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_INBOX_GO=$RUNNER_TEMP/inbox" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_PROFILE_GO=$RUNNER_TEMP/profile" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_NOTIFICATIONS_GO=$RUNNER_TEMP/notifications" >> "$GITHUB_ENV"
@@ -144,6 +148,12 @@ jobs:
             tests/integration/test_forwarding.py tests/integration/test_read_receipts.py \
             tests/integration/test_chat_write.py tests/integration/test_saved_messages.py \
             tests/integration/test_groups.py tests/integration/test_api.py
+      - name: Verify Go Presence leases and visit persistence
+        env:
+          GOTOOLCHAIN: go1.27.1
+          SIMPLECHAT_TEST_PRESENCE_DSN: postgresql://simplechat:ci-only@127.0.0.1:5432/postgres
+          SIMPLECHAT_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+        run: go -C presence-go test -race -count=1 ./internal/core
       - name: Verify the Go Inbox cache on PostgreSQL
         env:
           GOTOOLCHAIN: go1.27.1
@@ -170,7 +180,8 @@ jobs:
           SIMPLECHAT_TEST_SESSION_GO="$RUNNER_TEMP/session" pytest -q -rs --tb=no \
             tests/integration/test_session_service.py tests/integration/test_api.py \
             tests/integration/test_devices.py tests/integration/test_security.py \
-            tests/integration/test_inbox_v2.py tests/integration/test_service_transport.py
+            tests/integration/test_inbox_v2.py tests/integration/test_service_transport.py \
+            tests/integration/test_presence.py
       - name: Verify the checked-in OpenAPI contract
         run: python -m simplechat.openapi | cmp - ../contracts/openapi.json
       - name: Test container resource measurements

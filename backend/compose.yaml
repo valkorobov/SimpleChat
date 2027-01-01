@@ -359,16 +359,26 @@ services:
       SIMPLECHAT_TURN_RELAY_ONLY: ${SIMPLECHAT_TURN_RELAY_ONLY:-}
 
   presence:
-    <<: *service
+    build: {context: ., dockerfile: presence-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-presence-go:local
+    pull_policy: never
+    networks: [default, events, telemetry]
+    labels:
+      com.simplechat.presence.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/presence", "-healthcheck"]
+      start_interval: 1s
+    stop_grace_period: 15s
     environment:
-      <<: *env
+      <<: *http-env
       SIMPLECHAT_SERVICE: presence
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_PRESENCE_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_PRESENCE_RPC_KEY:-}
       SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
       SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY: ${SIMPLECHAT_PRESENCE_IDENTITY_RPC_KEY:-}
       SIMPLECHAT_PRESENCE_RPC_KEY: ${SIMPLECHAT_PRESENCE_RPC_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/realtime_db
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/realtime_db
       SIMPLECHAT_REDIS_URL: redis://redis:6379/0
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -504,6 +514,7 @@ services:
         notifier: service:notifications
         directory: service:profile
         inbox: service:inbox
+        presence: service:presence
     working_dir: /app
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
@@ -515,6 +526,7 @@ services:
       SIMPLECHAT_TEST_NOTIFICATIONS_GO: /usr/local/bin/notifications
       SIMPLECHAT_TEST_PROFILE_GO: /usr/local/bin/profile
       SIMPLECHAT_TEST_INBOX_GO: /usr/local/bin/inbox
+      SIMPLECHAT_TEST_PRESENCE_GO: /usr/local/bin/presence
     volumes:
       - .:/app
       - ../contracts:/contracts:ro

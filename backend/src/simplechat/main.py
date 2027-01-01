@@ -20,7 +20,6 @@ from simplechat.bootstrap import (
     inbox,
     inbox_metrics,
     observability,
-    presence,
     profile,
     push_queries,
     realtime,
@@ -145,9 +144,8 @@ def create_app(config: Settings) -> FastAPI:
             if owner is not None:
                 assert database is not None
                 await _verify_database(database, owner)
-            if service in {"realtime", "presence"}:
-                await stack.enter_async_context(socket_lifespan)
             if service == "realtime":
+                await stack.enter_async_context(socket_lifespan)
                 await stack.enter_async_context(availability.running())
             if service == "calls":
                 await stack.enter_async_context(call_runtime.running())
@@ -196,11 +194,6 @@ def create_app(config: Settings) -> FastAPI:
                 await session.execute(text("SELECT 1"))
         if service == "realtime" and not app.state.runtime.available:
             raise AppError("realtime_unavailable", 503)
-        if service == "presence":
-            try:
-                await app.state.redis.ping()
-            except (RedisError, OSError, TimeoutError):
-                raise AppError("presence_unavailable", 503) from None
         return {"service": service}
 
     async def association() -> dict[str, object]:
@@ -379,9 +372,6 @@ def create_app(config: Settings) -> FastAPI:
         @app.exception_handler(RedisError)
         async def redis_unavailable(request: Request, error: RedisError) -> JSONResponse:
             return await app_error(request, AppError("realtime_unavailable", 503))
-    elif service == "presence":
-        assert database is not None
-        socket_lifespan = presence.install(app, database, passive, config.redis_url)
 
     for router in public:
         app.include_router(router, prefix="/v1")

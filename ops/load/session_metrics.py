@@ -94,8 +94,8 @@ async def verify(stack):
     ]:
         variable = "SIMPLECHAT_" + key
         expected = stack.env[variable]
-        if role == "profile":
-            expected = stack.env.get("SIMPLECHAT_PROFILE_SESSION_OWNER", expected)
+        if role in ("profile", "presence"):
+            expected = stack.env.get(f"SIMPLECHAT_{role.upper()}_SESSION_OWNER", expected)
         if role not in actual or actual[role][2].get(variable) != expected:
             raise RuntimeError(f"Unexpected {key} in {role}")
     if actual["identity"][2].get("SIMPLECHAT_SESSION_STATS") != "1":

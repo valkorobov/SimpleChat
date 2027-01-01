@@ -524,6 +524,76 @@ backend/.venv/bin/python ops/load/compare_topology.py --background "$results/qui
 
 В `comparisons` каждая пара указывает изменение второй стороны относительно первой. Для памяти это МиБ, для долей процентные пункты, для остальных показателей проценты. Сводка сохраняет медиану и диапазон изменений внутри блоков. Диагностические окна исключены из сравнения скорости. В контрольном окне при HTTP 5xx от Inbox поле `list_failures` содержит только название внутренней операции, последнюю стадию, исход, статус и длительности. Если шлюз не получил ответ Inbox, источник остаётся неизвестным.
 
+## Сравнение Presence на Raspberry Pi
+
+[План](../../docs/presence-go-plan.md) · [Переключение и откат](../../docs/backend-migration.md#presence-на-go) · [Результаты](REPORT.md#presence-на-go)
+
+**Текущая сборка.** Presence работает только на Go. Исторический отчёт сравнивает два варианта. Новые запуски измеряют Go с проверкой сессии через Session или Identity.
+
+**Проверка на MacBook.** Из корня репозитория запустите `backend/.venv/bin/python ops/load/presence_compat.py`. Нужен Docker. В отдельном проекте проверяются публичный контракт, приватные запросы Realtime, живые сокеты, права, отзыв сессии, истечение после сбоя, отказы зависимостей и переключение Session → Identity → Session с открытыми соединениями. Тест использует синтетические данные и открывает внутренний порт только на loopback.
+
+**Подготовка Pi.** Нужны SSH, Docker Compose, работающий проект `simplechat` для контроля состояния, Python 3.13 с зависимостями генератора на обеих машинах. Передавайте чистую копию одной ревизии без `.env`, ключей и пользовательских файлов. На Pi создайте отдельный каталог. Пример для локальных изменений и уже подготовленного интерпретатора на сервере
+
+```bash
+root=$(ssh raspberry-global 'mktemp -d "$HOME/.local/share/simplechat/presence-go.XXXXXXXX"')
+git ls-files --cached --others --exclude-standard -z -- backend/ 'ops/load/*.py' 'ops/load/*.yaml' \
+  ops/file-delivery-probe.compose.yaml contracts/openapi.json client/Caddyfile |
+  rsync -raz --from0 --files-from=- --exclude='.env*' --exclude='*.key' --exclude='*.pem' --exclude='*.p8' \
+  ./ "raspberry-global:$root/"
+out=$(mktemp -d)
+python_pi=/home/v.korobov/projects/SimpleChat/backend/.venv/bin/python
+```
+
+**Серия.** Выполняйте на MacBook. На Pi координатор запускает по одному свежему `sc-load-*`, проверяет хост, диски, маршруты и образы и после прогона удаляет временные контейнеры, сети и тома. При разрыве SSH координатор завершает стенд. Не запускайте несколько серий параллельно. Внутренние команды генератора передают тестовые учётные данные через закрытый канал SSH, не записывайте его в журнал.
+
+```bash
+pilot=(backend/.venv/bin/python ops/load/presence_pilot.py --ssh raspberry-global \
+  --root "$root" --python "$python_pi" --output-dir "$out")
+"${pilot[@]}" --series scout
+# После проверки результатов разведки
+"${pilot[@]}" --series main control
+# Только при успешной проверке 10 сообщений/с
+"${pilot[@]}" --series fast
+```
+
+В режиме `scout` ступени 50 и 100 занимают по 10 с подключения и 21 с наблюдения, ещё 200 клиентов подключаются за 40 с. Основная серия `main` состоит из шести запусков. В каждом после подготовки 50 диалогов с перепиской проверяются простой (90 с), открытие 300 WSS (60 с), непрерывные продления и периодические снимки (180 с), 5 отправок/с (60 с), закрытие второй и последней вкладок и большой снимок с 199 офлайн-визитами. `control` проверяет WSS без статусов и смену владельца проверки сессии Presence на Identity. `fast` повторяет смешанную нагрузку при 10 отправках/с. Дополнительные серии состоят из трёх запусков.
+
+`--block 1` выбирает отдельный запуск, например `main1.json`. Файлы не перезаписываются. В `windows` хранятся исходные измерения, в `metrics` — производные показатели, в том числе `presence_mib`, `presence_cpu_s_1k` и `stack_cpu_pct`. При ошибке проверьте состояние хоста и сохранённый результат.
+
+**Диагностика перегрузки.** Если 300 соединений не держатся, можно сохранить нагрузку на 50 личных пар и двух участников группы. Для сокращённой серии используйте другой каталог. При отсутствии доступа к реестру добавьте `--offline-arm64` после подготовки образов по инструкции ниже.
+
+```bash
+diagnostic=$(mktemp -d)
+backend/.venv/bin/python ops/load/presence_pilot.py --ssh raspberry-global \
+  --root "$root" --python "$python_pi" --output-dir "$diagnostic" \
+  --series main control --connections 102 --record-errors
+```
+
+`--record-errors` разрешает закончить остальные запуски после ошибок в полном прогоне и возвращает ненулевой код при наличии ошибок. Разрыв соединений с уменьшением нагрузки, срабатывание защиты хоста или незавершённый прогон останавливают серию.
+
+**Историческое сравнение.** Для пересчёта сохранённых пар Python и Go без запуска сервисов выполните
+
+```bash
+backend/.venv/bin/python ops/load/compare_presence.py \
+  --archive ops/load/presence-go-results.json --output "$out/summary.json"
+```
+
+В `comparison` входят пары окон без ошибок с обеих сторон. В `including_failed_windows` остаются и окна с ошибками сокращённой серии. Для каждой метрики `delta` и `range` дают медиану и границы абсолютных разностей B − A, `delta_pct` — медиану относительных изменений внутри пар. В `attempts` сохранены отдельные попытки вне сравнения.
+
+**Сборка при недоступности реестра.** В этом случае можно добавить `--offline-arm64` к аргументам `pilot`. [Конфигурация пилота](presence_arm64.py) требует локальных слоёв `simplechat-backend:1647648`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и инфраструктурных образов нужной версии. Используйте её только для совместимой версии зависимостей. Временный образ читает текущие исходники через `PYTHONPATH`, получает текущие миграции и `sniffio` 1.3.1. Для одноразовой инициализации Kafka ограничена компиляция JVM. До запуска серии соберите и передайте бинарники из той же ревизии
+
+```bash
+mkdir -p "$out/arm64"
+for svc in presence session inbox profile notifications chat-write chat-read file-delivery; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
+    -trimpath -ldflags="-s -w" -o "$out/arm64/$svc" "./cmd/$svc" || break
+done
+cp -R backend/.venv/lib/python3.13/site-packages/sniffio "$out/arm64/"
+rsync -raz --exclude='__pycache__' "$out/arm64/" "raspberry-global:$root/backend/arm64/"
+```
+
+**Интерпретация.** `rpc.renewed` считает подтверждённые ID после проверки Realtime. Один запрос может содержать несколько ID. Границы клиентского и серверного окон пересекают разные пакеты. Для непрерывного окна сопоставляйте CPU с числом продлений, для смешанного — с подтверждёнными отправками. `cpu_s` заканчивается с последним ответом, `drained_cpu_s` учитывает последующее ожидание очередей. `pss` снимается синхронно из `smaps_rollup`, CPU — из cgroup v2. `transactions` относится к `realtime_db`, `wal_bytes` ко всему кластеру, `io` к физическому диску. `display` измеряет время до получения сообщения вторым клиентом генератора, без отрисовки. Процентили включают SSH и HTTPS.
+
 ## Сравнение Profile на Raspberry Pi
 
 [План](../../docs/profile-go-plan.md) · [Результаты](REPORT.md#profile-на-go) · [Обновление и смена маршрута](../../docs/backend-migration.md#profile-на-go)

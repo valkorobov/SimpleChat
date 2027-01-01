@@ -5,6 +5,7 @@ COPY --from=writer /usr/local/bin/chat-write /usr/local/bin/chat-write
 COPY --from=notifier /usr/local/bin/notifications /usr/local/bin/notifications
 COPY --from=directory /usr/local/bin/profile /usr/local/bin/profile
 COPY --from=inbox /usr/local/bin/inbox /usr/local/bin/inbox
+COPY --from=presence /usr/local/bin/presence /usr/local/bin/presence
 
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS build
 WORKDIR /app

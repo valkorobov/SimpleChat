@@ -15,7 +15,6 @@ MODULES = {
     "sync",
     "media",
     "file_delivery",
-    "presence",
 }
 
 

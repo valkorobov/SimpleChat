@@ -137,6 +137,18 @@ def _verify_profile_tables(connection: Connection) -> None:
     }
 
 
+def _verify_presence_tables(connection: Connection) -> None:
+    schema = inspect(connection)
+    assert databases.TABLES["realtime"] == ["account_presence"]
+    columns = {col["name"]: col for col in schema.get_columns("account_presence")}
+    assert set(columns) == {"account_id", "last_seen_at"}
+    assert all(not col["nullable"] for col in columns.values())
+    assert str(columns["account_id"]["type"]) == "UUID"
+    visit = columns["last_seen_at"]["type"]
+    assert str(visit) == "TIMESTAMP" and visit.timezone
+    assert schema.get_pk_constraint("account_presence")["constrained_columns"] == ["account_id"]
+
+
 @pytest.mark.parametrize("service", databases.TABLES)
 async def test_service_schema_matches_contract_and_is_repeatable(
     settings: Settings, service: str
@@ -147,6 +159,7 @@ async def test_service_schema_matches_contract_and_is_repeatable(
         "notifications": _verify_notification_tables,
         "profile": _verify_profile_tables,
         "inbox": _verify_inbox_tables,
+        "realtime": _verify_presence_tables,
     }.get(service)
     go_tables = databases.TABLES[service] if verify_go else []
     for table in databases.tables(service):

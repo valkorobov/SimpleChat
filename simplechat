@@ -181,7 +181,7 @@ case "${1:-up}" in
     use_telemetry
     start_stack api
     ;;
-  inbox-up|notifications-up|profile-up)
+  inbox-up|notifications-up|profile-up|presence-up)
     use_telemetry
     service=${1%-up}
     if [ "$service" = notifications ]; then
@@ -351,7 +351,7 @@ case "${1:-up}" in
     compose --profile events --profile observability --profile chat-read --profile session --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|profile-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|profile-up|presence-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

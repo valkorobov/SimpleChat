@@ -12,12 +12,8 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from simplechat.bootstrap.presence import RemoteContacts
+from simplechat.bootstrap.realtime import RemotePresence
 from simplechat.main import create_app
-from simplechat.presence.application.use_cases import LEASE, PresenceService
-from simplechat.presence.infrastructure.redis_presence import RedisPresence
-from simplechat.presence.infrastructure.signals import RedisSignals
-from simplechat.shared.runtime import SystemClock
 from simplechat.sync.application.use_cases import presence
 from tests.integration import test_api
 from tests.integration.test_api import Session, auth, open_direct, send_for_read
@@ -42,16 +38,6 @@ async def online(app: FastAPI, api: AsyncClient, user: Session, *, frames=None):
 
 async def event(events):
     return json.loads((await events.get())["text"])
-
-
-@pytest.fixture
-def leases(app):
-    return PresenceService(
-        RedisPresence(app.redis, app.cluster.database("realtime"), app.prefix),
-        RemoteContacts(),
-        RedisSignals(app.redis, app.prefix + "channel"),
-        SystemClock(),
-    )
 
 
 async def test_only_direct_peers_with_history_can_see_a_visit(
@@ -176,17 +162,17 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
     app: FastAPI,
     api: AsyncClient,
     users: tuple[Session, Session],
-    leases,
 ) -> None:
     alice, bob = users
     chat = await open_direct(api, alice, bob)
     await send_for_read(api, alice, chat)
     actor = UUID(account(alice))
     connections = [uuid4() for _ in range(6)]
+    leases = RemotePresence()
 
     async def toggle(identifier: UUID, opening: bool) -> None:
         if opening:
-            await leases.connect(actor, identifier, datetime.now(UTC))
+            assert await leases.connect(actor, identifier)
         else:
             await leases.disconnect(identifier, lost=False)
 
@@ -201,42 +187,53 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
 
 
 async def test_renewal_across_batches_skips_expired_and_unknown_connections(
-    users: tuple[Session, Session], leases, app
+    users: tuple[Session, Session], app
 ) -> None:
     actor = UUID(account(users[0]))
     stale, missing = uuid4(), uuid4()
-    await leases.connect(actor, stale, datetime.now(UTC))
-    await app.redis.zadd(app.prefix + "account:" + str(actor), {str(stale): 0})
+    leases = RemotePresence()
+    assert await leases.connect(actor, stale)
+    # Seed the existing Redis wire format in one round trip. Exercise both
+    # Realtime's batch boundary and Go's handling of stale socket owners.
     active = {uuid4() for _ in range(501)}
-    now = datetime.now(UTC)
-    await leases.store._pulse("connect", {sid: actor for sid in active}, now, now - LEASE)
-    assert await leases.renew(active | {stale, missing}) == active
-    assert not await leases.expire()
+    now = datetime.now(UTC).timestamp()
+    async with app.redis.pipeline() as pipe:
+        pipe.zadd(
+            app.prefix + "account:" + str(actor),
+            {str(stale): 0, **{str(sid): now for sid in active}},
+        )
+        for sid in active:
+            pipe.set(app.prefix + "socket:" + str(sid), str(actor), ex=30)
+        await pipe.execute()
+    renewals = presence.Renewals(leases)
+    batches = {renewals.submit(sid) for sid in active | {stale, missing}}
+    assert len(batches) == 2
+    assert set.union(*await asyncio.gather(*batches)) == active
 
 
 async def test_crashed_worker_expires_at_last_pulse_even_before_cleanup(
-    api: AsyncClient, users: tuple[Session, Session], leases
+    api: AsyncClient, users: tuple[Session, Session], app
 ) -> None:
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     await send_for_read(api, alice, direct)
     identifier = uuid4()
-    service = leases
-    await service.connect(UUID(account(alice)), identifier, datetime.now(UTC))
+    service = RemotePresence()
+    assert await service.connect(UUID(account(alice)), identifier)
     assert await service.renew({identifier, uuid4()}) == {identifier}
     [state] = await items(api, bob, "presence")
     assert state["online"]
 
-    class Clock:
-        now = staticmethod(lambda: datetime.now(UTC) + timedelta(seconds=31))
-
-    service.clock = Clock()
-    expired = await service.visible(UUID(account(bob)))
-    last = expired.by_chat[UUID(direct["chat_id"])]
-    assert last and last <= datetime.now(UTC)
+    # Age both scores without evicting the socket key or changing the visit.
+    async with app.redis.pipeline() as pipe:
+        pipe.zadd(app.prefix + "account:" + account(alice), {str(identifier): 0})
+        pipe.zadd(app.prefix + "index", {account(alice): 0})
+        await pipe.execute()
+    [expired] = await items(api, bob, "presence")
+    assert not expired["online"]
+    last = datetime.fromisoformat(expired["last_seen_at"])
+    assert last <= datetime.now(UTC)
     assert not await service.renew({identifier})
-    assert await service.expire()
-    assert not await service.expire()
     await service.disconnect(identifier, lost=False)
     [state] = await items(api, bob, "presence")
     assert datetime.fromisoformat(state["last_seen_at"]) == last

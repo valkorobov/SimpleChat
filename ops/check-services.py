@@ -155,6 +155,25 @@ async def check_write_routing(api: httpx.AsyncClient) -> AsyncIterator[None]:
     print("Go Chat Write handled send, retry and all five action requests")
 
 
+async def check_presence(
+    api: httpx.AsyncClient, sender: Headers, chat_id: str, *, online: bool
+) -> None:
+    # Realtime can send ready before registration finishes, and the WebSocket
+    # close handshake can finish before the disconnect reaches Presence.
+    async with asyncio.timeout(5):
+        while True:
+            page = (await api.get("presence", headers=sender)).raise_for_status().json()
+            if items := page["items"]:
+                [peer] = items
+                if peer["chat_id"] != chat_id:
+                    raise RuntimeError("Unexpected peer in presence snapshot")
+                if peer["online"] is online:
+                    if (peer["last_seen_at"] is None) != online:
+                        raise RuntimeError("Inconsistent last visit in presence snapshot")
+                    return
+            await asyncio.sleep(0.1)
+
+
 async def check_messages(
     api: httpx.AsyncClient,
     sender: Headers,
@@ -168,11 +187,14 @@ async def check_messages(
     ticket = (await api.post("sessions/ws-tickets", headers=reader)).raise_for_status().json()
     async with (
         asyncio.timeout(60),
-        websockets.connect("ws://api:8000/v1/events", additional_headers=CLIENT, proxy=None) as ws,
+        websockets.connect(
+            "ws://api:8000/v1/events?presence=1", additional_headers=CLIENT, proxy=None
+        ) as ws,
     ):
         await ws.send(json.dumps({"ticket": ticket["ticket"]}))
-        if json.loads(await ws.recv())["type"] != "ready":
-            raise RuntimeError("Realtime did not acknowledge the ticket")
+        ready = json.loads(await ws.recv())
+        if ready["type"] != "ready" or ready.get("presence") is not True:
+            raise RuntimeError("Realtime did not acknowledge a presence-enabled ticket")
         body = {
             "client_message_id": str(uuid4()),
             "kind": "text",
@@ -187,10 +209,15 @@ async def check_messages(
             raise RuntimeError("Message retry was not idempotent")
         while True:
             hint = json.loads(await ws.recv())
+            if hint["type"] == "ping":
+                await ws.send('{"v":1,"type":"pong"}')
             if hint["type"] == "chat.changed" and hint["chat_id"] == chat_id:
                 if hint["last_event_seq"] != message["created_seq"]:
                     raise RuntimeError("Unexpected realtime cursor")
                 break
+        await check_presence(api, sender, chat_id, online=True)
+    await check_presence(api, sender, chat_id, online=False)
+    print("Presence registration and last visit after disconnect passed")
 
     if traces:
         if not trace_id:
@@ -514,7 +541,7 @@ async def main(
     session: str = "split",
 ) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
-        services = {"chat", "chat-write"}
+        services = {"chat", "chat-write", "presence"}
         if chat_read not in (None, "off"):
             services.add("chat-read")
         if session == "go":

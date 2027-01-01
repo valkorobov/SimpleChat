@@ -16,7 +16,7 @@
 | Inbox | `inbox_db` | `GET /v1/chats`, сборка списка из снимка Chat и карточки безопасности Identity. В БД сохраняет только пересобираемые счётчики |
 | Realtime | — | `/v1/events`, проверка соединений, рассылка сигналов активным устройствам |
 | Calls | — | `/v1/calls` и дочерние пути. Комнаты с TTL, однократные билеты, сигнализация и управление приглашениями |
-| Presence | `realtime_db` | `GET /v1/presence`, учёт подключений в Redis и последнего посещения в PostgreSQL. Историческая роль `sc_realtime` передана Presence |
+| [Presence на Go](../backend-migration.md#presence-на-go) | `realtime_db` | `GET /v1/presence`, учёт подключений в Redis и последнего посещения в PostgreSQL. Историческая роль `sc_realtime` передана Presence |
 | Media | `media_db` | Проверка содержимого, обработка, превью и физическое удаление объектов S3 |
 | File Delivery | — | Чтение вложений, превью и аватаров из S3 после проверки доступа у Chat для каждого запроса |
 | Notifications | `notifications_db` | Регистрация устройств и браузеров, задания доставки, повторы, APNs и [Web Push](../web-push.md) |

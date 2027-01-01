@@ -666,6 +666,12 @@ async def measure(options, report):
         report.update(stack.profile_metadata)
         report.update(stack.inbox_metadata)
         report.update(stack.notifications_metadata)
+        if stack.presence_metadata:
+            report.update(
+                presence_impl=stack.presence_metadata["impl"],
+                presence_image=stack.presence_metadata["image"],
+                presence_sha256=stack.presence_metadata["source_sha256"],
+            )
         report.update(writer_metadata(stack))
         report.update(stack.session_metadata)
         if stack.read_mode != "off":

@@ -28,22 +28,22 @@ def fingerprint(raw, result, service):
     roles = {"chat-write", "chat-read", "file-delivery"}
     if session:
         roles.add("session")
-    for name in ("inbox", "notifications", "profile"):
-        if name == "profile":
-            # The Profile comparison validates its own candidate. Inbox and
-            # Notifications archives can predate the separate Profile binary.
-            if service == "profile":
+    for name in ("inbox", "notifications", "profile", "presence"):
+        if name in ("profile", "presence"):
+            # The Profile comparison validates its own candidate. Older
+            # archives can predate the separate Profile and Presence binaries.
+            if service == name:
                 continue
-            if "profile_impl" not in raw:
+            if name + "_impl" not in raw:
                 require(
-                    "profile_image" not in raw
-                    and "profile_sha256" not in source
-                    and images.get("profile", images["identity"]) == images["identity"]
-                    and layers.get("profile", layers["identity"]) == layers["identity"],
-                    "Missing Profile implementation",
+                    name + "_image" not in raw
+                    and name + "_sha256" not in source
+                    and images.get(name, images["identity"]) == images["identity"]
+                    and layers.get(name, layers["identity"]) == layers["identity"],
+                    f"Missing {name.title()} implementation",
                 )
                 continue
-            require(raw["profile_impl"] == "go", "Unexpected Profile implementation")
+            require(raw[name + "_impl"] == "go", f"Unexpected {name.title()} implementation")
         # Older Inbox measurements predate the Go Notifications build.
         if name == "notifications" and "notifications_impl" not in raw and service == "inbox":
             continue

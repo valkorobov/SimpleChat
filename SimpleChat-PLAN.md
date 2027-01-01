@@ -16,7 +16,7 @@
 | Общение | Личные диалоги и закрытые группы до 200 участников. После принятия персонального приглашения доступна вся сохранённая история и файлы. События безопасности отображаются в общем списке отдельной системной строкой. |
 | Сообщения | Текст, медиа, обычные файлы и стикеры. Реакции, редактирование и удаление. |
 | Клиент | React Native и актуальный стабильный Expo. Сначала Web и iOS. Android возможен позже. Светлая, тёмная и системная темы. |
-| Сервер | Python, FastAPI, SQLAlchemy и Go для File Delivery, Chat Read, Chat Write, Notifications, Profile, Session и Inbox. Код организован по предметным областям с соблюдением SOLID. |
+| Сервер | Python, FastAPI, SQLAlchemy и Go для File Delivery, Chat Read, Chat Write, Notifications, Profile, Session, Inbox и Presence. Код организован по предметным областям с соблюдением SOLID. |
 
 Решения приняты для версии 1.0 спецификации. Это план работ. Целевые показатели и проверки в нём относятся к будущей реализации. Порядок этапов определяет зависимости. Оценку календарных сроков уточняем по измеренной скорости команды после первой демонстрации.
 
@@ -114,6 +114,8 @@
 Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, Profile и Inbox запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
+
+[Presence](backend/presence-go/) собирается только на Go. В [пилоте на Raspberry Pi 4B](ops/load/REPORT.md#presence-на-go) снизились затраты памяти и CPU при 102 подключениях. При 300 активных WebSocket остаются разрывы соединений и ошибки 503. Порядок обновления описан в [инструкции](docs/backend-migration.md#presence-на-go).
 
 [Profile на Go](docs/backend-migration.md#profile-на-go) — единственная сборка сервиса. Для двух методов чтения сохранён прямой маршрут через Identity. [План](docs/profile-go-plan.md) и [результаты пилота на Raspberry Pi 4B](ops/load/REPORT.md#profile-на-go) охватывают прежний Python, Go, прямой маршрут и стоимость фонового каталога.
 

@@ -39,7 +39,7 @@ def test_invalid_fetch_wait_rejected(monkeypatch):
         transport._fetch_wait_ms()
 
 
-def test_presence_openapi_does_not_load_media_or_otlp_exporters():
+def test_identity_openapi_does_not_load_media_or_otlp_exporters():
     # Other tests import all roles into one interpreter.
     subprocess.run(
         [
@@ -50,8 +50,8 @@ import sys
 from simplechat.main import Settings, create_app
 
 app = create_app(Settings(
-    service="presence", database_url="postgresql+asyncpg://localhost/test",
-    redis_url="redis://localhost", refresh_key=b"",
+    service="identity", database_url="postgresql+asyncpg://localhost/test",
+    refresh_key=bytes(32),
 ))
 assert app.openapi()["paths"]
 assert not {"boto3", "PIL", "pillow_heif", "opentelemetry.exporter.otlp"} & sys.modules.keys()
