@@ -115,6 +115,8 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
+[План переноса Realtime на Go](docs/realtime-go-plan.md) описывает сравнение трёх вариантов на Raspberry Pi 4B при 300 подключениях WebSocket. Сначала измерим эффект замены Python Realtime на Go при прежней проверке сессий через Identity, затем отдельно оценим перенос пакетной проверки в Go Session. Выдача и погашение одноразовых билетов останутся у Identity.
+
 [Presence](backend/presence-go/) собирается только на Go. В [пилоте на Raspberry Pi 4B](ops/load/REPORT.md#presence-на-go) снизились затраты памяти и CPU при 102 подключениях. При 300 активных WebSocket остаются разрывы соединений и ошибки 503. Порядок обновления описан в [инструкции](docs/backend-migration.md#presence-на-go).
 
 [Profile на Go](docs/backend-migration.md#profile-на-go) — единственная сборка сервиса. Для двух методов чтения сохранён прямой маршрут через Identity. [План](docs/profile-go-plan.md) и [результаты пилота на Raspberry Pi 4B](ops/load/REPORT.md#profile-на-go) охватывают прежний Python, Go, прямой маршрут и стоимость фонового каталога.
