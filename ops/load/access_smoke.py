@@ -10,15 +10,19 @@ import access_metrics
 import httpx
 import session_metrics
 from fixture import environment
+from pilot_setup import Preparation
 from presence_pilot import drain, prepare_large, visits
 from read_metrics import cpu_metrics, observers
 from realtime_pilot import pilot_settings, validate_window
 from realtime_traffic import RealtimeTraffic
 
 
-async def run(owner, mixed):
+async def run(owner, mixed, paced=False):
+    setup = Preparation({}) if paced else None
     async with (
-        environment(None, inbox_mode="v1", realtime_probe=True, access_probe=True, typing=True) as (
+        environment(
+            None, inbox_mode="v1", realtime_probe=True, access_probe=True, typing=True, setup=setup
+        ) as (
             _,
             data,
             tls,
@@ -30,6 +34,8 @@ async def run(owner, mixed):
         ) as http,
         observers(stack, memory_roles=()) as snapshot,
     ):
+        if setup:
+            print("Verified", owner, setup.data["verified"], flush=True)
         traffic = RealtimeTraffic(http, data, tls, endpoint)
         seed = await traffic.command({"phase": "seed", "seconds": 10})
         if seed["errors"] or seed["accepted"] != 50:
@@ -122,7 +128,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mixed", action="store_true", help="Also send 5 messages/s for 60 s")
     parser.add_argument("--owner", choices=("chat", "chat-read"))
+    parser.add_argument("--paced", action="store_true", help="Verify paced history locally")
     args = parser.parse_args()
     for owner in [args.owner] if args.owner else ["chat", "chat-read"]:
         with patch.dict(os.environ, pilot_settings(owner)):
-            asyncio.run(run(owner, args.mixed))
+            asyncio.run(run(owner, args.mixed, args.paced))

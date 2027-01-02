@@ -13,6 +13,7 @@ from time import monotonic
 
 import access_metrics
 import host_guard
+import pilot_setup
 import remote_load
 import session_metrics
 from fixture import BACKEND, environment
@@ -224,10 +225,13 @@ async def measure(stack, snapshot, windows, name, phase, seconds, count, enabled
 
 
 async def benchmark(args, report):
-    report["stage"] = "setup"
+    setup = pilot_setup.Preparation(
+        report, batch_size=args.seed_batch_size, rate=args.seed_rate, preflight=args.preflight_only
+    )
     async with environment(
         None,
         storage=True,
+        setup=setup,
         storage_record=report.setdefault("storage", {}),
         guard_simplechat=True,
         storage_topology="shared",
@@ -237,108 +241,176 @@ async def benchmark(args, report):
         inbox_mode="v1",
         offline_arm64=args.offline_arm64,
     ) as (chat, data, _, endpoint, stack):
-        if not (
-            stack.session_mode == "go"
-            and stack.read_mode == "both"
-            and stack.chat_workers == 1
-            and stack.send_concurrency == 4
-            and stack.profile_owner == "profile"
-            and stack.env["SIMPLECHAT_PRESENCE_SESSION_OWNER"] == "session"
-            and stack.env["SIMPLECHAT_PROFILE_SESSION_OWNER"] == "session"
-        ):
-            raise RuntimeError("Unexpected pilot routes")
-        report.update(
-            session=stack.session_metadata,
-            realtime=stack.realtime_metadata,
-            python_source=stack.source,
-            presence=stack.presence_metadata,
-        )
-        if args.access:
-            report.update(access_owner=stack.access_owner, pool_limits=stack.pool_limits)
-        if args.offline_arm64:
-            for service, digest in stack.storage_meta["binary_sha256"].items():
-                if hashlib.sha256((BACKEND / "arm64" / service).read_bytes()).hexdigest() != digest:
-                    raise RuntimeError("Unexpected pilot executable: " + service)
-        report["stage"] = "initialize"
-        report["rtt_ms"] = await remote_load.initialize(stack, endpoint, data, [])
-        report["clock"] = await remote_load.clock_offset()
-        report["stage"] = "seed_pairs"
-        seed = report["seed"] = await request("seed", 10)
-        if seed["errors"] or seed["accepted"] != 50:
-            raise RuntimeError("Failed to prepare all 50 direct pairs")
-        report["drain"] = await drain(stack)
-        baseline = await session_metrics.realtime_counters(stack)
-        if args.access:
-            access_before = await access_metrics.counters(stack)
-        roles = access_metrics.ROLES if args.access else ROLES
-        async with observers(stack, memory_roles=roles) as snapshot:
-            if args.series == "main":
-                report["stage"] = "warmup"
-                await asyncio.sleep(30)
-            for name, (phase, seconds, count, rate) in stages(
-                args.series, args.connections
-            ).items():
-                report["stage"] = name
-                if not await measure(
-                    stack,
-                    snapshot,
-                    report["windows"],
-                    name,
-                    phase,
-                    seconds,
-                    count,
-                    args.series != "legacy",
-                    rate,
-                ):
-                    break
-            report["stage"] = "close"
-            report["close"] = await request("close")
-            if args.access:
-                report["final_queues"] = await drain(stack)
-                counts = session_metrics.delta(access_before, await access_metrics.counters(stack))
-                differences, errors = access_metrics.routing(counts, stack.access_owner, "final")
-                report.update(
-                    access=counts, access_sent_minus_received=differences, access_errors=errors
-                )
-            final = session_metrics.delta(baseline, await session_metrics.realtime_counters(stack))
-            report["routes"] = session_metrics.check_realtime_routing(final)
-        writes = sum(w["accepted"] for w in report["windows"].values() if w["phase"] == "mixed")
-        actual = await chat.fetchval("SELECT count(*) FROM messages")
-        report["extra_rows"] = actual - BASE_MESSAGES - 50 - writes
-        report["stage"] = "cleanup"
+        if not args.preflight_only:
+            await exercise(args, report, setup, stack, chat, data, endpoint)
     report["complete"] = True
-    del report["stage"]
+    report.pop("stage", None)
+
+
+def executable_digest(service):
+    with (BACKEND / "arm64" / service).open("rb") as binary:
+        return hashlib.file_digest(binary, "sha256").hexdigest()
+
+
+async def exercise(args, report, setup, stack, chat, data, endpoint):
+    if not (
+        stack.session_mode == "go"
+        and stack.read_mode == "both"
+        and stack.chat_workers == 1
+        and stack.send_concurrency == 4
+        and stack.profile_owner == "profile"
+        and stack.env["SIMPLECHAT_PRESENCE_SESSION_OWNER"] == "session"
+        and stack.env["SIMPLECHAT_PROFILE_SESSION_OWNER"] == "session"
+    ):
+        raise RuntimeError("Unexpected pilot routes")
+    report.update(
+        session=stack.session_metadata,
+        realtime=stack.realtime_metadata,
+        python_source=stack.source,
+        presence=stack.presence_metadata,
+    )
+    if args.access:
+        report.update(access_owner=stack.access_owner, pool_limits=stack.pool_limits)
+    if args.offline_arm64:
+        setup.stage("verify_executables")
+        for service, digest in stack.storage_meta["binary_sha256"].items():
+            if await asyncio.to_thread(executable_digest, service) != digest:
+                raise RuntimeError("Unexpected pilot executable: " + service)
+    if setup.data.get("verified") != pilot_setup.PROFILE:
+        raise RuntimeError("Pilot data verification failed")
+    await setup.settle("after_seed")
+    if args.setup_only:
+        return
+    schedule = stages(args.series, args.connections)
+    required = sum(seconds for _, seconds, _, _ in schedule.values()) + 120
+    if args.series == "main":
+        required += 30
+    setup.stage("initialize")
+    identity = stack.databases["identity"]
+    await setup.require_time(identity, required + 180)
+    report["rtt_ms"] = await remote_load.initialize(stack, endpoint, data, [])
+    report["clock"] = await remote_load.clock_offset()
+    setup.stage("seed_pairs")
+    seed = report["seed"] = await request("seed", 10)
+    if seed["errors"] or seed["accepted"] != 50:
+        raise RuntimeError("Failed to prepare all 50 direct pairs")
+    setup.stage("drain_seed")
+    report["drain"] = await drain(stack)
+    actual = await chat.fetchval("SELECT count(*) FROM messages")
+    setup.data["messages_before_load"] = actual
+    if actual != BASE_MESSAGES + 50:
+        raise RuntimeError("Unexpected message count after seeding direct pairs")
+    await setup.settle("before_load")
+    await setup.require_time(identity, required)
+    baseline = await session_metrics.realtime_counters(stack)
+    if args.access:
+        access_before = await access_metrics.counters(stack)
+    roles = access_metrics.ROLES if args.access else ROLES
+    async with observers(stack, memory_roles=roles) as snapshot:
+        if args.series == "main":
+            setup.stage("warmup")
+            await asyncio.sleep(30)
+            required -= 30
+        for name, (phase, seconds, count, rate) in schedule.items():
+            setup.stage(name)
+            setup.check_budget(required)
+            required -= seconds
+            if not await measure(
+                stack,
+                snapshot,
+                report["windows"],
+                name,
+                phase,
+                seconds,
+                count,
+                args.series != "legacy",
+                rate,
+            ):
+                break
+        setup.stage("close")
+        report["close"] = await request("close")
+        if args.access:
+            setup.stage("drain_final")
+            report["final_queues"] = await drain(stack)
+            counts = session_metrics.delta(access_before, await access_metrics.counters(stack))
+            differences, errors = access_metrics.routing(counts, stack.access_owner, "final")
+            report.update(
+                access=counts, access_sent_minus_received=differences, access_errors=errors
+            )
+        final = session_metrics.delta(baseline, await session_metrics.realtime_counters(stack))
+        report["routes"] = session_metrics.check_realtime_routing(final)
+    writes = sum(w["accepted"] for w in report["windows"].values() if w["phase"] == "mixed")
+    actual = await chat.fetchval("SELECT count(*) FROM messages")
+    report["extra_rows"] = actual - BASE_MESSAGES - 50 - writes
 
 
 async def coordinate(args):
     async with remote_load.coordinator_guard():
+        mode = (
+            "preflight-only"
+            if args.preflight_only
+            else "setup-only"
+            if args.setup_only
+            else "workload"
+        )
         report = {
+            "mode": mode,
             "series": args.series,
             "connections": args.connections,
             "windows": {},
             "complete": False,
+            "passed": False,
             "offline_arm64": args.offline_arm64,
         }
         try:
-            async with asyncio.timeout(1800):
+            async with asyncio.timeout(pilot_setup.RUN_BUDGET):
                 await benchmark(args, report)
-        except Exception as exc:  # noqa: BLE001 - keep partial data on failure
+            storage = report["storage"]
+            report["passed"] = bool(
+                report["complete"]
+                and storage.get("cleaned")
+                and storage.get("reference_unchanged")
+                and not storage.get("safety_stop")
+                and (not args.preflight_only or storage["io"]["stable"])
+                and (
+                    mode != "workload"
+                    or not (
+                        report["extra_rows"]
+                        or report["close"]["errors"]
+                        or report.get("access_errors")
+                        or set(report["windows"]) != stages(args.series, args.connections).keys()
+                        or any(w["errors"] for w in report["windows"].values())
+                    )
+                )
+            )
+        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - preserve partial data
             report["complete"] = False
             report["error"] = type(exc).__name__
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             traceback.print_exc(file=sys.stderr)
-        report["passed"] = report["complete"] and not (
-            report["extra_rows"]
-            or report["close"]["errors"]
-            or report.get("access_errors")
-            or set(report["windows"]) != stages(args.series, args.connections).keys()
-            or any(w["errors"] for w in report["windows"].values())
-        )
-        args.output.write_text(json.dumps(report, indent=2) + "\n")
+        finally:
+            if not report["complete"]:
+                remote_load.abort_traffic()
+                stop = report.get("storage", {}).get("safety_stop", {})
+                report["stage"] = (
+                    stop.get("stage")
+                    or report.get("preparation", {}).get("interrupted_at")
+                    or report.get("stage", "preflight")
+                )
+            remote_load.write_report(args.output, report)
         print(remote_load.PREFIX + json.dumps(["report", report]), flush=True)
         return 0 if report["passed"] else 1
 
 
 def jobs(args):
+    if getattr(args, "preflight_only", False):
+        yield "preflight-only", "chat"
+        return
+    if getattr(args, "setup_only", False):
+        owner = args.access_owner or "chat"
+        yield "setup-only-B" if owner == "chat-read" else "setup-only-A", owner
+        return
     if args.access:
         number = args.block or 1
         owners = {"A": "chat", "B": "chat-read"}
@@ -369,6 +441,13 @@ def pilot_settings(owner):
 def run(args):
     args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     failed = []
+    options = ["--seed-batch-size", str(args.seed_batch_size), "--seed-rate", str(args.seed_rate)]
+    if args.preflight_only:
+        options.append("--preflight-only")
+    elif args.setup_only:
+        options.append("--setup-only")
+    else:
+        options.extend(["--connections", str(args.connections), "--series", args.series])
     for name, owner in jobs(args):
         env = os.environ | pilot_settings(owner)
         dest = args.output_dir / (name + ".json")
@@ -388,10 +467,7 @@ def run(args):
                 args.python,
                 "--realtime-pilot",
                 *(["--access"] if args.access else []),
-                "--connections",
-                str(args.connections),
-                "--series",
-                args.series,
+                *options,
                 *(["--offline-arm64"] if args.offline_arm64 else []),
                 "--output",
                 str(dest),
@@ -404,15 +480,21 @@ def run(args):
             report.get("complete")
             and report["storage"]["cleaned"]
             and report["storage"]["reference_unchanged"]
-            and report["realtime"]["impl"] == "go"
-            and report["realtime"]["owner"] == "session"
-            and (not args.access or report.get("access_owner") == owner)
+            and not report["storage"].get("safety_stop")
+            and (
+                args.preflight_only
+                or (
+                    report["realtime"]["impl"] == "go"
+                    and report["realtime"]["owner"] == "session"
+                    and (not args.access or report.get("access_owner") == owner)
+                )
+            )
         ):
             raise RuntimeError("Incomplete run or safety stop; inspect " + name)
         if result.returncode or not report["passed"]:
             failed.append(name)
             if not args.record_errors:
-                raise RuntimeError("Failed workload; inspect " + name)
+                raise RuntimeError("Failed check or workload; inspect " + name)
     if failed:
         print("Failed workloads", failed, file=sys.stderr)
     return int(bool(failed))
@@ -420,7 +502,18 @@ def run(args):
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--series", choices=PHASES, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--series", choices=PHASES)
+    mode.add_argument(
+        "--preflight-only",
+        action="store_true",
+        help="Observe host for 60 s without creating a project",
+    )
+    mode.add_argument(
+        "--setup-only", action="store_true", help="Verify one disposable project without traffic"
+    )
+    parser.add_argument("--seed-batch-size", type=int, default=pilot_setup.BATCH_SIZE)
+    parser.add_argument("--seed-rate", type=int, default=pilot_setup.ROWS_PER_SECOND)
     parser.add_argument("--connections", type=int, choices=(50, 100, 102, 300))
     parser.add_argument("--offline-arm64", action="store_true")
     parser.add_argument(
@@ -442,6 +535,18 @@ def arguments():
         )
         parser.add_argument("--record-errors", action="store_true")
     args = parser.parse_args()
+    if not (1 <= args.seed_batch_size <= 2000 and 1 <= args.seed_rate <= 5000):
+        parser.error("Expected seed batch size 1..2000 and rate 1..5000")
+    if args.preflight_only or args.setup_only:
+        if (
+            args.connections
+            or getattr(args, "block", None)
+            or getattr(args, "record_errors", False)
+        ):
+            parser.error("Diagnostic modes do not take workload options")
+        if getattr(args, "access_owner", None) and (not args.access or args.preflight_only):
+            parser.error("Selecting a diagnostic owner requires --access --setup-only")
+        return args
     if args.access:
         limits = {"scout": (50, 100), "control": (102,), "legacy": ()}
         if args.connections not in limits.get(args.series, (102, 300)):

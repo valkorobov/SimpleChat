@@ -10,11 +10,14 @@ import re
 import signal
 import stat
 import subprocess
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
+from datetime import datetime
 from pathlib import Path
+from time import monotonic_ns, time
 
 import host_guard
 import topology
+from pilot_setup import CLEANUP_BUDGET
 from read_metrics import inspect
 
 MOUNTS = {
@@ -211,7 +214,11 @@ async def preflight(stack, guarded):
     for command in RESOURCES.values():
         if await inspect(stack, *command, "--filter", "name=sc-load-"):
             raise RuntimeError("Another disposable project exists on host")
+    if getattr(stack, "setup", None) and await project_images(stack, "sc-load-*"):
+        raise RuntimeError("An earlier load project left image tags on this host")
     stack.storage_meta = meta = {"guarded": guarded, "cleaned": False, "cpu_count": os.cpu_count()}
+    if getattr(stack, "setup", None):
+        meta.update(created=False, cleaned=True)
     stack.reference_state = await host_guard.state(stack) if guarded else None
     filesystems = {}
     if guarded:
@@ -234,6 +241,11 @@ async def preflight(stack, guarded):
             release = {}
         meta["distribution"] = {"id": release.get("ID"), "version": release.get("VERSION_ID")}
         meta["host_before"] = await asyncio.to_thread(host_guard.host_status)
+        meta["host_before"].setdefault("pi_throttled_flags", None)
+        meta["reference"] = {
+            "running": len(stack.reference_state),
+            "healthy": sum(row.endswith(" healthy") for row in stack.reference_state),
+        }
     config = json.loads(await stack.compose("config", "--format", "json"))
     mode = getattr(stack, "storage_topology", None)
     verify_config(stack.name, config, mode)
@@ -241,6 +253,33 @@ async def preflight(stack, guarded):
         topology.verify_routes(stack, config["services"])
         meta["topology"] = mode
     return filesystems
+
+
+async def project_images(stack, pattern):
+    return await inspect(stack, "image", "ls", "-q", "--filter", "reference=" + pattern)
+
+
+async def startup_times(stack):
+    """Map container timestamps to the host clock without exporting names or IDs."""
+    fmt = (
+        '{{index .Config.Labels "com.docker.compose.service"}} '
+        "{{.State.StartedAt}} {{.State.FinishedAt}}"
+    )
+    ids = (await stack.compose("ps", "-aq")).split()
+    if not ids:
+        raise RuntimeError("Missing pilot containers")
+    rows = await inspect(stack, "inspect", "--format", fmt, *ids)
+    offset = monotonic_ns() // 1000 - round(time() * 1e6)
+    services = {}
+    for row in rows.splitlines():
+        role, started, finished = row.split()
+        if started.startswith("0001-") or not re.fullmatch("[a-z0-9-]+", role):
+            continue
+        start = datetime.fromisoformat(started)
+        timing = services[role] = {"start_us": round(start.timestamp() * 1e6) + offset}
+        if not finished.startswith("0001-"):
+            timing["duration_s"] = (datetime.fromisoformat(finished) - start).total_seconds()
+    stack.setup.data["containers"] = services
 
 
 def container_info(stack, lines):
@@ -380,49 +419,103 @@ async def cleanup(stack):
     for command in RESOURCES.values():
         if await inspect(stack, *command, "--filter", label):
             raise RuntimeError("Disposable project resources remain after cleanup")
+    if getattr(stack, "setup", None) and await project_images(stack, stack.name + "-*"):
+        raise RuntimeError("Disposable project image tags remain after cleanup")
     stack.storage_meta["cleaned"] = True
+
+
+async def bounded_cleanup(stack):
+    try:
+        async with asyncio.timeout(CLEANUP_BUDGET):
+            await cleanup(stack)
+    except Exception as exc:
+        stack.storage_meta["cleanup_error"] = type(exc).__name__
+        raise host_guard.safety_stop(stack, "cleanup", "Cannot confirm cleanup") from exc
 
 
 @asynccontextmanager
 async def project(stack, guarded):
     """Cover creation, seeding, queue drain and teardown with the same baseline."""
     with lock():
-        filesystems = await preflight(stack, guarded)
+        async with asyncio.timeout(60):
+            filesystems = await preflight(stack, guarded)
         meta = stack.storage_meta
+        setup = getattr(stack, "setup", None)
         if guarded:
             disks = {meta[key]["major_minor"]: meta[key] for key in ("docker", "volumes")}
             meta["errors_before"] = io_errors(disks)
 
         async def sample():
-            meta["space_after"] = {
-                dev: space(path, dev, stack=stack) for dev, path in filesystems.items()
-            }
+            try:
+                meta["space_after"] = {
+                    dev: space(path, dev, stack=stack) for dev, path in filesystems.items()
+                }
+            except OSError as exc:
+                raise host_guard.safety_stop(
+                    stack, "space_observation", "Lost storage mount"
+                ) from exc
             meta["errors_after"] = io_errors(disks)
             for dev, counters in meta["errors_after"].items():
                 for key, value in counters.items():
                     before = meta["errors_before"][dev][key]
-                    if before is not None and value is not None and value != before:
+                    if before is not None and value is None:
+                        raise host_guard.safety_stop(
+                            stack, "io_observation", "Lost storage I/O counter"
+                        )
+                    if before is not None and value != before:
                         raise host_guard.safety_stop(
                             stack, "io", "Storage I/O error counter changed"
                         )
 
         try:
-            async with host_guard.protect(stack, stack.reference_state, resources=sample):
+            async with (
+                host_guard.protect(stack, stack.reference_state, resources=sample),
+                setup.monitor(stack) if setup else nullcontext(),
+            ):
+                if setup and setup.preflight:
+                    yield
+                    return
+                if setup:
+                    meta.update(created=True, cleaned=False)
                 try:
                     yield
+                except BaseException:
+                    if setup:
+                        from remote_load import abort_traffic
+
+                        abort_traffic()
+                        setup.data.setdefault("interrupted_at", setup.current)
+                    raise
                 finally:
-                    task = asyncio.create_task(cleanup(stack))
+                    # Monitoring can itself fail while taking a stage boundary.
+                    # It must never prevent removal of the disposable project.
+                    task = asyncio.create_task(bounded_cleanup(stack))
                     try:
+                        if setup:
+                            setup.stage("cleanup")
                         await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        await task
+                    except BaseException:
+                        # Health, I/O and SSH can cancel the owner independently.
+                        # Keep the bounded removal alive through repeated cancellation.
+                        while not task.done():
+                            try:
+                                await asyncio.shield(task)
+                            except asyncio.CancelledError:
+                                continue
+                        task.result()
                         raise
         finally:
             if guarded:
                 meta["host_after"] = await asyncio.to_thread(host_guard.host_status)
-                await sample()
-                if await host_guard.state(stack) != stack.reference_state:
-                    raise host_guard.safety_stop(
-                        stack, "reference_changed", "Working installation changed during benchmark"
-                    )
-                meta["reference_unchanged"] = True
+                meta["host_after"].setdefault("pi_throttled_flags", None)
+                try:
+                    await sample()
+                finally:
+                    meta["reference_unchanged"] = False
+                    if await host_guard.state(stack) != stack.reference_state:
+                        raise host_guard.safety_stop(
+                            stack,
+                            "reference_changed",
+                            "Working installation changed during benchmark",
+                        )
+                    meta["reference_unchanged"] = True

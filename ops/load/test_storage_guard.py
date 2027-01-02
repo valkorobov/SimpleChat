@@ -221,9 +221,10 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         ):
             task = asyncio.create_task(run())
             await asyncio.wait_for(started.wait(), 2)
-            task.cancel()
-            await asyncio.sleep(0)
-            self.assertFalse(task.done())
+            for _ in range(3):
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
             finish.set()
             with self.assertRaises(asyncio.CancelledError):
                 await task
@@ -244,7 +245,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             patch.object(guard, "inspect", side_effect=["", "", "", str(ROOT)] + [""] * 6),
             patch.object(host_guard, "host_memory", return_value=host),
             patch.object(host_guard, "host_status", return_value=host),
-            patch.object(host_guard, "swap_pages", return_value={}),
+            patch.object(host_guard, "swap_pages", return_value={"pswpin": 1, "pswpout": 0}),
             patch.object(host_guard, "state", return_value=stack.reference_state) as state,
         ):
             async with guard.project(stack, True):

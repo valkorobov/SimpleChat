@@ -1,0 +1,842 @@
+{
+  "date": "2027-01-02",
+  "base": "b3bb8d0",
+  "scope": "fixture verification, host diagnostics and one isolated setup attempt without client traffic",
+  "configuration": {
+    "version": 1,
+    "batch_size": 500,
+    "rows_per_second": 1000,
+    "profile": {
+      "accounts": 1000,
+      "profiles": 1000,
+      "sessions": 300,
+      "chats": 250,
+      "memberships": 698,
+      "messages": 100199,
+      "events": 100199,
+      "empty_direct": 50,
+      "populated_direct": 199
+    },
+    "io": {
+      "sample_s": 1,
+      "max_gap_s": 2,
+      "tail_s": 60,
+      "warn_write_ms": 50,
+      "warn_samples": 3,
+      "warn_psi_pct": 10,
+      "warn_queue": 1,
+      "critical_ms": 150,
+      "critical_samples": 2,
+      "stall_samples": 2,
+      "resume_s": 10,
+      "max_pause_s": 60,
+      "min_rate_factor": 0.125,
+      "settle_s": 30,
+      "max_settle_s": 120
+    },
+    "health_interval_s": 5,
+    "health_timeout_s": 4
+  },
+  "mac": {
+    "postgres_18_tmpfs": {
+      "legacy_s": 1.929,
+      "paced_s": 100.746,
+      "history_s": 100.3969,
+      "throttle_s": 96.0022,
+      "batches": 201,
+      "cluster_wal_during_history_bytes": 100442344,
+      "analyze_s": 0.1579,
+      "verify_s": 0.0415,
+      "same_logical_history": true,
+      "cancelled_batch": 2,
+      "committed_rows_after_cancel_per_table": 500
+    },
+    "access_smoke_paced_mixed_102_wss": {
+      "chat": {
+        "verified": {
+          "accounts": 1000,
+          "profiles": 1000,
+          "sessions": 300,
+          "chats": 250,
+          "memberships": 698,
+          "messages": 100199,
+          "events": 100199,
+          "empty_direct": 50,
+          "populated_direct": 199
+        },
+        "windows": {
+          "connect": {
+            "seconds": 15,
+            "accepted": 0,
+            "delivered": 0,
+            "retries": 0,
+            "errors": {},
+            "sockets": {
+              "attempted": 102,
+              "ready": 102
+            }
+          },
+          "mixed": {
+            "seconds": 60,
+            "accepted": 300,
+            "delivered": 300,
+            "retries": 60,
+            "errors": {},
+            "sockets": {
+              "hints_expected": 600,
+              "hints_covered": 600
+            }
+          },
+          "typing": {
+            "seconds": 15,
+            "accepted": 0,
+            "delivered": 0,
+            "retries": 0,
+            "errors": {},
+            "sockets": {}
+          },
+          "large": {
+            "seconds": 10,
+            "accepted": 0,
+            "delivered": 0,
+            "retries": 0,
+            "errors": {},
+            "sockets": {}
+          }
+        }
+      },
+      "chat-read": {
+        "verified": {
+          "accounts": 1000,
+          "profiles": 1000,
+          "sessions": 300,
+          "chats": 250,
+          "memberships": 698,
+          "messages": 100199,
+          "events": 100199,
+          "empty_direct": 50,
+          "populated_direct": 199
+        },
+        "windows": {
+          "connect": {
+            "seconds": 15,
+            "accepted": 0,
+            "delivered": 0,
+            "retries": 0,
+            "errors": {},
+            "sockets": {
+              "attempted": 102,
+              "ready": 102
+            }
+          },
+          "mixed": {
+            "seconds": 60,
+            "accepted": 300,
+            "delivered": 300,
+            "retries": 60,
+            "errors": {},
+            "sockets": {
+              "hints_expected": 600,
+              "hints_covered": 600
+            }
+          },
+          "typing": {
+            "seconds": 15,
+            "accepted": 0,
+            "delivered": 0,
+            "retries": 0,
+            "errors": {},
+            "sockets": {}
+          },
+          "large": {
+            "seconds": 10,
+            "accepted": 0,
+            "delivered": 0,
+            "retries": 0,
+            "errors": {},
+            "sockets": {}
+          }
+        }
+      }
+    },
+    "tests": {
+      "passed": 329,
+      "skipped": 0,
+      "docker_integration": true
+    }
+  },
+  "raspberry_pi_4b": {
+    "device": "mmcblk0",
+    "passive": {
+      "duration_s": 60.1455,
+      "cpu_busy_pct": 14.871,
+      "iowait_pct": 0.627,
+      "reads": 13,
+      "writes": 790,
+      "read_ms": 2.846,
+      "write_ms": 17.21,
+      "queue": 0.227,
+      "samples": 60,
+      "max_queue": 3.6,
+      "p95_write_ms": 23.1
+    },
+    "earlier_diagnostics": [
+      {
+        "stage": "preflight",
+        "reason": "docker_observation",
+        "cause": "missing Health field in template",
+        "created": false
+      },
+      {
+        "stage": "background",
+        "reason": "io_settle_timeout",
+        "cause": "waited for 60 consecutive quiet seconds instead of a fixed 60 s observation",
+        "created": false,
+        "reference_unchanged": true,
+        "io": {
+          "end_us": 1005218447595,
+          "duration_s": 119.683045,
+          "disk": {
+            "mmcblk0": {
+              "reads": 2,
+              "writes": 1389,
+              "completed": 1391,
+              "read_ms": 1.5,
+              "write_ms": 11.543,
+              "read_mib_s": 0.001,
+              "write_mib_s": 0.12,
+              "queue": 0.134,
+              "in_flight": 0,
+              "max_queue": 2.414,
+              "p95_write_ms": 24.7
+            }
+          },
+          "iowait_pct": 0.648,
+          "psi_io_pct": null,
+          "dirty_bytes": 94208,
+          "writeback_bytes": 0,
+          "start_us": 1005098764550,
+          "samples": 119,
+          "warnings": 0,
+          "dirty_max_bytes": 966656,
+          "writeback_max_bytes": 86016
+        }
+      }
+    ],
+    "preflight": {
+      "mode": "preflight-only",
+      "complete": true,
+      "passed": true,
+      "preparation": {
+        "observer_cpu_s": {
+          "coordinator": 0.4971,
+          "children": 3.7499
+        }
+      },
+      "storage": {
+        "guarded": true,
+        "cleaned": true,
+        "created": false,
+        "health_monitor": {
+          "checks": 16,
+          "max_ms": 410,
+          "elapsed_ms": 5342
+        },
+        "host_before": {
+          "MemTotal": 8188583936,
+          "MemAvailable": 3423100928,
+          "SwapTotal": 104853504,
+          "SwapFree": 163840,
+          "temperature_mC": 47712,
+          "pi_throttled_flags": null
+        },
+        "reference": {
+          "running": 23,
+          "healthy": 21
+        },
+        "errors_before": {
+          "179:2": {
+            "ext4": 0,
+            "disk": null
+          }
+        },
+        "errors_after": {
+          "179:2": {
+            "ext4": 0,
+            "disk": null
+          }
+        },
+        "host_after": {
+          "MemTotal": 8188583936,
+          "MemAvailable": 3475202048,
+          "SwapTotal": 104853504,
+          "SwapFree": 163840,
+          "temperature_mC": 47712,
+          "pi_throttled_flags": null
+        },
+        "reference_unchanged": true
+      },
+      "io": {
+        "missed": 0,
+        "psi_missing": 60,
+        "sample_cpu_us": 252620,
+        "pauses": 0,
+        "pause_s": 0,
+        "rate_factor": 1.0,
+        "quiet_s": 48.306836,
+        "stable": true,
+        "total": {
+          "end_us": 1005333798398,
+          "duration_s": 60.377651,
+          "disk": {
+            "mmcblk0": {
+              "reads": 9,
+              "writes": 710,
+              "completed": 719,
+              "read_ms": 11.111,
+              "write_ms": 8.551,
+              "read_mib_s": 0.002,
+              "write_mib_s": 0.11,
+              "queue": 0.102,
+              "in_flight": 0,
+              "max_queue": 1.57,
+              "p95_write_ms": 14.5
+            }
+          },
+          "iowait_pct": 0.613,
+          "cpu_busy_pct": 15.07,
+          "psi_io_pct": null,
+          "dirty_bytes": 45056,
+          "writeback_bytes": 0,
+          "start_us": 1005273420747,
+          "samples": 60,
+          "warnings": 0,
+          "dirty_max_bytes": 397312,
+          "writeback_max_bytes": 24576
+        }
+      },
+      "stages": []
+    },
+    "recovery_verified": true,
+    "workload_runs": 0,
+    "setup_runs": 1,
+    "final_check": {
+      "running": 23,
+      "healthy": 21,
+      "without_healthcheck": 2,
+      "restarts": 0,
+      "remaining_projects": 0,
+      "temporary_directory_removed": true,
+      "at": "2027-01-02T12:53:49+03:00",
+      "same_containers_and_start_times": true,
+      "remaining_containers": 0,
+      "remaining_networks": 0,
+      "remaining_volumes": 0,
+      "remaining_image_tags": 0,
+      "remote_reports_verified": 3
+    },
+    "successful_setups": 0,
+    "first_setup": {
+      "variant": "A",
+      "requested_access_owner": "chat",
+      "offline_arm64": true,
+      "after_file_transfer": {
+        "mode": "preflight-only",
+        "complete": false,
+        "passed": false,
+        "stage": "background",
+        "error": "ExceptionGroup",
+        "offline_arm64": true,
+        "preparation": {
+          "observer_cpu_s": {
+            "coordinator": 0.1122,
+            "children": 0.8798
+          }
+        },
+        "storage": {
+          "created": false,
+          "guarded": true,
+          "reference": {
+            "running": 23,
+            "healthy": 21
+          },
+          "cleaned": true,
+          "reference_unchanged": true,
+          "safety_stop": {
+            "reason": "io_latency",
+            "stage": "background"
+          },
+          "health_monitor": {
+            "checks": 6,
+            "max_ms": 364,
+            "elapsed_ms": 1909
+          },
+          "host_before": {
+            "MemTotal": 8188583936,
+            "MemAvailable": 3407249408,
+            "SwapTotal": 104853504,
+            "SwapFree": 163840,
+            "temperature_mC": 48686,
+            "pi_throttled_flags": null
+          },
+          "host_after": {
+            "MemTotal": 8188583936,
+            "MemAvailable": 3446530048,
+            "SwapTotal": 104853504,
+            "SwapFree": 163840,
+            "temperature_mC": 48686,
+            "pi_throttled_flags": null
+          },
+          "errors_before": {
+            "179:2": {
+              "ext4": 0,
+              "disk": null
+            }
+          },
+          "errors_after": {
+            "179:2": {
+              "ext4": 0,
+              "disk": null
+            }
+          }
+        },
+        "io": {
+          "missed": 0,
+          "stop": {
+            "stage": "background",
+            "reason": "io_latency",
+            "at_us": 1008642213595
+          },
+          "pauses": 0,
+          "pause_s": 0,
+          "rate_factor": 1.0,
+          "psi_missing": 16,
+          "sample_cpu_us": 60155,
+          "total": {
+            "end_us": 1008642213093,
+            "duration_s": 16.086685,
+            "disk": {
+              "mmcblk0": {
+                "reads": 2,
+                "writes": 170,
+                "completed": 172,
+                "read_ms": 2.0,
+                "write_ms": 256.665,
+                "read_mib_s": 0.008,
+                "write_mib_s": 0.958,
+                "queue": 2.713,
+                "in_flight": 0,
+                "max_queue": 31.662,
+                "p95_write_ms": 1769.8
+              }
+            },
+            "iowait_pct": 3.253,
+            "cpu_busy_pct": 10.627,
+            "psi_io_pct": null,
+            "dirty_bytes": 164515840,
+            "writeback_bytes": 8388608,
+            "start_us": 1008626126408,
+            "samples": 16,
+            "warnings": 0,
+            "dirty_max_bytes": 185913344,
+            "writeback_max_bytes": 14733312
+          },
+          "key_intervals_in_tail": [
+            {
+              "seconds": 14.069,
+              "stage": "background",
+              "reads": 0,
+              "writes": 40,
+              "read_ms": null,
+              "write_ms": 57.85,
+              "queue": 2.302,
+              "in_flight": 0,
+              "write_mib_s": 0.89,
+              "iowait_pct": 0.25,
+              "dirty_bytes": 170795008,
+              "writeback_bytes": 14733312,
+              "warnings": {}
+            },
+            {
+              "seconds": 15.081,
+              "stage": "background",
+              "reads": 0,
+              "writes": 15,
+              "read_ms": null,
+              "write_ms": 612.4,
+              "queue": 9.078,
+              "in_flight": 0,
+              "write_mib_s": 6.2,
+              "iowait_pct": 21.25,
+              "dirty_bytes": 170795008,
+              "writeback_bytes": 10518528,
+              "warnings": {}
+            },
+            {
+              "seconds": 16.087,
+              "stage": "background",
+              "reads": 0,
+              "writes": 18,
+              "read_ms": null,
+              "write_ms": 1769.833,
+              "queue": 31.662,
+              "in_flight": 0,
+              "write_mib_s": 7.233,
+              "iowait_pct": 24.365,
+              "dirty_bytes": 164515840,
+              "writeback_bytes": 8388608,
+              "warnings": {}
+            }
+          ]
+        },
+        "stages": []
+      },
+      "passive_recovery": {
+        "duration_s": 90.27,
+        "cpu_busy_pct": 15.643,
+        "iowait_pct": 0.623,
+        "reads": 3,
+        "writes": 930,
+        "read_ms": 1.0,
+        "write_ms": 7.511,
+        "queue": 0.077,
+        "samples": 90,
+        "max_queue": 1.426,
+        "p95_write_ms": 15.9,
+        "max_write_ms": 32.9,
+        "max_read_ms": 2.0,
+        "dirty_peak_kib": 476,
+        "writeback_peak_kib": 608,
+        "dirty_end_kib": 476,
+        "writeback_end_kib": 0
+      },
+      "preflight": {
+        "mode": "preflight-only",
+        "complete": true,
+        "passed": true,
+        "offline_arm64": true,
+        "preparation": {
+          "observer_cpu_s": {
+            "coordinator": 0.4926,
+            "children": 3.5399
+          }
+        },
+        "storage": {
+          "created": false,
+          "guarded": true,
+          "reference": {
+            "running": 23,
+            "healthy": 21
+          },
+          "cleaned": true,
+          "reference_unchanged": true,
+          "health_monitor": {
+            "checks": 16,
+            "max_ms": 495,
+            "elapsed_ms": 5414
+          },
+          "host_before": {
+            "MemTotal": 8188583936,
+            "MemAvailable": 3409428480,
+            "SwapTotal": 104853504,
+            "SwapFree": 163840,
+            "temperature_mC": 48199,
+            "pi_throttled_flags": null
+          },
+          "host_after": {
+            "MemTotal": 8188583936,
+            "MemAvailable": 3456679936,
+            "SwapTotal": 104853504,
+            "SwapFree": 163840,
+            "temperature_mC": 47712,
+            "pi_throttled_flags": null
+          },
+          "errors_before": {
+            "179:2": {
+              "ext4": 0,
+              "disk": null
+            }
+          },
+          "errors_after": {
+            "179:2": {
+              "ext4": 0,
+              "disk": null
+            }
+          }
+        },
+        "io": {
+          "quiet_s": 60.36951,
+          "stable": true,
+          "missed": 0,
+          "pauses": 0,
+          "pause_s": 0,
+          "rate_factor": 1.0,
+          "psi_missing": 60,
+          "sample_cpu_us": 255327,
+          "total": {
+            "end_us": 1008842600602,
+            "duration_s": 60.376068,
+            "disk": {
+              "mmcblk0": {
+                "reads": 3,
+                "writes": 639,
+                "completed": 642,
+                "read_ms": 1.667,
+                "write_ms": 6.872,
+                "read_mib_s": 0.001,
+                "write_mib_s": 0.097,
+                "queue": 0.073,
+                "in_flight": 0,
+                "max_queue": 0.942,
+                "p95_write_ms": 11.7
+              }
+            },
+            "iowait_pct": 0.553,
+            "cpu_busy_pct": 15.248,
+            "psi_io_pct": null,
+            "dirty_bytes": 86016,
+            "writeback_bytes": 0,
+            "start_us": 1008782224534,
+            "samples": 60,
+            "warnings": 0,
+            "dirty_max_bytes": 245760,
+            "writeback_max_bytes": 65536
+          },
+          "key_intervals_in_tail": []
+        },
+        "stages": []
+      },
+      "attempt": {
+        "mode": "setup-only",
+        "complete": false,
+        "passed": false,
+        "stage": "build",
+        "error": "RuntimeError",
+        "offline_arm64": true,
+        "preparation": {
+          "interrupted_at": "build"
+        },
+        "storage": {
+          "created": true,
+          "guarded": true,
+          "reference": {
+            "running": 23,
+            "healthy": 21
+          },
+          "cleaned": true,
+          "reference_unchanged": false,
+          "safety_stop": {
+            "reason": "io_latency",
+            "stage": "build"
+          },
+          "health_monitor": {
+            "checks": 18,
+            "max_ms": 1291,
+            "elapsed_ms": 8117
+          },
+          "reference_failure": {
+            "container": "simplechat-presence-1",
+            "failed_checks": 1
+          },
+          "host_before": {
+            "MemTotal": 8188583936,
+            "MemAvailable": 3429343232,
+            "SwapTotal": 104853504,
+            "SwapFree": 163840,
+            "temperature_mC": 48199,
+            "pi_throttled_flags": null
+          },
+          "host_after": {
+            "MemTotal": 8188583936,
+            "MemAvailable": 3415515136,
+            "SwapTotal": 104853504,
+            "SwapFree": 163840,
+            "temperature_mC": 49173,
+            "pi_throttled_flags": null
+          },
+          "errors_before": {
+            "179:2": {
+              "ext4": 0,
+              "disk": null
+            }
+          },
+          "errors_after": {
+            "179:2": {
+              "ext4": 0,
+              "disk": null
+            }
+          }
+        },
+        "io": {
+          "missed": 0,
+          "stop": {
+            "stage": "build",
+            "reason": "io_latency",
+            "at_us": 1008947070283
+          },
+          "pauses": 0,
+          "pause_s": 0,
+          "rate_factor": 1.0,
+          "psi_missing": 84,
+          "sample_cpu_us": 345230,
+          "total": {
+            "end_us": 1008947069952,
+            "duration_s": 84.551292,
+            "disk": {
+              "mmcblk0": {
+                "reads": 5984,
+                "writes": 2787,
+                "completed": 8771,
+                "read_ms": 1.463,
+                "write_ms": 37.941,
+                "read_mib_s": 0.322,
+                "write_mib_s": 0.438,
+                "queue": 1.354,
+                "in_flight": 0,
+                "max_queue": 41.5,
+                "p95_write_ms": 43.5
+              }
+            },
+            "iowait_pct": 2.821,
+            "cpu_busy_pct": 28.399,
+            "psi_io_pct": null,
+            "dirty_bytes": 200687616,
+            "writeback_bytes": 37281792,
+            "start_us": 1008862518660,
+            "samples": 84,
+            "warnings": 0,
+            "dirty_max_bytes": 241315840,
+            "writeback_max_bytes": 37281792
+          },
+          "key_intervals_in_tail": [
+            {
+              "seconds": 79.52,
+              "stage": "build",
+              "reads": 226,
+              "writes": 243,
+              "read_ms": 2.969,
+              "write_ms": 168.992,
+              "queue": 41.5,
+              "in_flight": 0,
+              "write_mib_s": 1.67,
+              "iowait_pct": 5.882,
+              "dirty_bytes": 175955968,
+              "writeback_bytes": 0,
+              "warnings": {}
+            },
+            {
+              "seconds": 83.547,
+              "stage": "build",
+              "reads": 3,
+              "writes": 94,
+              "read_ms": 109.333,
+              "write_ms": 267.043,
+              "queue": 25.335,
+              "in_flight": 0,
+              "write_mib_s": 4.199,
+              "iowait_pct": 52.538,
+              "dirty_bytes": 200687616,
+              "writeback_bytes": 37281792,
+              "warnings": {}
+            },
+            {
+              "seconds": 84.551,
+              "stage": "build",
+              "reads": 1,
+              "writes": 9,
+              "read_ms": 1719.0,
+              "write_ms": 1239.222,
+              "queue": 12.821,
+              "in_flight": 0,
+              "write_mib_s": 6.288,
+              "iowait_pct": 47.75,
+              "dirty_bytes": 200687616,
+              "writeback_bytes": 37281792,
+              "warnings": {}
+            }
+          ]
+        },
+        "stages": [
+          {
+            "name": "before_build",
+            "start_us": 1008862518660,
+            "duration_s": 63.389435,
+            "samples": 63,
+            "warnings": 0,
+            "iowait_pct": 0.527,
+            "cpu_busy_pct": 15.103,
+            "disk": {
+              "mmcblk0": {
+                "reads": 6,
+                "writes": 661,
+                "completed": 667,
+                "read_ms": 2.5,
+                "write_ms": 11.389,
+                "read_mib_s": 0.005,
+                "write_mib_s": 0.099,
+                "queue": 0.119,
+                "in_flight": 0,
+                "max_queue": 2.546,
+                "p95_write_ms": 18.3
+              }
+            },
+            "dirty_max_bytes": 262144,
+            "writeback_max_bytes": 8192
+          },
+          {
+            "name": "build",
+            "start_us": 1008925908095,
+            "duration_s": 21.161857,
+            "samples": 20,
+            "warnings": 0,
+            "iowait_pct": 9.707,
+            "cpu_busy_pct": 68.309,
+            "disk": {
+              "mmcblk0": {
+                "reads": 5978,
+                "writes": 2126,
+                "completed": 8104,
+                "read_ms": 1.462,
+                "write_ms": 46.197,
+                "read_mib_s": 1.271,
+                "write_mib_s": 1.454,
+                "queue": 5.054,
+                "in_flight": 0,
+                "max_queue": 41.5,
+                "p95_write_ms": 267.0
+              }
+            },
+            "dirty_max_bytes": 241315840,
+            "writeback_max_bytes": 37281792
+          }
+        ]
+      },
+      "reached_compose_up": false,
+      "reached_seed": false,
+      "timeline": {
+        "build_started": "2027-01-02T12:51:49.541+03:00",
+        "io_stop": "2027-01-02T12:52:10.703+03:00",
+        "docker_health_poll_timed_out": true,
+        "presence_check_timeout_s": 4,
+        "presence_checks": [
+          {
+            "start": "2027-01-02T12:52:26.979+03:00",
+            "duration_s": 6.313,
+            "exit_code": -1
+          },
+          {
+            "start": "2027-01-02T12:53:03.296+03:00",
+            "duration_s": 0.288,
+            "exit_code": 0
+          },
+          {
+            "start": "2027-01-02T12:53:33.588+03:00",
+            "duration_s": 0.344,
+            "exit_code": 0
+          }
+        ],
+        "report_saved": "2027-01-02T12:52:46.580+03:00"
+      }
+    }
+  }
+}

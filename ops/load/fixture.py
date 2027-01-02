@@ -512,6 +512,7 @@ async def environment(
     write_features=False,
     storage=False,
     storage_record=None,
+    setup=None,
     guard_simplechat=False,
     storage_diagnostics=False,
     storage_topology=None,
@@ -523,6 +524,13 @@ async def environment(
     transcription=False,
 ):
     stack = Stack(ratio, backend=backend)
+    if setup is not None and (
+        realtime_browser
+        or (storage and not guard_simplechat)
+        or (not storage and (setup.preflight or guard_simplechat))
+    ):
+        raise ValueError("Paced setup requires an isolated, guarded storage pilot")
+    stack.setup = setup
     stack.storage = storage
     stack.transcription = transcription
     stack.realtime_probe = realtime_probe
@@ -608,7 +616,8 @@ async def environment(
         )
     if fetch_wait_ms is not None:
         stack.env["SIMPLECHAT_KAFKA_FETCH_WAIT_MS"] = str(fetch_wait_ms)
-    print("Creating", stack.name, flush=True)
+    if not (setup and setup.preflight):
+        print("Creating", stack.name, flush=True)
     async with AsyncExitStack() as lifetime:
         if offline_arm64:
             if not ((presence_probe or realtime_probe) and storage and guard_simplechat):
@@ -626,6 +635,10 @@ async def environment(
             if storage_topology is not None:
                 lifetime.enter_context(topology.configured(stack, repeat=not guard_simplechat))
             await lifetime.enter_async_context(storage_guard.project(stack, guard_simplechat))
+            if setup and setup.preflight:
+                # The guard already observed the host. No up, down, seed or SSH tunnel.
+                yield None, None, None, None, stack
+                return
         else:
             lifetime.push_async_callback(stack.compose, "down", "--volumes", "--rmi", "local")
         extra = ["collector", "prometheus"] if ratio is not None else []
@@ -635,7 +648,16 @@ async def environment(
             extra.append("chat-read")
         if group_calls:
             extra.append("livekit")
-        await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
+        if setup:
+            setup.stage("build")
+            await stack.compose("build", "--with-dependencies", "web", *extra)
+            setup.stage("startup")
+            await stack.compose("up", "-d", "--wait", "--no-build", "web", *extra)
+            if storage:
+                await storage_guard.startup_times(stack)
+            setup.stage("verify_routes")
+        else:
+            await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
         if realtime_probe:
             stack.realtime_metadata = await stack.verify_realtime()
         if stack.backend == BACKEND or stack.reader_enabled:
@@ -674,7 +696,7 @@ async def environment(
                     password=stack.env["LOAD_DB_PASSWORD"],
                     database=owner + "_db",
                 )
-                stack_db.push_async_callback(conn.close)
+                stack_db.push_async_callback(conn.close, timeout=5)
                 stack.databases[owner] = conn
             identity = stack.databases["identity"]
             chat = stack.databases["chat"]
@@ -685,11 +707,15 @@ async def environment(
             data = None
             if not realtime_browser:
                 print("Seeding isolated project", flush=True)
-                data = await seed(identity, chat)
+                data = await seed(identity, chat, setup=setup)
             yield chat, data, tls, endpoint, stack
 
 
-async def seed(identity, db):
+async def seed(identity, db, *, setup=None):
+    import seed_history
+
+    if setup is not None:
+        seed_history.initialize(setup)
     accounts = [uuid4() for _ in range(1000)]
     sessions = [uuid4() for _ in range(300)]
     tokens = [secrets.token_urlsafe(32) for _ in sessions]
@@ -706,14 +732,8 @@ async def seed(identity, db):
     participants = [list(range(200))] + [[i, i + 1] for i in range(200, 300, 2)]
     participants.extend([200, i] for i in range(300, 499))
     members = {(i, user): uuid4() for i, people in enumerate(participants) for user in people}
-    async with identity.transaction():
-        await identity.executemany(
-            """INSERT INTO accounts(id,login,created_at) VALUES($1,$2,now())""",
-            [(uid, f"load{i:04}") for i, uid in enumerate(accounts)],
-        )
-        await identity.execute(
-            "INSERT INTO profiles(account_id,username,display_name) SELECT id,login,login FROM accounts"
-        )
+
+    async def create_sessions():
         await identity.executemany(
             """
           INSERT INTO sessions(id,account_id,client,device_name,created_at,last_user_activity_at,
@@ -725,7 +745,18 @@ async def seed(identity, db):
                 for i, sid in enumerate(sessions)
             ],
         )
-    async with db.transaction():
+
+    async with seed_history.phase(setup, identity, "seed_identity"), identity.transaction():
+        await identity.executemany(
+            """INSERT INTO accounts(id,login,created_at) VALUES($1,$2,now())""",
+            [(uid, f"load{i:04}") for i, uid in enumerate(accounts)],
+        )
+        await identity.execute(
+            "INSERT INTO profiles(account_id,username,display_name) SELECT id,login,login FROM accounts"
+        )
+        if setup is None:
+            await create_sessions()
+    async with seed_history.phase(setup, db, "seed_metadata"), db.transaction():
         # The recovery drill also seeds the last single-database schema,
         # before the chat directory started tracking Identity versions.
         statement = (
@@ -770,8 +801,9 @@ async def seed(identity, db):
                 for (i, p), mid in members.items()
             ],
         )
-        await db.execute(
-            """
+        if setup is None:
+            await db.execute(
+                """
           INSERT INTO messages(id,chat_id,sender_id,client_message_id,submission_digest,kind,text,
                                created_seq,updated_seq,content_version,created_at)
           SELECT gen_random_uuid(),id,CASE WHEN kind='group' THEN $1::uuid ELSE $2::uuid END,
@@ -779,12 +811,26 @@ async def seed(identity, db):
                  'Synthetic history '||seq,seq,seq,1,now()-(last_event_seq-seq)*interval '1 second'
           FROM chats CROSS JOIN LATERAL generate_series(1,last_event_seq) seq
         """,
-            accounts[0],
-            accounts[200],
-        )
-        await db.execute("""
+                accounts[0],
+                accounts[200],
+            )
+            await db.execute("""
           INSERT INTO chat_events(chat_id,seq,kind,entity_id,created_at)
           SELECT chat_id,created_seq,'message.created',id,created_at FROM messages
         """)
-    await db.execute("ANALYZE")
+        else:
+            # Keep all message timestamps relative to the metadata transaction,
+            # including after a long pause between history batches.
+            anchor = await db.fetchval("SELECT now()")
+    if setup is not None:
+        async with seed_history.phase(setup, db, "seed_history"):
+            await seed_history.write(setup, db, chats, accounts, anchor)
+    async with seed_history.phase(setup, db, "analyze"):
+        await db.execute("ANALYZE")
+    if setup is not None:
+        # Preserve the 30-minute session lifetime for the generator.
+        async with seed_history.phase(setup, identity, "seed_sessions"), identity.transaction():
+            await create_sessions()
+        async with seed_history.phase(setup, db, "verify_seed"):
+            setup.data["verified"] = await seed_history.verify(identity, db, chats)
     return headers, [str(chat) for chat in chats], participants, members

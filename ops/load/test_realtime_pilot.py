@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import host_guard
 import httpx
+import pilot_setup
 from compare_realtime import comparable, compare, deployment, metrics
 from fixture import Stack
 from realtime_pilot import validate_window
@@ -73,6 +74,12 @@ def archived(variant):
     }
 
 
+def prepared(report):
+    setup = pilot_setup.Preparation({})
+    setup.data.update(verified=pilot_setup.PROFILE.copy(), messages_before_load=100249)
+    return report | {"mode": "workload", "preparation": setup.data, "passed": True}
+
+
 class PilotTests(unittest.TestCase):
     def test_session_credentials_for_all_http_modes(self):
         for mode in (None, "go", "combined", "split"):
@@ -94,6 +101,23 @@ class PilotTests(unittest.TestCase):
         current["windows"]["stable"]["rpc"]["identity_active"] = 1
         with self.assertRaises(ValueError):
             deployment(current)
+
+    def test_prepared_runs_require_compatible_verified_work(self):
+        run = archived("B")
+        del run["variant"]
+        run["realtime"] = {"impl": "go", "image": "test", "owner": "session"}
+        run["windows"]["stable"] = stable()
+        a, b = prepared(run), prepared(run)
+        runs = {"main300-1": a, "main300-2": b}
+        metric = "realtime_cpu_pct"
+        self.assertEqual(compare(runs)["main300"]["go"]["stable"][metric]["n"], 2)
+        b["preparation"]["config"]["rows_per_second"] += 1
+        with self.assertRaisesRegex(ValueError, "preparation"):
+            compare(runs)
+        b["passed"] = False
+        self.assertEqual(compare(runs)["main300"]["go"]["stable"][metric]["n"], 1)
+        a["recovered"] = True
+        self.assertFalse(compare(runs))
 
     def test_coalesced_cursor(self):
         frames = [(7, 1), (3, 3), (8, 4), (9, 5)]

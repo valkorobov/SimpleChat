@@ -2,55 +2,104 @@
 
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
+from time import monotonic
 
 import asyncpg
 from idle import host as host_status
 from idle import host_memory
 from read_metrics import inspect, swap_pages
 
+HEALTH_INTERVAL = 5
+HEALTH_TIMEOUT = 4
+
 
 def safety_stop(stack, reason, message, **observed):
-    # Only the first reason and the numeric observations survive. A later
-    # recovery or cleanup failure must not mask the original stop condition.
-    if getattr(stack, "realtime_probe", False):
+    # Keep the first cause even if the host recovers during teardown.
+    if hasattr(stack, "storage_meta"):
+        setup = getattr(stack, "setup", None)
+        if setup:
+            observed["stage"] = setup.current
         stack.storage_meta.setdefault("safety_stop", {"reason": reason, **observed})
+        if getattr(stack, "realtime_probe", False):
+            from remote_load import abort_traffic
+
+            abort_traffic()
     return RuntimeError(message)
 
 
 async def state(stack):
+    """Check current status AND completed probes since the previous snapshot."""
+    if not hasattr(stack, "health_lock"):
+        stack.health_lock = asyncio.Lock()
+    started = monotonic()
+    try:
+        async with stack.health_lock, asyncio.timeout(HEALTH_TIMEOUT):
+            signatures = await _reference(stack)
+            if hasattr(stack, "storage_meta"):
+                totals = stack.storage_meta.setdefault(
+                    "health_monitor", {"checks": 0, "max_ms": 0, "elapsed_ms": 0}
+                )
+                elapsed = round((monotonic() - started) * 1000)
+                totals["checks"] += 1
+                totals["elapsed_ms"] += elapsed
+                totals["max_ms"] = max(totals["max_ms"], elapsed)
+            return signatures
+    except TimeoutError as exc:
+        raise safety_stop(stack, "docker_timeout", "Docker health check timed out") from exc
+    except (OSError, ValueError, RuntimeError) as exc:
+        if getattr(stack, "storage_meta", {}).get("safety_stop"):
+            raise
+        raise safety_stop(stack, "docker_observation", "Cannot monitor reference") from exc
+
+
+async def _reference(stack):
     ids = await inspect(stack, "ps", "-q", "--filter", "name=^/simplechat-")
     if not ids:
         raise safety_stop(
             stack, "reference_missing", "No running SimpleChat reference installation"
         )
-    template = '{{.Id}} {{.RestartCount}} {{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
-    # On a Pi, one delayed probe can precede a prolonged I/O stall. The
-    # Realtime pilot stops on the first failure, before Docker exhausts retries.
-    pilot = getattr(stack, "realtime_probe", False)
-    if pilot:
-        template += ' {{with index .State "Health"}}{{.FailingStreak}}{{else}}0{{end}} {{.Name}}'
-    rows = (await inspect(stack, "inspect", "--format", template, *ids.split())).splitlines()
-    if pilot:
-        signatures = []
-        for row in rows:
-            signature, streak, name = row.rsplit(" ", 2)
-            if int(streak) or signature.split()[2:] not in (["true", "healthy"], ["true", "none"]):
-                # No Docker IDs, environment or probe output in the archive.
-                stack.storage_meta.setdefault(
-                    "reference_failure",
-                    {"container": name.lstrip("/"), "failed_checks": int(streak)},
-                )
-                raise safety_stop(
-                    stack, "reference_health", "Reference application failed a health check"
-                )
-            signatures.append(signature)
-        rows = signatures
-    if any(row.split()[2:] not in (["true", "healthy"], ["true", "none"]) for row in rows):
-        raise RuntimeError("Reference application unhealthy")
-    return sorted(rows)
+    # Do not request .Output, environment, commands or complete inspection data.
+    template = (
+        "{{.Id}} {{.RestartCount}} {{.State.Running}} "
+        '{{with index .State "Health"}}{{.Status}} {{.FailingStreak}}{{else}}none 0{{end}} {{.Name}}'
+        '{{with index .State "Health"}}{{range .Log}}|{{.End}}={{.ExitCode}}{{end}}{{end}}'
+    )
+    lines = (await inspect(stack, "inspect", "--format", template, *ids.split())).splitlines()
+    if not lines or len(lines) != len(ids.split()):
+        raise RuntimeError("Incomplete health history")
+    # The first snapshot establishes the boundary. An old failure which had
+    # already recovered before the pilot started is not attributed to this run.
+    previous = getattr(stack, "probe_history", {})
+    history, signatures = {}, []
+    failure = None
+    for line in lines:
+        row, *logs = line.split("|")
+        signature, streak, name = row.rsplit(" ", 2)
+        cid, _, running, status = signature.split()
+        records = [entry.rsplit("=", 1) for entry in logs]
+        ends = [end for end, _ in records]
+        history[cid] = ends[-1] if ends else None
+        new = []
+        if cid in previous:
+            last = previous[cid]
+            if last is not None and last not in ends:
+                raise safety_stop(stack, "health_gap", "Lost reference health history")
+            new = records[ends.index(last) + 1 :] if last is not None else records
+        failures = max(int(streak), sum(int(code) != 0 for _, code in new))
+        if failures or running != "true" or status not in ("healthy", "none"):
+            if failure is None:
+                failure = {"container": name.lstrip("/"), "failed_checks": failures}
+        signatures.append(signature)
+    # The final post-cleanup snapshot must be able to confirm recovery without
+    # counting a failed probe twice. The original stop remains in the report.
+    stack.probe_history = history
+    if failure:
+        getattr(stack, "storage_meta", {}).setdefault("reference_failure", failure)
+        raise safety_stop(stack, "reference_health", "Reference application failed a health check")
+    return sorted(signatures)
 
 
-async def check(stack, baseline, result):
+async def check(stack, baseline, result, *, firmware=True):
     if baseline is None:
         return
     now = await state(stack)
@@ -64,10 +113,8 @@ async def check(stack, baseline, result):
         raise safety_stop(stack, "reference_changed", "Reference application changed")
     # Test the current firmware flag as well as the reference app. Historical
     # throttling (bit 18) may predate the run by days and is not a stop signal.
-    flags = (await asyncio.to_thread(host_status)).get("pi_throttled_flags")
+    flags = await check_firmware(stack) if firmware else None
     host["pi_throttled_flags"] = flags
-    if flags is not None and flags & 4:
-        raise safety_stop(stack, "throttled", "Host currently throttled", flags=flags)
     if (host["temperature_max_mC"] or 0) >= 75000:
         raise safety_stop(
             stack,
@@ -95,6 +142,13 @@ async def check(stack, baseline, result):
         )
 
 
+async def check_firmware(stack):
+    flags = (await asyncio.to_thread(host_status)).get("pi_throttled_flags")
+    if flags is not None and flags & 4:
+        raise safety_stop(stack, "throttled", "Host currently throttled", flags=flags)
+    return flags
+
+
 @asynccontextmanager
 async def protect(stack, baseline, *, resources=None):
     """Abort prolonged windows on the same conditions as the post-run guard."""
@@ -102,13 +156,25 @@ async def protect(stack, baseline, *, resources=None):
         yield
         return
     done = asyncio.Event()
-    before = swap_pages()
+    before = previous = swap_pages()
+    if not {"pswpin", "pswpout"} <= before.keys():
+        raise safety_stop(stack, "host_observation", "Missing initial swap counters")
+    expect_temperature = bool(getattr(stack, "setup", None))
 
-    async def verify():
+    async def verify(*, firmware=True):
+        nonlocal previous, expect_temperature
         if resources:
             await resources()
         host = host_memory()
         pages = swap_pages()
+        if (
+            host.get("MemAvailable") is None
+            or (expect_temperature and host.get("temperature_mC") is None)
+            or any(pages.get(key, -1) < value for key, value in previous.items())
+        ):
+            raise safety_stop(stack, "host_observation", "Lost required host counters")
+        previous = pages
+        expect_temperature |= host.get("temperature_mC") is not None
         await check(
             stack,
             baseline,
@@ -122,18 +188,23 @@ async def protect(stack, baseline, *, resources=None):
                     },
                 }
             },
+            firmware=firmware,
         )
 
-    async def periodic():
+    async def periodic(period, sample):
+        deadline = monotonic() + period
         while not done.is_set():
             try:
-                await asyncio.wait_for(done.wait(), 20)
+                await asyncio.wait_for(done.wait(), max(0, deadline - monotonic()))
             except TimeoutError:
-                await verify()
+                await sample()
+                deadline = max(deadline + period, monotonic())
 
     await verify()
     async with asyncio.TaskGroup() as jobs:
-        jobs.create_task(periodic())
+        jobs.create_task(periodic(HEALTH_INTERVAL, lambda: verify(firmware=False)))
+        # vcgencmd can stall independently of Docker or /proc.
+        jobs.create_task(periodic(20, lambda: check_firmware(stack)))
         try:
             yield
         finally:

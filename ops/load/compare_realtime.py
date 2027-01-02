@@ -10,6 +10,58 @@ from statistics import median
 ROLES = ("realtime", "identity", "session")
 PAIRS = ("AB", "BC", "AC")
 NAME = re.compile(r"(scout|legacy|main|fast|reconnect)(102|300)-([1-6])([ABC])?")
+DIAGNOSTICS = {"preflight-only", "setup-only-A", "setup-only-B"}
+
+
+def verified_workload(report):
+    """Only completed traffic runs are eligible, even if a diagnostic passed."""
+    storage = report.get("storage", {})
+    io = storage.get("io", {})
+    if (
+        report.get("complete") is not True
+        or report.get("recovered")
+        or "error" in report
+        or {"safety_stop", "reference_failure", "cleanup_error"} & storage.keys()
+        or "stop" in io
+        or io.get("missed")
+    ):
+        return False
+    if "mode" not in report and "preparation" not in report:
+        # Older archives predate paced setup and contain per-window results.
+        return True
+
+    # Keep historical archives readable without the pilot's runtime dependencies.
+    from io_guard import POLICY
+    from pilot_setup import PROFILE
+
+    setup = report.get("preparation")
+    if (
+        report.get("mode") != "workload"
+        or report.get("passed") is not True
+        or not isinstance(setup, dict)
+        or "interrupted_at" in setup
+        or setup.get("verified") != PROFILE
+        or setup.get("messages_before_load") != PROFILE["messages"] + 50
+    ):
+        return False
+    config = setup.get("config")
+    return (
+        isinstance(config, dict)
+        and config.get("profile") == PROFILE
+        and all(
+            type(config.get(key)) is int and config[key] > 0
+            for key in (
+                "version",
+                "batch_size",
+                "rows_per_second",
+                "health_interval_s",
+                "health_timeout_s",
+            )
+        )
+        and isinstance(config.get("io"), dict)
+        and POLICY.keys() <= config["io"].keys()
+        and ("policy" not in io or io["policy"] == config["io"])
+    )
 
 
 def deployment(report):
@@ -42,6 +94,7 @@ def deployment(report):
         "source": report["python_source"],
         "binary": {k: v for k, v in binary.items() if k != "realtime"},
         "layers": {k: v for k, v in storage["rootfs_sha256"].items() if k != "realtime"},
+        "preparation": report.get("preparation", {}).get("config"),
     }
     return invariant, binary.get("realtime")
 
@@ -135,11 +188,13 @@ def compare(runs):
             match[4],
         ):
             raise ValueError("Unexpected run name: " + name)
+        if not verified_workload(run):
+            continue
         base, binary = deployment(run)
         key = match[1] + match[2]
         for field, value in (("common", base), ("go", binary)):
             if value and signatures.setdefault((key, field), value) != value:
-                raise ValueError("Different builds within series: " + name)
+                raise ValueError("Different builds or preparation within series: " + name)
         if match[4] is None:
             for phase, window in run["windows"].items():
                 if comparable(run, phase):
@@ -192,7 +247,7 @@ def archive(source, pattern=NAME):
     def load(directory):
         data = {}
         for path in sorted(directory.glob("*.json")):
-            if not pattern.fullmatch(path.stem):
+            if not pattern.fullmatch(path.stem) and path.stem not in DIAGNOSTICS:
                 raise ValueError(f"Unexpected result file: {path.name}")
             data[path.stem] = json.loads(path.read_text())
         return data
@@ -204,7 +259,12 @@ def archive(source, pattern=NAME):
         for directory in sorted((source / "attempts").glob("*"))
         if directory.is_dir()
     }
-    return {"runs": load(source), "attempts": attempts}
+    runs = load(source)
+    evidence = {"runs": runs, "attempts": attempts}
+    diagnostics = {name: runs.pop(name) for name in sorted(DIAGNOSTICS) if name in runs}
+    if diagnostics:
+        evidence["diagnostics"] = diagnostics
+    return evidence
 
 
 if __name__ == "__main__":
@@ -213,7 +273,7 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
     evidence = archive(args.source)
-    if not evidence["runs"]:
+    if not evidence["runs"] and not evidence.get("diagnostics"):
         parser.error("No attempts found")
     changes = compare(evidence["runs"])
     if args.archive:

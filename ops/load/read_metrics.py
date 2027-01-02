@@ -135,7 +135,17 @@ async def docker(stack, *args, **kwargs):
 
 async def inspect(stack, *args):
     process = await docker(stack, *args)
-    result, _ = await process.communicate()
+    try:
+        result, _ = await process.communicate()
+    except asyncio.CancelledError:
+        # A timed-out health probe must not leave a Docker client behind.
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        await process.communicate()
+        raise
     if process.returncode:
         raise RuntimeError("Cannot inspect the benchmark container or image")
     return result.decode().strip()

@@ -2,18 +2,22 @@ import json
 import os
 import unittest
 from contextlib import asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import access_metrics
 import host_guard
-from compare_access import compare
+from compare_access import NAME, compare
+from compare_realtime import archive
 from fixture import Stack, environment
 from presence_traffic import PresenceTraffic
 from read_metrics import stack_pss
 from realtime_pilot import jobs, stages
-from test_realtime_pilot import archived, stable
+from session_metrics import REALTIME_COUNTERS
+from test_realtime_pilot import archived, prepared, stable
 
 
 def counts():
@@ -151,6 +155,75 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(
             compare(runs)["control102"]["runs"], {"1A": "unpaired", "1B": "incomplete"}
         )
+
+    def test_prepared_pairs_require_same_fixture_policy_and_build(self):
+        a = prepared(report("chat", 3))
+        b = prepared(report("chat-read", 2))
+        runs = {"access-control102-1A": a, "access-control102-1B": b}
+        # Observed time and pressure pauses are not configuration.
+        b["preparation"]["seed"] = {"throttle_s": 70, "reduced_batches": 12}
+        self.assertIn("B-vs-A", compare(runs)["control102"])
+        config = b["preparation"]["config"]
+        for key in (
+            "version",
+            "batch_size",
+            "rows_per_second",
+            "health_interval_s",
+            "health_timeout_s",
+        ):
+            with self.subTest(key=key), patch.dict(config, {key: config[key] + 1}):
+                with self.assertRaisesRegex(ValueError, "preparation"):
+                    compare(runs)
+        config["io"]["critical_ms"] += 1
+        with self.assertRaisesRegex(ValueError, "preparation"):
+            compare(runs)
+        runs["access-control102-1B"] = report("chat-read", 2)
+        with self.assertRaisesRegex(ValueError, "preparation"):
+            compare(runs)
+
+    def test_stop_diagnostics_and_unverified_fixtures_are_excluded(self):
+        a = prepared(report("chat", 3))
+        b = prepared(report("chat-read", 2))
+        runs = {"access-control102-1A": a, "access-control102-1B": b}
+        setup = b["preparation"]
+        for target, override in (
+            (b, {"mode": "setup-only"}),
+            (b, {"mode": "preflight-only"}),
+            (b, {"recovered": True}),
+            (b, {"error": "CancelledError"}),
+            (b["storage"], {"safety_stop": {"reason": "temperature"}}),
+            (b["storage"], {"io": {"stop": {"reason": "io_sample_gap"}}}),
+            (b["storage"], {"io": {"missed": 1}}),
+            (b["storage"], {"io": {"policy": {"sample_s": 2}}}),
+            (setup, {"interrupted_at": "cleanup"}),
+            (setup, {"verified": setup["verified"] | {"events": 100198}}),
+            (setup, {"messages_before_load": 100248}),
+            (setup["config"], {"profile": {}}),
+            (setup["config"], {"io": {}}),
+            (b, {"preparation": {}}),
+        ):
+            with self.subTest(override=override), patch.dict(target, override):
+                self.assertEqual(
+                    compare(runs)["control102"],
+                    {"runs": {"1A": "unpaired", "1B": "excluded"}},
+                )
+
+    def test_archive_preserves_diagnostics_outside_pairs(self):
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            for name in ("preflight-only", "setup-only-A", "setup-only-B"):
+                (path / f"{name}.json").write_text(json.dumps({"complete": True}))
+            run = prepared(report("chat", 3))
+            for window in run["windows"].values():
+                for key in REALTIME_COUNTERS:
+                    window["rpc"].setdefault("realtime_" + key, 0)
+            (path / "access-control102-1A.json").write_text(json.dumps(run))
+            evidence = archive(path, NAME)
+            self.assertEqual(
+                set(evidence["diagnostics"]), {"preflight-only", "setup-only-A", "setup-only-B"}
+            )
+            self.assertEqual(set(evidence["runs"]), {"access-control102-1A"})
+            self.assertEqual(compare(evidence["runs"])["control102"]["runs"], {"1A": "unpaired"})
 
 
 class TrafficTests(unittest.IsolatedAsyncioTestCase):

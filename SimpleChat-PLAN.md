@@ -119,7 +119,7 @@ Identity, Session, Chat, Chat Write, Realtime, Calls, Media, Notifications, Pres
 
 [Go Realtime](backend/realtime-go/) проверяет открытые WebSocket только через [Go Session](backend/session-go/). Identity выдаёт и погашает одноразовые билеты. См. [пилот](docs/realtime-go-plan.md), [измерения](ops/load/REPORT.md#realtime-на-go) и [обновление](docs/backend-migration.md#realtime-на-go).
 
-В [пилоте Chat Read](docs/chat-read-access-plan.md) получателей событий, видимость статусов и право на набор текста можно проверять на Go. По умолчанию проверки остаются в Python Chat. [Сравнение на Raspberry Pi 4B](ops/load/REPORT.md#проверки-доступа-chat-и-chat-read) остановлено защитой рабочей установки до первого окна нагрузки.
+В [пилоте Chat Read](docs/chat-read-access-plan.md) получателей событий, видимость статусов и право на набор текста можно проверять на Go. По умолчанию проверки остаются в Python Chat. [Сравнение на Raspberry Pi 4B](ops/load/REPORT.md#проверки-доступа-chat-и-chat-read) остановлено защитой рабочей установки до первого окна нагрузки. [Пакетную загрузку и защиту стенда](docs/raspberry-pi-load-plan.md) проверили на Mac, на Pi [первая подготовка остановлена при сборке образов](ops/load/REPORT.md#первая-попытка-заполнения-на-общем-pi). До новой серии нужны отдельная проверка сборки и три успешных заполнения тестовой базы на Pi.
 
 [Presence](backend/presence-go/) собирается только на Go. В [пилоте на Raspberry Pi 4B](ops/load/REPORT.md#presence-на-go) снизились затраты памяти и CPU при 102 подключениях. При 300 активных WebSocket остаются разрывы соединений и ошибки 503. Порядок обновления описан в [инструкции](docs/backend-migration.md#presence-на-go).
 

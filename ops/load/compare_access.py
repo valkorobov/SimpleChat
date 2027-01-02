@@ -124,7 +124,10 @@ def compare(runs):
         series = match[1] + match[2]
         status = results.setdefault(series, {"runs": {}})["runs"]
         status[match[3] + match[4]] = "incomplete"
-        if not run["complete"]:
+        if not run.get("complete"):
+            continue
+        if not compare_realtime.verified_workload(run):
+            status[match[3] + match[4]] = "excluded"
             continue
         if run["access_owner"] != OWNERS[match[4]] or run["pool_limits"] != {
             "chat": 7,
@@ -134,7 +137,7 @@ def compare(runs):
             raise ValueError("Unexpected access route or pool: " + name)
         signature = compare_realtime.deployment(run)
         if signatures.setdefault(series, signature) != signature:
-            raise ValueError("Different builds within series: " + name)
+            raise ValueError("Different builds or preparation within series: " + name)
         if not run["passed"] or not comparable(run):
             status[match[3] + match[4]] = "excluded"
             continue
@@ -173,7 +176,7 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
     evidence = compare_realtime.archive(args.source, NAME)
-    if not evidence["runs"] and not evidence["attempts"]:
+    if not evidence["runs"] and not evidence["attempts"] and not evidence.get("diagnostics"):
         parser.error("No access attempts found")
     if args.archive:
         args.archive.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")

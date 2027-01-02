@@ -1,11 +1,17 @@
 """Protect the disposable benchmark protocol and the reference host."""
 
 import asyncio
+import io
 import json
 import os
+import signal
 import unittest
+from argparse import ArgumentTypeError
+from contextlib import asynccontextmanager, chdir
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import host_guard
 import httpx
@@ -14,7 +20,191 @@ import remote_load
 from fixture import Stack
 
 
+def frame(kind, value):
+    return (remote_load.PREFIX + json.dumps([kind, value]) + "\n").encode()
+
+
+def coordinator():
+    return SimpleNamespace(
+        stdin=SimpleNamespace(write=lambda line: None, drain=AsyncMock(), close=lambda: None),
+        stdout=asyncio.StreamReader(),
+        wait=AsyncMock(return_value=0),
+        returncode=0,
+    )
+
+
+@asynccontextmanager
+async def local_tunnel(*args):
+    yield (None, None, None, None), {}
+
+
 class RemoteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_active_generator_before_waiting_for_cleanup(self):
+        for reason in ("abort", "buffered", "report", "disconnect"):
+            started, cancelled, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            process = coordinator()
+            report = {"complete": False, "passed": False, "error": "SafetyStop"}
+
+            async def block(_, started=started, cancelled=cancelled):
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+
+            traffic = SimpleNamespace(command=block, close=AsyncMock(side_effect=closed.set))
+            with (
+                self.subTest(reason=reason),
+                patch("remote_load.tunnel", local_tunnel),
+                patch("remote_load.latency", return_value={}),
+                patch("realtime_traffic.RealtimeTraffic", return_value=traffic),
+            ):
+                async with asyncio.timeout(3):
+                    process.stdout.feed_data(frame("realtime", {"phase": "mixed"}))
+                    task = asyncio.create_task(remote_load.serve(None, process, None))
+                    await started.wait()
+                    if reason == "disconnect":
+                        process.stdout.feed_eof()
+                        with self.assertRaisesRegex(RuntimeError, "Coordinator disconnected"):
+                            await task
+                    else:
+                        if reason == "abort":
+                            process.stdout.feed_data(frame("abort", None))
+                            await closed.wait()
+                            self.assertFalse(task.done())
+                        if reason == "buffered":
+                            process.stdout.feed_data(frame("abort", None))
+                        process.stdout.feed_data(frame("report", report))
+                        self.assertEqual(await task, report)
+                    self.assertTrue(cancelled.is_set())
+                    self.assertTrue(closed.is_set())
+
+    async def test_close_timeout_releases_pending_socket_and_listener(self):
+        tab, listener = Mock(), asyncio.create_task(asyncio.Event().wait())
+        tabs = {tab: listener}
+
+        async def close():
+            tabs.clear()
+            await asyncio.Event().wait()
+
+        with patch("remote_load.SOCKET_TIMEOUT", 0.01), patch("sys.stderr", io.StringIO()):
+            await remote_load.close_traffic(SimpleNamespace(tabs=tabs, close=close))
+        tab.ws.transport.abort.assert_called_once()
+        with self.assertRaises(asyncio.CancelledError):
+            await listener
+
+    async def test_setup_rejects_an_unexpected_generator_command(self):
+        process = coordinator()
+        process.stdout.feed_data(frame("init", ["fixture"]))
+        args = SimpleNamespace(root="test", ssh="fixture", recover=None)
+        with (
+            patch("remote_load.serve", new_callable=AsyncMock) as serve,
+            patch("asyncio.create_subprocess_exec", return_value=process),
+            self.assertRaisesRegex(RuntimeError, "initialization"),
+        ):
+            await remote_load.transfer(args, ["pilot.py", "--setup-only"])
+        serve.assert_not_awaited()
+
+    async def test_sigterm_while_waiting_for_generator_reply_sends_one_abort(self):
+        read_fd, write_fd = os.pipe()
+        handlers = {}
+        output = io.StringIO()
+        started = asyncio.Event()
+
+        async def run():
+            async with remote_load.coordinator_guard():
+                started.set()
+                await remote_load.request("init", [])
+
+        loop = asyncio.get_running_loop()
+        with (
+            os.fdopen(write_fd, "wb"),
+            os.fdopen(read_fd) as pipe,
+            patch("sys.stdin", pipe),
+            patch("sys.stdout", output),
+            patch.dict(os.environ, {"SSH_CONNECTION": "test"}),
+            patch.object(loop, "add_signal_handler", side_effect=handlers.__setitem__),
+            patch.object(loop, "remove_signal_handler"),
+        ):
+            async with asyncio.timeout(2):
+                task = asyncio.create_task(run())
+                await started.wait()
+                handlers[signal.SIGTERM]()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        self.assertEqual(output.getvalue().encode(), frame("init", []) + frame("abort", None))
+
+    async def test_guard_does_not_consume_or_drop_topology_response_marker(self):
+        read_fd, write_fd = os.pipe()
+        markers = []
+        with (
+            os.fdopen(write_fd, "wb") as writer,
+            os.fdopen(read_fd) as pipe,
+            patch("sys.stdin", pipe),
+            patch("sys.stdout", io.StringIO()),
+            patch.dict(os.environ, {"SSH_CONNECTION": "test"}),
+        ):
+            async with remote_load.coordinator_guard():
+                writer.write(b'responses\n{"ready":true}\n')
+                writer.flush()
+                result = await remote_load.request(
+                    "topology_writes", [], 2, on_responses=lambda: markers.append(True)
+                )
+        self.assertEqual(markers, [True])
+        self.assertEqual(result, {"ready": True})
+
+    def test_partial_report_is_atomic_and_recovery_cannot_follow_links(self):
+        name = ".realtime-" + "0" * 32 + ".json"
+        report = {"complete": False, "stage": "cleanup"}
+        with TemporaryDirectory() as root, chdir(root):
+            remote_load.write_report(name, report)
+            self.assertEqual(Path(name).stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(TypeError):
+                remote_load.write_report(name, {"error": object()})
+            self.assertEqual(list(Path().iterdir()), [Path(name)])
+            self.assertEqual(remote_load.saved_report(name), report)
+            with self.assertRaises(FileExistsError):
+                remote_load.write_report(name, {}, exclusive=True)
+            for path in ["../" + name, "other.json", "/tmp/" + name, name + "; true"]:
+                with self.assertRaises(ArgumentTypeError):
+                    remote_load.saved_report(path)
+            Path(name).rename("other.json")
+            Path(name).symlink_to("other.json")
+            with self.assertRaises(OSError):
+                remote_load.saved_report(name)
+
+    async def test_diagnostics_and_report_recovery_do_not_start_traffic(self):
+        name = ".realtime-" + "0" * 32 + ".json"
+        for mode in ("--setup-only", "--preflight-only", "--recover"):
+            process = coordinator()
+            report = {"complete": True, "passed": True, "windows": {}}
+            process.stdout.feed_data(frame("report", report))
+            args = ["remote_load.py", "--ssh", "fixture", "--root", "test-dir"]
+            if mode == "--recover":
+                args += [mode, name]
+            else:
+                args += ["--realtime-pilot", mode, "--seed-batch-size", "250", "--seed-rate", "500"]
+            with (
+                self.subTest(mode=mode),
+                TemporaryDirectory() as root,
+                patch("sys.argv", [*args, "--output", str(Path(root) / "out.json")]),
+                patch("sys.stderr", io.StringIO()),
+                patch("remote_load.serve", new_callable=AsyncMock) as serve,
+                patch("asyncio.create_subprocess_exec", return_value=process) as ssh,
+            ):
+                self.assertEqual(await remote_load.drive(), 0)
+                serve.assert_not_awaited()
+                command = ssh.await_args.args[-1]
+                result = json.loads((Path(root) / "out.json").read_text())
+                if mode == "--recover":
+                    self.assertIn("--export-report " + name, command)
+                    self.assertNotIn("--remote-generator", command)
+                    self.assertTrue(result["recovered"])
+                    self.assertFalse(result["complete"] or result["passed"])
+                else:
+                    self.assertIn(mode + " --seed-batch-size 250 --seed-rate 500", command)
+                    self.assertEqual(result, report)
+
     async def test_storage_disconnect_cancels_coordinator_and_unwinds_fixture(self):
         read_fd, write_fd = os.pipe()
         os.close(write_fd)

@@ -1,18 +1,21 @@
-"""Drive Inbox and Presence over SSH. Only the server creates projects and reconciles writes."""
+"""Drive Inbox, Presence and Realtime over SSH. Only the server creates projects."""
 
 import argparse
 import asyncio
 import json
 import os
-import select
+import re
 import shlex
 import signal
 import socket
 import ssl
+import stat
 import sys
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import asdict
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from time import monotonic_ns, perf_counter, process_time
 from uuid import UUID, uuid4
 
@@ -23,7 +26,98 @@ from run import summary
 from send_audit import Send
 
 PREFIX = "SC-LOAD "
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=20"]
+SSH = [
+    "ssh",
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=5",
+    "-o",
+    "ServerAliveCountMax=2",
+]
+CONTROL_LIMIT = 64 * 1024 * 1024
+SOCKET_TIMEOUT = 10
+
+
+def write_report(path, report, *, exclusive=False):
+    """Keep the previous snapshot intact if serialization or a write fails."""
+    path = Path(path)
+    tmp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(report, tmp, indent=2)
+            tmp.write("\n")
+        if exclusive:
+            os.link(tmp.name, path)
+        else:
+            os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def report_name(name):
+    if not re.fullmatch(r"\.realtime-[a-f0-9]{32}\.json", name):
+        raise argparse.ArgumentTypeError("Expected the generated .realtime-<32 hex>.json name")
+    return name
+
+
+def saved_report(name):
+    """Read only our own private regular report in the supplied test checkout."""
+    fd = os.open(report_name(name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as src:
+        info = os.fstat(fd)
+        if not (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.getuid()
+            and info.st_nlink == 1
+            and not info.st_mode & 0o077
+            and 0 < info.st_size <= CONTROL_LIMIT
+        ):
+            raise RuntimeError("Not a private pilot report")
+        report = json.load(src)
+    if not isinstance(report, dict) or type(report.get("complete")) is not bool:
+        raise RuntimeError("Invalid pilot report")
+    return report
+
+
+@dataclass
+class Control:
+    reader: asyncio.StreamReader
+    active: bool = False
+
+
+_control = ContextVar("coordinator_control", default=None)
+
+
+def abort_traffic():
+    """Cancel the generator before the Pi begins the potentially slow teardown."""
+    control = _control.get()
+    if control and control.active:
+        control.active = False
+        with suppress(OSError):
+            print(PREFIX + json.dumps(["abort", None]), flush=True)
+
+
+@asynccontextmanager
+async def cancel_on_signal():
+    loop, task = asyncio.get_running_loop(), asyncio.current_task()
+
+    def interrupt():
+        if not task.cancelling():
+            abort_traffic()
+            task.cancel()
+
+    signals = (signal.SIGHUP, signal.SIGTERM)
+    for sig in signals:
+        loop.add_signal_handler(sig, interrupt)
+    try:
+        yield interrupt
+    finally:
+        for sig in signals:
+            loop.remove_signal_handler(sig)
 
 
 @asynccontextmanager
@@ -32,30 +126,32 @@ async def coordinator_guard():
     if not os.getenv("SSH_CONNECTION") or sys.stdin.isatty():
         raise RuntimeError("The coordinator requires a private SSH session")
     loop = asyncio.get_running_loop()
-    task = asyncio.current_task()
-    poll = select.poll()
-    poll.register(sys.stdin.fileno(), select.POLLHUP | select.POLLERR)
-
-    def interrupt():
-        if not task.cancelling():
-            task.cancel()
-
-    async def watch():
-        while not poll.poll(0):  # noqa: ASYNC110 - watch hangup without consuming stdin
-            await asyncio.sleep(1)
-        interrupt()
-
-    signals = (signal.SIGHUP, signal.SIGTERM)
-    for sig in signals:
-        loop.add_signal_handler(sig, interrupt)
-    observer = asyncio.create_task(watch())
+    fd = sys.stdin.fileno()
+    control = Control(asyncio.StreamReader(limit=CONTROL_LIMIT))
+    token = _control.set(control)
     try:
-        yield
+        async with cancel_on_signal() as interrupt:
+            # A blocked to_thread(stdin.readline) would outlive cancellation and
+            # hold asyncio.run() open after SIGTERM. Read only on fd readiness.
+            def receive():
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    chunk = b""
+                if chunk:
+                    control.reader.feed_data(chunk)
+                else:
+                    loop.remove_reader(fd)
+                    interrupt()
+                    control.reader.feed_eof()
+
+            loop.add_reader(fd, receive)
+            try:
+                yield
+            finally:
+                loop.remove_reader(fd)
     finally:
-        for sig in signals:
-            loop.remove_signal_handler(sig)
-        observer.cancel()
-        await asyncio.gather(observer, return_exceptions=True)
+        _control.reset(token)
 
 
 async def clock_offset():
@@ -74,14 +170,27 @@ async def request(kind, payload, budget=90, *, on_responses=None):
     # stdout is a private pipe to the SSH client. Never log the wire format.
     if sys.stdout.isatty() or not os.getenv("SSH_CONNECTION"):
         raise RuntimeError("The coordinator requires a private SSH session")
+    control = _control.get()
+
+    async def read():
+        if control is not None:
+            return await control.reader.readline()
+        return await asyncio.to_thread(sys.stdin.readline)
+
+    if control is not None and kind == "init":
+        control.active = True
     print(PREFIX + json.dumps([kind, payload]), flush=True)
-    async with asyncio.timeout(budget):
-        line = await asyncio.to_thread(sys.stdin.readline)
-        if on_responses:
-            if line.strip() != "responses":
-                raise RuntimeError("Missing end of HTTP marker")
-            on_responses()
-            line = await asyncio.to_thread(sys.stdin.readline)
+    try:
+        async with asyncio.timeout(budget):
+            line = await read()
+            if on_responses:
+                if line.strip() not in ("responses", b"responses"):
+                    raise RuntimeError("Missing end of HTTP marker")
+                on_responses()
+                line = await read()
+    except (asyncio.CancelledError, TimeoutError):
+        abort_traffic()
+        raise
     if not line:
         raise RuntimeError("Generator disconnected")
     return json.loads(line)
@@ -144,13 +253,16 @@ async def latency(http):
 
 async def stop(child):
     if child.returncode is None:
-        child.terminate()
+        with suppress(ProcessLookupError):
+            child.terminate()
         try:
             async with asyncio.timeout(10):
                 await child.wait()
         except TimeoutError:
-            child.kill()
-            await child.wait()
+            with suppress(ProcessLookupError):
+                child.kill()
+            async with asyncio.timeout(5):
+                await child.wait()
 
 
 @asynccontextmanager
@@ -188,12 +300,82 @@ async def tunnel(host, payload):
                         await asyncio.sleep(0.5)
                 else:
                     raise RuntimeError("No SSH tunnel")
-            yield (http, data, tls, endpoint), profiles
+
+            # The forwarding connection is independent of the control SSH
+            # channel. Stop sending if it dies in the middle of a window.
+            async def monitor():
+                await child.wait()
+                raise RuntimeError("SSH tunnel disconnected")
+
+            async with asyncio.TaskGroup() as jobs:
+                watcher = jobs.create_task(monitor())
+                try:
+                    yield (http, data, tls, endpoint), profiles
+                finally:
+                    watcher.cancel()
     finally:
         await stop(child)
 
 
+async def close_traffic(traffic):
+    # close_tab removes itself from tabs before starting a close handshake.
+    # Take the snapshot first so a stuck handshake can still be aborted.
+    tabs = list(getattr(traffic, "tabs", {}).items())
+    try:
+        async with asyncio.timeout(SOCKET_TIMEOUT):
+            await traffic.close()
+    except TimeoutError:
+        for tab, listener in tabs:
+            tab.ws.transport.abort()
+            listener.cancel()
+        print("Timed out closing generator sockets", file=sys.stderr)
+
+
+async def next_message(process):
+    while line := await process.stdout.readline():
+        if line.startswith(PREFIX.encode()):
+            return json.loads(line[len(PREFIX) :])
+        print(line.decode().strip(), file=sys.stderr, flush=True)
+    raise RuntimeError("Coordinator disconnected")
+
+
 async def serve(host, process, payload):
+    # Keep one reader on the control connection while the other SSH tunnel
+    # carries traffic. A long-running window must not delay a safety stop.
+    commands = asyncio.Queue(maxsize=1)
+
+    async def control():
+        while True:
+            kind, data = await next_message(process)
+            if kind in ("report", "abort"):
+                return kind, data
+            await commands.put((kind, data))
+            await commands.join()  # Resume reading as soon as the worker accepts this command.
+
+    worker = asyncio.create_task(serve_commands(host, process, payload, commands))
+    reader = asyncio.create_task(control())
+    try:
+        done, _ = await asyncio.wait((worker, reader), return_when=asyncio.FIRST_COMPLETED)
+        # A safety report may arrive in the same event-loop turn as a
+        # disconnect from the load endpoint. Preserve that terminal message.
+        if reader not in done:
+            await worker  # Propagate generator or tunnel failure.
+        kind, data = await reader
+    finally:
+        reader.cancel()
+        worker.cancel()
+        await asyncio.gather(reader, worker, return_exceptions=True)
+    if kind == "abort":
+        # The coordinator still needs to clean up its disposable project.
+        async with asyncio.timeout(300):
+            kind, data = await next_message(process)
+        if kind != "report":
+            raise RuntimeError("Missing report after safety stop")
+        data.update(complete=False, passed=False)
+    return data
+
+
+async def serve_commands(host, process, payload, commands):
     from inbox import DiagnosticLoad
 
     async with tunnel(host, payload) as (params, profiles), AsyncExitStack() as cleanup:
@@ -202,15 +384,8 @@ async def serve(host, process, payload):
         while True:
             process.stdin.write((json.dumps(reply) + "\n").encode())
             await process.stdin.drain()
-            while line := await process.stdout.readline():
-                if line.startswith(PREFIX.encode()):
-                    break
-                print(line.decode().strip(), flush=True)
-            else:
-                raise RuntimeError("Coordinator disconnected")
-            kind, payload = json.loads(line[len(PREFIX) :])
-            if kind == "report":
-                return payload
+            kind, payload = await commands.get()
+            commands.task_done()
             if kind == "clock":
                 reply = monotonic_ns() // 1000
                 continue
@@ -219,7 +394,7 @@ async def serve(host, process, payload):
                     from realtime_traffic import RealtimeTraffic
 
                     presence = RealtimeTraffic(*params)
-                    cleanup.push_async_callback(presence.close)
+                    cleanup.push_async_callback(close_traffic, presence)
                 reply = await presence.command(payload)
                 continue
             if kind == "presence":
@@ -227,7 +402,7 @@ async def serve(host, process, payload):
                     from presence_traffic import PresenceTraffic
 
                     presence = PresenceTraffic(*params)
-                    cleanup.push_async_callback(presence.close)
+                    cleanup.push_async_callback(close_traffic, presence)
                 reply = await presence.command(payload)
                 continue
             load = DiagnosticLoad(*params)
@@ -279,11 +454,25 @@ async def drive():
     pilots = parser.add_mutually_exclusive_group()
     pilots.add_argument("--presence-pilot", action="store_true")
     pilots.add_argument("--realtime-pilot", action="store_true")
+    pilots.add_argument("--recover", type=report_name, help="Retrieve a saved Realtime report")
     args, options = parser.parse_known_args()
+    if args.recover:
+        if options or args.output.exists():
+            parser.error("Recovery requires a new output file and no pilot options")
+        command = [args.python, "-u", "ops/load/remote_load.py", "--export-report", args.recover]
+    else:
+        command = pilot_command(args, options)
+    async with cancel_on_signal():
+        return await transfer(args, command)
+
+
+def pilot_command(args, options):
     settings = Stack(None)
     pilot = "realtime" if args.realtime_pilot else "presence" if args.presence_pilot else "inbox"
     target = "." + pilot + "-" + uuid4().hex + ".json"
-    command = [
+    if args.realtime_pilot:
+        print("Remote report:", target, file=sys.stderr, flush=True)
+    return [
         "env",
         *(
             [
@@ -321,7 +510,10 @@ async def drive():
         "--output",
         target,
     ]
-    remote = "cd " + shlex.quote(args.root) + " && exec " + shlex.join(command)
+
+
+async def transfer(args, command):
+    remote = "cd -- " + shlex.quote(args.root) + " && exec " + shlex.join(command)
     child = await asyncio.create_subprocess_exec(
         *SSH,
         "--",
@@ -329,25 +521,31 @@ async def drive():
         remote,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        limit=64 * 1024 * 1024,
+        limit=CONTROL_LIMIT,
     )
     try:
-        while line := await child.stdout.readline():
-            if line.startswith(PREFIX.encode()):
-                kind, payload = json.loads(line[len(PREFIX) :])
-                if kind == "init":
-                    payload = await serve(args.ssh, child, payload)
-                elif kind != "report":
-                    raise RuntimeError("Missing initialization")
-                args.output.write_text(json.dumps(payload, indent=2) + "\n")
-                return await child.wait()
-            print(line.decode().strip(), flush=True)
-        raise RuntimeError("Coordinator exited without a report")
+        kind, payload = await next_message(child)
+        diagnostic = "--preflight-only" in command or "--setup-only" in command
+        if kind == "init" and not args.recover and not diagnostic:
+            payload = await serve(args.ssh, child, payload)
+        elif kind != "report":
+            raise RuntimeError("Missing initialization")
+        if args.recover:
+            # A disconnected run is never a successful side of an A/B pair.
+            payload.update(recovered=True, complete=False, passed=False)
+        write_report(args.output, payload, exclusive=bool(args.recover))
+        async with asyncio.timeout(30):
+            return await child.wait()
     finally:
         child.stdin.close()
         await stop(child)
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--export-report":
+        if sys.stdout.isatty() or not os.getenv("SSH_CONNECTION"):
+            raise RuntimeError("Recovery requires a private SSH session")
+        print(PREFIX + json.dumps(["report", saved_report(sys.argv[2])]), flush=True)
+        sys.exit(0)
     with observe_pool():
         sys.exit(asyncio.run(drive()))
