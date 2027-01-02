@@ -32,6 +32,9 @@ func main() {
 func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if len(os.Args) == 2 && os.Args[1] == "-check-access" {
+		return core.CheckAccess(ctx)
+	}
 	monitor, err := shared.NewPresenceMonitor(ctx)
 	if err != nil {
 		return errors.New("cannot start telemetry")

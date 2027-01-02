@@ -9,10 +9,20 @@ from idle import host_memory
 from read_metrics import inspect, swap_pages
 
 
+def safety_stop(stack, reason, message, **observed):
+    # Only the first reason and the numeric observations survive. A later
+    # recovery or cleanup failure must not mask the original stop condition.
+    if getattr(stack, "realtime_probe", False):
+        stack.storage_meta.setdefault("safety_stop", {"reason": reason, **observed})
+    return RuntimeError(message)
+
+
 async def state(stack):
     ids = await inspect(stack, "ps", "-q", "--filter", "name=^/simplechat-")
     if not ids:
-        raise RuntimeError("No running SimpleChat reference installation")
+        raise safety_stop(
+            stack, "reference_missing", "No running SimpleChat reference installation"
+        )
     template = '{{.Id}} {{.RestartCount}} {{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
     # On a Pi, one delayed probe can precede a prolonged I/O stall. The
     # Realtime pilot stops on the first failure, before Docker exhausts retries.
@@ -30,7 +40,9 @@ async def state(stack):
                     "reference_failure",
                     {"container": name.lstrip("/"), "failed_checks": int(streak)},
                 )
-                raise RuntimeError("Reference application failed a health check")
+                raise safety_stop(
+                    stack, "reference_health", "Reference application failed a health check"
+                )
             signatures.append(signature)
         rows = signatures
     if any(row.split()[2:] not in (["true", "healthy"], ["true", "none"]) for row in rows):
@@ -49,22 +61,38 @@ async def check(stack, baseline, result):
     }
     host = result["host"]
     if now != baseline:
-        raise RuntimeError("Reference application changed")
+        raise safety_stop(stack, "reference_changed", "Reference application changed")
     # Test the current firmware flag as well as the reference app. Historical
     # throttling (bit 18) may predate the run by days and is not a stop signal.
     flags = (await asyncio.to_thread(host_status)).get("pi_throttled_flags")
     host["pi_throttled_flags"] = flags
     if flags is not None and flags & 4:
-        raise RuntimeError("Host currently throttled")
+        raise safety_stop(stack, "throttled", "Host currently throttled", flags=flags)
     if (host["temperature_max_mC"] or 0) >= 75000:
-        raise RuntimeError("Thermal safety threshold reached")
+        raise safety_stop(
+            stack,
+            "temperature",
+            "Thermal safety threshold reached",
+            temperature_max_mC=host["temperature_max_mC"],
+        )
     if (host.get("pswpout_pages") or 0) > 256 or (host.get("pswpin_pages") or 0) > 256:
-        raise RuntimeError("Swap safety threshold reached")
+        raise safety_stop(
+            stack,
+            "swap",
+            "Swap safety threshold reached",
+            pswpout_pages=host.get("pswpout_pages"),
+            pswpin_pages=host.get("pswpin_pages"),
+        )
     if (
         host["mem_available_min_bytes"] is not None
         and host["mem_available_min_bytes"] < 512 * 1024**2
     ):
-        raise RuntimeError("Insufficient free memory")
+        raise safety_stop(
+            stack,
+            "memory",
+            "Insufficient free memory",
+            mem_available_min_bytes=host["mem_available_min_bytes"],
+        )
 
 
 @asynccontextmanager

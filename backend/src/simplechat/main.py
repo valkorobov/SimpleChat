@@ -350,7 +350,7 @@ def create_app(config: Settings) -> FastAPI:
             public.append(delivery.make_router(storage, local_files, actor, viewer))
         internal.extend(
             [
-                realtime.chat_router(graph),
+                realtime.chat_router(graph, engine),
                 call_queries.chat_router(database),
                 push_queries.chat_router(database),
                 files.chat_router(get_media),

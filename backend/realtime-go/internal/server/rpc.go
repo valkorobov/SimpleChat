@@ -75,6 +75,11 @@ func (r *rpc) post(ctx context.Context, t target, method string, body any) ([]by
 	}
 	retry := method == "active" || method == "readers"
 	measured := r.stats != nil && (retry || method == "consume")
+	counter := method
+	if method == "typing-peer" && r.cfg.access != nil {
+		counter = "typing_peer"
+		measured = true
+	}
 	prefix := "/internal/realtime/"
 	budget := 4 * time.Second
 	client := r.regular
@@ -99,17 +104,17 @@ func (r *rpc) post(ctx context.Context, t target, method string, body any) ([]by
 			case <-time.After(50*time.Millisecond + time.Duration(rand.IntN(50000000))):
 			}
 			if measured {
-				r.stats.add(method+"_retries", 1)
+				r.stats.add(counter+"_retries", 1)
 			}
 			r.mon.Retry(t.name)
 		}
 		if measured {
-			r.stats.add(method, 1)
+			r.stats.add(counter, 1)
 		}
 		if ids, ok := body.(activeRequest); ok {
 			r.stats.add("active_ids", int64(len(ids.IDs)))
 		}
-		response, status, err := r.attempt(ctx, client, t, prefix+method, method, data, measured)
+		response, status, err := r.attempt(ctx, client, t, prefix+method, counter, data, measured)
 		if err == nil {
 			if status == http.StatusUnauthorized && method == "consume" {
 				return nil, denied
@@ -249,12 +254,39 @@ func parseIDs(raw []byte) (set[uuid.UUID], error) {
 func (r *rpc) peer(ctx context.Context, author, chat, membership uuid.UUID) (uuid.UUID, error) {
 	start := time.Now()
 	defer func() { r.metrics.typingCheck.Record(ctx, time.Since(start).Seconds()) }()
+	if r.cfg.access != nil {
+		r.stats.add("typing_peer_checks", 1)
+		defer func() { r.stats.add("typing_peer_rpc_us", elapsed(start)) }()
+	}
 	raw, err := r.post(ctx, r.cfg.typing, "typing-peer", map[string]uuid.UUID{"account_id": author, "chat_id": chat, "membership_id": membership})
 	var id uuid.UUID
 	if err != nil || json.Unmarshal(raw, &id) != nil {
+		if r.cfg.access != nil {
+			r.stats.add("typing_peer_failures", 1)
+		}
 		return uuid.Nil, resync
 	}
 	return id, nil
+}
+
+// CheckAccess verifies the configured credentials using random identifiers.
+// Only the empty, authorized responses are valid for these probes.
+func CheckAccess(ctx context.Context, c Config) error {
+	r := newRPC(c, nil, instruments())
+	defer r.close()
+	chat := uuid.New()
+	if readers, err := r.members(ctx, chat, nil); err != nil || len(readers) != 0 {
+		return errors.New("readers check failed")
+	}
+	if c.typing.name != "" {
+		probe, cancel := context.WithTimeout(ctx, typingBudget)
+		defer cancel()
+		raw, err := r.post(probe, c.typing, "typing-peer", map[string]uuid.UUID{"account_id": uuid.New(), "chat_id": chat, "membership_id": uuid.New()})
+		if err != nil || !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return errors.New("typing-peer check failed")
+		}
+	}
+	return nil
 }
 
 func CheckActive(ctx context.Context, c Config) error {

@@ -152,15 +152,21 @@ def placement(path, mounts, blocks):
     }
 
 
-def space(mount, device, *, initial=False):
+def space(mount, device, *, initial=False, stack=None):
     st = mount.stat()
     if f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}" != device:
-        raise RuntimeError("Docker backing device changed")
+        raise host_guard.safety_stop(stack, "device_changed", "Docker backing device changed")
     fs = os.statvfs(mount)
     size = fs.f_bavail * fs.f_frsize
     factor = 2 if initial else 1
     if size < RESERVE_BYTES * factor or fs.f_favail < RESERVE_INODES * factor:
-        raise RuntimeError("Insufficient free blocks or inodes for isolated stack")
+        raise host_guard.safety_stop(
+            stack,
+            "space",
+            "Insufficient free blocks or inodes for isolated stack",
+            bytes=size,
+            inodes=fs.f_favail,
+        )
     return {"bytes": size, "inodes": fs.f_favail}
 
 
@@ -219,7 +225,7 @@ async def preflight(stack, guarded):
         for mount, item in info:
             filesystems[item["major_minor"]] = mount
         meta["space_before"] = {
-            dev: space(path, dev, initial=True) for dev, path in filesystems.items()
+            dev: space(path, dev, initial=True, stack=stack) for dev, path in filesystems.items()
         }
         meta["os"] = platform.release()
         try:
@@ -388,13 +394,17 @@ async def project(stack, guarded):
             meta["errors_before"] = io_errors(disks)
 
         async def sample():
-            meta["space_after"] = {dev: space(path, dev) for dev, path in filesystems.items()}
+            meta["space_after"] = {
+                dev: space(path, dev, stack=stack) for dev, path in filesystems.items()
+            }
             meta["errors_after"] = io_errors(disks)
             for dev, counters in meta["errors_after"].items():
                 for key, value in counters.items():
                     before = meta["errors_before"][dev][key]
                     if before is not None and value is not None and value != before:
-                        raise RuntimeError("Storage I/O error counter changed")
+                        raise host_guard.safety_stop(
+                            stack, "io", "Storage I/O error counter changed"
+                        )
 
         try:
             async with host_guard.protect(stack, stack.reference_state, resources=sample):
@@ -412,5 +422,7 @@ async def project(stack, guarded):
                 meta["host_after"] = await asyncio.to_thread(host_guard.host_status)
                 await sample()
                 if await host_guard.state(stack) != stack.reference_state:
-                    raise RuntimeError("Working installation changed during benchmark")
+                    raise host_guard.safety_stop(
+                        stack, "reference_changed", "Working installation changed during benchmark"
+                    )
                 meta["reference_unchanged"] = True

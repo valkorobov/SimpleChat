@@ -45,6 +45,7 @@ _http: httpx.AsyncClient | None = None
 
 # Only the caller and its target receive the credential for a new RPC.
 _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
+    "/internal/access-stats": (("chat", "chat-read"), "INBOX_RPC_KEY"),
     "/internal/resolve-inbox": (("identity", "session"), "SESSION_INBOX_RPC_KEY"),
     "/internal/realtime/typing-peer": ("chat", "TYPING_RPC_KEY"),
     "/internal/calls/peers": ("chat", "CALLS_CHAT_RPC_KEY"),

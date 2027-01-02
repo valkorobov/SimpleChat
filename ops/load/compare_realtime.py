@@ -46,14 +46,14 @@ def deployment(report):
     return invariant, binary.get("realtime")
 
 
-def metrics(window):
+def metrics(window, combined=ROLES):
     cpu = window["cpu_s"]
     memory = window["pss"]
     wss = window["wss_seconds"]
     delivered = window.get("delivered", 0)
     result = {}
     for service in (*cpu, "combined"):
-        roles = ROLES if service == "combined" else (service,)
+        roles = combined if service == "combined" else (service,)
         seconds = sum(cpu[k] for k in roles)
         result[service + "_cpu_pct"] = seconds * 100 / window["duration_s"]
         if wss:
@@ -185,14 +185,14 @@ def compare(runs):
     return result
 
 
-def archive(source):
+def archive(source, pattern=NAME):
     if not source.is_dir():
         return json.loads(source.read_text())
 
     def load(directory):
         data = {}
         for path in sorted(directory.glob("*.json")):
-            if not NAME.fullmatch(path.stem):
+            if not pattern.fullmatch(path.stem):
                 raise ValueError(f"Unexpected result file: {path.name}")
             data[path.stem] = json.loads(path.read_text())
         return data

@@ -48,6 +48,10 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	path := strings.TrimRight(r.URL.Path, "/")
+	if s.access != nil && r.Method == http.MethodGet && r.URL.Path == "/internal/access-stats" {
+		s.access.ServeHTTP(w, r)
+		return
+	}
 	var method string
 	switch path {
 	case "/health", publicPath:

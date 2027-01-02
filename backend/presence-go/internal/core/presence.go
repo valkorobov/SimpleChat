@@ -6,7 +6,9 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"net/http/httptrace"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,8 +37,35 @@ func (peers contacts) accounts() []string {
 	return slices.Compact(ids)
 }
 
-func (s *Service) peers(ctx context.Context, account string) (contacts, error) {
-	b, err := s.rpc.PresencePeers(ctx, s.chatURL, s.chatKey, account)
+func (s *Service) peers(ctx context.Context, account string) (_ contacts, err error) {
+	if s.access != nil {
+		start := time.Now()
+		totals := s.access.Counters
+		totals["peers_checks"].Add(1)
+		defer func() {
+			totals["peers_rpc_us"].Add(time.Since(start).Microseconds())
+			if err != nil {
+				totals["peers_failures"].Add(1)
+			}
+		}()
+		// Record each acquisition independently so retry backoff is excluded
+		// from pool time. The resolver also serves unrelated session RPCs.
+		var attempted atomic.Bool
+		var since atomic.Int64
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GetConn: func(string) {
+				since.Store(time.Since(start).Microseconds())
+				totals["peers"].Add(1)
+				if attempted.Swap(true) {
+					totals["peers_retries"].Add(1)
+				}
+			},
+			GotConn: func(httptrace.GotConnInfo) {
+				totals["peers_pool_us"].Add(time.Since(start).Microseconds() - since.Load())
+			},
+		})
+	}
+	b, err := s.rpc.PresencePeers(ctx, s.chatOwner, s.chatURL, s.chatKey, account)
 	if err != nil {
 		return nil, err
 	}

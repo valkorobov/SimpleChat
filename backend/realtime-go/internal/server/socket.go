@@ -103,7 +103,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if enabled("presence") {
 		c.pulse = &heartbeat{rpc: s.rpc}
 	}
-	if enabled("typing") && s.cfg.typing.name != "" {
+	if enabled("typing") && !s.cfg.typingDisabled && s.cfg.typing.name != "" {
 		c.typing = newTyping()
 	}
 	c.serve(client)

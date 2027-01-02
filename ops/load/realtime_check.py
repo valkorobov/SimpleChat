@@ -8,8 +8,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import access_metrics
 import httpx
 import realtime_check_dlq
+import session_metrics
 import websockets
 from calls import negotiate, relay
 from calls import receive as call_receive
@@ -198,6 +200,10 @@ async def handshake(stack, pair):
     async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as gateway:
         for method, path in (
             ("GET", "/internal/stats"),
+            ("GET", "/internal/access-stats"),
+            ("POST", "/internal/realtime/readers"),
+            ("POST", "/internal/realtime/peers"),
+            ("POST", "/internal/realtime/typing-peer"),
             ("POST", "/internal/realtime/active"),
         ):
             require(
@@ -212,6 +218,7 @@ async def handshake(stack, pair):
 
 
 async def hints(stack, pair, outsider):
+    before = await access_metrics.counters(stack)
     target = await account_for(stack, pair.left)
     async with (
         pair.live_socket(
@@ -266,10 +273,28 @@ async def hints(stack, pair, outsider):
             "Typing not stopped on close",
         )
     async with pair.live_socket(pair.left, "?presence=1", presence=True) as ws:
+        require((await snapshot(pair.api, pair.right))[pair.room] is None, "Missing online peer")
         require(await receive(ws, 15) == {"v": 1, "type": "ping"}, "Missing ping")
         await ws.send('{"v":1,"type":"pong"}')
         await ws.send('{"v":1,"type":"pong"}')
         await closed(ws, 1008)
+    counts = session_metrics.delta(before, await access_metrics.counters(stack))
+    _, problems = access_metrics.routing(counts, stack.access_owner, "hints")
+    require(not problems, f"Unexpected access traffic: {problems}")
+    for method in access_metrics.CLIENTS:
+        require(counts[f"{stack.access_owner}_{method}"] > 0, f"No {method} RPC")
+
+
+async def switch_access(stack, owner):
+    verify_project(stack)
+    print(f"Switching access checks to {owner}", flush=True)
+    stack.env["SIMPLECHAT_CHAT_ACCESS_OWNER"] = owner
+    for caller in ("realtime", "presence"):
+        await stack.compose("run", "--rm", "-T", "--no-deps", caller, "-check-access")
+    await stack.compose("up", "-d", "--wait", "--no-deps", "--no-build", "presence", "realtime")
+    stack.access_owner = owner
+    stack.realtime_metadata = await stack.verify_realtime()
+    await stack.verify_readers()
 
 
 async def revoked(stack, pair, users):
@@ -384,10 +409,36 @@ async def failures(stack, pair):
         await checked_hint(stack, pair, ws)
     await until(restored)
 
-    print("Stopping Chat", flush=True)
-    async with pair.live_socket(pair.right) as ws, stopped(stack, "chat"):
+    owner = stack.access_owner
+    other = "chat-read" if owner == "chat" else "chat"
+    print(f"Stopping {owner} (access owner)", flush=True)
+    async with (
+        pair.live_socket(pair.right, "?typing=1", typing=True) as ws,
+        pair.live_socket(pair.left, "?typing=1", typing=True) as sender,
+        stopped(stack, owner),
+    ):
+        await sender.send(
+            json.dumps(
+                {
+                    "v": 1,
+                    "type": "typing",
+                    "chat_id": pair.room,
+                    "membership_id": pair.sender["X-Membership-Id"],
+                    "active": True,
+                }
+            )
+        )
+        result = await pair.api.get("/v1/presence", headers=pair.left)
+        require(result.status_code == 503, "Access failure returned a presence snapshot")
+        await quiet(ws)
         await redis(stack, "publish", CHANNEL, pair.room + ":3")
         await closed(ws, 1013)
+    await until(restored)
+
+    print(f"Stopping {other} (unused for access)", flush=True)
+    async with pair.live_socket(pair.right) as ws, stopped(stack, other):
+        require(pair.room in await snapshot(pair.api, pair.right), "Lost presence")
+        await checked_hint(stack, pair, ws)
     await until(restored)
 
     print("Stopping Presence", flush=True)
@@ -575,6 +626,7 @@ async def check(options):
     with patch.dict(
         os.environ,
         LOAD_SESSION="go",
+        LOAD_CHAT_ACCESS=options.access_owner,
         LOAD_CHAT_READ="both",
         LOAD_PROFILE_OWNER="profile",
     ):
@@ -585,6 +637,7 @@ async def check(options):
                 typing=True,
                 calls=True,
                 realtime_probe=True,
+                access_probe=True,
             ) as (_, data, tls, endpoint, stack),
             httpx.AsyncClient(
                 base_url="https://" + endpoint, verify=tls, timeout=15, trust_env=False
@@ -616,6 +669,11 @@ async def check(options):
             await handshake(stack, p)
             print("Private hints, typing, chat and presence", flush=True)
             await hints(stack, p, data[0][31])
+            if options.switch_access:
+                other = "chat-read" if stack.access_owner == "chat" else "chat"
+                for owner, index in ((other, 12), (options.access_owner, 16)):
+                    await switch_access(stack, owner)
+                    await hints(stack, Client(data, api, tls, endpoint, index), data[0][31])
             print("Revocation, rotation, expiry", flush=True)
             await revoked(stack, p, data[0][32:35])
             print("Two devices, member removal, rejoin and blocking", flush=True)
@@ -631,4 +689,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--failures", action="store_true")
     parser.add_argument("--restart", action="store_true")
+    parser.add_argument("--access-owner", choices=("chat", "chat-read"), default="chat")
+    parser.add_argument("--switch-access", action="store_true", help="Switch and roll back")
     asyncio.run(check(parser.parse_args()))

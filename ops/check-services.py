@@ -179,6 +179,7 @@ async def check_messages(
     traces: bool,
     chat_read: str | None,
     session: str = "split",
+    chat_access: str = "chat",
 ) -> None:
     path = f"chats/{chat_id}"
     ticket = (await api.post("sessions/ws-tickets", headers=reader)).raise_for_status().json()
@@ -228,7 +229,7 @@ async def check_messages(
                 sender["Authorization"].split()[1],
                 sender["X-Session-Id"],
             ],
-            reader_enabled=chat_read not in (None, "off"),
+            reader_enabled=chat_read not in (None, "off") or chat_access == "chat-read",
         )
 
     events = (await api.get(path + "/events?after=0", headers=reader)).raise_for_status()
@@ -535,16 +536,17 @@ async def main(
     calls: bool,
     chat_read: str | None,
     session: str = "split",
+    chat_access: str = "chat",
 ) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
         services = {"chat", "chat-write", "presence", "realtime", "session"}
-        if chat_read not in (None, "off"):
+        if chat_read not in (None, "off") or chat_access == "chat-read":
             services.add("chat-read")
         for service in services:
             health = await api.get(f"http://{service}:8000/health")
             if health.raise_for_status().json().get("service") != service:
                 raise RuntimeError(f"Unexpected health response from {service}")
-        for path in ("admission", "stats", "diagnostics"):
+        for path in ("admission", "stats", "diagnostics", "access-stats"):
             if (await api.get("http://api:8000/internal/" + path)).status_code != 404:
                 raise RuntimeError("The gateway exposed private counters")
         stats = "http://session:8000/internal/stats"
@@ -574,6 +576,8 @@ async def main(
             "realtime/active",
             "realtime/consume",
             "realtime/readers",
+            "realtime/typing-peer",
+            "realtime/peers",
             "presence/connect",
             "presence/renew",
             "presence/disconnect",
@@ -600,7 +604,9 @@ async def main(
         chat = response.raise_for_status().json()
         sender["X-Membership-Id"] = chat["membership_id"]
         async with check_write_routing(api):
-            await check_messages(api, sender, reader, chat["chat_id"], traces, chat_read, session)
+            await check_messages(
+                api, sender, reader, chat["chat_id"], traces, chat_read, session, chat_access
+            )
         if calls:
             await check_calls(api, sender, reader, chat["chat_id"])
         if media:
@@ -644,6 +650,7 @@ if __name__ == "__main__":
         "--traces", action="store_true", help="Verify Grafana and all three signals"
     )
     parser.add_argument("--session", choices=("split", "combined", "go"), default="split")
+    parser.add_argument("--chat-access", choices=("chat", "chat-read"), default="chat")
     options = parser.parse_args()
     asyncio.run(
         main(
@@ -653,5 +660,6 @@ if __name__ == "__main__":
             options.calls,
             options.chat_read,
             options.session,
+            options.chat_access,
         )
     )

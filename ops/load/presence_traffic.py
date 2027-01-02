@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from time import monotonic as clock
 from time import process_time
+from uuid import UUID
 
 import websockets
 from client_metrics import Traffic
@@ -60,6 +61,10 @@ class PresenceTraffic(Load):
         self.primary = {}
         self.states = {}
         self.waiting = {}
+        # Load.typing schedules an independent writer in every mixed phase.
+        # Negotiate the capability here and emit only in the dedicated window.
+        self.socket_typing = False
+        self.pending_typing = {}
         self.message_arrived = asyncio.Event()
         self.read_reasons = Counter()
         self.signals = Counter()
@@ -139,6 +144,37 @@ class PresenceTraffic(Load):
     def received(self, tab, item):
         """Optional timing hook. Never retain a payload or credential."""
 
+    def receive_typing(self, user, item):
+        pending = self.pending_typing.get(user)
+        if not pending or pending.done():
+            self.errors["unexpected_typing"] += 1
+            return
+        pending.set_result(item)
+
+    async def typing_pair(self, i):
+        author, peer = self.users[i]
+        command = {"v": 1, "type": "typing", "chat_id": self.chats[i]}
+        source = None
+        for active in (True, False):
+            event = command | {"active": active}
+            payload = event | {"membership_id": str(self.members[i, author])}
+            reply = self.pending_typing[peer] = asyncio.get_running_loop().create_future()
+            start = clock()
+            try:
+                async with asyncio.timeout(6):
+                    await self.primary[author].ws.send(json.dumps(payload))
+                    item = await reply
+            finally:
+                del self.pending_typing[peer]
+            if active:
+                source = str(UUID(item["source"]))
+            if item != event | {"source": source} or item["active"] is not active:
+                self.errors["invalid_typing"] += 1
+                return
+            self.metrics["typing_start" if active else "typing_stop"].append(clock() - start)
+            if active:
+                await asyncio.sleep(0.25)
+
     async def listen(self, tab):
         async with asyncio.TaskGroup() as jobs:
             workers = [jobs.create_task(self.sync_messages(tab))]
@@ -154,6 +190,8 @@ class PresenceTraffic(Load):
                             continue
                         await tab.ws.send('{"v":1,"type":"pong"}')
                         self.pulses[tab.user] += 1
+                    elif item["type"] == "typing":
+                        self.receive_typing(tab.user, item)
                     elif item["type"] == "presence.changed":
                         if (
                             not self.presence
@@ -199,8 +237,13 @@ class PresenceTraffic(Load):
         if not ticket:
             raise RuntimeError("Missing ticket")
         handshake = clock()
+        flags = []
+        if self.presence:
+            flags.append("presence=1")
+        if self.socket_typing:
+            flags.append("typing=1")
         ws = await websockets.connect(
-            "wss://" + self.endpoint + "/v1/events" + ("?presence=1" if self.presence else ""),
+            "wss://" + self.endpoint + "/v1/events" + ("?" + "&".join(flags) if flags else ""),
             ssl=self.tls,
             additional_headers={"X-SimpleChat-Client": "ios"},
             proxy=None,
@@ -212,6 +255,8 @@ class PresenceTraffic(Load):
                 ready = json.loads(await ws.recv())
             if ready["type"] != "ready" or ready.get("presence", False) is not self.presence:
                 raise RuntimeError("Presence negotiation failed")
+            if ready.get("typing", False) is not self.socket_typing:
+                raise RuntimeError("Typing negotiation failed")
         except BaseException:
             await ws.close()
             raise
@@ -353,6 +398,10 @@ class PresenceTraffic(Load):
             if len(self.accepted) != 50:
                 self.errors["seed"] += 1
         elif phase == "connect":
+            typing = options.get("typing", False)
+            if self.tabs and self.socket_typing != typing:
+                raise ValueError("Close sockets before changing typing mode")
+            self.socket_typing = typing
             await self.ramp(options.get("count", 300), seconds or 60, options.get("presence", True))
         elif phase == "stable":
             await asyncio.sleep(seconds)
@@ -367,11 +416,13 @@ class PresenceTraffic(Load):
             await self.spread([200] * (seconds * 2), seconds, lambda user: self.read(user, "large"))
         elif phase == "transition":
             await self.spread(range(200, 300, 2), seconds or 20, self.transition)
+        elif phase == "typing" and self.socket_typing:
+            await self.spread(range(1, 51), seconds, self.typing_pair)
         elif phase == "close":
             await self.close()
         else:
             raise ValueError("Unknown Presence scenario")
-        if phase in ("mixed", "stable", "large", "transition"):
+        if phase in ("mixed", "stable", "large", "transition", "typing"):
             if not self.tabs or len(self.tabs) != len(self.primary):
                 self.errors["missing_socket"] += 1
             if phase != "transition" and self.signals:

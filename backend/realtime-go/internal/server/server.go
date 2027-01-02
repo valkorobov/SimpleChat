@@ -67,7 +67,10 @@ func (s *Server) Handler() http.Handler {
 	// Upgrading requires the original http.Hijacker. Never wrap the WebSocket
 	// in HTTP access logging or forward untrusted client trace headers.
 	mux.HandleFunc("GET /v1/events", s.events)
-	if s.cfg.stats != nil {
+	if s.cfg.access != nil {
+		mux.Handle("GET /internal/access-stats", s.cfg.access)
+	}
+	if s.cfg.stats != nil && !s.cfg.accessOnly {
 		mux.HandleFunc("GET /internal/stats", s.cfg.stats.serve(s.cfg.identity.key))
 	}
 	return mux

@@ -1,4 +1,4 @@
-// Package server provides the read-only Chat HTTP API and the private Inbox RPCs.
+// Package server provides the Chat read API and internal snapshot and access RPCs.
 package server
 
 import (
@@ -27,6 +27,7 @@ type Server struct {
 	pool             *pgxpool.Pool
 	identity         *Resolver
 	origin, inboxKey string
+	access           accessAPI
 	monitor          *observe.Monitor
 	diagnostics      *probe.Store
 }
@@ -56,6 +57,10 @@ func New(ctx context.Context, monitor *observe.Monitor) (*Server, error) {
 	if os.Getenv("SIMPLECHAT_SERVICE") != "chat-read" || !validOrigin(origin) || !tokenFormat.MatchString(key) || key == identityKey {
 		return nil, errors.New("invalid Chat Read configuration")
 	}
+	access, err := loadAccess()
+	if err != nil {
+		return nil, err
+	}
 	resolver, err := NewResolver(env("SIMPLECHAT_IDENTITY_URL", "http://identity:8000"), identityKey, monitor.Retry, monitor.Failure)
 	if err != nil {
 		return nil, err
@@ -69,7 +74,7 @@ func New(ctx context.Context, monitor *observe.Monitor) (*Server, error) {
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.AfterConnect = verifyReader
 	diagnostics := probe.New()
-	if diagnostics != nil {
+	if diagnostics != nil || access.stats != nil {
 		cfg.ConnConfig.Tracer = query.Diagnostics{}
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -80,7 +85,7 @@ func New(ctx context.Context, monitor *observe.Monitor) (*Server, error) {
 		pool.Close()
 		return nil, errors.New("cannot verify Chat Read database")
 	}
-	return &Server{pool: pool, identity: resolver, origin: strings.TrimSuffix(origin, "/"), inboxKey: key, monitor: monitor, diagnostics: diagnostics}, nil
+	return &Server{pool: pool, identity: resolver, origin: strings.TrimSuffix(origin, "/"), inboxKey: key, access: access, monitor: monitor, diagnostics: diagnostics}, nil
 }
 
 func (s *Server) Close() {
@@ -105,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/chats/{chat_id}/forward-origins", s.public(origins))
 	mux.HandleFunc("POST /internal/inbox/snapshot", s.measure(s.private(false)))
 	mux.HandleFunc("POST /internal/inbox/snapshot-v2", s.measure(s.private(true)))
+	s.registerAccess(mux)
 	return s.monitor.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -140,10 +146,14 @@ func (s *Server) public(parse public) http.HandlerFunc {
 	}
 }
 
+func authorized(r *http.Request, key string) bool {
+	tokens := r.Header.Values("X-Internal-Token")
+	return key != "" && len(tokens) == 1 && subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(key)) == 1
+}
+
 func (s *Server) private(v2 bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tokens := r.Header.Values("X-Internal-Token")
-		if len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(s.inboxKey)) != 1 {
+		if !authorized(r, s.inboxKey) {
 			respond(w, nil, query.Fail(403, "forbidden"))
 			return
 		}

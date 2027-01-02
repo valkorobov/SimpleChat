@@ -1,0 +1,14 @@
+{
+  "runs": {
+    "access-scout100-1A": {
+      "series": "scout",
+      "connections": 100,
+      "windows": {},
+      "complete": false,
+      "offline_arm64": true,
+      "error": "ExceptionGroup",
+      "passed": false
+    }
+  },
+  "attempts": {}
+}

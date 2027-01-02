@@ -83,6 +83,12 @@ async def session_service(database_url):
         yield result
 
 
+def access_config(*purposes):
+    keys = ["SIMPLECHAT_CHAT_ACCESS_OWNER"]
+    keys.extend(f"SIMPLECHAT_CHAT_READ_{purpose}_RPC_KEY" for purpose in purposes)
+    return {key: os.environ[key] for key in keys}
+
+
 @asynccontextmanager
 async def go_service(database_url, web_origin, identity, *, writer=False, session_url=None):
     service = "chat-write" if writer else "chat-read"
@@ -104,7 +110,10 @@ async def go_service(database_url, web_origin, identity, *, writer=False, sessio
                 SIMPLECHAT_SESSION_URL=session_url,
                 SIMPLECHAT_SESSION_RPC_KEY=os.environ[f"SIMPLECHAT_SESSION_{prefix}_RPC_KEY"],
             )
-        async with _binary(service, database_url, config) as (proxy, _):
+        if not writer:
+            config.update(access_config("READERS", "TYPING", "PRESENCE"))
+        async with _binary(service, database_url, config) as (proxy, origin):
+            proxy.origin = origin
             yield proxy
 
 
@@ -280,6 +289,7 @@ async def presence_service(cluster, apps, prefix, session_url):
 
     async with _rpc_url(resolve) as url:
         config = {
+            **access_config("PRESENCE"),
             "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
             "SIMPLECHAT_IDENTITY_URL": url,
             "SIMPLECHAT_CHAT_URL": url,
@@ -290,6 +300,8 @@ async def presence_service(cluster, apps, prefix, session_url):
                 for key in ("PRESENCE_IDENTITY_RPC_KEY", "PRESENCE_RPC_KEY", "HEARTBEAT_RPC_KEY")
             },
         }
+        if "chat-read" in apps:
+            config["SIMPLECHAT_CHAT_READ_URL"] = apps["chat-read"].origin
         if session_url:
             config.update(
                 SIMPLECHAT_SESSION_OWNER="session",
@@ -378,6 +390,7 @@ async def realtime_service(cluster, apps, prefix, session_url):
         kafka.bind(("127.0.0.1", 0))
         async with _rpc_url(resolve) as url:
             config = {
+                **access_config("READERS", "TYPING"),
                 "SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS": f"127.0.0.1:{kafka.getsockname()[1]}",
                 "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
                 "SIMPLECHAT_IDENTITY_URL": url,
@@ -406,6 +419,8 @@ async def realtime_service(cluster, apps, prefix, session_url):
                     if "SIMPLECHAT_" + key in os.environ
                 },
             }
+            if "chat-read" in apps:
+                config["SIMPLECHAT_CHAT_READ_URL"] = apps["chat-read"].origin
             async with _binary("realtime", "", config) as (proxy, origin):
                 yield realtime_proxy(proxy, origin, config["SIMPLECHAT_INTERNAL_TOKEN"])
 

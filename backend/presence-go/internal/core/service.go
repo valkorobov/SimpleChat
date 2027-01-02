@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -27,6 +28,8 @@ type Service struct {
 	redis                                  *redis.Client
 	monitor                                *shared.Monitor
 	rpc                                    *shared.Resolver
+	access                                 *shared.AccessStats
+	chatOwner                              string
 	origin, chatURL, chatKey, heartbeatKey string
 	prefix, channel                        string
 	now                                    func() time.Time
@@ -45,15 +48,32 @@ func configured(monitor *shared.Monitor) (*Service, error) {
 	if setting("SERVICE", "") != "presence" {
 		return nil, errors.New("invalid Presence service")
 	}
+	owner, err := shared.ChatAccessOwner()
+	if err != nil {
+		return nil, err
+	}
+	access, err := shared.NewAccessStats("peers")
+	if err != nil {
+		return nil, err
+	}
 	s := &Service{
 		monitor:      monitor,
 		prefix:       defaultPrefix,
 		channel:      defaultChannel,
 		now:          func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) },
 		origin:       setting("WEB_ORIGIN", "https://localhost"),
+		access:       access,
+		chatOwner:    owner,
 		chatURL:      setting("CHAT_URL", "http://chat:8000"),
 		chatKey:      setting("PRESENCE_RPC_KEY", ""),
 		heartbeatKey: setting("HEARTBEAT_RPC_KEY", ""),
+	}
+	if owner == "chat-read" {
+		s.chatURL = setting("CHAT_READ_URL", "http://chat-read:8000")
+		s.chatKey, err = shared.DedicatedKey("CHAT_READ_PRESENCE_RPC_KEY")
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Each in-process integration cluster has its own Realtime channel and
 	// Redis hash slot. The deployed service always uses the shared namespace.
@@ -90,6 +110,20 @@ func configured(monitor *shared.Monitor) (*Service, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// CheckAccess verifies just the selected peers endpoint. It never writes a
+// visit or changes a lease, and does not require the Presence database.
+func CheckAccess(ctx context.Context) error {
+	s, err := configured(nil)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if peers, err := s.peers(ctx, uuid.NewString()); err != nil || len(peers) != 0 {
+		return errors.New("peers check failed")
+	}
+	return nil
 }
 
 func New(ctx context.Context, monitor *shared.Monitor) (*Service, error) {

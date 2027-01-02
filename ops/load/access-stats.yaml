@@ -1,0 +1,17 @@
+# Only for fixture.Stack's disposable sc-load-* projects, with realtime-stats.yaml.
+x-client: &client
+  SIMPLECHAT_CHAT_ACCESS_STATS: "1"
+  SIMPLECHAT_CHAT_ACCESS_STATS_KEY: ${SIMPLECHAT_CHAT_ACCESS_STATS_KEY:?use fixture.environment}
+x-owner: &owner
+  ports: ["127.0.0.1::8000"]
+  environment:
+    SIMPLECHAT_CHAT_ACCESS_STATS: "1"
+
+services:
+  realtime:
+    environment: *client
+  presence:
+    ports: ["127.0.0.1::8000"]
+    environment: *client
+  chat: *owner
+  chat-read: *owner

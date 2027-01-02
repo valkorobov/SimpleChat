@@ -11,16 +11,51 @@ import traceback
 from pathlib import Path
 from time import monotonic
 
+import access_metrics
 import host_guard
 import remote_load
 import session_metrics
 from fixture import BACKEND, environment
-from presence_pilot import BASE_MESSAGES, drain, io_delta, visits
+from presence_pilot import BASE_MESSAGES, drain, io_delta, prepare_large, visits
 from read_metrics import cpu_metrics, host_window, observers
 from storage_probe import diskstats
 
 ROLES = ("realtime", "identity", "session")
-PHASES = ("scout", "legacy", "main", "fast", "reconnect")
+PHASES = ("scout", "legacy", "main", "fast", "reconnect", "control", "features")
+
+
+def stages(series, connections):
+    """Name -> (phase, seconds, sockets, messages per second)."""
+    windows = {}
+    if series in ("scout", "legacy"):
+        for count, ramp in ((50, 10), (100, 10), (300, 40)):
+            if count > connections:
+                break
+            windows[f"connect{count}"] = ("connect", ramp, count, None)
+            windows[f"stable{count}"] = ("stable", 65 if count == 300 else 21, count, None)
+            if series == "scout":
+                windows[f"mixed{count}"] = ("mixed", 15, count, 5)
+        return windows
+    if series == "main":
+        windows["idle"] = ("idle", 90, 0, None)
+    windows["connect"] = ("connect", 25 if series == "control" else 60, connections, None)
+    if series == "reconnect":
+        windows["reconnect"] = ("reconnect", 1, connections, None)
+    elif series == "features":
+        windows["typing"] = ("typing", 60, connections, None)
+        windows["large"] = ("large", 60, connections, None)
+    else:
+        seconds = {"main": 180, "control": 25, "fast": 65}[series]
+        windows["stable"] = ("stable", seconds, connections, None)
+        windows["mixed"] = (
+            "mixed",
+            15 if series == "control" else 60,
+            connections,
+            10 if series == "fast" else 5,
+        )
+        if series == "main":
+            windows["transition"] = ("transition", 60, connections, None)
+    return windows
 
 
 async def request(phase, seconds=0, **options):
@@ -61,16 +96,26 @@ def validate_window(result, count, enabled):
         return problems
     if not rpc["realtime_active"] or not rpc["session_active"]:
         problems["no_active"] = 1
-    if phase in ("connect", "reconnect"):
-        if not rpc["identity_consume"] or not rpc["realtime_consume"]:
-            problems["no_consume"] = 1
+    if phase in ("connect", "reconnect") and (
+        not rpc["identity_consume"] or not rpc["realtime_consume"]
+    ):
+        problems["no_consume"] = 1
     if phase == "mixed":
         if result["milliseconds"].get("schedule", {}).get("p95", 0) > 1000 / result["rate"]:
             problems["generator_lag"] = 1
         if result["delivered"] != result["accepted"]:
             problems["incomplete_delivery"] = 1
-    if phase in ("stable", "mixed") and result["minimum_live"] < count:
+    if phase in ("stable", "mixed", "typing", "large") and result["minimum_live"] < count:
         problems["population_changed"] = 1
+    if (
+        phase == "large"
+        and result["milliseconds"].get("large", {}).get("n") != result["seconds"] * 2
+    ):
+        problems["incomplete_large"] = 1
+    if phase == "typing":
+        for key in ("typing_start", "typing_stop"):
+            if result["milliseconds"].get(key, {}).get("n") != 50:
+                problems["incomplete_" + key] = 1
     if not enabled:
         if result["signals"] or result["pongs"] or rpc["realtime_presence_connect"]:
             problems["unexpected_presence"] = 1
@@ -98,6 +143,11 @@ def validate_window(result, count, enabled):
 async def measure(stack, snapshot, windows, name, phase, seconds, count, enabled, rate=None):
     print("Window", name, count, flush=True)
     physical = stack.storage_meta["volumes"]["physical"]
+    if phase == "large":
+        await request("prepare_large")
+        await prepare_large(stack)
+    if stack.access_probe:
+        start_access = await access_metrics.counters(stack)
     start_db = await database(stack)
     start_rpc = await session_metrics.realtime_counters(stack)
     before, _ = await snapshot()
@@ -119,7 +169,14 @@ async def measure(stack, snapshot, windows, name, phase, seconds, count, enabled
                 await asyncio.sleep(seconds)
                 result = {"phase": "idle", "wss": 0, "wss_seconds": 0, "errors": {}}
             else:
-                result = await request(phase, seconds, count=count, rate=rate, presence=enabled)
+                result = await request(
+                    phase,
+                    seconds,
+                    count=count,
+                    rate=rate,
+                    presence=enabled,
+                    typing=stack.env.get("SIMPLECHAT_TYPING") == "1",
+                )
         finally:
             stop.set()
     after, memory = await snapshot()
@@ -144,6 +201,11 @@ async def measure(stack, snapshot, windows, name, phase, seconds, count, enabled
     )
     windows[name] = result
     result["sent_minus_received"] = session_metrics.check_realtime_routing(rpc)
+    if stack.access_probe:
+        counts = session_metrics.delta(start_access, await access_metrics.counters(stack))
+        differences, problems = access_metrics.routing(counts, stack.access_owner, phase)
+        result.update(access=counts, access_sent_minus_received=differences)
+        result["errors"].update(problems)
     await host_guard.check(stack, stack.reference_state, result)
     if phase != "idle" and enabled:
         result["visits"] = await visits(stack)
@@ -154,16 +216,24 @@ async def measure(stack, snapshot, windows, name, phase, seconds, count, enabled
         result["until_empty_s"] = round(monotonic() - start, 3)
     result["errors"] = validate_window(result, count, enabled)
     print("Finished", name, result["wss"], result["errors"], flush=True)
-    return result["wss"] == count and result.get("first_loss_s") is None
+    return (
+        result["wss"] == count
+        and result.get("first_loss_s") is None
+        and not (stack.access_probe and result["errors"])
+    )
 
 
 async def benchmark(args, report):
+    report["stage"] = "setup"
     async with environment(
         None,
         storage=True,
+        storage_record=report.setdefault("storage", {}),
         guard_simplechat=True,
         storage_topology="shared",
         realtime_probe=True,
+        access_probe=args.access,
+        typing=args.series == "features",
         inbox_mode="v1",
         offline_arm64=args.offline_arm64,
     ) as (chat, data, _, endpoint, stack):
@@ -180,68 +250,64 @@ async def benchmark(args, report):
         report.update(
             session=stack.session_metadata,
             realtime=stack.realtime_metadata,
-            storage=stack.storage_meta,
             python_source=stack.source,
             presence=stack.presence_metadata,
         )
+        if args.access:
+            report.update(access_owner=stack.access_owner, pool_limits=stack.pool_limits)
         if args.offline_arm64:
             for service, digest in stack.storage_meta["binary_sha256"].items():
                 if hashlib.sha256((BACKEND / "arm64" / service).read_bytes()).hexdigest() != digest:
                     raise RuntimeError("Unexpected pilot executable: " + service)
+        report["stage"] = "initialize"
         report["rtt_ms"] = await remote_load.initialize(stack, endpoint, data, [])
         report["clock"] = await remote_load.clock_offset()
+        report["stage"] = "seed_pairs"
         seed = report["seed"] = await request("seed", 10)
         if seed["errors"] or seed["accepted"] != 50:
             raise RuntimeError("Failed to prepare all 50 direct pairs")
         report["drain"] = await drain(stack)
         baseline = await session_metrics.realtime_counters(stack)
-        async with observers(stack, memory_roles=ROLES) as snapshot:
-
-            async def window(phase, seconds, count=args.connections, name=None, rate=None):
-                return await measure(
+        if args.access:
+            access_before = await access_metrics.counters(stack)
+        roles = access_metrics.ROLES if args.access else ROLES
+        async with observers(stack, memory_roles=roles) as snapshot:
+            if args.series == "main":
+                report["stage"] = "warmup"
+                await asyncio.sleep(30)
+            for name, (phase, seconds, count, rate) in stages(
+                args.series, args.connections
+            ).items():
+                report["stage"] = name
+                if not await measure(
                     stack,
                     snapshot,
                     report["windows"],
-                    name or phase,
+                    name,
                     phase,
                     seconds,
                     count,
                     args.series != "legacy",
                     rate,
-                )
-
-            if args.series in ("scout", "legacy"):
-                for count, ramp in ((50, 10), (100, 10), (300, 40)):
-                    if not await window("connect", ramp, count, f"connect{count}"):
-                        break
-                    if not await window(
-                        "stable", 65 if count == 300 else 21, count, f"stable{count}"
-                    ):
-                        break
-                    if args.series == "scout" and not await window(
-                        "mixed", 15, count, f"mixed{count}", 5
-                    ):
-                        break
-            else:
-                if args.series == "main":
-                    await asyncio.sleep(30)
-                    await window("idle", 90, 0)
-                if await window("connect", 60):
-                    if args.series == "reconnect":
-                        await window("reconnect", 1)
-                    elif await window("stable", 180 if args.series == "main" else 65):
-                        if (
-                            await window("mixed", 60, rate=10 if args.series == "fast" else 5)
-                            and args.series == "main"
-                        ):
-                            await window("transition", 60)
+                ):
+                    break
+            report["stage"] = "close"
             report["close"] = await request("close")
+            if args.access:
+                report["final_queues"] = await drain(stack)
+                counts = session_metrics.delta(access_before, await access_metrics.counters(stack))
+                differences, errors = access_metrics.routing(counts, stack.access_owner, "final")
+                report.update(
+                    access=counts, access_sent_minus_received=differences, access_errors=errors
+                )
             final = session_metrics.delta(baseline, await session_metrics.realtime_counters(stack))
             report["routes"] = session_metrics.check_realtime_routing(final)
         writes = sum(w["accepted"] for w in report["windows"].values() if w["phase"] == "mixed")
         actual = await chat.fetchval("SELECT count(*) FROM messages")
         report["extra_rows"] = actual - BASE_MESSAGES - 50 - writes
-        report["complete"] = True
+        report["stage"] = "cleanup"
+    report["complete"] = True
+    del report["stage"]
 
 
 async def coordinate(args):
@@ -263,6 +329,8 @@ async def coordinate(args):
         report["passed"] = report["complete"] and not (
             report["extra_rows"]
             or report["close"]["errors"]
+            or report.get("access_errors")
+            or set(report["windows"]) != stages(args.series, args.connections).keys()
             or any(w["errors"] for w in report["windows"].values())
         )
         args.output.write_text(json.dumps(report, indent=2) + "\n")
@@ -270,23 +338,39 @@ async def coordinate(args):
         return 0 if report["passed"] else 1
 
 
-def run(args):
-    args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    env = dict(
-        os.environ,
-        LOAD_SESSION="go",
-        LOAD_CHAT_WORKERS="1",
-        LOAD_CHAT_SEND_CONCURRENCY="4",
-        LOAD_CHAT_READ="both",
-        LOAD_PROFILE_OWNER="profile",
-        LOAD_PROFILE_SESSION_OWNER="session",
-        LOAD_PRESENCE_SESSION_OWNER="session",
-    )
-    failed = []
+def jobs(args):
+    if args.access:
+        number = args.block or 1
+        owners = {"A": "chat", "B": "chat-read"}
+        for variant in "AB" if number % 2 else "BA":
+            owner = owners[variant]
+            if not args.access_owner or args.access_owner == owner:
+                yield f"access-{args.series}{args.connections}-{number}{variant}", owner
+        return
     for number in (
         [args.block] if args.block else range(1, 7 if args.series in ("main", "fast") else 2)
     ):
-        name = f"{args.series}{args.connections}-{number}"
+        yield f"{args.series}{args.connections}-{number}", "chat"
+
+
+def pilot_settings(owner):
+    return {
+        "LOAD_CHAT_ACCESS": owner,
+        "LOAD_SESSION": "go",
+        "LOAD_CHAT_WORKERS": "1",
+        "LOAD_CHAT_SEND_CONCURRENCY": "4",
+        "LOAD_CHAT_READ": "both",
+        "LOAD_PROFILE_OWNER": "profile",
+        "LOAD_PROFILE_SESSION_OWNER": "session",
+        "LOAD_PRESENCE_SESSION_OWNER": "session",
+    }
+
+
+def run(args):
+    args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    failed = []
+    for name, owner in jobs(args):
+        env = os.environ | pilot_settings(owner)
         dest = args.output_dir / (name + ".json")
         if dest.exists():
             raise FileExistsError(dest)
@@ -303,6 +387,7 @@ def run(args):
                 "--python",
                 args.python,
                 "--realtime-pilot",
+                *(["--access"] if args.access else []),
                 "--connections",
                 str(args.connections),
                 "--series",
@@ -321,6 +406,7 @@ def run(args):
             and report["storage"]["reference_unchanged"]
             and report["realtime"]["impl"] == "go"
             and report["realtime"]["owner"] == "session"
+            and (not args.access or report.get("access_owner") == owner)
         ):
             raise RuntimeError("Incomplete run or safety stop; inspect " + name)
         if result.returncode or not report["passed"]:
@@ -332,22 +418,49 @@ def run(args):
     return int(bool(failed))
 
 
-if __name__ == "__main__":
+def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--series", choices=PHASES, required=True)
-    parser.add_argument("--connections", type=int, choices=(102, 300), default=300)
+    parser.add_argument("--connections", type=int, choices=(50, 100, 102, 300))
     parser.add_argument("--offline-arm64", action="store_true")
+    parser.add_argument(
+        "--access", action="store_true", help="Compare Chat and Chat Read access RPC"
+    )
     if "--remote-generator" in sys.argv:
         parser.add_argument("--remote-generator", action="store_true")
         parser.add_argument("--output", type=Path, required=True)
-        sys.exit(asyncio.run(coordinate(parser.parse_args())))
-    parser.add_argument("--ssh", required=True)
-    parser.add_argument("--root", required=True)
-    parser.add_argument("--python", default="backend/.venv/bin/python")
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--block", type=int, choices=range(1, 7))
-    parser.add_argument("--record-errors", action="store_true")
+    else:
+        parser.add_argument("--ssh", required=True)
+        parser.add_argument("--root", required=True)
+        parser.add_argument("--python", default="backend/.venv/bin/python")
+        parser.add_argument("--output-dir", type=Path, required=True)
+        parser.add_argument("--block", type=int, choices=range(1, 7))
+        parser.add_argument(
+            "--access-owner",
+            choices=("chat", "chat-read"),
+            help="Run just one side of an access pair",
+        )
+        parser.add_argument("--record-errors", action="store_true")
     args = parser.parse_args()
-    if args.series in ("scout", "legacy") and args.connections != 300:
-        parser.error("The ramp always targets 300 sockets")
-    sys.exit(run(args))
+    if args.access:
+        limits = {"scout": (50, 100), "control": (102,), "legacy": ()}
+        if args.connections not in limits.get(args.series, (102, 300)):
+            parser.error(
+                "Specify --connections 50/100 for scout, 102 for control, 102/300 otherwise"
+            )
+    else:
+        args.connections = args.connections or 300
+        if args.series in ("features", "control") or getattr(args, "access_owner", None):
+            parser.error("This option requires --access")
+        if args.connections < 102 or (
+            args.series in ("scout", "legacy") and args.connections != 300
+        ):
+            parser.error("Expected 102/300 sockets or 300 for a Realtime ramp")
+    return args
+
+
+if __name__ == "__main__":
+    args = arguments()
+    sys.exit(
+        asyncio.run(coordinate(args)) if getattr(args, "remote_generator", False) else run(args)
+    )

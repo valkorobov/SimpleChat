@@ -101,7 +101,12 @@ class Stack:
         self.read_mode = os.getenv("LOAD_CHAT_READ", "off")
         if self.read_mode not in ("off", "public", "snapshot", "both"):
             raise ValueError("LOAD_CHAT_READ must be off, public, snapshot or both")
+        self.access_owner = os.getenv("LOAD_CHAT_ACCESS", "chat")
+        if self.access_owner not in ("chat", "chat-read"):
+            raise ValueError("LOAD_CHAT_ACCESS must be chat or chat-read")
+        self.reader_enabled = self.read_mode != "off" or self.access_owner == "chat-read"
         self.env.update(
+            SIMPLECHAT_CHAT_ACCESS_OWNER=self.access_owner,
             SIMPLECHAT_CHAT_READ_OWNER="chat-read"
             if self.read_mode in ("public", "both")
             else "chat",
@@ -109,9 +114,11 @@ class Stack:
             if self.read_mode in ("snapshot", "both")
             else "chat",
         )
-        if self.read_mode != "off":
+        if self.reader_enabled:
             self.env["SIMPLECHAT_CHAT_READ_IDENTITY_RPC_KEY"] = secrets.token_hex(32)
             self.env["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
+            for operation in ("READERS", "TYPING", "PRESENCE"):
+                self.env[f"SIMPLECHAT_CHAT_READ_{operation}_RPC_KEY"] = secrets.token_hex(32)
         # Split the 15-connection budget between Chat Write and all Chat
         # workers (each Chat worker's budget includes its LISTEN session).
         per_worker = 7 // self.chat_workers
@@ -120,7 +127,7 @@ class Stack:
             SIMPLECHAT_CHAT_POOL_SIZE=str(per_worker),
             SIMPLECHAT_CHAT_WRITE_POOL_SIZE="8",
         )
-        if self.read_mode != "off":
+        if self.reader_enabled:
             self.pool_limits["chat-read"] = 15
         for key in (
             "CHAT_WRITE_PASSWORD",
@@ -194,6 +201,7 @@ class Stack:
         reader = self.backend / "chat-read-go"
         self.presence_metadata = {}
         self.realtime_probe = False
+        self.access_probe = False
         if (owner := os.getenv("LOAD_PRESENCE_SESSION_OWNER")) is not None:
             if owner != "identity" and not (owner == "session" and self.session_mode == "go"):
                 raise ValueError("Invalid LOAD_PRESENCE_SESSION_OWNER for the active Session mode")
@@ -243,7 +251,7 @@ class Stack:
             }
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
         self.read_impl = self.reader_source = None
-        if self.read_mode != "off":
+        if self.reader_enabled:
             self.command += ["--profile", "chat-read"]
             self.read_impl = "go"
             self.reader_source = source_digest(go_sources(reader), self.backend)
@@ -367,13 +375,20 @@ class Stack:
         return image
 
     async def verify_read_image(self):
-        if self.read_mode != "off":
+        if self.reader_enabled:
             await self.verify_image("chat-read")
 
     async def verify_readers(self):
         services = (await self.compose("ps", "--status", "running", "--services")).splitlines()
-        if ("chat-read" in services) != (self.read_mode != "off"):
+        if ("chat-read" in services) != self.reader_enabled:
             raise RuntimeError("Unexpected Chat Read process configuration")
+        if self.access_probe or self.access_owner == "chat-read":
+            for service in ("realtime", "presence"):
+                owner = await self.compose(
+                    "exec", "-T", service, "printenv", "SIMPLECHAT_CHAT_ACCESS_OWNER"
+                )
+                if owner != self.access_owner:
+                    raise RuntimeError(f"Unexpected access owner in {service}")
         for service, key in (
             ("api", "SIMPLECHAT_CHAT_READ_OWNER"),
             ("inbox", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"),
@@ -496,11 +511,13 @@ async def environment(
     inbox_diagnostics=False,
     write_features=False,
     storage=False,
+    storage_record=None,
     guard_simplechat=False,
     storage_diagnostics=False,
     storage_topology=None,
     presence_probe=False,
     realtime_probe=False,
+    access_probe=False,
     realtime_browser=False,
     offline_arm64=False,
     transcription=False,
@@ -509,10 +526,16 @@ async def environment(
     stack.storage = storage
     stack.transcription = transcription
     stack.realtime_probe = realtime_probe
+    stack.access_probe = access_probe
     if realtime_probe:
         if stack.session_mode != "go":
             raise ValueError("Realtime probes require session counters")
         stack.command += ["-f", str(HERE / "realtime-stats.yaml")]
+    if access_probe:
+        if not realtime_probe or stack.chat_workers != 1:
+            raise ValueError("Access counters need a single Chat worker and Realtime probes")
+        stack.env["SIMPLECHAT_CHAT_ACCESS_STATS_KEY"] = secrets.token_hex(32)
+        stack.command += ["-f", str(HERE / "access-stats.yaml")]
     if realtime_browser:
         if not realtime_probe or storage or group_calls or backend != BACKEND:
             raise ValueError("The browser test requires a local Realtime project")
@@ -596,6 +619,10 @@ async def environment(
         if storage:
             import storage_guard
 
+            if storage_record is not None:
+                # The guard can stop a build or seed before this context yields.
+                # Capture the safety metadata *after* project cleanup in that case too.
+                lifetime.callback(lambda: storage_record.update(getattr(stack, "storage_meta", {})))
             if storage_topology is not None:
                 lifetime.enter_context(topology.configured(stack, repeat=not guard_simplechat))
             await lifetime.enter_async_context(storage_guard.project(stack, guard_simplechat))
@@ -604,12 +631,14 @@ async def environment(
         extra = ["collector", "prometheus"] if ratio is not None else []
         if stack.backend == BACKEND or (stack.backend / "realtime-go").exists():
             extra.append("session")
+        if stack.access_owner == "chat-read":
+            extra.append("chat-read")
         if group_calls:
             extra.append("livekit")
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
         if realtime_probe:
             stack.realtime_metadata = await stack.verify_realtime()
-        if stack.backend == BACKEND or stack.read_mode != "off":
+        if stack.backend == BACKEND or stack.reader_enabled:
             await stack.verify_readers()
             await stack.verify_read_image()
         if stack.writer_source is not None:

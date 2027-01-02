@@ -156,6 +156,10 @@ jobs:
             tests/integration/test_forwarding.py tests/integration/test_read_receipts.py \
             tests/integration/test_chat_write.py tests/integration/test_saved_messages.py \
             tests/integration/test_groups.py tests/integration/test_api.py
+          SIMPLECHAT_TEST_CHAT_ACCESS_OWNER=chat-read pytest -q -rs --tb=no \
+            tests/integration/test_chat_access.py tests/integration/test_realtime_transport.py \
+            tests/integration/test_typing.py tests/integration/test_presence.py \
+            tests/integration/test_groups.py tests/integration/test_saved_messages.py
       - name: Verify Go Presence leases and visit persistence
         env:
           GOTOOLCHAIN: go1.27.1
@@ -311,6 +315,12 @@ jobs:
         run: |
           ./simplechat backend-up
           ./simplechat check-services --chat-read both
+      - name: Switch private access checks independently and restore Python Chat
+        run: |
+          SIMPLECHAT_CHAT_ACCESS_OWNER=chat-read ./simplechat backend-up
+          SIMPLECHAT_CHAT_ACCESS_OWNER=chat-read ./simplechat check-services --chat-read off
+          ./simplechat chat-access-up
+          ./simplechat check-services --chat-read off
       - name: Exercise Calls and Realtime with the pilot enabled
         env:
           SIMPLECHAT_CALLS: '1'

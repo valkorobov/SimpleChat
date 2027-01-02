@@ -151,7 +151,7 @@
 
 Для запуска без Web выполните `./simplechat backend-up`. Контракт API доступен по адресу [127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json). Перед обновлением заполненного стенда прочитайте [план перехода, проверок и отката](docs/backend-migration.md).
 
-[Chat Write](docs/backend-migration.md#chat-write) на Go запускается автоматически и обслуживает отправку, правку, удаление и реакции. Python `chat` нужен для управления чатами, загрузок, внутренних запросов и доставки событий. Чтение по умолчанию остаётся у него, отдельно можно включить [Chat Read](docs/backend-migration.md#пилот-chat-read) на Go.
+[Chat Write](docs/backend-migration.md#chat-write) на Go запускается автоматически и обслуживает отправку, правку, удаление и реакции. Python `chat` нужен для управления чатами, загрузок, внутренних запросов и доставки событий. Чтение по умолчанию остаётся у него, отдельно можно включить [Chat Read](docs/backend-migration.md#пилот-chat-read) на Go. [Проверки доступа для Realtime и Presence](docs/backend-migration.md#доступ-к-событиям-статусам-и-набору-текста) переключаются независимо от истории и снимков Inbox.
 
 [Realtime](docs/backend-migration.md#realtime-на-go) и [Session](docs/backend-migration.md#session) собираются на Go и запускаются вместе. Identity выдаёт и погашает одноразовые билеты WebSocket. Действующие подключения проверяет Session. При первом переходе выполните `./simplechat backend-up` или `./simplechat up`. Последующие обновления одной реплики Realtime можно выполнить командой `./simplechat realtime-up`. При замене процесса клиенты переподключаются.
 

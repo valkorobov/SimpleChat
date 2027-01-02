@@ -119,6 +119,8 @@ Identity, Session, Chat, Chat Write, Realtime, Calls, Media, Notifications, Pres
 
 [Go Realtime](backend/realtime-go/) проверяет открытые WebSocket только через [Go Session](backend/session-go/). Identity выдаёт и погашает одноразовые билеты. См. [пилот](docs/realtime-go-plan.md), [измерения](ops/load/REPORT.md#realtime-на-go) и [обновление](docs/backend-migration.md#realtime-на-go).
 
+В [пилоте Chat Read](docs/chat-read-access-plan.md) получателей событий, видимость статусов и право на набор текста можно проверять на Go. По умолчанию проверки остаются в Python Chat. [Сравнение на Raspberry Pi 4B](ops/load/REPORT.md#проверки-доступа-chat-и-chat-read) остановлено защитой рабочей установки до первого окна нагрузки.
+
 [Presence](backend/presence-go/) собирается только на Go. В [пилоте на Raspberry Pi 4B](ops/load/REPORT.md#presence-на-go) снизились затраты памяти и CPU при 102 подключениях. При 300 активных WebSocket остаются разрывы соединений и ошибки 503. Порядок обновления описан в [инструкции](docs/backend-migration.md#presence-на-go).
 
 [Profile на Go](docs/backend-migration.md#profile-на-go) — единственная сборка сервиса. Для двух методов чтения сохранён прямой маршрут через Identity. [План](docs/profile-go-plan.md) и [результаты пилота на Raspberry Pi 4B](ops/load/REPORT.md#profile-на-go) охватывают прежний Python, Go, прямой маршрут и стоимость фонового каталога.

@@ -186,7 +186,7 @@ async def finish(process):
         await process.wait()
 
 
-def stack_pss(samples, postgres=()):
+def stack_pss(samples, postgres=(), *, access_roles=()):
     """Aggregate simultaneous per-container KiB readings, never separate peaks."""
 
     def summary(values):
@@ -212,6 +212,9 @@ def stack_pss(samples, postgres=()):
     if postgres:
         values = [[row.get(role) for role in postgres] for row in samples]
         data["postgres"] = summary([None if None in row else sum(row) for row in values])
+    if access_roles:
+        values = [[row.get(role) for role in access_roles] for row in samples]
+        data["access_group"] = summary([None if None in row else sum(row) for row in values])
     if "identity" in roles:
         group = roles & {"identity", "profile", "session"}
         values = [[row.get(role) for role in group] for row in samples]
@@ -330,7 +333,11 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
                     readings.append(row)
                     if not cpu_only and len(readings) > 1:
                         pss = usage["stack_pss"] = stack_pss(
-                            readings, stack.pg_owners if topology else ()
+                            readings,
+                            stack.pg_owners if topology else (),
+                            access_roles=memory_roles
+                            if getattr(stack, "access_probe", False)
+                            else (),
                         )
                         if topology:
                             pss["periodic"] = len(readings) > 2

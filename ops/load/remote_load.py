@@ -294,6 +294,7 @@ async def drive():
             else []
         ),
         f"LOAD_CHAT_READ={settings.read_mode}",
+        f"LOAD_CHAT_ACCESS={settings.access_owner}",
         *(
             [
                 f"LOAD_PROFILE_OWNER={settings.profile_owner}",

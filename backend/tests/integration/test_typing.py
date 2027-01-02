@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from time import time
 from uuid import UUID, uuid4
 
 import pytest
@@ -115,6 +116,35 @@ async def test_hidden_for_groups_empty_direct_wrong_membership_and_both_blocks(a
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(events.get(), 0.25)
         assert (await api.delete(path, headers=auth(blocker))).is_success
+
+
+async def test_typing_rechecks_rights_after_publication(app, api, users):
+    alice, bob = users
+    chat = await open_direct(api, alice, bob)
+    await send_for_read(api, alice, chat)
+    channel = app.prefix + "channel"
+    # Hold a real signal from the author until after the recipient blocks them.
+    async with connect(app, api, alice) as (emit, _), app.redis.pubsub() as subscription:
+        await subscription.subscribe(channel)
+        emit(chat)
+        async with asyncio.timeout(3):
+            async for row in subscription.listen():
+                if row["type"] == "message" and row["data"].startswith("typing:"):
+                    signal = row["data"]
+                    break
+        path = "blocks/" + account(alice)
+        assert (await api.put(path, headers=auth(bob))).is_success
+        async with connect(app, api, bob) as (_, events):
+            await app.redis.publish(channel, signal)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(events.get(), 0.3)
+        assert (await api.delete(path, headers=auth(bob))).is_success
+        async with connect(app, api, bob) as (_, events):
+            original = json.loads(signal.removeprefix("typing:"))
+            assert original["expires"] > time()
+            await app.redis.publish(channel, signal)
+            delivered = json.loads((await asyncio.wait_for(events.get(), 2))["text"])
+            assert delivered["type"] == "typing" and delivered["source"] == original["source"]
 
 
 async def test_typing_is_strict_and_opt_in(app, api, users):

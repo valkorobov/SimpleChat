@@ -55,6 +55,8 @@ func run() error {
 			return nil
 		case "-check-active":
 			return server.CheckActive(ctx, cfg)
+		case "-check-access":
+			return server.CheckAccess(ctx, cfg)
 		case "dlq":
 			return s.Replay(os.Args[2:], os.Stdout)
 		default:

@@ -9,6 +9,7 @@ import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import OperationalError
 
 from simplechat.bootstrap import directory, realtime, replay, transport
 from simplechat.shared.errors import AppError
@@ -72,6 +73,7 @@ async def test_consume_single_use_ticket_and_record_only_counters(monkeypatch):
 
 
 async def test_chat_readers_and_scoped_peers(monkeypatch):
+    monkeypatch.delenv("SIMPLECHAT_CHAT_ACCESS_STATS", raising=False)
     monkeypatch.setenv("SIMPLECHAT_PRESENCE_RPC_KEY", "p" * 64)
     monkeypatch.setenv("SIMPLECHAT_TYPING_RPC_KEY", "t" * 64)
     monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
@@ -90,6 +92,7 @@ async def test_chat_readers_and_scoped_peers(monkeypatch):
     app = rpc_app()
     app.include_router(realtime.chat_router(graph), dependencies=[Depends(transport.internal_auth)])
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://chat") as client:
+        assert (await client.get("/internal/access-stats")).status_code == 404
         for route, key, body, expected in (
             ("readers", "a", {"chat_id": str(chat)}, [str(actor)]),
             ("peers", "p", {"account_id": str(actor)}, {str(chat): str(peer)}),
@@ -113,3 +116,44 @@ async def test_chat_readers_and_scoped_peers(monkeypatch):
     conversations.readers.assert_awaited_once_with(chat)
     conversations.presence_peers.assert_awaited_once_with(actor)
     conversations.typing_peer.assert_awaited_once_with(actor, chat, membership)
+
+
+async def test_chat_access_stats_distinguish_empty_answer_and_unavailable_database(monkeypatch):
+    monkeypatch.setenv("SIMPLECHAT_CHAT_ACCESS_STATS", "1")
+    monkeypatch.setenv("SIMPLECHAT_INTERNAL_TOKEN", "a" * 64)
+    monkeypatch.setenv("SIMPLECHAT_INBOX_RPC_KEY", "b" * 64)
+    conversations = AsyncMock()
+    conversations.readers.side_effect = [
+        set(),
+        {uuid4(), uuid4()},
+        OperationalError(None, None, Exception()),
+    ]
+    services = SimpleNamespace(
+        conversations=conversations,
+        uow=SimpleNamespace(transaction=lambda *, snapshot: nullcontext()),
+    )
+    app = rpc_app()
+    app.include_router(
+        realtime.chat_router(lambda: services), dependencies=[Depends(transport.internal_auth)]
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://chat") as client:
+        stats = "/internal/access-stats"
+        path = "/internal/realtime/readers"
+        key = "X-Internal-Token"
+        data = {"chat_id": str(uuid4())}
+        for headers in ([], [(key, "")], [(key, "a" * 64)] * 2, [(key, "b" * 64)]):
+            assert (await client.post(path, headers=headers, json=data)).status_code == 403
+        client.headers[key] = "a" * 64
+        assert (await client.get(stats)).status_code == 403
+        assert (await client.post(path, json={})).status_code == 422
+        assert (await client.post(path, json=data)).raise_for_status().json() == []
+        assert len((await client.post(path, json=data)).raise_for_status().json()) == 2
+        assert (await client.post(path, json=data)).status_code == 503
+        client.headers[key] = "b" * 64
+        totals = (await client.get(stats)).raise_for_status().json()
+        assert totals["readers"] == 3
+        assert totals["readers_results"] == 2
+        assert totals["readers_failures"] == 1
+        assert totals["readers_rpc_us"] >= totals["readers_sql_us"] >= 0
+        assert totals["peers"] == totals["typing_peer"] == 0
+        assert len(totals) == 18 and all(type(value) is int for value in totals.values())

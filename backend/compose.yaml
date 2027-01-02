@@ -182,6 +182,10 @@ services:
     environment:
       <<: *http-env
       SIMPLECHAT_SERVICE: chat-read
+      SIMPLECHAT_CHAT_ACCESS_OWNER: ${SIMPLECHAT_CHAT_ACCESS_OWNER:-chat}
+      SIMPLECHAT_CHAT_READ_READERS_RPC_KEY: ${SIMPLECHAT_CHAT_READ_READERS_RPC_KEY:-}
+      SIMPLECHAT_CHAT_READ_TYPING_RPC_KEY: ${SIMPLECHAT_CHAT_READ_TYPING_RPC_KEY:-}
+      SIMPLECHAT_CHAT_READ_PRESENCE_RPC_KEY: ${SIMPLECHAT_CHAT_READ_PRESENCE_RPC_KEY:-}
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_CHAT_READ_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_CHAT_READ_RPC_KEY:-}
       SIMPLECHAT_DATABASE_URL: postgresql://sc_chat_read:${SIMPLECHAT_CHAT_READ_PASSWORD:-}@db/chat_db
@@ -350,6 +354,9 @@ services:
     environment:
       <<: *rpc
       SIMPLECHAT_SESSION_REALTIME_RPC_KEY: ${SIMPLECHAT_SESSION_REALTIME_RPC_KEY:-}
+      SIMPLECHAT_CHAT_ACCESS_OWNER: ${SIMPLECHAT_CHAT_ACCESS_OWNER:-chat}
+      SIMPLECHAT_CHAT_READ_READERS_RPC_KEY: ${SIMPLECHAT_CHAT_READ_READERS_RPC_KEY:-}
+      SIMPLECHAT_CHAT_READ_TYPING_RPC_KEY: ${SIMPLECHAT_CHAT_READ_TYPING_RPC_KEY:-}
       SIMPLECHAT_GROUP_CALLS: ${SIMPLECHAT_GROUP_CALLS:-0}
       SIMPLECHAT_TYPING: ${SIMPLECHAT_TYPING:-0}
       SIMPLECHAT_TYPING_RPC_KEY: ${SIMPLECHAT_TYPING_RPC_KEY:-}
@@ -363,6 +370,7 @@ services:
     depends_on:
       session: {condition: service_healthy}
       identity: {condition: service_healthy}
+      chat-read: {condition: service_healthy, required: false}
       kafka-init: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 
@@ -420,6 +428,8 @@ services:
     environment:
       <<: *http-env
       SIMPLECHAT_SERVICE: presence
+      SIMPLECHAT_CHAT_ACCESS_OWNER: ${SIMPLECHAT_CHAT_ACCESS_OWNER:-chat}
+      SIMPLECHAT_CHAT_READ_PRESENCE_RPC_KEY: ${SIMPLECHAT_CHAT_READ_PRESENCE_RPC_KEY:-}
       SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_PRESENCE_SESSION_OWNER:-${SIMPLECHAT_SESSION_OWNER:-identity}}
       SIMPLECHAT_SESSION_RPC_KEY: ${SIMPLECHAT_SESSION_PRESENCE_RPC_KEY:-}
       SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
@@ -428,6 +438,7 @@ services:
       SIMPLECHAT_DATABASE_URL: postgresql://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD:-}@db/realtime_db
       SIMPLECHAT_REDIS_URL: redis://redis:6379/0
     depends_on:
+      chat-read: {condition: service_healthy, required: false}
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 

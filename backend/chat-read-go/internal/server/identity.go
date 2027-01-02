@@ -239,11 +239,12 @@ func (r *Resolver) ProfileExport(ctx context.Context, key string, after *uuid.UU
 	return r.post(ctx, dest, map[string]*uuid.UUID{"after": after}, true)
 }
 
-// PresencePeers uses Chat's scoped credential regardless of the session owner.
-func (r *Resolver) PresencePeers(ctx context.Context, chatOrigin, key, account string) ([]byte, error) {
-	if !validOrigin(chatOrigin) || !tokenFormat.MatchString(key) {
+// PresencePeers routes independently of session resolution and labels retries
+// and spans with the service that actually performed the access check.
+func (r *Resolver) PresencePeers(ctx context.Context, owner, chatOrigin, key, account string) ([]byte, error) {
+	if (owner != "chat" && owner != "chat-read") || !validOrigin(chatOrigin) || !tokenFormat.MatchString(key) {
 		return nil, unavailable("service_unavailable")
 	}
-	dest := endpoint{"chat", strings.TrimSuffix(chatOrigin, "/"), "/internal/realtime/peers", key}
+	dest := endpoint{owner, strings.TrimSuffix(chatOrigin, "/"), "/internal/realtime/peers", key}
 	return r.post(ctx, dest, map[string]string{"account_id": account}, true)
 }

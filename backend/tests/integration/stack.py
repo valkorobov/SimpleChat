@@ -229,6 +229,12 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         # contract tests exercise distinct keys and reject cross-service access.
         patch.setenv("SIMPLECHAT_SESSION_RPC_KEY", os.environ["SIMPLECHAT_SESSION_INBOX_RPC_KEY"])
         owner = "chat-read" if cluster.go_reader_url else "chat"
+        access = os.getenv("SIMPLECHAT_TEST_CHAT_ACCESS_OWNER", "chat")
+        if access == "chat-read" and not cluster.go_reader_url:
+            raise RuntimeError("Chat access tests need SIMPLECHAT_TEST_CHAT_READ_GO")
+        patch.setenv("SIMPLECHAT_CHAT_ACCESS_OWNER", access)
+        for purpose in ("READERS", "TYPING", "PRESENCE"):
+            patch.setenv(f"SIMPLECHAT_CHAT_READ_{purpose}_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CHAT_READ_OWNER", owner)
         patch.setenv("SIMPLECHAT_INBOX_SNAPSHOT_OWNER", owner)
         patch.setenv("SIMPLECHAT_INBOX_IDENTITY_RPC_KEY", secrets.token_hex(32))
@@ -290,10 +296,6 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             )
             if use_session:
                 session_url = wss_session_url
-        if cluster.go_presence_url:
-            apps["presence"] = await stack.enter_async_context(
-                presence_service(cluster, apps, prefix, session_url)
-            )
         if cluster.go_reader_url:
             apps["chat-read"] = await stack.enter_async_context(
                 go_service(
@@ -302,6 +304,10 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
                     apps["identity"],
                     session_url=session_url,
                 )
+            )
+        if cluster.go_presence_url:
+            apps["presence"] = await stack.enter_async_context(
+                presence_service(cluster, apps, prefix, session_url)
             )
         if cluster.go_writer_url:
             apps["chat-write"] = await stack.enter_async_context(
