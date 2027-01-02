@@ -104,6 +104,20 @@ class CompareInbox(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "peer implementation"):
             compare_inbox.compare([windows])
 
+    def test_inbox_pair_verifies_go_media_binary(self, _):
+        windows = pair()
+        for raw in windows:
+            raw.update(media_impl="go", media_image="media-id")
+            stand = raw["result"]["stand"]
+            stand["images"]["media"] = raw["media_image"]
+            stand["rootfs_sha256"]["media"] = OTHER
+            stand["binary_sha256"]["media"] = OTHER
+            raw["result"]["source"]["media_sha256"] = OTHER
+        compare_inbox.compare([windows])
+        del windows[0]["result"]["stand"]["binary_sha256"]["media"]
+        with self.assertRaisesRegex(ValueError, "peer implementation"):
+            compare_inbox.compare([windows])
+
     def test_inbox_pair_verifies_go_notifications_binary(self, _):
         windows = pair()
         for raw in windows:

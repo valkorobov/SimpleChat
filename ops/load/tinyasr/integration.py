@@ -2,13 +2,15 @@
 
 import argparse
 import asyncio
+import shutil
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 # Only generated M4A fixtures are staged. As in reads.seed_files(), the isolated
-# Media container writes prepared objects and Chat Write binds them over HTTP.
+# S3 probe writes prepared objects and Chat Write binds them over HTTP.
 STAGE = """
 import sys
 from pathlib import Path
@@ -16,7 +18,7 @@ from simplechat.media.infrastructure.storage import Storage
 store = Storage.from_env()
 for pair in sys.argv[1:]:
     asset, seconds = pair.split(':')
-    data = Path('/tmp/asr-' + seconds + '.m4a').read_bytes()
+    data = Path('/inputs/voice-' + seconds + '.m4a').read_bytes()
     store.put('objects/' + asset + '/content', data, 'audio/mp4')
 """
 DURATIONS = [5, 30, 30, 30, 30, 30, 30, 30, 30, 30, 300]
@@ -51,6 +53,20 @@ async def prepare(stack, report):
     report["quota"] = quota
 
 
+def stage_files(source, staged):
+    sizes = {}
+    staged.chmod(0o755)
+    for length in sorted(set(DURATIONS)):
+        path = source / f"voice-{length}.m4a"
+        check(path.is_file() and not path.is_symlink(), "Invalid test file")
+        sizes[length] = path.stat().st_size
+        check(0 < sizes[length] < 4 * 1024**2, "Invalid test file")
+        target = staged / path.name
+        shutil.copyfile(path, target)
+        target.chmod(0o644)
+    return sizes
+
+
 async def seed(stack, db, data, client):
     headers, chats, _, members = data
     # Use one existing private conversation. Staging finishes before opening WSS.
@@ -61,21 +77,25 @@ async def seed(stack, db, data, client):
         "Missing capability",
     )
     assets = [(uuid4(), length) for length in DURATIONS]
-    sizes = {}
-    for length in sorted(set(DURATIONS)):
-        path = stack.backend.parent.parent / "pilot" / "voices" / f"voice-{length}.m4a"
-        sizes[length] = path.stat().st_size
-        check(0 < sizes[length] < 4 * 1024**2, "Invalid test file")
-        await stack.compose("cp", str(path), f"media:/tmp/asr-{length}.m4a")
-    await stack.compose(
-        "exec",
-        "-T",
-        "media",
-        "python",
-        "-c",
-        STAGE,
-        *(f"{asset}:{length}" for asset, length in assets),
-    )
+    # The standalone pilot uses a private SELinux label. Relabel only a
+    # temporary copy of the three generated clips, never its original folder.
+    with TemporaryDirectory(prefix="sc-media-voices-") as directory:
+        staged = Path(directory)
+        source = stack.backend.parent.parent / "pilot" / "voices"
+        sizes = await asyncio.to_thread(stage_files, source, staged)
+        await stack.compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "-v",
+            f"{staged}:/inputs:ro,Z",
+            "media-probe",
+            "python",
+            "-c",
+            STAGE,
+            *(f"{asset}:{length}" for asset, length in assets),
+        )
     messages = []
     for asset, length in assets:
         await db.execute(

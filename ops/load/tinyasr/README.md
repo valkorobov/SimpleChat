@@ -6,7 +6,7 @@
 
 ## Подготовка на MacBook
 
-Нужны Docker с Linux ARM64, Python из `backend/.venv`, голос Milena для `say`, FFmpeg, rsync и доступ к публичным GitHub, Hugging Face и crates.io. Запускать команды из корня SimpleChat в Bash. Размещать файлы вне рабочей копии. В каталог `pilot` попадут только тестовые данные, модель и инструменты. На Pi контроллер монтирует этот каталог с меткой SELinux `:Z`.
+Нужны Docker с Linux ARM64, Python из `backend/.venv`, Go версии из `backend/media-go/go.mod`, голос Milena для `say`, FFmpeg, rsync и доступ к публичным GitHub, Hugging Face и crates.io. Запускать команды из корня SimpleChat в Bash. Размещать файлы вне рабочей копии. В каталог `pilot` попадут только тестовые данные, модель и инструменты. На Pi контроллер монтирует этот каталог с меткой SELinux `:Z`.
 
 ```bash
 set -euo pipefail
@@ -35,7 +35,7 @@ PYTHONPATH=backend/src backend/.venv/bin/python ops/load/tinyasr/golos.py "$out/
 
 В пилоте исполняемый файл `tinyasr-generic` имел SHA-256 `2f84139c9c38144f42e61c57350345dde2e3a68e24ae4b6b7cc884f0f20176bc`. Параметр `RUSTFLAGS` переопределяет `target-cpu=native` из проекта. Сборка с `target-cpu=cortex-a72` завершилась с SIGILL при загрузке сжатых весов, с предварительно распакованными файлами прошла пробу. Для сравнения всех вариантов использовали одну переносимую сборку с исходными gzip-файлами.
 
-**Данные.** [Синтезатор](fixtures.py) формирует моно AAC-LC, 24 кГц, 48 кбит/с. Пятиминутный пример повторяет минутную историю пять раз, шум добавляется с фиксированным начальным значением, названия для озвучивания записаны фонетически. [Вторая выборка](golos.py) берёт первые 12 тестовых записей каждого раздела `crowd` и `farfield` из [Golos](https://huggingface.co/datasets/SberDevices/Golos) в [формате Opus](https://huggingface.co/datasets/Sh1man/golos_opus/tree/931f5c412a8045e0b03b9e5584072f0810c41dcc). Проверяем версию в адресах Hugging Face. Чётные позиции с нуля перепаковываем в WebM/Opus, нечётные конвертируем в M4A/AAC. Обе ветки проходят через [функцию Media](../../../backend/src/simplechat/media/infrastructure/voice.py). В каждом формате разные фразы. Сравнение точности форматов или устройств по этому набору невозможно.
+**Данные.** [Синтезатор](fixtures.py) формирует моно AAC-LC, 24 кГц, 48 кбит/с. Пятиминутный пример повторяет минутную историю пять раз, шум добавляется с фиксированным начальным значением, названия для озвучивания записаны фонетически. [Вторая выборка](golos.py) берёт первые 12 тестовых записей каждого раздела `crowd` и `farfield` из [Golos](https://huggingface.co/datasets/SberDevices/Golos) в [формате Opus](https://huggingface.co/datasets/Sh1man/golos_opus/tree/931f5c412a8045e0b03b9e5584072f0810c41dcc). Проверяем версию в адресах Hugging Face. Чётные позиции с нуля перепаковываем в WebM/Opus, нечётные конвертируем в M4A/AAC. Обе ветки проходят через [функцию Media](../../../backend/media-go/internal/formats/voice.go). В каждом формате разные фразы. Сравнение точности форматов или устройств по этому набору невозможно.
 
 ## Запуск на Raspberry Pi
 
@@ -65,7 +65,7 @@ python3 ops/load/tinyasr/analyze.py "$out/data" "$out/pilot/voices" > "$out/stan
 
 ## Влияние на чат
 
-[Сценарий ABBA](contend.py) запускается отдельно после автономных измерений. Как и в [пилоте Presence](../README.md#сравнение-presence-на-raspberry-pi), подготовьте чистую копию и девять ARM64-бинарников. Для этой части на MacBook и Pi нужен Python 3.13 с зависимостями бэкенда. Сохраните прежние значения `$base` и `$out`. Проверьте путь к интерпретатору на Pi и наличие слоёв для `--offline-arm64`. Для приложений берём ревизию из Git, для сценария — два файла из рабочей копии. Модули Go должны соответствовать этой же ревизии.
+[Сценарий ABBA](contend.py) запускается отдельно после автономных измерений. Как и в [пилоте Presence](../README.md#сравнение-presence-на-raspberry-pi), подготовьте чистую копию и десять ARM64-бинарников и [образ Media для автономной сборки](../README.md#образ-media-для-автономной-сборки-arm64). Для этой части на MacBook и Pi нужен Python 3.13 с зависимостями бэкенда. Сохраните прежние значения `$base` и `$out`. Проверьте путь к интерпретатору на Pi и наличие слоёв для `--offline-arm64`. Для приложений берём ревизию из Git, для сценария — два файла из рабочей копии. Модули Go должны соответствовать этой же ревизии.
 
 ```bash
 root="$base/stand"
@@ -77,7 +77,7 @@ git archive HEAD -- backend 'ops/load/*.py' 'ops/load/*.yaml' \
 mkdir -p "$out/stand/ops/load/tinyasr"
 cp ops/load/presence_pilot.py "$out/stand/ops/load/"
 cp ops/load/tinyasr/contend.py "$out/stand/ops/load/tinyasr/"
-for svc in realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
+for svc in media realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
     -trimpath -ldflags="-s -w" -o "$out/stand/backend/arm64/$svc" "./cmd/$svc"
 done

@@ -20,6 +20,8 @@ class ConfigTest(unittest.TestCase):
             stack = Stack(None)
         self.assertFalse(any(Path(arg).name.startswith("presence") for arg in stack.command))
         self.assertIn("COPY arm64/presence /usr/local/bin/presence", overlay())
+        self.assertIn("FROM sc-media-offline:arm64", overlay())
+        self.assertIn("COPY arm64/media /usr/local/bin/media", overlay())
         self.assertEqual(
             client_url("shared", "realtime", "realtime", "secret"),
             "postgresql://sc_realtime:secret@db/realtime_db",

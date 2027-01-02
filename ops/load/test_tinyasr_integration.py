@@ -1,9 +1,11 @@
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from presence_arm64 import overlay
 from tinyasr.compare import LATENCY, MIXED, compare
-from tinyasr.integration import intersect
+from tinyasr.integration import intersect, stage_files
 
 
 def sample_report():
@@ -57,6 +59,17 @@ def sample_report():
 
 
 class IntegrationReportTests(unittest.TestCase):
+    def test_only_synthetic_files_are_visible_to_media_probe(self):
+        with TemporaryDirectory() as originals, TemporaryDirectory() as copied:
+            source, staged = Path(originals), Path(copied)
+            for name in ("voice-5", "voice-30", "voice-300", "crowd-01"):
+                (source / f"{name}.m4a").write_bytes(b"fixture")
+            self.assertEqual(stage_files(source, staged), {5: 7, 30: 7, 300: 7})
+            self.assertEqual(
+                sorted(p.name for p in staged.iterdir()),
+                ["voice-30.m4a", "voice-300.m4a", "voice-5.m4a"],
+            )
+
     def test_pairs_by_number_median_of_relative_changes_and_no_text(self):
         report = sample_report()
         for i, delta in enumerate([99, -10, 10, 10, 0, 40], 1):

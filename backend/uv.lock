@@ -1000,7 +1000,6 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pillow" },
-    { name = "pillow-heif" },
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "pyotp" },
@@ -1015,6 +1014,7 @@ dependencies = [
 dev = [
     { name = "http-ece" },
     { name = "mypy" },
+    { name = "pillow-heif" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -1034,7 +1034,6 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.46,<2" },
     { name = "pillow", specifier = ">=12,<14" },
-    { name = "pillow-heif", specifier = ">=1,<2" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
     { name = "pyotp", specifier = ">=2.12.5" },
@@ -1049,6 +1048,7 @@ requires-dist = [
 dev = [
     { name = "http-ece", specifier = ">=1.2.1,<2" },
     { name = "mypy", specifier = ">=1.18,<2" },
+    { name = "pillow-heif", specifier = ">=1,<2" },
     { name = "pytest", specifier = ">=8.4,<10" },
     { name = "pytest-asyncio", specifier = ">=1.2,<2" },
     { name = "ruff", specifier = ">=0.14,<1" },

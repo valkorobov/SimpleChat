@@ -100,6 +100,8 @@ async def objects(stack, role, probe, *ids):
             'test "$SIMPLECHAT_S3_ENDPOINT" = http://minio:9000',
         )
         command = ["run", "--rm", "--no-deps", "-T", "file-delivery-probe"]
+    elif role == "media":
+        command = ["run", "--rm", "--no-deps", "-T", "media-probe"]
     else:
         command = ["exec", "-T", role]
     return await stack.compose(*command, "python", "-c", OBJECTS, role, probe, *ids)

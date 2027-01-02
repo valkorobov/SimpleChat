@@ -31,10 +31,10 @@ def fingerprint(raw, result, service):
     # Pre-migration archives used the same backend image for both processes.
     if "realtime" in images and images["realtime"] != images["identity"]:
         roles.add("realtime")
-    for name in ("inbox", "notifications", "profile", "presence"):
-        if name in ("profile", "presence"):
+    for name in ("inbox", "notifications", "profile", "presence", "media"):
+        if name in ("profile", "presence", "media"):
             # The Profile comparison validates its own candidate. Older
-            # archives can predate the separate Profile and Presence binaries.
+            # archives can predate the separate Profile, Presence and Media binaries.
             if service == name:
                 continue
             if name + "_impl" not in raw:

@@ -1,0 +1,7 @@
+*
+!chat-read-go/
+!media-go/
+**/.env*
+**/bin
+**/*.test
+**/coverage*

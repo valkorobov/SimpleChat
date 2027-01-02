@@ -25,7 +25,16 @@ OBJECTS = ["python", "-c", Path(__file__).with_name("objects.py").read_text()]
 SOURCE = [*COMPOSE, "exec", "-T", "db"]
 # The offline copy requires full access, including pending uploads. Chat only
 # has a staging credential and File Delivery can only read prepared objects.
-S3 = [*COMPOSE, "run", "--rm", "-T", "--no-deps", "media"]
+S3 = [
+    *COMPOSE,
+    "-f",
+    str(BACKEND.parent / "ops/file-delivery-probe.compose.yaml"),
+    "run",
+    "--rm",
+    "-T",
+    "--no-deps",
+    "media-probe",
+]
 TABLES = [
     "accounts",
     "profiles",

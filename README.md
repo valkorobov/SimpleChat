@@ -161,6 +161,8 @@
 
 [Inbox](docs/backend-migration.md#inbox-на-go) собирается только на Go. Команда `./simplechat inbox-up` обновляет его на работающем стеке. Переносить данные и очищать счётчики не требуется. [Замеры на Raspberry Pi](ops/load/REPORT.md#inbox-на-go) включают проверку сессии через Identity и Go Session.
 
+[Media](docs/backend-migration.md#media-на-go) собирается только на Go. Команда `./simplechat media-up` обновляет обработчик на работающей установке с сохранением очереди, смещений Kafka и объектов MinIO. Загрузки и проверка прав остаются в Chat. В [сравнении на Mac](ops/load/REPORT.md#media-на-go-на-mac) Go экономит память и CPU в простое, при обработке смешанных вложений расходует больше CPU.
+
 [Notifications](docs/backend-migration.md#notifications-на-go) всегда собирается на Go. На уже обновлённом стеке команда `./simplechat notifications-up` пересобирает и заменяет только этот сервис. Если подключены APNs или Web Push, перед запуском экспортируйте прежние пути к ключам.
 
 Для обычных HTTP-запросов по умолчанию сессии проверяет Identity. Можно объединить два обращения Inbox в одно и передать проверку HTTP-сессий [Go Session](docs/backend-migration.md#session). Выдача, продление и отзыв токенов остаются в Identity. Повторный вход при переключении не требуется.
@@ -241,6 +243,8 @@ Kafka и Redis запускаются вместе с бэкендом. Пане
 
 Команда `check` запускает Ruff, mypy, pytest, TypeScript, тесты клиента и сверку OpenAPI. Для каждого серверного сценария [тестовый стенд](backend/tests/integration/stack.py) создаёт семь временных баз, выделяет префикс ключей и канал Redis. Для Chat Write, Notifications, Profile, Inbox и Presence запускаются бинарники Go с локальными HTTP-подключениями к остальным сервисам. Очередь Notifications и ротацию ключей проверяют [отдельные сценарии Docker](ops/load/README.md#проверка-notifications-на-go). Тестовый брокер передаёт записи из outbox обработчикам сервисов. Связку Caddy, Kafka и Redis в отдельных контейнерах проверяет `check-services`. Они проверяют гонки за приглашение и пару пользователей, изоляцию истории, откат записи, повтор отправки, отзыв сессии, WebSocket, одновременное чтение с нескольких устройств, целостность страниц изменений, очистку журнала и обратимость миграций.
 
+В `dev` команда `check-media` подключает Go Media к локальному брокеру тестов через `SIMPLECHAT_TEST_MEDIA_GO`. Для прямого запуска с S3 вне Compose нужны Go или готовый тестовый бинарник (`go -C backend/media-go test -c -o /tmp/media-test ./internal/events`), FFmpeg, ffprobe и утилита `media-image` из [сборки Media](backend/media-go/Dockerfile) в PATH. Для генерации изображений в тестах нужны dev-зависимости Python.
+
 Команда `check-media` использует отдельный бакет `simplechat-test`, Redis и временные базы для сквозной проверки S3, сканирования, частичной загрузки видео, прав и очистки. При первом запуске дождитесь готовности ClamAV. Для проверки одного браузерного сценария можно выполнить `./simplechat e2e media.spec.ts`.
 
 Команду `check-services` выполняйте только на тестовом стенде после `up` или `backend-up`. Она создаёт двух пользователей, проверяет отправку и повтор сообщения, его доставку через Kafka, Redis и WebSocket, загрузку изменений по HTTP и отметку о прочтении. Флаг `--media` добавляет загрузку, проверку и скачивание файла. Тестовые данные остаются в БД.
@@ -311,6 +315,7 @@ pnpm run ios
 | [План «Избранного»](docs/saved-messages-plan.md) | Личный чат для заметок, сохранение пересылок и доступ с нескольких устройств |
 | [backend](backend) | Сервисы на Go и Python, общая конфигурация Compose и миграции PostgreSQL |
 | [backend/presence-go](backend/presence-go) | Статусы собеседников, активные подключения и последние визиты |
+| [backend/media-go](backend/media-go) | Очередь Media, сканирование, преобразование, копирование и удаление вложений |
 | [backend/file-delivery-go](backend/file-delivery-go) | Выдача вложений, превью и аватаров на Go |
 | [Миграция 0001](backend/migrations/versions/0001_initial.py) | Начальная схема и ограничения БД |
 | [Миграция 0002](backend/migrations/versions/0002_chat_event_retention.py) | Индекс времени событий и последняя удалённая позиция для каждого чата |

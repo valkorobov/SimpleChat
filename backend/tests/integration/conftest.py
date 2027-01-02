@@ -46,9 +46,9 @@ async def settings() -> AsyncIterator[Settings]:
     admin = await asyncpg.connect(maintenance.render_as_string(hide_password=False))
     try:
         if await admin.fetchval("""
-            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db','notifications_db','profile_db','inbox_db','realtime_db'))
+            SELECT EXISTS(SELECT FROM pg_database WHERE datname IN ('identity_db','chat_db','notifications_db','profile_db','inbox_db','realtime_db','media_db'))
                 OR EXISTS(SELECT FROM pg_roles WHERE rolname IN
-                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session','sc_notifications','sc_profile','sc_inbox','sc_realtime'))
+                    ('sc_chat_read','sc_chat_write','sc_chat','sc_session','sc_notifications','sc_profile','sc_inbox','sc_realtime','sc_media'))
         """):
             pytest.fail("Refusing to reuse service databases or logins on the test server")
         await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
@@ -104,7 +104,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
         async with AsyncExitStack() as stack:
             # Register cleanup only after creating each role ourselves. A
             # concurrent run fails before it can touch another test database.
-            go_owners = ("notifications", "profile", "inbox", "realtime")
+            go_owners = ("notifications", "profile", "inbox", "realtime", "media")
             roles = ["sc_chat_write", "sc_chat", *("sc_" + owner for owner in go_owners)]
             if read:
                 roles.append("sc_chat_read")
@@ -137,6 +137,10 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                                 username=f"sc_{owner}",
                                 password=password,
                             ).render_as_string(hide_password=False)
+                            if owner == "media":
+                                # The test broker reads the worker's outbox using
+                                # exactly the same RLS policy as the Go publisher.
+                                address = address.set(username="sc_media", password=password)
                         if owner == "identity":
                             password = secrets.token_hex(32)
                             await databases._grant_session(conn, password)
@@ -179,6 +183,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 go_profile_url=go_urls["profile"],
                 go_inbox_url=go_urls["inbox"],
                 go_presence_url=go_urls["realtime"],
+                go_media_url=go_urls["media"],
             )
     finally:
         await admin.close()
@@ -244,6 +249,17 @@ def go_binaries(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             check=True,
         )
         binaries[name] = str(output)
+    if os.getenv("SIMPLECHAT_TEST_S3") or os.getenv("SIMPLECHAT_TEST_RESTORE") == "1":
+        name = "SIMPLECHAT_TEST_MEDIA_GO"
+        executable = os.getenv(name)
+        if not executable:
+            executable = str(folder / "media-test")
+            subprocess.run(
+                ["go", "test", "-mod=readonly", "-c", "-o", executable, "./internal/events"],
+                cwd=Path(__file__).resolve().parents[2] / "media-go",
+                check=True,
+            )
+        binaries[name] = executable
     return binaries
 
 

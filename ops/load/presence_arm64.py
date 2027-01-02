@@ -16,6 +16,8 @@ COPY session-go/internal/server/grants.sql /app/session-go/internal/server/grant
     images = {
         "migrate": python,
         "calls": python,
+        # Keep the real libvips helper and FFmpeg from the offline build.
+        "media": "FROM sc-media-offline:arm64\nCOPY arm64/media /usr/local/bin/media",
         "minio": "FROM simplechat-minio:latest",
         "storage-init": "FROM simplechat-storage-init:latest",
     }

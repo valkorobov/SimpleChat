@@ -18,7 +18,6 @@ from simplechat.shared import telemetry
 REPLAY_GROUPS = {group for group, (owner, _) in OWNERS.items() if owner in ROLES}
 HANDLERS: dict[str, Handler] = {
     "chat-media": media.receive_result,
-    "media": media.receive_command,
 }
 
 

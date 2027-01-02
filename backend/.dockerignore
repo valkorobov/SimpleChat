@@ -18,3 +18,4 @@ chat-read-go/
 chat-write-go/
 session-go/
 !session-go/internal/server/grants.sql
+media-go/

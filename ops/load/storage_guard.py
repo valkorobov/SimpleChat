@@ -390,6 +390,7 @@ async def verify_containers(stack, db):
         "file-delivery",
         "session",
         "notifications",
+        "media",
         "profile",
         "inbox",
         "presence",
@@ -419,7 +420,9 @@ async def cleanup(stack):
     for command in RESOURCES.values():
         if await inspect(stack, *command, "--filter", label):
             raise RuntimeError("Disposable project resources remain after cleanup")
-    if getattr(stack, "setup", None) and await project_images(stack, stack.name + "-*"):
+    if pilot := getattr(stack, "media_pilot", None):
+        await pilot.remove_tags(stack)
+    if (getattr(stack, "setup", None) or pilot) and await project_images(stack, stack.name + "-*"):
         raise RuntimeError("Disposable project image tags remain after cleanup")
     stack.storage_meta["cleaned"] = True
 

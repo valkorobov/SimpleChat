@@ -84,7 +84,7 @@ async def _observe(database: Database, service: str) -> None:
     while True:
         try:
             async with database() as session:
-                if service in {"identity", "chat", "media"}:
+                if service in {"identity", "chat"}:
                     total, age = (
                         await session.execute(
                             text("""

@@ -25,7 +25,6 @@ from simplechat.bootstrap import (
     transport,
 )
 from simplechat.bootstrap.settings import DATABASES, ROLES, Settings
-from simplechat.media.infrastructure.storage import Storage
 from tests.integration.go_service import (
     SESSION_CLIENTS,
     InboxRPC,
@@ -98,6 +97,7 @@ class Cluster:
     go_inbox_url: str | None = field(default=None, repr=False)
     go_profile_url: str | None = field(default=None, repr=False)
     go_presence_url: str | None = field(default=None, repr=False)
+    go_media_url: str | None = field(default=None, repr=False)
     registration_env: dict[str, str] = field(default_factory=dict, repr=False)
     push_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
 
@@ -155,6 +155,51 @@ class LocalBroker:
                     for topics, handler in self.consumers.values():
                         if event.topic in topics:
                             await handler(event)
+
+
+@asynccontextmanager
+async def media_consumer(database_url):
+    """Pump local Kafka commands into the real Go queue and worker via stdin."""
+    process = await asyncio.create_subprocess_exec(
+        os.environ["SIMPLECHAT_TEST_MEDIA_GO"],
+        "-test.run=^TestLocalBroker$",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        env={
+            "PATH": os.environ["PATH"],
+            "SIMPLECHAT_TEST_MEDIA_BRIDGE": database_url,
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if key.startswith(("SIMPLECHAT_S3_", "SIMPLECHAT_CLAMAV_"))
+            },
+        },
+    )
+    assert process.stdin and process.stdout
+
+    async def accept(event):
+        async with asyncio.timeout(10):
+            wire = str(event.key).encode() + b"\t" + transport._codec.dump_json(event) + b"\n"
+            process.stdin.write(wire)
+            await process.stdin.drain()
+            if await process.stdout.readline() != b"accepted\n":
+                raise RuntimeError("Go Media did not commit the command")
+
+    try:
+        async with asyncio.timeout(10):
+            if await process.stdout.readline() != b"ready\n":
+                raise RuntimeError("Go Media test worker failed to start")
+        yield accept
+    finally:
+        process.stdin.close()
+        try:
+            async with asyncio.timeout(10):
+                if await process.wait():
+                    raise RuntimeError("Go Media test worker exited with an error")
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
 
 
 class Gateway(FastAPI):
@@ -274,8 +319,6 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
 
         stack.push_async_callback(cleanup)
         for owner in ROLES:
-            if owner == "media" and not Storage.from_env():
-                continue
             config = cluster.config(owner)
             if owner == "chat":
                 config = replace(
@@ -343,6 +386,11 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             while broker.consumers.keys() != expected:
                 await broker.ready.wait()
                 broker.ready.clear()
+        if cluster.go_media_url and (
+            os.getenv("SIMPLECHAT_TEST_S3") or os.getenv("SIMPLECHAT_TEST_RESTORE") == "1"
+        ):
+            handler = await stack.enter_async_context(media_consumer(cluster.go_media_url))
+            broker.consumers["media"] = ({"media.commands.v1"}, handler)
         gateway = Gateway(apps, broker, cluster)
         if cluster.go_session_url:
 

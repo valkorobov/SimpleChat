@@ -237,12 +237,13 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(await remote_load.clock_offset(), {"rtt_us": 10, "offset_us": 6})
 
-    async def test_go_inbox_and_notifications_use_base_go_images(self):
+    async def test_go_inbox_notifications_and_media_use_base_go_images(self):
         with patch.dict(os.environ, {}, clear=True):
             stack = Stack(None)
         for service, verify, metadata in (
             ("notifications", stack.verify_notifications_image, stack.notifications_metadata),
             ("inbox", stack.verify_inbox_image, stack.inbox_metadata),
+            ("media", stack.verify_media_image, stack.media_metadata),
         ):
             self.assertFalse(
                 any(

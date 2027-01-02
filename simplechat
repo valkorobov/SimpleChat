@@ -294,7 +294,7 @@ case "${1:-up}" in
     verify_realtime
     compose ps realtime
     ;;
-  inbox-up|notifications-up|profile-up|presence-up)
+  inbox-up|notifications-up|profile-up|presence-up|media-up)
     use_telemetry
     service=${1%-up}
     if [ "$service" = notifications ]; then
@@ -394,10 +394,10 @@ case "${1:-up}" in
       notifications.v1) owner=notifications ;;
       *) echo 'Использование: ./simplechat dlq show|replay GROUP PARTITION OFFSET' >&2; exit 2 ;;
     esac
-    if [ "$owner" = notifications ] || [ "$owner" = profile ] || [ "$owner" = realtime ]; then
-      compose exec -T "$owner" "/usr/local/bin/$owner" dlq "$@"
-    else
+    if [ "$owner" = chat ]; then
       compose exec -T "$owner" python -m simplechat.bootstrap.replay "$@"
+    else
+      compose exec -T "$owner" "/usr/local/bin/$owner" dlq "$@"
     fi
     ;;
   observability)
@@ -457,8 +457,10 @@ case "${1:-up}" in
       -e SIMPLECHAT_S3_BUCKET=simplechat-test -e SIMPLECHAT_S3_ACCESS_KEY=simplechat-local \
       -e SIMPLECHAT_S3_SECRET_KEY="${SIMPLECHAT_S3_SECRET_KEY:-simplechat-local-dev-only}" \
       -e SIMPLECHAT_CLAMAV_HOST=clamav dev uv run --frozen pytest -q tests/integration/test_media.py \
+      tests/integration/test_media_service.py tests/integration/test_forwarding.py \
       tests/integration/test_inbox_v2.py::test_media_and_avatar_refresh \
       tests/integration/test_avatars.py tests/integration/test_push_delivery.py::test_photo_reply_with_a_link_in_the_caption
+    compose run --rm --no-deps -T dev uv run --frozen python /ops/load/media_formats.py --test-binary /usr/local/bin/media-formats-test
     ;;
   e2e)
     shift
@@ -471,7 +473,7 @@ case "${1:-up}" in
     compose --profile events --profile observability --profile chat-read --profile transcription --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|realtime-up|chat-access-up|inbox-up|profile-up|presence-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|realtime-up|chat-access-up|inbox-up|profile-up|presence-up|notifications-up|media-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

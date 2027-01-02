@@ -23,7 +23,7 @@ async def test_fetch_wait_does_not_change_other_consumer_settings(monkeypatch, w
     factory = Mock(return_value=consumer)
     monkeypatch.setattr(transport, "AIOKafkaConsumer", factory)
     with pytest.raises(asyncio.CancelledError):
-        await transport.consume("media", ["media.commands.v1"], AsyncMock())
+        await transport.consume("chat-media", ["media.events.v1"], AsyncMock())
     settings = factory.call_args.kwargs
     assert settings["fetch_max_wait_ms"] == int(wait or "500")
     assert settings["fetch_min_bytes"] == 1

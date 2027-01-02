@@ -443,12 +443,22 @@ services:
       redis: {condition: service_healthy}
 
   media:
-    <<: *service
+    build: {context: ., dockerfile: media-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-media-go:local
+    pull_policy: never
+    networks: [default, events, telemetry]
+    labels:
+      com.simplechat.media.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/media", "-healthcheck"]
+      start_interval: 1s
+    stop_grace_period: 35s
     environment:
       <<: [*env, *objects]
       SIMPLECHAT_SERVICE: media
       SIMPLECHAT_DLQ_KEY: ${SIMPLECHAT_MEDIA_DLQ_KEY:-}
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_media:${SIMPLECHAT_MEDIA_PASSWORD:-}@db/media_db
+      SIMPLECHAT_DATABASE_URL: postgresql://sc_media:${SIMPLECHAT_MEDIA_PASSWORD:-}@db/media_db
       SIMPLECHAT_CLAMAV_HOST: clamav
       SIMPLECHAT_CLAMAV_PORT: 3310
     depends_on:
@@ -568,6 +578,9 @@ services:
       context: .
       target: dev
       additional_contexts:
+        mediaworker: service:media
+        mediasrc: ./media-go
+        readersrc: ./chat-read-go
         writer: service:chat-write
         notifier: service:notifications
         directory: service:profile
@@ -582,6 +595,7 @@ services:
       UV_PYTHON_DOWNLOADS: never
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/simplechat
       SIMPLECHAT_TEST_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@test-db/postgres
+      SIMPLECHAT_TEST_MEDIA_GO: /usr/local/bin/media-test
       SIMPLECHAT_TEST_CHAT_WRITE_GO: /usr/local/bin/chat-write
       SIMPLECHAT_TEST_NOTIFICATIONS_GO: /usr/local/bin/notifications
       SIMPLECHAT_TEST_PROFILE_GO: /usr/local/bin/profile

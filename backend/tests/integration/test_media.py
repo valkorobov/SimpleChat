@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from simplechat.bootstrap.media import reconcile
 from simplechat.media.infrastructure.storage import Storage
 from tests.integration import test_api
+from tests.integration.stack import media_consumer
 from tests.integration.test_api import Session, auth
 from tests.integration.test_groups import account, group, items, join, membership
 
@@ -43,6 +44,45 @@ def objects(monkeypatch: pytest.MonkeyPatch) -> Storage:
     assert storage
     storage.init()
     return storage
+
+
+async def test_worker_skips_locked_job_and_resumes_after_unlock(
+    objects, cluster, go_binaries, monkeypatch
+):
+    """A second worker owns the oldest row and no local Kafka signal is coming."""
+    monkeypatch.setenv("SIMPLECHAT_TEST_MEDIA_GO", go_binaries["SIMPLECHAT_TEST_MEDIA_GO"])
+    media = cluster.engines["media"]
+    locked, ready, later = uuid4(), uuid4(), uuid4()
+    async with media.begin() as conn:
+        await conn.exec_driver_sql(
+            """
+            INSERT INTO media_jobs(id,kind,payload,available_at)
+            SELECT id, 'media.delete',
+                jsonb_build_object('upload_id',gen_random_uuid(),'private',false,'incoming',true),
+                due
+            FROM (VALUES ($1::uuid,now()-interval '2 seconds'),($2::uuid,now()),
+                         ($3::uuid,now()+interval '15 minutes')) AS jobs(id,due)
+            """,
+            (locked, ready, later),
+        )
+
+    async def wait_for_job(target):
+        async with media.connect() as conn:
+            while True:
+                result = await conn.exec_driver_sql(
+                    "SELECT id FROM media_jobs WHERE kind='media.deleted'"
+                )
+                completed = set(result.scalars())
+                if target in completed:
+                    return completed
+                await asyncio.sleep(0.05)
+
+    async with media.connect() as lock:
+        await lock.exec_driver_sql("SELECT id FROM media_jobs WHERE id=$1 FOR UPDATE", (locked,))
+        async with media_consumer(cluster.go_media_url), asyncio.timeout(10):
+            assert await wait_for_job(ready) == {ready}
+            await lock.rollback()
+            assert await wait_for_job(locked) == {ready, locked}
 
 
 async def upload(

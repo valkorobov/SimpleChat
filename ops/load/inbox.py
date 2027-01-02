@@ -666,6 +666,7 @@ async def measure(options, report):
         report.update(stack.profile_metadata)
         report.update(stack.inbox_metadata)
         report.update(stack.notifications_metadata)
+        report.update(stack.media_metadata)
         if stack.presence_metadata:
             report.update(
                 presence_impl=stack.presence_metadata["impl"],

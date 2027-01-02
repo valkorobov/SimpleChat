@@ -75,7 +75,7 @@ func NewService(ctx context.Context, service string) (*Monitor, error) {
 		meters: sdkmetric.NewMeterProvider(sdkmetric.WithResource(res), sdkmetric.WithReader(sdkmetric.NewPeriodicReader(me, sdkmetric.WithInterval(5*time.Second)))),
 	}
 	otel.SetTracerProvider(m.traces)
-	if service == "notifications" || service == "profile" || service == "realtime" {
+	if service == "notifications" || service == "profile" || service == "realtime" || service == "media" {
 		otel.SetMeterProvider(m.meters)
 	}
 	meter := m.meters.Meter("simplechat")

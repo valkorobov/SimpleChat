@@ -8,8 +8,6 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from .formats import Rejected
-
 
 @dataclass(slots=True)
 class Storage:
@@ -62,11 +60,6 @@ class Storage:
         )
         return url, {"If-None-Match": "*"}
 
-    def copy(self, source: str, target: str) -> None:
-        self._objects.copy_object(
-            Bucket=self.bucket, Key=target, CopySource={"Bucket": self.bucket, "Key": source}
-        )
-
     def size(self, key: str) -> int | None:
         try:
             info = self._objects.head_object(Bucket=self.bucket, Key=key)
@@ -75,11 +68,6 @@ class Storage:
                 return None
             raise
         return int(info["ContentLength"])
-
-    def get(self, key: str, limit: int) -> bytes:
-        if limit < 1:
-            raise ValueError("invalid_size")
-        return self._download(key, limit)
 
     def open_stream(self, key: str, interval: tuple[int, int] | None) -> tuple[Any, int]:
         options = {"Range": f"bytes={interval[0]}-{interval[1]}"} if interval else {}
@@ -95,15 +83,17 @@ class Storage:
             body.close()
             raise
 
-    def _download(self, key: str, limit: int) -> bytes:
+    def get(self, key: str, limit: int) -> bytes:
+        if limit < 1:
+            raise ValueError("invalid_size")
         response = self._objects.get_object(Bucket=self.bucket, Key=key)
         body = response["Body"]
         try:
             if response["ContentLength"] > limit:
-                raise Rejected("size_mismatch")
+                raise ValueError("size_mismatch")
             data: bytes = body.read(limit + 1)
             if len(data) > limit:
-                raise Rejected("size_mismatch")
+                raise ValueError("size_mismatch")
             if len(data) != response["ContentLength"]:
                 raise OSError("incomplete_download")
             return data

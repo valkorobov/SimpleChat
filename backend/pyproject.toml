@@ -14,7 +14,6 @@ dependencies = [
   "uvicorn[standard]>=0.37,<1",
   "boto3>=1.38,<2",
   "pillow>=12,<14",
-  "pillow-heif>=1,<2",
   "webauthn>=3.1.0",
   "pyotp>=2.12.5",
   "httpx>=0.28,<1",
@@ -32,6 +31,7 @@ dependencies = [
 dev = [
   "http-ece>=1.2.1,<2",  # Cross-check Web Push ciphertext from Go.
   "mypy>=1.18,<2",
+  "pillow-heif>=1,<2",  # Generate synthetic HEIF/HEIC fixtures for Go Media.
   "pytest>=8.4,<10",
   "pytest-asyncio>=1.2,<2",
   "ruff>=0.14,<1",
@@ -63,5 +63,5 @@ plugins = ["pydantic.mypy"]
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "pillow_heif", "aiokafka", "aiokafka.*"]
+module = ["asyncpg", "asyncpg.*", "boto3", "botocore.*", "aiokafka", "aiokafka.*"]
 ignore_missing_imports = true

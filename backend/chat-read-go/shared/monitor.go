@@ -32,3 +32,7 @@ func NewPresenceMonitor(ctx context.Context) (*Monitor, error) {
 func NewRealtimeMonitor(ctx context.Context) (*Monitor, error) {
 	return observe.NewService(ctx, "realtime")
 }
+
+func NewMediaMonitor(ctx context.Context) (*Monitor, error) {
+	return observe.NewService(ctx, "media")
+}

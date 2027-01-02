@@ -1,0 +1,240 @@
+{
+  "base": "c0ba192",
+  "environment": "Docker Desktop on macOS, arm64",
+  "source": "synthetic",
+  "excluded_before_series": [
+    "Build used a directory as the executable. Corrected Docker COPY target.",
+    "Python consumer lacked the Snappy decoder. Both Go publishers now send uncompressed events.",
+    "VM-wide swap activity interrupted initial calibration. Applied no-swap cgroups to all pilot services and recorded VM pressure.",
+    "Generator method shadowed by a field in the text workload. Renamed method.",
+    "Verifier relied on copy_from after attachment. Use durable Media job type and presence of PUT grant.",
+    "Matched JPEG subsampling and switched libvips to sequential JPEG reads before the measured series."
+  ],
+  "calibration": [
+    {
+      "started": "2027-01-02T10:21:43.582090+00:00",
+      "impl": "python",
+      "quick": true,
+      "image": "sha256:9a78320007a3824455a74fb26ab3690f10dc33c87bae23bc22c283ddbe65f112",
+      "complete": true,
+      "verified": {
+        "drain": {
+          "outbox": 0,
+          "lag": {
+            "chat-media": 0,
+            "chat.profiles.v1": 0,
+            "media": 0,
+            "notifications.v1": 0,
+            "profile.directory.v1": 0,
+            "realtime.v1": 0
+          },
+          "seconds": 1.14,
+          "inbox": 72
+        },
+        "dlq": 0,
+        "jobs": 34,
+        "objects": 75,
+        "cancelled": 2
+      },
+      "cleaned": true
+    },
+    {
+      "started": "2027-01-02T10:23:09.692394+00:00",
+      "impl": "go",
+      "quick": true,
+      "image": "sha256:6639b258a75c2db12e56b62975727460d51c21eeb0de4d6f1bbc8f6051f5325d",
+      "complete": true,
+      "verified": {
+        "drain": {
+          "outbox": 0,
+          "lag": {
+            "chat-media": 0,
+            "chat.profiles.v1": 0,
+            "media": 0,
+            "notifications.v1": 0,
+            "profile.directory.v1": 0,
+            "realtime.v1": 0
+          },
+          "seconds": 1.14,
+          "inbox": 72
+        },
+        "dlq": 0,
+        "jobs": 34,
+        "objects": 75,
+        "cancelled": 2
+      },
+      "cleaned": true
+    },
+    {
+      "started": "2027-01-02T10:40:44.963719+00:00",
+      "impl": "go",
+      "quick": true,
+      "image": "sha256:f687166d62050e9a5f12f7b2555a98e7bb6ee3bdf031791b1f15cb199d85c952",
+      "complete": true,
+      "verified": {
+        "drain": {
+          "outbox": 0,
+          "lag": {
+            "chat-media": 0,
+            "chat.profiles.v1": 0,
+            "media": 0,
+            "notifications.v1": 0,
+            "profile.directory.v1": 0,
+            "realtime.v1": 0
+          },
+          "seconds": 1.15,
+          "inbox": 72
+        },
+        "dlq": 0,
+        "jobs": 34,
+        "objects": 75,
+        "cancelled": 2
+      },
+      "cleaned": true
+    }
+  ],
+  "web": {
+    "complete": true,
+    "web_sha256": "df55a42066a210b92068c9b8d14e149a80543cdcdeaa5fee1f4ed0453cc704f3",
+    "image": "sha256:f687166d62050e9a5f12f7b2555a98e7bb6ee3bdf031791b1f15cb199d85c952",
+    "signatures_sha256": "aeb1041855c5f5ffe8e835cd9b8337cebe42085a887cb8e4a8995686401f6c0f",
+    "browsers": {
+      "chromium": {
+        "ok": true,
+        "cases": {
+          "forwarding.spec.ts": {
+            "status": "passed",
+            "ms": 9090
+          },
+          "media.spec.ts": {
+            "status": "passed",
+            "ms": 5141
+          },
+          "voice.spec.ts": {
+            "status": "passed",
+            "ms": 16099
+          }
+        },
+        "jobs": {
+          "ok": true,
+          "voice_inputs": [
+            "audio/webm"
+          ],
+          "forwarded": 1,
+          "expired": 1,
+          "new_assets": 4
+        }
+      },
+      "webkit": {
+        "ok": true,
+        "cases": {
+          "forwarding.spec.ts": {
+            "status": "passed",
+            "ms": 9453
+          },
+          "media.spec.ts": {
+            "status": "passed",
+            "ms": 4580
+          },
+          "voice.spec.ts": {
+            "status": "passed",
+            "ms": 15072
+          }
+        },
+        "jobs": {
+          "ok": true,
+          "voice_inputs": [
+            "audio/webm"
+          ],
+          "forwarded": 1,
+          "expired": 1,
+          "new_assets": 4
+        }
+      }
+    },
+    "cleaned": true
+  },
+  "rollback": {
+    "complete": true,
+    "python_to_go": true,
+    "replay": true,
+    "cancel": true,
+    "minio": true,
+    "kafka": true,
+    "db": true,
+    "dlq": {
+      "show": [
+        "go",
+        "python"
+      ],
+      "replay": [
+        "go_to_python",
+        "python_to_go"
+      ],
+      "invalid_record_attempts": 1,
+      "handler_failed_attempts": 3,
+      "idempotent": true
+    },
+    "go_to_python": true,
+    "retention": {
+      "age_s": 669.05,
+      "removed": true,
+      "content_intact": true
+    },
+    "drain": {
+      "outbox": 0,
+      "lag": {
+        "chat-media": 0,
+        "chat.profiles.v1": 0,
+        "media": 0,
+        "notifications.v1": 0,
+        "profile.directory.v1": 0,
+        "realtime.v1": 0
+      },
+      "seconds": 1.27,
+      "inbox": 8
+    },
+    "cleaned": true,
+    "python": "sha256:9a78320007a3824455a74fb26ab3690f10dc33c87bae23bc22c283ddbe65f112",
+    "go_at_start": "sha256:6639b258a75c2db12e56b62975727460d51c21eeb0de4d6f1bbc8f6051f5325d"
+  },
+  "rollback_final": {
+    "complete": true,
+    "python_to_go": true,
+    "replay": true,
+    "cancel": true,
+    "minio": true,
+    "kafka": true,
+    "db": true,
+    "dlq": {
+      "show": [
+        "go",
+        "python"
+      ],
+      "replay": [
+        "go_to_python",
+        "python_to_go"
+      ],
+      "invalid_record_attempts": 1,
+      "handler_failed_attempts": 3,
+      "idempotent": true
+    },
+    "go_to_python": true,
+    "drain": {
+      "outbox": 0,
+      "lag": {
+        "chat-media": 0,
+        "chat.profiles.v1": 0,
+        "media": 0,
+        "notifications.v1": 0,
+        "profile.directory.v1": 0,
+        "realtime.v1": 0
+      },
+      "seconds": 1.19,
+      "inbox": 8
+    },
+    "cleaned": true,
+    "python": "sha256:9a78320007a3824455a74fb26ab3690f10dc33c87bae23bc22c283ddbe65f112",
+    "go": "sha256:f687166d62050e9a5f12f7b2555a98e7bb6ee3bdf031791b1f15cb199d85c952"
+  }
+}

@@ -57,6 +57,8 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
         assert route_owner("GET", path) == "file-delivery"
         assert "get" not in combined.setdefault(path, {})
         combined[path]["get"] = chat_contract[path]["get"]
+    assert "media" not in ROLES
+    assert route_owner("POST", "/v1/uploads") == "chat"
     assert "inbox" not in ROLES
     assert route_owner("GET", "/v1/chats") == "inbox"
     assert "get" not in combined.setdefault("/v1/chats", {})
@@ -422,7 +424,8 @@ def test_chat_write_listener_reserves_one_connection_only_in_chat(monkeypatch):
     monkeypatch.setenv("SIMPLECHAT_CHAT_POOL_SIZE", "1")
     with pytest.raises(ValueError, match="SIMPLECHAT_CHAT_POOL_SIZE"):
         Settings.from_env("chat")
-    assert Settings.from_env("media").chat_pool_size == 15
+    monkeypatch.setenv("SIMPLECHAT_REFRESH_KEY", CONFIG.refresh_key.hex())
+    assert Settings.from_env("identity").chat_pool_size == 15
 
 
 async def test_chat_write_listener_reconciles_on_connect_and_reconnect(monkeypatch):

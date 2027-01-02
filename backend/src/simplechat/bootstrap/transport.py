@@ -432,9 +432,9 @@ def _outbox_wakeup(database: Database) -> asyncio.Event:
     sessions = sessionmaker()
 
     # Both explicit inserts and trigger-generated events (e.g. media status
-    # updates) matter. Inbox deduplication and Media leases have no outbox
+    # updates) matter. Inbox deduplication and transcription leases have no outbox
     # triggers. Any explicit emit in the same transaction still wakes us.
-    silent = {"service_inbox", "media_jobs", "voice_transcriptions"}
+    silent = {"service_inbox", "voice_transcriptions"}
 
     @event.listens_for(sessions, "do_orm_execute")
     def statement(state: ORMExecuteState) -> None:

@@ -1,0 +1,744 @@
+{
+  "images": {
+    "python": {
+      "id": "sha256:9a78320007a3824455a74fb26ab3690f10dc33c87bae23bc22c283ddbe65f112",
+      "arch": "arm64",
+      "packages": {
+        "ffmpeg": "7:5.1.9-0+deb12u1"
+      }
+    },
+    "go": {
+      "id": "sha256:f687166d62050e9a5f12f7b2555a98e7bb6ee3bdf031791b1f15cb199d85c952",
+      "arch": "arm64",
+      "packages": {
+        "ffmpeg": "7:5.1.9-0+deb12u1",
+        "libheif1": "1.15.1-1+deb12u3",
+        "libvips42": "8.14.1-3+deb12u3"
+      }
+    }
+  },
+  "passed": 33,
+  "cases": [
+    {
+      "id": "exif",
+      "kind": "photo",
+      "name": "sample.JPG",
+      "mime": "image/jpeg",
+      "sha256": "83dd0c7075637267ec09140ab1693a06709805efbc38ae89d42de657fbfdb9e6",
+      "expected": {
+        "Rejected": "",
+        "Width": 320,
+        "Height": 640,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 7247,
+        "go": 7229
+      },
+      "channel_error": 0.0,
+      "preview_channel_error": 0.107
+    },
+    {
+      "id": "resize",
+      "kind": "photo",
+      "name": "sample.jpg",
+      "mime": "image/jpeg",
+      "sha256": "da3e50e51489fa026409c215df78b0570dca793a3ccaf173f4b1f35c844783cf",
+      "expected": {
+        "Rejected": "",
+        "Width": 2048,
+        "Height": 4096,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 159508,
+        "go": 159463
+      },
+      "channel_error": 0.013,
+      "preview_channel_error": 0.064
+    },
+    {
+      "id": "oversized",
+      "kind": "photo",
+      "name": "sample.jpg",
+      "mime": "image/jpeg",
+      "sha256": "7dfe9c85849fe4e2225f0084efa8dd6dcf0c5c6047cb81df790d9474f9fd1827",
+      "expected": {
+        "Rejected": "invalid_size"
+      }
+    },
+    {
+      "id": "avatar",
+      "kind": "avatar",
+      "name": "sample.jpeg",
+      "mime": "image/jpeg",
+      "sha256": "83dd0c7075637267ec09140ab1693a06709805efbc38ae89d42de657fbfdb9e6",
+      "expected": {
+        "Rejected": "",
+        "Width": 512,
+        "Height": 512,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 11821,
+        "go": 11896
+      },
+      "channel_error": 0.811,
+      "preview_channel_error": 0.88
+    },
+    {
+      "id": "png",
+      "kind": "photo",
+      "name": "sample.png",
+      "mime": "image/png",
+      "sha256": "9a63498100963516b73da66339e457ba29d867ff38dd9232abc8e3b31d6176ed",
+      "expected": {
+        "Rejected": "",
+        "Width": 320,
+        "Height": 640,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 7841,
+        "go": 7823
+      },
+      "channel_error": 0.0,
+      "preview_channel_error": 0.101
+    },
+    {
+      "id": "png-alpha",
+      "kind": "avatar",
+      "name": "sample.png",
+      "mime": "image/png",
+      "sha256": "31307b7a6c8568b6973c3f2ffc97c842574f49c9b11311992ac95d48801e5985",
+      "expected": {
+        "Rejected": "",
+        "Width": 512,
+        "Height": 512,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/png"
+      },
+      "size": {
+        "python": 24714,
+        "go": 14950
+      },
+      "channel_error": 1.683,
+      "preview_channel_error": 0.901
+    },
+    {
+      "id": "webp",
+      "kind": "photo",
+      "name": "sample.webp",
+      "mime": "image/webp",
+      "sha256": "3d0cd48b6c1a19c321f1970d83beaf9ab316d46a8c5c1a3db2563df005bc9449",
+      "expected": {
+        "Rejected": "",
+        "Width": 320,
+        "Height": 640,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 7683,
+        "go": 7665
+      },
+      "channel_error": 0.0,
+      "preview_channel_error": 0.132
+    },
+    {
+      "id": "webp-alpha",
+      "kind": "avatar",
+      "name": "sample.webp",
+      "mime": "image/webp",
+      "sha256": "abcc87e8aff5fa188718db9de0f1eaea554ef68312fcf44ac2f97815a976c0f3",
+      "expected": {
+        "Rejected": "",
+        "Width": 512,
+        "Height": 512,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/png"
+      },
+      "size": {
+        "python": 39544,
+        "go": 40792
+      },
+      "channel_error": 1.713,
+      "preview_channel_error": 0.93
+    },
+    {
+      "id": "heic",
+      "kind": "photo",
+      "name": "sample.heic",
+      "mime": "image/heic",
+      "sha256": "32d746fb50c29063af2224b886c18b1be2d6a1db3dc56485cd7cf9957b3ec812",
+      "expected": {
+        "Rejected": "",
+        "Width": 640,
+        "Height": 320,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 7760,
+        "go": 7742
+      },
+      "channel_error": 0.0,
+      "preview_channel_error": 0.081
+    },
+    {
+      "id": "heic-alpha",
+      "kind": "avatar",
+      "name": "sample.heic",
+      "mime": "image/heic",
+      "sha256": "a3437af2c489e15e8787cae2b030860610f25049d2db9383c10f2cb0a47b8a47",
+      "expected": {
+        "Rejected": "",
+        "Width": 512,
+        "Height": 512,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/png"
+      },
+      "size": {
+        "python": 35073,
+        "go": 36101
+      },
+      "channel_error": 1.799,
+      "preview_channel_error": 0.853
+    },
+    {
+      "id": "heif",
+      "kind": "photo",
+      "name": "sample.heif",
+      "mime": "image/heif",
+      "sha256": "32d746fb50c29063af2224b886c18b1be2d6a1db3dc56485cd7cf9957b3ec812",
+      "expected": {
+        "Rejected": "",
+        "Width": 640,
+        "Height": 320,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/jpeg"
+      },
+      "size": {
+        "python": 7760,
+        "go": 7742
+      },
+      "channel_error": 0.0,
+      "preview_channel_error": 0.081
+    },
+    {
+      "id": "heif-alpha",
+      "kind": "avatar",
+      "name": "sample.heif",
+      "mime": "image/heif",
+      "sha256": "a3437af2c489e15e8787cae2b030860610f25049d2db9383c10f2cb0a47b8a47",
+      "expected": {
+        "Rejected": "",
+        "Width": 512,
+        "Height": 512,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "image/png"
+      },
+      "size": {
+        "python": 35073,
+        "go": 36101
+      },
+      "channel_error": 1.799,
+      "preview_channel_error": 0.853
+    },
+    {
+      "id": "png-animated",
+      "kind": "photo",
+      "name": "sample.png",
+      "mime": "image/png",
+      "sha256": "0d4d7ff15f2878cec2cfb87a06b884062fb15988b4b72780cb3dc4ad044460d4",
+      "expected": {
+        "Rejected": "invalid_media"
+      }
+    },
+    {
+      "id": "webp-animated",
+      "kind": "photo",
+      "name": "sample.webp",
+      "mime": "image/webp",
+      "sha256": "35baacfb97aaa2a01325e2abb01d43ee9fe3b6bc528af8cf0b0ad37764aa2c28",
+      "expected": {
+        "Rejected": "invalid_media"
+      }
+    },
+    {
+      "id": "wide",
+      "kind": "photo",
+      "name": "sample.png",
+      "mime": "image/png",
+      "sha256": "c310116a6faa1656e9d4e9239be20e69bb373cd67fd243833e187731ed24cfcc",
+      "expected": {
+        "Rejected": "invalid_size"
+      }
+    },
+    {
+      "id": "disguised",
+      "kind": "photo",
+      "name": "sample.png",
+      "mime": "image/png",
+      "sha256": "83dd0c7075637267ec09140ab1693a06709805efbc38ae89d42de657fbfdb9e6",
+      "expected": {
+        "Rejected": "invalid_media"
+      }
+    },
+    {
+      "id": "wrong-mime",
+      "kind": "photo",
+      "name": "sample.jpg",
+      "mime": "image/webp",
+      "sha256": "83dd0c7075637267ec09140ab1693a06709805efbc38ae89d42de657fbfdb9e6",
+      "expected": {
+        "Rejected": "unsupported_type"
+      }
+    },
+    {
+      "id": "truncated",
+      "kind": "photo",
+      "name": "sample.jpg",
+      "mime": "image/jpeg",
+      "sha256": "83c06e10d1056384a061f6ab0a671c01a19e9238f3f323a23ae218cc496ae1a3",
+      "expected": {
+        "Rejected": "invalid_media"
+      }
+    },
+    {
+      "id": "original",
+      "kind": "file",
+      "name": "sample.JPG",
+      "mime": "image/jpeg",
+      "sha256": "83dd0c7075637267ec09140ab1693a06709805efbc38ae89d42de657fbfdb9e6",
+      "expected": {
+        "Rejected": "",
+        "Width": null,
+        "Height": null,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "application/octet-stream"
+      },
+      "size": {
+        "python": 6298,
+        "go": 6298
+      }
+    },
+    {
+      "id": "empty",
+      "kind": "file",
+      "name": "sample.bin",
+      "mime": "application/octet-stream",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "expected": {
+        "Rejected": "invalid_size"
+      }
+    },
+    {
+      "id": "zip",
+      "kind": "file",
+      "name": "sample.bin",
+      "mime": "application/octet-stream",
+      "sha256": "b87ad77f6b0e15049bdb947597ef5adcaa9b1026ed7a94222952700f7dd04687",
+      "expected": {
+        "Rejected": "",
+        "Width": null,
+        "Height": null,
+        "Duration": null,
+        "Waveform": null,
+        "MIME": "application/octet-stream"
+      },
+      "size": {
+        "python": 125,
+        "go": 125
+      }
+    },
+    {
+      "id": "encrypted",
+      "kind": "file",
+      "name": "sample.bin",
+      "mime": "application/octet-stream",
+      "sha256": "69b2b3652b24c6889066dbeb2154ba51201e2c30e39989dd85929b4fd606a0dd",
+      "expected": {
+        "Rejected": "encrypted_file"
+      }
+    },
+    {
+      "id": "expanded",
+      "kind": "file",
+      "name": "sample.bin",
+      "mime": "application/octet-stream",
+      "sha256": "a7d6fbdddd42c7c798eaf3446588752938c593cc2f8582277e05cceec7a7a362",
+      "expected": {
+        "Rejected": "archive_limits"
+      }
+    },
+    {
+      "id": "webm",
+      "kind": "voice",
+      "name": "sample.webm",
+      "mime": "audio/webm",
+      "sha256": "5da6a95f5227176358eadff315eedea5a81c1d1cb2cf6bf053e75999c6adc71a",
+      "expected": {
+        "Rejected": "",
+        "Width": null,
+        "Height": null,
+        "Duration": 1.5,
+        "Waveform": [
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31,
+          31
+        ],
+        "MIME": "audio/mp4"
+      },
+      "size": {
+        "python": 10360,
+        "go": 10360
+      }
+    },
+    {
+      "id": "silence",
+      "kind": "voice",
+      "name": "sample.webm",
+      "mime": "audio/webm",
+      "sha256": "7d0a9ed82c2437021b1b1814fd3a79b433b0f8665c7336f48aad1c1f88c13ca3",
+      "expected": {
+        "Rejected": "",
+        "Width": null,
+        "Height": null,
+        "Duration": 1.0,
+        "Waveform": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "MIME": "audio/mp4"
+      },
+      "size": {
+        "python": 1024,
+        "go": 1024
+      }
+    },
+    {
+      "id": "short",
+      "kind": "voice",
+      "name": "sample.webm",
+      "mime": "audio/webm",
+      "sha256": "5edb8b9764f1dca114378b676ca8523349c12f6493cfb108088a88e7e7b422ec",
+      "expected": {
+        "Rejected": "invalid_duration"
+      }
+    },
+    {
+      "id": "max-length",
+      "kind": "voice",
+      "name": "sample.webm",
+      "mime": "audio/webm",
+      "sha256": "f2158ff0ea8cc1dd13491e6b54f572c29ef60f4adc7cc07b217ec051b4d2100f",
+      "expected": {
+        "Rejected": "",
+        "Width": null,
+        "Height": null,
+        "Duration": 300.0,
+        "Waveform": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "MIME": "audio/mp4"
+      },
+      "size": {
+        "python": 57547,
+        "go": 57547
+      }
+    },
+    {
+      "id": "long",
+      "kind": "voice",
+      "name": "sample.webm",
+      "mime": "audio/webm",
+      "sha256": "b00c9a5fb83639fe9a034f9faf89a3af244101f3da03b4086268ae5d2a99a209",
+      "expected": {
+        "Rejected": "invalid_duration"
+      }
+    },
+    {
+      "id": "aac",
+      "kind": "voice",
+      "name": "sample.m4a",
+      "mime": "audio/mp4",
+      "sha256": "f1cb3aef54faf5e22ca3d816e6113e400640eeffc74ca0666b5e8f373f5adf9c",
+      "expected": {
+        "Rejected": "",
+        "Width": null,
+        "Height": null,
+        "Duration": 1.253875,
+        "Waveform": [
+          31,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          20,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19,
+          19
+        ],
+        "MIME": "audio/mp4"
+      },
+      "size": {
+        "python": 8967,
+        "go": 8967
+      }
+    },
+    {
+      "id": "broken",
+      "kind": "voice",
+      "name": "sample.webm",
+      "mime": "audio/webm",
+      "sha256": "f1cb3aef54faf5e22ca3d816e6113e400640eeffc74ca0666b5e8f373f5adf9c",
+      "expected": {
+        "Rejected": "invalid_media"
+      }
+    },
+    {
+      "id": "hevc",
+      "kind": "video",
+      "name": "sample.mov",
+      "mime": "video/quicktime",
+      "sha256": "dc02122ba384f06ffb09546def6b3554798442b274524684bd238baf8657da53",
+      "expected": {
+        "Rejected": "",
+        "Width": 192,
+        "Height": 128,
+        "Duration": 1.28,
+        "Waveform": null,
+        "MIME": "video/mp4"
+      },
+      "size": {
+        "python": 45546,
+        "go": 45546
+      },
+      "preview_channel_error": 0.0
+    },
+    {
+      "id": "voice-video",
+      "kind": "voice",
+      "name": "sample.m4a",
+      "mime": "audio/mp4",
+      "sha256": "dc02122ba384f06ffb09546def6b3554798442b274524684bd238baf8657da53",
+      "expected": {
+        "Rejected": "unsupported_type"
+      }
+    },
+    {
+      "id": "portrait",
+      "kind": "video",
+      "name": "sample.mp4",
+      "mime": "video/mp4",
+      "sha256": "9b60c6e8f49e0a5140263cc46a773d7f7a994fd01ad57fc5722ad3009b196afe",
+      "expected": {
+        "Rejected": "",
+        "Width": 128,
+        "Height": 192,
+        "Duration": 1.28,
+        "Waveform": null,
+        "MIME": "video/mp4"
+      },
+      "size": {
+        "python": 23676,
+        "go": 23676
+      },
+      "preview_channel_error": 0.0
+    }
+  ]
+}

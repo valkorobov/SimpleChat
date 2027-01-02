@@ -31,7 +31,7 @@ def routes(stack):
     services["migrate"]["environment"]["SIMPLECHAT_DATABASE_URL"] = admin
     for role, (name, login) in topology.clients().items():
         host = topology.destination(stack.storage_topology, name)
-        driver = "postgresql+asyncpg" if role in {"identity", "chat", "media"} else "postgresql"
+        driver = "postgresql+asyncpg" if role in {"identity", "chat"} else "postgresql"
         key = stack.env[f"SIMPLECHAT_{login.upper()}_PASSWORD"]
         url = f"{driver}://sc_{login}:{key}@{host}/{name}_db"
         services[role] = {"environment": {"SIMPLECHAT_DATABASE_URL": url}}

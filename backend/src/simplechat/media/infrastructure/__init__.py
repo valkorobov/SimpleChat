@@ -1,1 +1,1 @@
-"""Adapters for private object storage and validation of untrusted uploads."""
+"""Chat adapters for upload grants, attachment metadata and access control."""

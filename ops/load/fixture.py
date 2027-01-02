@@ -249,6 +249,15 @@ class Stack:
                 "notifications_impl": "go",
                 "notifications_sha256": source_digest(go_sources(notifier, reader), self.backend),
             }
+        # A historical Calls comparison can predate the separate Go Media image.
+        self.media_metadata = {}
+        media = self.backend / "media-go"
+        if self.backend == BACKEND or media.exists():
+            files = [media / "Dockerfile", *media.rglob("*.c"), *go_sources(media, reader)]
+            self.media_metadata = {
+                "media_impl": "go",
+                "media_sha256": source_digest(files, self.backend),
+            }
         self.source = source_digest((self.backend / "src").rglob("*.py"), self.backend)
         self.read_impl = self.reader_source = None
         if self.reader_enabled:
@@ -339,6 +348,9 @@ class Stack:
         self.notifications_metadata["notifications_image"] = await self.verify_image(
             "notifications"
         )
+
+    async def verify_media_image(self):
+        self.media_metadata["media_image"] = await self.verify_image("media")
 
     async def verify_profile(self):
         self.profile_metadata["profile_image"] = await self.verify_image("profile")
@@ -447,6 +459,21 @@ class Stack:
                 missing |= member == "-" or not end.isdecimal() or (offset == "-" and end != "0")
                 groups[group] = groups.get(group, 0) + (0 if lag == "-" else int(lag))
             if not missing and groups.keys() == GROUPS and not any(groups.values()):
+                # The command consumer advances offsets before S3/ClamAV work begins.
+                # Re-read both tables after the CLI call to catch those new jobs.
+                if getattr(self, "media_pilot", False) and (
+                    await self.databases["media"].fetchval("""
+                        SELECT EXISTS (SELECT FROM media_jobs
+                                       WHERE available_at IS NOT NULL OR lease IS NOT NULL)
+                            OR EXISTS (SELECT FROM service_outbox)
+                    """)
+                    or await self.databases["chat"].fetchval("""
+                        SELECT EXISTS (SELECT FROM media_assets WHERE status='processing')
+                            OR EXISTS (SELECT FROM service_outbox)
+                    """)
+                ):
+                    await asyncio.sleep(1)
+                    continue
                 return {
                     "outbox": pending,
                     "lag": groups,
@@ -522,6 +549,7 @@ async def environment(
     realtime_browser=False,
     offline_arm64=False,
     transcription=False,
+    media_pilot=None,
 ):
     stack = Stack(ratio, backend=backend)
     if setup is not None and (
@@ -532,6 +560,11 @@ async def environment(
         raise ValueError("Paced setup requires an isolated, guarded storage pilot")
     stack.setup = setup
     stack.storage = storage
+    stack.media_pilot = media_pilot
+    if media_pilot:
+        if not storage or guard_simplechat or setup or backend != BACKEND or realtime_browser:
+            raise ValueError("Media benchmarking requires a local disposable project")
+        media_pilot.configure(stack)
     stack.transcription = transcription
     stack.realtime_probe = realtime_probe
     stack.access_probe = access_probe
@@ -544,8 +577,10 @@ async def environment(
             raise ValueError("Access counters need a single Chat worker and Realtime probes")
         stack.env["SIMPLECHAT_CHAT_ACCESS_STATS_KEY"] = secrets.token_hex(32)
         stack.command += ["-f", str(HERE / "access-stats.yaml")]
-    if realtime_browser:
-        if not realtime_probe or storage or group_calls or backend != BACKEND:
+    if realtime_browser or media_pilot:
+        if realtime_browser and (
+            not realtime_probe or storage or group_calls or backend != BACKEND
+        ):
             raise ValueError("The browser test requires a local Realtime project")
         # A browser sends the actual Origin. Pick a free port number before
         # Compose renders the services and verify the binding after startup.
@@ -556,7 +591,8 @@ async def environment(
             SIMPLECHAT_WEB_PORT=str(port),
             SIMPLECHAT_WEB_ORIGIN=f"https://localhost:{port}",
         )
-        stack.command += ["-f", str(HERE / "realtime-browser.yaml")]
+        if realtime_browser:
+            stack.command += ["-f", str(HERE / "realtime-browser.yaml")]
     if transcription:
         if not (presence_probe and storage and guard_simplechat):
             raise ValueError("Transcription needs a guarded disposable load project")
@@ -648,7 +684,9 @@ async def environment(
             extra.append("chat-read")
         if group_calls:
             extra.append("livekit")
-        if setup:
+        if media_pilot:
+            await media_pilot.start(stack, ["web", *extra])
+        elif setup:
             setup.stage("build")
             await stack.compose("build", "--with-dependencies", "web", *extra)
             setup.stage("startup")
@@ -673,6 +711,8 @@ async def environment(
             await stack.verify_inbox_image()
         if stack.notifications_metadata:
             await stack.verify_notifications_image()
+        if stack.media_metadata:
+            await stack.verify_media_image()
         if stack.profile_metadata:
             await stack.verify_profile()
         # Calls can explicitly build a checkout predating Go Presence.
@@ -683,7 +723,9 @@ async def environment(
         )
         tls = ssl.create_default_context(cadata=certificate + "\n")
         endpoint = f"localhost:{await stack.port('web', 8443)}"
-        if realtime_browser and "https://" + endpoint != stack.env["SIMPLECHAT_WEB_ORIGIN"]:
+        if (realtime_browser or media_pilot) and "https://" + endpoint != stack.env[
+            "SIMPLECHAT_WEB_ORIGIN"
+        ]:
             raise RuntimeError("Unexpected browser test origin")
         async with AsyncExitStack() as stack_db:
             ports = {service: await stack.port(service, 5432) for service in stack.pg_owners}
@@ -705,7 +747,8 @@ async def environment(
             if await identity.fetchval("SELECT EXISTS(SELECT FROM accounts)"):
                 raise RuntimeError("Expected an empty, disposable load database")
             data = None
-            if not realtime_browser:
+            # Browser tests bootstrap the first administrator and register through the UI.
+            if not realtime_browser and not (media_pilot and media_pilot.browser):
                 print("Seeding isolated project", flush=True)
                 data = await seed(identity, chat, setup=setup)
             yield chat, data, tls, endpoint, stack

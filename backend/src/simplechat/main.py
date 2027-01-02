@@ -126,7 +126,7 @@ def create_app(config: Settings) -> FastAPI:
     )
     database = async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
     storage = None
-    if service in {"chat", "media"}:
+    if service == "chat":
         from simplechat.media.infrastructure.storage import Storage
 
         storage = Storage.from_env()
@@ -141,8 +141,7 @@ def create_app(config: Settings) -> FastAPI:
                     await stack.enter_async_context(inbox_metrics.running(engine))
             if observe:
                 await stack.enter_async_context(observability.running(engine, database, service))
-            if service != "media":
-                await stack.enter_async_context(transport.http_pool())
+            await stack.enter_async_context(transport.http_pool())
             if any(name == service for name, _ in dead_letters.OWNERS.values()):
                 dead_letters.key_from_env()
             if owner is not None:
@@ -153,41 +152,32 @@ def create_app(config: Settings) -> FastAPI:
             if database is None:
                 yield
                 return
-            async with asyncio.TaskGroup() as group:
-                workers: list[asyncio.Task[None]] = []
-                if service in {"identity", "chat", "media"}:
-                    if service == "chat":
-                        wake = voice_jobs.ready if transcription.enabled() else None
-                        if wake:
-                            transport.configure_transcription()
-                        else:
-                            await voice_jobs.disable()
-                        workers.append(
-                            group.create_task(transport.publish(database, listen_url, wake))
-                        )
-                    else:
-                        workers.append(group.create_task(transport.publish(database, listen_url)))
-                if service in {"identity", "chat"}:
-                    from simplechat.bootstrap.maintenance import _purge, _purge_journal
+            from simplechat.bootstrap.maintenance import _purge, _purge_journal
 
-                    workers.append(group.create_task(_purge(database, service)))
+            async with asyncio.TaskGroup() as group:
+                wake = None
+                if service == "chat":
+                    wake = voice_jobs.ready if transcription.enabled() else None
+                    if wake:
+                        transport.configure_transcription()
+                    else:
+                        await voice_jobs.disable()
+                workers = [
+                    group.create_task(transport.publish(database, listen_url, wake)),
+                    group.create_task(_purge(database, service)),
+                ]
                 if service == "identity":
                     from simplechat.identity.infrastructure.persistence.security import (
                         SqlSecurityStore,
                     )
 
                     workers.append(group.create_task(_purge_journal(database, SqlSecurityStore)))
-                if service in {"chat", "media"}:
-                    from simplechat.bootstrap import media as media_process
-
                 if service == "chat":
+                    from simplechat.bootstrap.media import run_chat
+
                     workers.append(group.create_task(_purge_journal(database)))
-                    workers.append(group.create_task(media_process.run_chat(database)))
+                    workers.append(group.create_task(run_chat(database)))
                     workers.append(group.create_task(directory.run(database)))
-                if service == "media":
-                    if not storage:
-                        raise ValueError("Media requires S3")
-                    workers.append(group.create_task(media_process.run_media(database, storage)))
                 try:
                     yield
                 finally:

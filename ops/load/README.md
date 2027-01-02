@@ -8,6 +8,53 @@
 
 [Интеграционный тест TinyASR](tinyasr/README.md#проверка-интеграции-с-simplechat) проходит через API Chat, очередь и File Delivery. [Результаты шести пар](REPORT.md#расшифровка-в-simplechat-на-raspberry-pi-4b).
 
+## Сравнение Media на Mac
+
+[План и критерии](../../docs/media-go-plan.md) · [Результаты пилота](REPORT.md#media-на-go-на-mac) · [Обновление и откат](../../docs/backend-migration.md#media-на-go)
+
+В рабочем приложении и нагрузочных стендах Media собирается только на Go. Измерения Python сохранены в архиве. Для повторной обработки архива Docker не требуется.
+
+```sh
+py=backend/.venv/bin/python
+work=$(mktemp -d)
+"$py" ops/load/compare_media.py --archive ops/load/media-go-mac.json --output "$work/recalculated.json"
+cmp "$work/recalculated.json" ops/load/media-go-mac.json
+```
+
+Для новых прогонов понадобятся локальный Docker Desktop с Compose, Go версии из `backend/media-go/go.mod`, FFmpeg с libx264 и libopus, ffprobe и окружение `backend/.venv` после `uv sync --frozen` в backend. Подключите питание и оставьте достаточно места в виртуальной машине. Не запускайте другие стенды `sc-load-*` параллельно.
+
+Для сканера выберите локальный тестовый том с файлами `main`, `daily`, `bytecode` в форматах CVD или CLD. Стенд монтирует его только для чтения и копирует базы в свой том с выключенным обновлением. В рабочем приложении автообновление сохраняется.
+
+Запускайте команды из корня проекта. Короткий прогон собирает образы, сохраняет их идентификаторы для следующих проверок и проходит все сценарии с уменьшенным числом файлов. После изменений исходников соберите образы заново. Полный прогон без `--quick` включает все окна одной стороны пилота. Для отдельных сценариев используйте `--only single,parallel` или `--only retention`.
+
+```sh
+docker volume ls --filter name=signatures
+export LOAD_MEDIA_SIGNATURES=sc-phases-test_signatures  # замените на имя своего тестового тома
+work=$(mktemp -d)
+py=backend/.venv/bin/python
+"$py" ops/load/media_pilot.py --quick --images "$work/images.json" --output "$work/quick.json"
+image=$("$py" -c 'import json,sys; print(json.load(open(sys.argv[1]))["media-go:local"])' "$work/images.json")
+"$py" ops/load/media_formats.py --go-image "$image" --output "$work/formats.json"
+"$py" ops/load/media_failures.py --skip-build --images "$work/images.json" --output "$work/failures.json"
+"$py" ops/load/media_pilot.py --skip-build --images "$work/images.json" --output "$work/full.json"
+"$py" ops/load/media_photo_cpu.py --series ops/load/media-go-mac.json --image "$image" --output "$work/jpeg.json"
+```
+
+[Тест кодеков](media_formats.py) генерирует синтетические файлы и сверяет результат Go с [сохранённым контрактом](media_formats_results.json), включая причины отклонения, размеры, поворот, превью и волну голоса. [Проверка отказов](media_failures.py) в собственном проекте останавливает и перезапускает Go Media с ожидающими командами, проверяет повтор, отмену, сбои зависимостей и DLQ. Без `--quick` она ждёт фактического удаления временного объекта. [Отдельное измерение JPEG](media_photo_cpu.py) воспроизводит те же 30 фотографий по SHA-256 и измеряет CPU обработчика libvips с созданием превью без сети.
+
+[Проверка Web](media_browser.py) запускает Chromium и WebKit на том же Mac. Установите зависимости клиента, экспортируйте Web и подготовьте браузеры. Тест использует локальный HTTPS в новом одноразовом проекте, выпускает собственные приглашения и проверяет результат загрузки, записи голоса и пересылки в обеих БД. Микрофон заменён синтетической тишиной, кодирование выполняет MediaRecorder браузера.
+
+```sh
+(cd client && pnpm run build:web && pnpm exec playwright install chromium webkit)
+"$py" ops/load/media_browser.py --skip-build --images "$work/images.json" --output "$work/browser.json"
+```
+
+[Наблюдатель](media_metrics.py) считывает `cpu.stat` всех контейнеров и учитывает дочерние декодеры. На каждую службу действует верхний предел 2 ГиБ, swap у тестовых контейнеров отключён. Перед окнами проверяются фактические лимиты, перезапуски и давление памяти. Системные счётчики swap относятся ко всей Docker VM. PSS собирается раз в секунду, RSS и память cgroup примерно каждые 50 мс. Возможны пропуски коротких процессов. Память cgroup включает файловый кеш. У Media дополнительно измеряется временное место на диске. CPU генератора на Mac записан отдельно.
+
+В одноразовой `media_db` триггеры отмечают моменты постановки, взятия, завершения и подтверждения публикации. В простое число запросов к пустой очереди измеряется по дельте вызовов `SKIP LOCKED` в `pg_stat_statements`. В отчёт попадают только счётчики. В пилоте `SIMPLECHAT_LOAD_MEDIA_TIMINGS=1` включает измерение длительности сканирования и обработки без имён файлов и идентификаторов.
+
+Время от отправки `complete` до наблюдаемого `ready` включает сетевой запрос и опрос раз в 50 мс. `control_total_ms` охватывает путь контрольного файла от создания загрузки до получения вторым участником. Для серий загрузка до готовности и привязка со скачиванием (`attach_download_ms`) измеряются раздельно. После окон проверяются права, очередь и точный набор объектов. Запуск проекта с заполнением и первой загрузкой учитывается отдельно от прогретых окон.
+
 ## Замер на работающем стенде
 
 [idle.py](idle.py) использует только стандартную библиотеку Python 3 и Docker CLI. Из корня проекта запустите `python3 ops/load/idle.py --seconds 90`. Скрипт выбирает уже запущенные контейнеры проекта из `backend/compose.yaml`. Для нестандартного имени укажите тот же `COMPOSE_PROJECT_NAME`, что и при запуске. Ничего останавливать или устанавливать в контейнеры не нужно.
@@ -565,11 +612,20 @@ pilot=("$py" -u ops/load/realtime_pilot.py --ssh raspberry-global --root "$root"
   --python /home/v.korobov/projects/SimpleChat/backend/.venv/bin/python --output-dir "$out/results")
 ```
 
+### Образ Media для автономной сборки ARM64
+
+Для `--offline-arm64` подготовьте на Mac образ с FFmpeg, libvips и утилитой `media-image` из той же ревизии. Загрузите его на Pi под отдельным тегом до старта измерений. Стенд установит в него бинарник `arm64/media`. Если реестр доступен и используется обычная сборка, этот шаг можно пропустить.
+
+```bash
+docker build --platform linux/arm64 -t sc-media-offline:arm64 -f backend/media-go/Dockerfile backend
+docker save sc-media-offline:arm64 | ssh raspberry-global docker load
+```
+
 **Вариант с локальными базовыми образами** повторяет [сборку пилота](presence_arm64.py) на Linux arm64. На Pi должны быть доступны `simplechat-backend:b8220bd`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и образы инфраструктуры. В роли базового Python-образа нужна сборка с совпадающими зависимостями. При обычной сборке с доступом к реестру пропустите этот блок. Выбранный способ сохраняйте на всю серию.
 
 ```bash
 mkdir -p "$out/arm64"
-for svc in realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
+for svc in media realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
     -trimpath -ldflags="-s -w" -o "$out/arm64/$svc" "./cmd/$svc"
 done
@@ -756,11 +812,11 @@ backend/.venv/bin/python ops/load/compare_presence.py \
 
 В `comparison` входят пары окон без ошибок с обеих сторон. В `including_failed_windows` остаются и окна с ошибками сокращённой серии. Для каждой метрики `delta` и `range` дают медиану и границы абсолютных разностей B − A, `delta_pct` — медиану относительных изменений внутри пар. В `attempts` сохранены отдельные попытки вне сравнения.
 
-**Сборка при недоступности реестра.** В этом случае можно добавить `--offline-arm64` к аргументам `pilot`. [Конфигурация пилота](presence_arm64.py) требует локальных слоёв `simplechat-backend:b8220bd`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и инфраструктурных образов нужной версии. Используйте её только для совместимой версии зависимостей. Временный образ читает текущие исходники через `PYTHONPATH`, получает текущие миграции и `sniffio` 1.3.1. Для одноразовой инициализации Kafka ограничена компиляция JVM. До запуска серии соберите и передайте бинарники из той же ревизии
+**Сборка при недоступности реестра.** В этом случае можно добавить `--offline-arm64` к аргументам `pilot`. [Конфигурация пилота](presence_arm64.py) требует локальных слоёв [`sc-media-offline:arm64`](#образ-media-для-автономной-сборки-arm64), `simplechat-backend:b8220bd`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и инфраструктурных образов нужной версии. Используйте её только для совместимой версии зависимостей. Временный образ читает текущие исходники через `PYTHONPATH`, получает текущие миграции и `sniffio` 1.3.1. Для одноразовой инициализации Kafka ограничена компиляция JVM. До запуска серии соберите и передайте бинарники из той же ревизии
 
 ```bash
 mkdir -p "$out/arm64"
-for svc in realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
+for svc in media realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
     -trimpath -ldflags="-s -w" -o "$out/arm64/$svc" "./cmd/$svc" || break
 done

@@ -1,0 +1,45 @@
+# The text pilot removes the dependency on clamd. Restore it for real uploads.
+# Read only the pinned signatures copied into this project's private volume.
+# Cgroup v2 gets memory.swap.max=0. Limit each service independently,
+# high enough for the largest Python/Go decoder and ClamAV signatures.
+x-no-swap: &no-swap
+  mem_limit: 2g
+  memswap_limit: 2g
+
+services:
+  media:
+    <<: *no-swap
+    environment:
+      SIMPLECHAT_LOAD_MEDIA_TIMINGS: "1"
+    depends_on:
+      clamav: {condition: service_started}
+  clamav:
+    <<: *no-swap
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"
+  minio:
+    <<: *no-swap
+    image: ${COMPOSE_PROJECT_NAME:?}-minio:local
+    pull_policy: never
+  storage-init:
+    image: ${COMPOSE_PROJECT_NAME:?}-storage-init:local
+    pull_policy: never
+  api: *no-swap
+  calls: *no-swap
+  chat: *no-swap
+  chat-read: *no-swap
+  chat-write: *no-swap
+  db:
+    <<: *no-swap
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+  file-delivery: *no-swap
+  identity: *no-swap
+  inbox: *no-swap
+  kafka: *no-swap
+  notifications: *no-swap
+  presence: *no-swap
+  profile: *no-swap
+  realtime: *no-swap
+  redis: *no-swap
+  session: *no-swap
+  web: *no-swap

@@ -15,7 +15,6 @@ DATABASES = {
     "identity": "identity",
     "chat": "chat",
     "calls": None,
-    "media": "media",
 }
 ROLES = tuple(DATABASES)
 

@@ -54,7 +54,16 @@ def clients():
 
 def client_url(mode, owner, login, password):
     # Presence retains the sc_realtime role after moving to its own Go binary.
-    native = ("session", "chat_read", "chat_write", "notifications", "profile", "inbox", "realtime")
+    native = (
+        "session",
+        "chat_read",
+        "chat_write",
+        "notifications",
+        "profile",
+        "inbox",
+        "realtime",
+        "media",
+    )
     driver = "postgresql" if login in native else "postgresql+asyncpg"
     return f"{driver}://sc_{login}:{password}@{destination(mode, owner)}/{owner}_db"
 

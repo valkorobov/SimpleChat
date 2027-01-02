@@ -259,7 +259,7 @@ def postgres_usage(window):
 
 
 @asynccontextmanager
-async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
+async def observers(stack, *, memory_roles=("chat", READER), exclude=(), memory_script=MEMORY):
     rows = await stack.compose("ps", "--status", "running", "--format", "{{.Service}} {{.ID}}")
     containers = dict(line.split() for line in rows.splitlines())
     if len(containers) != len(rows.splitlines()) or not set(memory_roles) <= containers.keys():
@@ -307,7 +307,7 @@ async def observers(stack, *, memory_roles=("chat", READER), exclude=()):
                 "python",
                 "-u",
                 "-c",
-                MEMORY,
+                memory_script,
             )
             # Topology windows use the synchronized readings of the existing
             # shells only. No extra containers or 50 ms RSS polling on the Pi.

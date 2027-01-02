@@ -1,6 +1,21 @@
+# Only the integration suite substitutes a local broker for Kafka.
+FROM --platform=$BUILDPLATFORM golang:1.27.1-alpine AS media-tests
+WORKDIR /src/media-go
+COPY --from=readersrc /go.mod /go.sum /src/chat-read-go/
+COPY --from=mediasrc /go.mod /go.sum ./
+RUN go mod download
+COPY --from=mediasrc /internal ./internal
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    mkdir /out && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go test -mod=readonly -c -o /out/ ./internal/events ./internal/formats
+
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS dev
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg poppler-utils util-linux \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg poppler-utils util-linux libvips42 \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=media-tests /out/events.test /usr/local/bin/media-test
+COPY --from=media-tests /out/formats.test /usr/local/bin/media-formats-test
+COPY --from=mediaworker /usr/local/bin/media-image /usr/local/bin/media-image
 COPY --from=writer /usr/local/bin/chat-write /usr/local/bin/chat-write
 COPY --from=notifier /usr/local/bin/notifications /usr/local/bin/notifications
 COPY --from=directory /usr/local/bin/profile /usr/local/bin/profile
