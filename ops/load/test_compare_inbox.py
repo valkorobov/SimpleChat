@@ -88,6 +88,22 @@ def pair(start=0, session="go", *, idle=False):
 
 @patch("compare_inbox.profile_storage.summarize", side_effect=lambda raw: raw["result"])
 class CompareInbox(unittest.TestCase):
+    def test_http_split_with_go_session_and_realtime(self, _):
+        windows = pair(session="split")
+        for raw in windows:
+            raw.update(
+                session_image="session-id", session_pool_limits={"identity": 7, "session": 8}
+            )
+            stand = raw["result"]["stand"]
+            stand["images"].update(session="session-id", realtime="realtime-id")
+            stand["rootfs_sha256"].update(session=HASH, realtime=OTHER)
+            stand["binary_sha256"].update(session=HASH, realtime=OTHER)
+            raw["result"]["source"].update(session_sha256=HASH, session_binary_sha256=HASH)
+        compare_inbox.compare([windows])
+        del windows[0]["result"]["stand"]["binary_sha256"]["realtime"]
+        with self.assertRaisesRegex(ValueError, "peer implementation"):
+            compare_inbox.compare([windows])
+
     def test_inbox_pair_verifies_go_notifications_binary(self, _):
         windows = pair()
         for raw in windows:

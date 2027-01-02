@@ -1,0 +1,10 @@
+# Only for fixture.Stack's isolated sc-load-* network.
+services:
+  realtime:
+    ports: ["127.0.0.1::8000"]
+    environment:
+      SIMPLECHAT_REALTIME_STATS: "1"
+  identity:
+    ports: ["127.0.0.1::8000"]
+  session:
+    ports: ["127.0.0.1::8000"]

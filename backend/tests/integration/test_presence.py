@@ -12,10 +12,8 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from simplechat.bootstrap.realtime import RemotePresence
-from simplechat.main import create_app
-from simplechat.sync.application.use_cases import presence
 from tests.integration import test_api
+from tests.integration.go_service import PresenceRPC
 from tests.integration.test_api import Session, auth, open_direct, send_for_read
 from tests.integration.test_groups import account, group, items, join
 from tests.socket_client import web_socket
@@ -81,8 +79,7 @@ async def test_first_and_last_connection_across_workers_tabs_and_sessions(
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     await send_for_read(api, alice, direct)
-    second_worker = create_app(app.cluster.config("realtime"))
-    async with second_worker.router.lifespan_context(second_worker), online(app, api, bob) as peer:
+    async with app.second_realtime() as second_worker, online(app, api, bob) as peer:
         async with online(second_worker, api, alice):
             assert await event(peer) == HINT
             async with online(app, api, alice), online(app, api, alice_other_device):
@@ -168,7 +165,7 @@ async def test_concurrent_tab_opens_and_closes_emit_just_two_transitions(
     await send_for_read(api, alice, chat)
     actor = UUID(account(alice))
     connections = [uuid4() for _ in range(6)]
-    leases = RemotePresence()
+    leases = PresenceRPC(app)
 
     async def toggle(identifier: UUID, opening: bool) -> None:
         if opening:
@@ -191,10 +188,9 @@ async def test_renewal_across_batches_skips_expired_and_unknown_connections(
 ) -> None:
     actor = UUID(account(users[0]))
     stale, missing = uuid4(), uuid4()
-    leases = RemotePresence()
+    leases = PresenceRPC(app)
     assert await leases.connect(actor, stale)
-    # Seed the existing Redis wire format in one round trip. Exercise both
-    # Realtime's batch boundary and Go's handling of stale socket owners.
+    # Seed the Redis wire format and call Presence across its 500-id limit.
     active = {uuid4() for _ in range(501)}
     now = datetime.now(UTC).timestamp()
     async with app.redis.pipeline() as pipe:
@@ -205,10 +201,9 @@ async def test_renewal_across_batches_skips_expired_and_unknown_connections(
         for sid in active:
             pipe.set(app.prefix + "socket:" + str(sid), str(actor), ex=30)
         await pipe.execute()
-    renewals = presence.Renewals(leases)
-    batches = {renewals.submit(sid) for sid in active | {stale, missing}}
-    assert len(batches) == 2
-    assert set.union(*await asyncio.gather(*batches)) == active
+    ids = list(active | {stale, missing})
+    batches = await asyncio.gather(leases.renew(ids[:500]), leases.renew(ids[500:]))
+    assert set.union(*batches) == active
 
 
 async def test_crashed_worker_expires_at_last_pulse_even_before_cleanup(
@@ -218,7 +213,7 @@ async def test_crashed_worker_expires_at_last_pulse_even_before_cleanup(
     direct = await open_direct(api, alice, bob)
     await send_for_read(api, alice, direct)
     identifier = uuid4()
-    service = RemotePresence()
+    service = PresenceRPC(app)
     assert await service.connect(UUID(account(alice)), identifier)
     assert await service.renew({identifier, uuid4()}) == {identifier}
     [state] = await items(api, bob, "presence")
@@ -244,13 +239,10 @@ async def test_missing_pong_closes_socket_without_extending_device_activity(
     api: AsyncClient,
     users: tuple[Session, Session],
     identity_engine: AsyncEngine,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     alice, bob = users
     direct = await open_direct(api, alice, bob)
     await send_for_read(api, alice, direct)
-    now = 0.0
-    monkeypatch.setattr(presence, "monotonic", lambda: now)
     updated = datetime.now(UTC) - timedelta(minutes=5)
     async with identity_engine.begin() as conn:
         await conn.execute(
@@ -258,9 +250,7 @@ async def test_missing_pong_closes_socket_without_extending_device_activity(
             {"at": updated, "sid": UUID(alice["session_id"])},
         )
     async with online(app, api, alice) as events:
-        now = presence.PING_INTERVAL
         assert await event(events) == {"v": 1, "type": "ping"}
-        now += presence.PING_INTERVAL
         assert (await events.get())["code"] == 1013
     headers = auth(alice) | {"X-User-Activity": "1"}
     assert (await api.get("presence", headers=headers)).is_success
@@ -276,20 +266,16 @@ async def test_missing_pong_closes_socket_without_extending_device_activity(
 
 
 async def test_heartbeat_cannot_be_forged_or_used_to_select_an_account(
-    app: FastAPI, api: AsyncClient, users: tuple[Session, Session], monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, api: AsyncClient, users: tuple[Session, Session]
 ) -> None:
     alice, bob = users
-    now = 0.0
-    monkeypatch.setattr(presence, "monotonic", lambda: now)
     frames = asyncio.Queue()
     async with online(app, api, alice, frames=frames) as events:
-        now += presence.PING_INTERVAL
         assert (await event(events))["type"] == "ping"
         pong = {"v": 1, "type": "pong"}
         await frames.put({"type": "websocket.receive", "text": json.dumps(pong)})
         await open_direct(api, alice, bob)
         assert (await event(events))["type"] == "user.changed"
-        now += presence.PING_INTERVAL
         assert (await event(events))["type"] == "ping"
         await frames.put(
             {"type": "websocket.receive", "text": json.dumps({**pong, "account_id": account(bob)})}
@@ -307,10 +293,7 @@ async def test_presence_outage_keeps_delivery_and_recovers_only_after_a_live_pon
     alice, bob = users
     chat = await open_direct(api, alice, bob)
     await send_for_read(api, alice, chat)
-    now = 0.0
-    monkeypatch.setattr(presence, "monotonic", lambda: now)
     frames = asyncio.Queue()
-    second = create_app(app.cluster.config("realtime"))
     service = app.apps["presence"]
     recovered = asyncio.Event()
 
@@ -323,12 +306,11 @@ async def test_presence_outage_keeps_delivery_and_recovers_only_after_a_live_pon
             recovered.set()
 
     with monkeypatch.context() as outage:
-        async with second.router.lifespan_context(second):
+        async with app.second_realtime() as second:
             outage.setitem(app.apps, "presence", unavailable)
             async with online(app, api, alice):
                 assert (await api.get("presence", headers=auth(alice))).status_code == 503
             async with online(second, api, bob, frames=frames) as events:
-                now += presence.PING_INTERVAL
                 seq = await send_for_read(api, alice, chat)
                 assert (await event(events))["last_event_seq"] == seq
                 assert await event(events) == {"v": 1, "type": "ping"}

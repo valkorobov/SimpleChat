@@ -1,5 +1,6 @@
 """Session pilot controls and observations. Only runs on a disposable project."""
 
+import asyncio
 import json
 import os
 import re
@@ -7,6 +8,7 @@ import secrets
 from pathlib import Path
 from uuid import UUID
 
+import httpx
 from read_metrics import inspect
 
 CLIENTS = (
@@ -25,34 +27,31 @@ PROFILE_COUNTERS = ("profile_lookup", "profile_export", "profile_me", "profile_s
 
 
 def configure(stack):
-    # Historical checkouts without Session can still run the other load suites.
+    # WSS always needs Go Session, regardless of the HTTP session routing under test.
     stack.session_mode = mode = os.getenv("LOAD_SESSION")
     stack.session_workload = os.getenv("LOAD_SESSION_WORKLOAD", "standard")
     stack.session_metadata = {}
+    for client in (*CLIENTS, "realtime"):
+        key = client.replace("-", "_").upper()
+        stack.env[f"SIMPLECHAT_SESSION_{key}_RPC_KEY"] = secrets.token_hex(32)
+    stack.env.update(
+        SIMPLECHAT_SESSION_PASSWORD=secrets.token_hex(32),
+        SIMPLECHAT_SESSION_OWNER="session" if mode == "go" else "identity",
+        SIMPLECHAT_INBOX_SESSION_MODE="split" if mode in (None, "split") else "combined",
+        SIMPLECHAT_IDENTITY_POOL_SIZE="7",
+        SIMPLECHAT_SESSION_POOL_SIZE="8",
+    )
     if mode is None and stack.session_workload == "standard":
         return
     if mode not in ("split", "combined", "go"):
         raise ValueError("LOAD_SESSION must be split, combined or go")
     if stack.session_workload not in ("standard", "activity"):
         raise ValueError("LOAD_SESSION_WORKLOAD must be standard or activity")
-    go = mode == "go"
     stack.command += ["-f", str(Path(__file__).with_name("session-stats.yaml"))]
-    if go:
-        stack.command += ["--profile", "session"]
-        stack.env["SIMPLECHAT_SESSION_PASSWORD"] = secrets.token_hex(32)
-    for client in CLIENTS:
-        key = client.replace("-", "_").upper()
-        stack.env[f"SIMPLECHAT_SESSION_{key}_RPC_KEY"] = secrets.token_hex(32)
-    stack.env.update(
-        SIMPLECHAT_SESSION_OWNER="session" if go else "identity",
-        SIMPLECHAT_INBOX_SESSION_MODE="split" if mode == "split" else "combined",
-        SIMPLECHAT_IDENTITY_POOL_SIZE="7" if go else "15",
-        SIMPLECHAT_SESSION_POOL_SIZE="8",
-    )
     stack.session_metadata = {
         "session": mode,
         "session_workload": stack.session_workload,
-        "session_pool_limits": {"identity": 7 if go else 15, "session": 8 if go else 0},
+        "session_pool_limits": {"identity": 7, "session": 8},
         "session_image": None,
         "session_binary_sha256": None,
         "session_sha256": None,
@@ -79,8 +78,7 @@ async def verify(stack):
         if role in actual:
             raise RuntimeError("Unexpected replica in Session benchmark")
         actual[role] = (image, path, dict(field.split("=", 1) for field in settings))
-    go = stack.session_mode == "go"
-    if ("session" in actual) != go:
+    if "session" not in actual:
         raise RuntimeError("Unexpected Session process configuration")
     for role, key in [
         *(
@@ -90,7 +88,7 @@ async def verify(stack):
         ),
         ("inbox", "INBOX_SESSION_MODE"),
         ("identity", "IDENTITY_POOL_SIZE"),
-        *([("session", "SESSION_POOL_SIZE")] if go else []),
+        ("session", "SESSION_POOL_SIZE"),
     ]:
         variable = "SIMPLECHAT_" + key
         expected = stack.env[variable]
@@ -101,8 +99,6 @@ async def verify(stack):
     if actual["identity"][2].get("SIMPLECHAT_SESSION_STATS") != "1":
         raise RuntimeError("Missing pilot counters")
     stack.session_metadata["identity_image"] = actual["identity"][0]
-    if not go:
-        return
     image, path, _ = actual["session"]
     expected = await inspect(
         stack, "image", "inspect", "--format", "{{.Id}}", f"{stack.name}-session-go:local"
@@ -162,12 +158,117 @@ async def counters(stack):
     return {name: values[name] for name in keys}
 
 
+# Cumulative integers only. Keep the allow-list independent of the endpoints
+# so adding a new field cannot leak data into a published benchmark.
+ACTIVE_COUNTERS = (
+    "active",
+    "active_ids",
+    "active_results",
+    "active_failures",
+    "active_pool_us",
+    "active_rpc_us",
+)
+CONSUME_COUNTERS = ("consume", "consume_results", "consume_failures", "consume_rpc_us")
+RESOLVER_COUNTERS = (*ACTIVE_COUNTERS, "resolve", "resolve_inbox", "updated")
+REALTIME_COUNTERS = (
+    *ACTIVE_COUNTERS,
+    *CONSUME_COUNTERS,
+    "active_checks",
+    "active_retries",
+    "active_batch_us",
+    "consume_pool_us",
+    "readers",
+    "readers_checks",
+    "readers_results",
+    "readers_failures",
+    "readers_retries",
+    "readers_batch_us",
+    "readers_rpc_us",
+    "readers_pool_us",
+    "opened",
+    "closed",
+    "lost",
+    "ping",
+    "pong",
+    "enqueued",
+    "merged",
+    "dequeued",
+    "sent",
+    "overflow",
+    "queue_max",
+    "queue_us",
+    "close_1008",
+    "close_1013",
+    "presence_connect",
+    "presence_renew",
+    "presence_disconnect",
+    "presence_failed",
+    "presence_requested",
+    "presence_renewed",
+)
+
+
+async def realtime_counters(stack):
+    if not stack.name.startswith("sc-load-") or not stack.realtime_probe:
+        raise RuntimeError("Expected disposable Realtime fixture")
+    fields = {
+        "realtime": REALTIME_COUNTERS,
+        "identity": ("resolve", "resolve_inbox", "updated", *CONSUME_COUNTERS),
+        "session": RESOLVER_COUNTERS,
+    }
+    # Discover mapped ports once per verified deployment, not inside every
+    # measurement. A restart may re-create Realtime with a new loopback port.
+    metadata = stack.realtime_metadata
+    cached = getattr(stack, "_realtime_stats_ports", None)
+    if cached is None or cached[0] is not metadata:
+        ports = await asyncio.gather(*(stack.port(role, 8000) for role in fields))
+        stack._realtime_stats_ports = metadata, dict(zip(fields, ports, strict=True))
+    _, targets = stack._realtime_stats_ports
+
+    async def sample(role):
+        headers = (
+            {}
+            if role == "session"
+            else {"X-Internal-Token": stack.env["SIMPLECHAT_INTERNAL_TOKEN"]}
+        )
+        # The token never leaves loopback, including on redirects.
+        response = await http.get(
+            f"http://127.0.0.1:{targets[role]}/internal/stats", headers=headers
+        )
+        row = response.raise_for_status().json()
+        if not isinstance(row, dict) or any(
+            type(row.get(k)) is not int or row[k] < 0 for k in fields[role]
+        ):
+            raise RuntimeError(f"Invalid {role} pilot counters")
+        return {f"{role}_{k}": row[k] for k in fields[role]}
+
+    async with httpx.AsyncClient(trust_env=False, timeout=5) as http:
+        results = await asyncio.gather(*(sample(role) for role in fields))
+    return {key: value for result in results for key, value in result.items()}
+
+
+def check_realtime_routing(counts):
+    if counts.get("identity_active", 0):
+        raise RuntimeError("Unexpected active requests at Identity")
+    # Windows can cut through in-flight calls. Preserve signed discrepancies
+    # for correlation with timeouts, retries and cancelled checks.
+    return {
+        "active": counts["realtime_active"] - counts["session_active"],
+        "active_ids": counts["realtime_active_ids"] - counts["session_active_ids"],
+        "active_results": counts["realtime_active_results"] - counts["session_active_results"],
+        "consume": counts["realtime_consume"] - counts["identity_consume"],
+        "consume_results": counts["realtime_consume_results"] - counts["identity_consume_results"],
+    }
+
+
 def delta(before, after):
     if before.keys() != after.keys():
         raise RuntimeError("Session observer changed between samples")
     result = {name: after[name] - before[name] for name in before}
     if min(result.values()) < 0:
         raise RuntimeError("Session counters changed or reset")
+    if "realtime_queue_max" in result:
+        result["realtime_queue_max"] = after["realtime_queue_max"]  # Process high-water mark.
     return result
 
 

@@ -50,9 +50,7 @@ async def register(api: httpx.AsyncClient, code: str) -> tuple[Headers, str]:
     return headers, session["profile"]["account_id"]
 
 
-async def check_trace(
-    trace_id: str, forbidden: list[str], *, reader_enabled: bool, session_enabled: bool = False
-) -> None:
+async def check_trace(trace_id: str, forbidden: list[str], *, reader_enabled: bool) -> None:
     """Check all three signals through the same Grafana read path used by a developer."""
     async with (
         httpx.AsyncClient(
@@ -120,6 +118,7 @@ async def check_trace(
                 "chat",
                 "chat-write",
                 "realtime",
+                "session",
                 "calls",
                 "media",
                 "notifications",
@@ -130,8 +129,6 @@ async def check_trace(
             }
             if reader_enabled:
                 expected.add("chat-read")
-            if session_enabled:
-                expected.add("session")
             if expected <= {row["metric"]["job"].removeprefix("simplechat/") for row in count}:
                 print(
                     f"Grafana trace, TraceQL metrics, Loki correlation and {len(expected)} services passed"
@@ -232,7 +229,6 @@ async def check_messages(
                 sender["X-Session-Id"],
             ],
             reader_enabled=chat_read not in (None, "off"),
-            session_enabled=session == "go",
         )
 
     events = (await api.get(path + "/events?after=0", headers=reader)).raise_for_status()
@@ -541,11 +537,9 @@ async def main(
     session: str = "split",
 ) -> None:
     async with httpx.AsyncClient(base_url=API, headers=CLIENT, timeout=15, trust_env=False) as api:
-        services = {"chat", "chat-write", "presence"}
+        services = {"chat", "chat-write", "presence", "realtime", "session"}
         if chat_read not in (None, "off"):
             services.add("chat-read")
-        if session == "go":
-            services.add("session")
         for service in services:
             health = await api.get(f"http://{service}:8000/health")
             if health.raise_for_status().json().get("service") != service:
@@ -554,8 +548,7 @@ async def main(
             if (await api.get("http://api:8000/internal/" + path)).status_code != 404:
                 raise RuntimeError("The gateway exposed private counters")
         stats = "http://session:8000/internal/stats"
-        if session == "go":
-            before = (await api.get(stats)).raise_for_status().json()
+        before = (await api.get(stats)).raise_for_status().json()
         for path in (
             "profiles",
             "profiles/export",
@@ -578,6 +571,9 @@ async def main(
             "web-push/ring",
             "voip/ring",
             "voip/verify",
+            "realtime/active",
+            "realtime/consume",
+            "realtime/readers",
             "presence/connect",
             "presence/renew",
             "presence/disconnect",
@@ -622,8 +618,11 @@ async def main(
         ):
             if (await api.request(method, path, headers=reader)).status_code != 401:
                 raise RuntimeError(f"Revoked credentials still work on {path}")
+        after = (await api.get(stats)).raise_for_status().json()
+        if after["active_results"] <= before["active_results"]:
+            raise RuntimeError("Missing WebSocket session validation by Go Session")
+        print("Go Session verified the Realtime connection")
         if session == "go":
-            after = (await api.get(stats)).raise_for_status().json()
             if any(after[k] <= before[k] for k in ("resolve", "resolve_inbox")):
                 raise RuntimeError("Missing Session traffic")
             print("Go Session handled verification and the combined Inbox request")

@@ -5,13 +5,23 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from simplechat.bootstrap import transport
+from simplechat.bootstrap import databases, transport
 from simplechat.bootstrap.settings import Settings
 from simplechat.main import create_app
 from simplechat.shared.errors import AppError
 
 CONFIG = Settings("postgresql+asyncpg://localhost/test", bytes(32), "identity")
 SESSION_KEY = "s" * 64
+
+
+@pytest.mark.parametrize("password", ["", "0" * 63, "g" * 64])
+async def test_identity_migration_requires_session_login_even_for_identity_http(
+    monkeypatch, password
+):
+    monkeypatch.setenv("SIMPLECHAT_SESSION_OWNER", "identity")
+    monkeypatch.setenv("SIMPLECHAT_SESSION_PASSWORD", password)
+    with pytest.raises(ValueError, match="SIMPLECHAT_SESSION_PASSWORD"):
+        await databases.migrate("identity")
 
 
 @pytest.mark.parametrize(

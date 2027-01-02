@@ -16,7 +16,7 @@
 | Общение | Личные диалоги и закрытые группы до 200 участников. После принятия персонального приглашения доступна вся сохранённая история и файлы. События безопасности отображаются в общем списке отдельной системной строкой. |
 | Сообщения | Текст, медиа, обычные файлы и стикеры. Реакции, редактирование и удаление. |
 | Клиент | React Native и актуальный стабильный Expo. Сначала Web и iOS. Android возможен позже. Светлая, тёмная и системная темы. |
-| Сервер | Python, FastAPI, SQLAlchemy и Go для File Delivery, Chat Read, Chat Write, Notifications, Profile, Session, Inbox и Presence. Код организован по предметным областям с соблюдением SOLID. |
+| Сервер | Python, FastAPI, SQLAlchemy и Go для File Delivery, Chat Read, Chat Write, Notifications, Profile, Session, Inbox, Presence и Realtime. Код организован по предметным областям с соблюдением SOLID. |
 
 Решения приняты для версии 1.0 спецификации. Это план работ. Целевые показатели и проверки в нём относятся к будущей реализации. Порядок этапов определяет зависимости. Оценку календарных сроков уточняем по измеренной скорости команды после первой демонстрации.
 
@@ -113,11 +113,11 @@
 
 ## 4. Архитектура сервера
 
-Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, Profile и Inbox запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
+Identity, Session, Chat, Chat Write, Realtime, Calls, Media, Notifications, Presence, File Delivery, Profile и Inbox запускаются раздельно по [ADR-010](docs/adr/ADR-010-kafka-redis.md). Сохраняем Clean Architecture и общую транзакцию Chat для проверки участия, записи сообщения и события чата. [План перехода](docs/backend-migration.md) описывает владельцев данных, ограничения и проверку каждого этапа.
 
 [План выделения четырёх сервисов](docs/backend-services-plan.md) описывает переключение, проверку и откат с сохранением публичного API Web и iOS.
 
-[План переноса Realtime на Go](docs/realtime-go-plan.md) описывает сравнение трёх вариантов на Raspberry Pi 4B при 300 подключениях WebSocket. Сначала измерим эффект замены Python Realtime на Go при прежней проверке сессий через Identity, затем отдельно оценим перенос пакетной проверки в Go Session. Выдача и погашение одноразовых билетов останутся у Identity.
+[Go Realtime](backend/realtime-go/) проверяет открытые WebSocket только через [Go Session](backend/session-go/). Identity выдаёт и погашает одноразовые билеты. См. [пилот](docs/realtime-go-plan.md), [измерения](ops/load/REPORT.md#realtime-на-go) и [обновление](docs/backend-migration.md#realtime-на-go).
 
 [Presence](backend/presence-go/) собирается только на Go. В [пилоте на Raspberry Pi 4B](ops/load/REPORT.md#presence-на-go) снизились затраты памяти и CPU при 102 подключениях. При 300 активных WebSocket остаются разрывы соединений и ошибки 503. Порядок обновления описан в [инструкции](docs/backend-migration.md#presence-на-go).
 
@@ -135,7 +135,7 @@ Identity, Chat, Realtime, Calls, Media, Notifications, Presence, File Delivery, 
 
 [Chat Write на Go](docs/chat-write-go-plan.md) — обязательный сервис отправки, редактирования, удаления и реакций. Python `chat` обслуживает остальные операции и публикацию событий. [Профилирование на Pi](ops/load/REPORT.md#профилирование-задержек-chat) выявило пики на COMMIT и при обращениях Inbox к Identity. Целевые задержки под нагрузкой пока не достигнуты.
 
-[Session на Go](docs/session-go-plan.md) доступен как отдельный внутренний сервис. На Raspberry Pi 4B [сравнили три варианта](ops/load/REPORT.md#session-на-go), чтобы отделить эффект объединения двух запросов Inbox от переноса проверки сессий на Go. По умолчанию сессии проверяет Identity. [Переключение и откат](docs/backend-migration.md#session) выполняются без переноса пользовательских данных.
+[Session на Go](docs/session-go-plan.md) доступен как отдельный внутренний сервис. На Raspberry Pi 4B [сравнили три варианта](ops/load/REPORT.md#session-на-go), чтобы отделить эффект объединения двух запросов Inbox от переноса проверки сессий на Go. По умолчанию сессии для обычных HTTP-запросов проверяет Identity. [Переключение и откат](docs/backend-migration.md#session) выполняются без переноса пользовательских данных.
 
 В [профиле PostgreSQL на Raspberry Pi 4B](ops/load/REPORT.md#postgresql-и-диск-на-raspberry-pi-4b) создание сегмента WAL на SD задерживало COMMIT до 3,20 с и занимало все четыре места Chat Write. Во втором минутном контроле список чатов трижды вернул 503. По [плану](docs/postgres-io-plan.md) предстоит локализовать эти ошибки, повторить контрольную серию и при наличии SSD проверить размещение тестовых PostgreSQL и Kafka.
 

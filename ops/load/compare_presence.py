@@ -40,8 +40,8 @@ def validate(name, run):
         or stable["wss"] != connections
         or stable["states"] != {"empty": connections - 100, "online": 100}
         or stable["duration_s"] < seconds
-        or stable["rpc"]["distinct"] != connections
-        or stable["rpc"]["minimum_per_id"] < seconds // 12 - 1
+        or stable.get("distinct_ping", stable["rpc"].get("distinct")) != connections
+        or stable.get("minimum_pongs", stable["rpc"].get("minimum_per_id", 0)) < seconds // 12 - 1
         or stable["rpc"]["renewed"] != stable["rpc"]["requested"]
         or stable["read_reasons"].get("periodic", 0) < (seconds // 60) * connections * 0.95
         or stable["visits"]["redis"] != connections
@@ -52,7 +52,7 @@ def validate(name, run):
     if match[1] != "fast" and windows["large"]["milliseconds"]["large"]["n"] != 120:
         raise ValueError(f"{name}: missing large snapshots")
     if match[1] == "control":
-        if windows["legacy"]["wss"] != connections or windows["legacy"]["rpc"]["ms"]:
+        if windows["legacy"]["wss"] != connections or any(windows["legacy"]["rpc"].values()):
             raise ValueError(f"{name}: invalid legacy control")
         return
     rate = 10 if match[1] == "fast" else 5
@@ -109,7 +109,7 @@ def metrics(window):
     ):
         if sample := window.get("milliseconds", {}).get(key):
             result[key + "_p95_ms"] = sample["p95"]
-    for key, sample in window["rpc"]["ms"].items():
+    for key, sample in window["rpc"].get("ms", {}).items():
         result[key + "_rpc_p95_ms"] = sample["p95"]
     for service in ("chat", "identity", "session", "realtime", "redis", "db"):
         result[service + "_cpu_pct"] = window["cpu_s"][service] * 100 / window["duration_s"]

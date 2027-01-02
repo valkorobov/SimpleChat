@@ -13,6 +13,7 @@ inbox-go/
 notifications-go/
 profile-go/
 presence-go/
+realtime-go/
 chat-read-go/
 chat-write-go/
 session-go/

@@ -339,7 +339,8 @@ async def test_identity_activity_outage_and_revocation(
     chat = await open_direct(api, alice, bob)
     path = f"chats/{chat['chat_id']}/messages"
     headers = auth(alice)
-    if "session" in app.apps:
+    # A Go Session process is always running for WSS, independently of HTTP routing.
+    if app.session_url:
         await _check_go_outage(api, path, headers, app.apps["session"], identity_engine)
     else:
         await _check_python_outage(api, path, headers, monkeypatch)

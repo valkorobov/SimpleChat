@@ -22,6 +22,7 @@ import (
 type repository interface {
 	resolve(context.Context, request, timings) (session, bool, error)
 	preview(context.Context, string, timings) (*preview, error)
+	active(context.Context, []uuid.UUID, timings) ([]activeGrant, error)
 }
 
 type Server struct {
@@ -31,6 +32,7 @@ type Server struct {
 	monitor                        *shared.Monitor
 	diagnostics                    *probe.Store
 	resolve, resolveInbox, updated atomic.Uint64
+	active                         activeCounters
 }
 
 func New(ctx context.Context, monitor *shared.Monitor) (*Server, error) {
@@ -65,11 +67,13 @@ func loadKeys() (credentials, error) {
 		return nil, errors.New("invalid Session service name")
 	}
 	keys := credentials{}
-	for _, name := range []string{"CHAT", "CHAT_READ", "CHAT_WRITE", "PROFILE", "PRESENCE", "NOTIFICATIONS", "CALLS", "FILE_DELIVERY", "INBOX"} {
+	seen := map[string]bool{os.Getenv("SIMPLECHAT_INTERNAL_TOKEN"): true}
+	for _, name := range []string{"CHAT", "CHAT_READ", "CHAT_WRITE", "PROFILE", "PRESENCE", "NOTIFICATIONS", "CALLS", "FILE_DELIVERY", "INBOX", "REALTIME"} {
 		key := os.Getenv("SIMPLECHAT_SESSION_" + name + "_RPC_KEY")
-		if !keyFormat.MatchString(key) || key == os.Getenv("SIMPLECHAT_INTERNAL_TOKEN") || keys.accepts([]string{key}, false) {
+		if !keyFormat.MatchString(key) || seen[key] {
 			return nil, errors.New("invalid Session RPC credentials")
 		}
+		seen[key] = true
 		keys[name] = []byte(key)
 	}
 	return keys, nil
@@ -84,8 +88,10 @@ func (keys credentials) accepts(values []string, inbox bool) bool {
 		return subtle.ConstantTimeCompare(value, keys["INBOX"]) == 1
 	}
 	match := 0
-	for _, key := range keys {
-		match |= subtle.ConstantTimeCompare(value, key)
+	for name, key := range keys {
+		if name != "REALTIME" {
+			match |= subtle.ConstantTimeCompare(value, key)
+		}
 	}
 	return match == 1
 }
@@ -103,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 		reply(w, 200, map[string]string{"service": "session"})
 	})
 	mux.HandleFunc("GET /internal/stats", s.stats)
+	mux.HandleFunc("POST /internal/realtime/active", s.activeHandler)
 	mux.HandleFunc("POST /internal/resolve", s.handler(false))
 	mux.HandleFunc("POST /internal/resolve-inbox", s.handler(true))
 	return s.monitor.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +124,9 @@ func (s *Server) stats(w http.ResponseWriter, _ *http.Request) {
 	p := s.pool.Stat()
 	reply(w, 200, map[string]any{
 		"resolve": s.resolve.Load(), "resolve_inbox": s.resolveInbox.Load(), "updated": s.updated.Load(),
+		"active": s.active.requests.Load(), "active_ids": s.active.ids.Load(),
+		"active_results": s.active.results.Load(), "active_failures": s.active.failures.Load(),
+		"active_pool_us": s.active.acquire.Load(), "active_rpc_us": s.active.elapsed.Load(),
 		"pool": map[string]any{
 			"total": p.TotalConns(), "acquired": p.AcquiredConns(), "max": p.MaxConns(),
 			"acquire": p.AcquireDuration().Microseconds(), "empty_wait": p.EmptyAcquireWaitTime().Microseconds(),

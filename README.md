@@ -147,11 +147,13 @@
 ./simplechat invites
 ```
 
-Первая команда дополняет `backend/.env` локальными секретами, устанавливает зависимости по lock-файлу, собирает Web и запускает стек. Caddy направляет запросы в Identity, Chat, Chat Write, Realtime, Calls, Notifications, Presence, File Delivery, Profile и Inbox. Media получает задания через Kafka. Для одиннадцати приложений используем [семь баз с отдельными ролями](docs/databases.md) в одном кластере PostgreSQL 18. Realtime, Calls и File Delivery работают без SQL. Перед обновлением с пяти сервисов см. [порядок переключения и отката](docs/backend-services-plan.md#переключение-стенда). Миграции выполняются один раз перед запуском. В стек также входят Redis, MinIO и ClamAV. Порты опубликованы только на 127.0.0.1. Сохраните `backend/.env` при переносе локальной базы.
+Первая команда дополняет `backend/.env` локальными секретами, устанавливает зависимости по lock-файлу, собирает Web и запускает стек. Caddy направляет запросы в Identity, Chat, Chat Write, Realtime, Calls, Notifications, Presence, File Delivery, Profile и Inbox. Media получает задания через Kafka. Для двенадцати приложений используем [семь баз с отдельными ролями](docs/databases.md) в одном кластере PostgreSQL 18. Realtime, Calls и File Delivery работают без SQL. Перед обновлением с пяти сервисов см. [порядок переключения и отката](docs/backend-services-plan.md#переключение-стенда). Миграции выполняются один раз перед запуском. В стек также входят Redis, MinIO и ClamAV. Порты опубликованы только на 127.0.0.1. Сохраните `backend/.env` при переносе локальной базы.
 
 Для запуска без Web выполните `./simplechat backend-up`. Контракт API доступен по адресу [127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json). Перед обновлением заполненного стенда прочитайте [план перехода, проверок и отката](docs/backend-migration.md).
 
 [Chat Write](docs/backend-migration.md#chat-write) на Go запускается автоматически и обслуживает отправку, правку, удаление и реакции. Python `chat` нужен для управления чатами, загрузок, внутренних запросов и доставки событий. Чтение по умолчанию остаётся у него, отдельно можно включить [Chat Read](docs/backend-migration.md#пилот-chat-read) на Go.
+
+[Realtime](docs/backend-migration.md#realtime-на-go) и [Session](docs/backend-migration.md#session) собираются на Go и запускаются вместе. Identity выдаёт и погашает одноразовые билеты WebSocket. Действующие подключения проверяет Session. При первом переходе выполните `./simplechat backend-up` или `./simplechat up`. Последующие обновления одной реплики Realtime можно выполнить командой `./simplechat realtime-up`. При замене процесса клиенты переподключаются.
 
 [Presence](docs/backend-migration.md#presence-на-go) собирается только на Go. Для обновления одного сервиса на работающей установке выполните `./simplechat presence-up`. Realtime продолжает обслуживать открытые WebSocket. Формат ключей Redis и таблица визитов сохраняются.
 
@@ -161,7 +163,7 @@
 
 [Notifications](docs/backend-migration.md#notifications-на-go) всегда собирается на Go. На уже обновлённом стеке команда `./simplechat notifications-up` пересобирает и заменяет только этот сервис. Если подключены APNs или Web Push, перед запуском экспортируйте прежние пути к ключам.
 
-По умолчанию сессии проверяет Identity. Для пилота [Session на Go](docs/backend-migration.md#session) можно отдельно объединить два обращения Inbox в одно и передать проверку сессий внутреннему сервису. Выдача, продление и отзыв токенов остаются в Identity. Повторный вход при переключении не требуется.
+Для обычных HTTP-запросов по умолчанию сессии проверяет Identity. Можно объединить два обращения Inbox в одно и передать проверку HTTP-сессий [Go Session](docs/backend-migration.md#session). Выдача, продление и отзыв токенов остаются в Identity. Повторный вход при переключении не требуется.
 
 [Calls](docs/calls.md) обслуживает звонки, а Realtime сохраняет основную подписку на события чата. При первом переходе со стека из девяти приложений выполните [переключение с завершением активных звонков](docs/calls-service-plan.md#6-переключение-и-откат). Последующие независимые обновления одной реплики выполняет `./simplechat calls-up` под [запретом новых звонков](docs/calls.md#диагностика-и-откат). Пилот по умолчанию выключен.
 
@@ -221,13 +223,13 @@ Kafka и Redis запускаются вместе с бэкендом. Пане
 
 ### Трейсы, метрики и логи
 
-`./simplechat observability` собирает бэкенд, подключает одиннадцать сервисов к OpenTelemetry Collector и открывает доступ к [Grafana](http://127.0.0.1:3000/d/simplechat) на loopback с правами просмотра. Если Web ещё не запускали, выполните `./simplechat up`. Сервисы могут перезапуститься. Команда `./simplechat observability-stop` отключает экспорт и останавливает панель и хранилища телеметрии. Пока Collector работает, `up` и `backend-up` сохраняют экспорт. После `down` для включения снова выполните `observability`.
+`./simplechat observability` собирает бэкенд, подключает двенадцать сервисов к OpenTelemetry Collector и открывает доступ к [Grafana](http://127.0.0.1:3000/d/simplechat) на loopback с правами просмотра. Если Web ещё не запускали, выполните `./simplechat up`. Сервисы могут перезапуститься. Команда `./simplechat observability-stop` отключает экспорт и останавливает панель и хранилища телеметрии. Пока Collector работает, `up` и `backend-up` сохраняют экспорт. После `down` для включения снова выполните `observability`.
 
 На панели SimpleChat видны задержки и ошибки HTTP, соединения WebSocket, возраст outbox и отставание групп Kafka. В [Traces Drilldown](http://127.0.0.1:3000/a/grafana-exploretraces-app) доступны трейсы Tempo. Скопируйте заголовок `X-Trace-Id` из ответа на отправку сообщения, откройте Explore → Tempo и вставьте идентификатор. [Инструкция для разработчика](docs/observability.md) описывает переход к логам в Loki, настройки и проверку тестового стенда.
 
 ## Проверки
 
-`./simplechat check` и `check-media` используют отдельный PostgreSQL `test-db` и бинарники из образов Chat Write, Notifications, Profile, Inbox и Presence. Для прямого запуска pytest нужны пустой локальный кластер с правом создавать роли и базы (`SIMPLECHAT_TEST_DATABASE_URL` с адресом 127.0.0.1 или ::1, базой `postgres`), отдельный Redis (`SIMPLECHAT_TEST_REDIS_URL`) и Go либо готовые бинарники в `SIMPLECHAT_TEST_CHAT_WRITE_GO`, `SIMPLECHAT_TEST_NOTIFICATIONS_GO`, `SIMPLECHAT_TEST_PROFILE_GO`, `SIMPLECHAT_TEST_INBOX_GO` и `SIMPLECHAT_TEST_PRESENCE_GO`. Запускайте интеграционные тесты последовательно. Они создают `chat_db`, `notifications_db`, `profile_db`, `inbox_db`, `realtime_db` и фиксированные роли и прерываются, если имена заняты.
+`./simplechat check` и `check-media` используют отдельный PostgreSQL `test-db` и бинарники из образов Chat Write, Notifications, Profile, Inbox, Presence, Realtime и Session. Для прямого запуска pytest нужны пустой локальный кластер с правом создавать роли и базы (`SIMPLECHAT_TEST_DATABASE_URL` с адресом 127.0.0.1 или ::1, базой `postgres`), отдельный Redis (`SIMPLECHAT_TEST_REDIS_URL`) и Go либо готовые бинарники в `SIMPLECHAT_TEST_CHAT_WRITE_GO`, `SIMPLECHAT_TEST_NOTIFICATIONS_GO`, `SIMPLECHAT_TEST_PROFILE_GO`, `SIMPLECHAT_TEST_INBOX_GO`, `SIMPLECHAT_TEST_PRESENCE_GO`, `SIMPLECHAT_TEST_REALTIME_GO` и `SIMPLECHAT_TEST_WSS_SESSION_GO`. Запускайте интеграционные тесты последовательно. Они создают `identity_db`, `chat_db`, `notifications_db`, `profile_db`, `inbox_db`, `realtime_db` и фиксированные роли и прерываются, если имена заняты.
 
 ```sh
 ./simplechat check

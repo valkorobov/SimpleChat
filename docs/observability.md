@@ -13,6 +13,7 @@
 | Identity, Chat, Media | Чтение собственного outbox в PostgreSQL | `simplechat_outbox_pending`, `simplechat_outbox_oldest_seconds` и подтверждения Kafka |
 | Notifications | Доступ к PostgreSQL | Отставание `notifications.v1` и результат внешней доставки проверяются отдельно |
 | Presence | Доступ к PostgreSQL в `realtime_db` | Внутренний `/health` проверяет также Redis. Проверьте снимок статусов и продление после `pong` |
+| Session | Работу процесса | `/health` проверяет доступ к `identity_db`. Внутренний `/internal/stats` показывает проверки `active`, ошибки и ожидание пула |
 | Realtime | Состояние подписки Redis Pub/Sub | Число активных WebSocket, отправленные сигналы и отставание `realtime.v1` |
 | File Delivery | Работу процесса | Запросите вложение с действующим доступом. Проверку прав в Chat и чтение S3 выполняет сам запрос |
 | Profile, Inbox | Доступ к собственной БД | После запуска внутренний `/health` у этих ролей остаётся успешным при отказе локальной БД. Проверьте ответы через Identity и Chat |
@@ -95,8 +96,9 @@
 
 | Симптом | Куда смотреть |
 |---|---|
-| Чат работает, звонки недоступны | Проверьте `simplechat/calls`, доступ к Redis и [флаги в ответе Calls](calls.md#диагностика-и-откат). В Realtime проверьте ошибки `calls.health`. В Calls — события `invalid_configuration`, `invalid_video_configuration` и задержки запросов к Chat и Identity |
-| Пропали статусы, сообщения приходят | В Realtime проверьте `presence.queue` и `http.presence`. В Presence сравните длительность `POST /internal/presence/renew` и `GET /v1/presence`. При потере подписки Redis появится `redis.listen`, число сокетов упадёт |
+| WebSocket не получает `ready` | Проверьте `http.identity` при погашении билета и `http.session` при подтверждении доступа. Команда `docker compose -f backend/compose.yaml exec -T realtime /usr/local/bin/realtime -check-active` проверяет связь с Session и ключ этой пары |
+| Чат работает, звонки недоступны | Проверьте `simplechat/calls`, доступ к Redis и [флаги в ответе Calls](calls.md#диагностика-и-откат). В Realtime проверьте ошибки `http.calls`. В Calls — события `invalid_configuration`, `invalid_video_configuration` и задержки запросов к Chat и Identity |
+| Пропали статусы, сообщения приходят | В Realtime проверьте `http.presence`. В Presence сравните длительность `POST /internal/presence/renew` и `GET /v1/presence`. При потере подписки Redis появится `redis.listen`, число сокетов упадёт |
 | Поиск или `GET /v1/me` замедлился | В трейсе проверьте `POST /internal/profiles/lookup` в Identity. Каждый запрос подтверждает текущие данные у владельца |
 | После правки в чате видно прежнее имя | Сравните отставание обеих групп профилей, ошибки `profile.reconcile`, `chat.profiles.reconcile` и ответы `POST /internal/profiles/snapshot`. В Loki ищите `profile.reconciled` после сверки Profile и `chat.profiles.reconciled` после загрузки при запуске Chat |
 | Долго открывается список | В трейсе `GET /v1/chats` проверьте `/internal/resolve-inbox` или пару `/internal/resolve` и `/internal/security-preview`, затем `/internal/inbox/snapshot` или `/internal/inbox/snapshot-v2`. Ошибки кэша ищите у Inbox по метке `component="postgres"` |

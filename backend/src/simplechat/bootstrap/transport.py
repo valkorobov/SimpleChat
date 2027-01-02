@@ -43,8 +43,6 @@ type Database = async_sessionmaker[AsyncSession]
 _http: httpx.AsyncClient | None = None
 
 
-_presence_http: httpx.AsyncClient | None = None
-
 # Only the caller and its target receive the credential for a new RPC.
 _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
     "/internal/resolve-inbox": (("identity", "session"), "SESSION_INBOX_RPC_KEY"),
@@ -72,9 +70,6 @@ _SCOPED: dict[str, tuple[str | tuple[str, ...], str]] = {
     "/internal/inbox/snapshot": (("chat", "chat-read"), "INBOX_RPC_KEY"),
     "/internal/inbox/snapshot-v2": (("chat", "chat-read"), "INBOX_RPC_KEY"),
     "/internal/realtime/peers": ("chat", "PRESENCE_RPC_KEY"),
-    "/internal/presence/connect": ("presence", "HEARTBEAT_RPC_KEY"),
-    "/internal/presence/renew": ("presence", "HEARTBEAT_RPC_KEY"),
-    "/internal/presence/disconnect": ("presence", "HEARTBEAT_RPC_KEY"),
 }
 _CLIENTS = {
     "calls": "CALLS_IDENTITY_RPC_KEY",
@@ -91,8 +86,6 @@ _SHARED = {
         "CHAT_WRITE_IDENTITY_RPC_KEY",
     ),
     "/internal/security-preview": ("INBOX_IDENTITY_RPC_KEY",),
-    # Old Realtime may own presence during a rollback.
-    "/internal/realtime/peers": ("PRESENCE_RPC_KEY",),
 }
 
 
@@ -182,31 +175,21 @@ async def internal_auth(request: Request) -> None:
 
 @asynccontextmanager
 async def http_pool() -> AsyncIterator[None]:
-    global _http, _presence_http
+    global _http
     service = os.getenv("SIMPLECHAT_SERVICE", "")
-    async with AsyncExitStack() as stack:
-        _http = await stack.enter_async_context(
-            httpx.AsyncClient(
-                headers={"X-Internal-Token": _token(_CLIENTS.get(service, "INTERNAL_TOKEN"))},
-                timeout=httpx.Timeout(4, connect=1),
-                trust_env=False,
-            )
-        )
+    async with httpx.AsyncClient(
+        headers={"X-Internal-Token": _token(_CLIENTS.get(service, "INTERNAL_TOKEN"))},
+        timeout=httpx.Timeout(4, connect=1),
+        trust_env=False,
+    ) as client:
+        _http = client
         try:
-            if service == "realtime":
-                _presence_http = await stack.enter_async_context(
-                    httpx.AsyncClient(
-                        timeout=httpx.Timeout(2, connect=0.5),
-                        limits=httpx.Limits(max_connections=32, max_keepalive_connections=32),
-                        trust_env=False,
-                    )
-                )
             yield
         finally:
-            _http = _presence_http = None
+            _http = None
 
 
-# A consume ticket and a session activity update are not safe to repeat.
+# A session activity update is not safe to repeat.
 _READS = {
     "/internal/profiles/lookup",
     "/internal/profiles/export",
@@ -215,16 +198,13 @@ _READS = {
     "/internal/inbox/snapshot-v2",
     "/internal/profiles",
     "/internal/security-preview",
-    "/internal/realtime/active",
-    "/internal/realtime/peers",
-    "/internal/realtime/readers",
     "/internal/push/session",
 }
 
 
 async def post(service: str, path: str, body: dict[str, Any]) -> Any:
     scoped = _SCOPED.get(path)
-    client = _presence_http if service == "presence" else _http
+    client = _http
     session_rpc = path in ("/internal/resolve", "/internal/resolve-inbox")
     if session_rpc:
         if service not in {"identity", "session"}:

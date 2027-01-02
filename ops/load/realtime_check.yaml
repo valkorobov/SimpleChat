@@ -1,0 +1,9 @@
+# Test only WSS negotiation and room hints. Calls signaling stays with Calls.
+services:
+  realtime:
+    environment:
+      SIMPLECHAT_GROUP_CALLS: "1"
+      SIMPLECHAT_VIDEO_CALLS: "1"
+  calls:
+    environment:
+      SIMPLECHAT_VIDEO_CALLS: "1"

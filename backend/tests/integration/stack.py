@@ -20,15 +20,12 @@ from starlette.responses import Response
 
 from simplechat import main
 from simplechat.bootstrap import (
-    call_health,
     call_runtime,
     dead_letters,
-    realtime,
     transport,
 )
 from simplechat.bootstrap.settings import DATABASES, ROLES, Settings
 from simplechat.media.infrastructure.storage import Storage
-from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration.go_service import (
     SESSION_CLIENTS,
     InboxRPC,
@@ -37,6 +34,7 @@ from tests.integration.go_service import (
     notification_service,
     presence_service,
     profile_service,
+    realtime_service,
     session_service,
 )
 
@@ -220,12 +218,12 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_CHAT_WRITE_IDENTITY_RPC_KEY", secrets.token_hex(32))
         patch.setenv("SIMPLECHAT_CHAT_WRITE_PROFILE_RPC_KEY", secrets.token_hex(32))
         # Test configuration is independent of the operator's deployment flags.
-        use_session = cluster.go_session_url is not None
+        use_session = bool(cluster.go_session_url and os.getenv("SIMPLECHAT_TEST_SESSION_GO"))
         combined = use_session or os.getenv("SIMPLECHAT_TEST_INBOX_COMBINED") == "1"
         patch.setenv("SIMPLECHAT_SESSION_OWNER", "session" if use_session else "identity")
         patch.setenv("SIMPLECHAT_INBOX_SESSION_MODE", "combined" if combined else "split")
         patch.setenv("SIMPLECHAT_SESSION_URL", "http://session:8000")
-        for caller in SESSION_CLIENTS:
+        for caller in (*SESSION_CLIENTS, "REALTIME"):
             patch.setenv(f"SIMPLECHAT_SESSION_{caller}_RPC_KEY", secrets.token_hex(32))
         # All Python applications share the ASGI test process. Direct private
         # contract tests exercise distinct keys and reject cross-service access.
@@ -242,10 +240,8 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
         patch.setenv("SIMPLECHAT_DLQ_KEY", secrets.token_hex(32))
         patch.setattr(main, "_verify_database", verify)
         patch.setattr(transport, "consume", broker.consume)
-        patch.setattr(realtime, "consume", broker.consume)
         patch.setattr(transport, "publish", paused)
         patch.setattr(call_runtime, "CHANNEL", prefix + "channel")
-        patch.setattr(realtime, "RedisRuntime", lambda r: RedisRuntime(r, prefix + "channel"))
         client = await stack.enter_async_context(
             httpx.AsyncClient(
                 headers={"X-Internal-Token": token},
@@ -254,19 +250,7 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             )
         )
 
-        # Exercise the actual health contract without external DNS or a shared token.
-        @asynccontextmanager
-        async def available(monitor):
-            if monitor.pilot.enabled:
-                async with httpx.AsyncClient(
-                    base_url="http://calls:8000", transport=httpx.MockTransport(internal)
-                ) as probe:
-                    await monitor.refresh(probe)
-            yield
-
-        patch.setattr(call_health.Availability, "running", available)
         patch.setattr(transport, "_http", client)
-        patch.setattr(transport, "_presence_http", client)
 
         @asynccontextmanager
         async def pool():
@@ -301,9 +285,11 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             await stack.enter_async_context(service.router.lifespan_context(service))
         session_url = None
         if cluster.go_session_url:
-            apps["session"], session_url = await stack.enter_async_context(
+            apps["session"], wss_session_url = await stack.enter_async_context(
                 session_service(cluster.go_session_url)
             )
+            if use_session:
+                session_url = wss_session_url
         if cluster.go_presence_url:
             apps["presence"] = await stack.enter_async_context(
                 presence_service(cluster, apps, prefix, session_url)
@@ -351,8 +337,27 @@ async def gateway(cluster: Cluster, monkeypatch: pytest.MonkeyPatch):
             while broker.consumers.keys() != expected:
                 await broker.ready.wait()
                 broker.ready.clear()
-        await broker.drain(cluster)
         gateway = Gateway(apps, broker, cluster)
+        if cluster.go_session_url:
+
+            def worker():
+                return realtime_service(cluster, apps, prefix, wss_session_url)
+
+            gateway.second_realtime = worker
+            apps["realtime"] = await stack.enter_async_context(worker())
+
+            # Stand in for Kafka's consumer only. The real Go replicas independently
+            # subscribe to Redis, authorize recipients and deliver WebSocket frames.
+            async def publish(event):
+                if event.kind == "chat.changed":
+                    await redis.publish(prefix + "channel", f"{event.key}:{event.payload['seq']}")
+                elif event.kind in {"user.changed", "session.revoked"} or (
+                    event.kind == "profile.changed" and event.payload["profile_version"] > 1
+                ):
+                    await redis.publish(prefix + "channel", f"user:{event.key}")
+
+            broker.consumers["realtime.v1"] = ({"chat.events.v1", "identity.events.v1"}, publish)
+        await broker.drain(cluster)
         gateway.prefix = prefix
         gateway.redis = redis
         gateway.inbox_rpc = inbox_rpc

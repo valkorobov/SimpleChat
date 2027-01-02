@@ -1,5 +1,4 @@
 import json
-from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -10,8 +9,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from simplechat.bootstrap.observability import HttpTelemetry
 from simplechat.shared import telemetry
-from simplechat.sync.domain import ChatChange
-from simplechat.sync.infrastructure.runtime import ChangeBuffer
 
 
 @pytest.fixture
@@ -55,18 +52,15 @@ async def test_public_trace_ignores_client_parent_and_never_records_input_or_exc
     )
 
 
-async def test_coalescing_keeps_context_of_latest_delivered_signal(spans):
-    buffer, chat = ChangeBuffer(), uuid4()
-    for seq in (1, 3, 2):
-        with telemetry.span(f"publish-{seq}"):
-            buffer.put(ChatChange(chat, seq), telemetry.parent())
-    assert await buffer.get() == ChatChange(chat, 3)
-    with buffer.delivery(), telemetry.span("websocket.send", linked=True):
+def test_linked_delivery_keeps_publisher_context(spans):
+    with telemetry.span("publish"):
+        source = telemetry.parent()
+    with telemetry.span("receive", source=source, linked=True):
         assert set(telemetry.headers()) == {"traceparent"}
     assert telemetry.parent() is None
-    _, third, _, send = spans.get_finished_spans()
-    assert third.context.trace_id == send.context.trace_id
-    assert send.links[0].context.span_id == third.context.span_id
+    publish, receive = spans.get_finished_spans()
+    assert publish.context.trace_id == receive.context.trace_id
+    assert receive.links[0].context.span_id == publish.context.span_id
 
 
 def test_invalid_context_cannot_inject_attributes(spans):

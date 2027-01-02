@@ -85,11 +85,12 @@ def resources(usage, layout, *, diagnostic=False):
 
 
 def verify(raw, result):
-    go = result["session"] == "go"
+    has_session = result["session"] == "go" or bool(raw.get("session_image"))
     require(
         result["session"] in ("go", "split")
         and raw["session_workload"] == "standard"
-        and raw["session_pool_limits"] == {"identity": 7 if go else 15, "session": 8 if go else 0}
+        and raw["session_pool_limits"]
+        == {"identity": 7 if has_session else 15, "session": 8 if has_session else 0}
         and raw["modes"] == ["v1"]
         and raw["chat_write_impl"] == "go"
         and raw["latency_401_ms"]["n"] == 15

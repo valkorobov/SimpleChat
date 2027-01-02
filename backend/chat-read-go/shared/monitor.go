@@ -28,3 +28,7 @@ func NewProfileMonitor(ctx context.Context) (*Monitor, error) {
 func NewPresenceMonitor(ctx context.Context) (*Monitor, error) {
 	return observe.NewService(ctx, "presence")
 }
+
+func NewRealtimeMonitor(ctx context.Context) (*Monitor, error) {
+	return observe.NewService(ctx, "realtime")
+}

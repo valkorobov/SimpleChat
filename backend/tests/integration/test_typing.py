@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from simplechat.main import create_app
 from tests.integration import test_api
 from tests.integration.test_api import auth, open_direct, send_for_read
 from tests.integration.test_groups import account, group, join
@@ -49,9 +48,8 @@ async def test_two_replicas_route_only_the_peer_and_keep_sources_separate(app, a
     alice, bob = users
     chat = await open_direct(api, alice, bob)
     await send_for_read(api, alice, chat)
-    other = create_app(app.cluster.config("realtime"))
     async with (
-        other.router.lifespan_context(other),
+        app.second_realtime() as other,
         connect(app, api, bob) as (_, incoming),
         connect(app, api, bob, False) as (_, old),
         connect(app, api, admin) as (_, unrelated),

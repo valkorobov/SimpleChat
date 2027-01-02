@@ -42,7 +42,7 @@ def temporary_cluster(api=False):
         return container, int(address.split(":")[-1])
 
     try:
-        for service in (*TABLES, "chat_write"):
+        for service in (*TABLES, "chat_write", "session"):
             os.environ["SIMPLECHAT_" + service.upper() + "_PASSWORD"] = (
                 secrets.token_hex(32)
             )
@@ -419,19 +419,19 @@ async def run(port: int, root: Path, load: bool):
     await expect_failure(migrate(split=True), "unsplit")
     with patch.dict(os.environ, SIMPLECHAT_CHAT_WRITE_PASSWORD=""):
         await expect_failure(migrate(), "SIMPLECHAT_CHAT_WRITE_PASSWORD")
+    with patch.dict(os.environ, SIMPLECHAT_SESSION_PASSWORD=""):
+        await expect_failure(migrate("identity"), "SIMPLECHAT_SESSION_PASSWORD")
     await migrate()
     async with connect() as db:
         require(
             await db.fetchval(
-                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_session') IS NULL "
+                "SELECT to_regrole('sc_chat_read') IS NULL AND to_regrole('sc_session') IS NOT NULL "
                 "AND to_regrole('sc_chat_write') IS NOT NULL"
             ),
-            "Expected the mandatory Chat Write login and no optional logins",
+            "Expected Chat Write and Session logins without optional Chat Read",
         )
     os.environ["SIMPLECHAT_CHAT_READ_PASSWORD"] = secrets.token_hex(32)
     os.environ["SIMPLECHAT_CHAT_WRITE_PASSWORD"] = secrets.token_hex(32)
-    os.environ["SIMPLECHAT_SESSION_OWNER"] = "session"
-    await expect_failure(migrate("identity"), "SIMPLECHAT_SESSION_PASSWORD")
     os.environ["SIMPLECHAT_SESSION_PASSWORD"] = secrets.token_hex(32)
     await migrate()
     async with connect("identity_db") as db:
@@ -440,17 +440,14 @@ async def run(port: int, root: Path, load: bool):
             not await db.fetchval(databases.SESSION_GRANTS.read_text()),
             "Session unexpectedly allowed to read refresh tokens",
         )
-    await databases.retire_session()
-    async with connect("identity_db") as db:
-        require(
-            await db.fetchval(
-                "SELECT NOT rolcanlogin AND NOT has_any_column_privilege(oid, 'sessions', "
-                "'SELECT,UPDATE') FROM pg_roles WHERE rolname='sc_session'"
-            ),
-            "Session login or privileges still active",
-        )
+    # Reapplying grants on upgrade must remove excessive privileges.
     os.environ["SIMPLECHAT_SESSION_PASSWORD"] = secrets.token_hex(32)
     await migrate("identity")
+    async with connect("identity_db") as db:
+        require(
+            await db.fetchval(databases.SESSION_GRANTS.read_text()),
+            "Session permissions were not repaired on upgrade",
+        )
     async with connect("chat_db") as db:
         await db.execute("GRANT UPDATE ON messages TO sc_chat_read")
         await db.execute("GRANT SELECT ON service_outbox TO sc_chat_read")

@@ -150,13 +150,14 @@ class RequestProfiling(unittest.IsolatedAsyncioTestCase):
         stack = SimpleNamespace(
             pool_limits={"chat": 7, "chat-write": 8}, compose=AsyncMock(return_value="{}")
         )
-        self.assertEqual(await go_timings(stack), {"chat-write": {"_requests": {}}})
-        self.assertEqual(stack.compose.await_args.args[2:4], ("chat-write", "wget"))
-        stack.pool_limits["chat-read"] = 15
+        expected = {"chat-write": {"_requests": {}}, "session": {"_requests": {}}}
+        self.assertEqual(await go_timings(stack), expected)
         self.assertEqual(
-            await go_timings(stack),
-            {"chat-read": {"_requests": {}}, "chat-write": {"_requests": {}}},
+            {call.args[2:4] for call in stack.compose.await_args_list},
+            {("chat-write", "wget"), ("session", "wget")},
         )
+        stack.pool_limits["chat-read"] = 15
+        self.assertEqual(await go_timings(stack), expected | {"chat-read": {"_requests": {}}})
 
     async def test_per_second_samples_do_not_duplicate_queue_probes(self):
         for detailed in (False, True):

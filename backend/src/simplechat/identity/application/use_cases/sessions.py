@@ -279,17 +279,3 @@ class SessionService:
             if session is None or session.client != client or not session.active(now):
                 raise denied()
             return session
-
-    async def active_batch(self, ids: set[UUID]) -> set[tuple[UUID, UUID, int]]:
-        async with self.uow.transaction():
-            return await self.store.active_batch(ids, self.clock.now())
-
-    async def active(self, account_id: UUID, session_id: UUID, generation: int) -> bool:
-        async with self.uow.transaction():
-            session = await self.store.find(session_id)
-            return (
-                session is not None
-                and session.account_id == account_id
-                and session.generation == generation
-                and session.active(self.clock.now())
-            )

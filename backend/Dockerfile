@@ -6,6 +6,8 @@ COPY --from=notifier /usr/local/bin/notifications /usr/local/bin/notifications
 COPY --from=directory /usr/local/bin/profile /usr/local/bin/profile
 COPY --from=inbox /usr/local/bin/inbox /usr/local/bin/inbox
 COPY --from=presence /usr/local/bin/presence /usr/local/bin/presence
+COPY --from=realtime /usr/local/bin/realtime /usr/local/bin/realtime
+COPY --from=session /usr/local/bin/session /usr/local/bin/session
 
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS build
 WORKDIR /app

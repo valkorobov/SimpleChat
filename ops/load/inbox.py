@@ -730,9 +730,7 @@ async def measure(options, report):
             # Storage rounds repeat v1 on the same warm project, including Inbox.
             await switch(stack, mode, bool(report["runs"]) and not options.storage)
             await extend_sessions(stack)
-            roles = (*stack.pool_limits, "inbox", "identity")
-            if stack.session_mode == "go":
-                roles += ("session",)
+            roles = (*stack.pool_limits, "inbox", "identity", "session")
             async with (
                 host_guard.observe_databases(stack),
                 observers(stack, memory_roles=roles) as snapshot,

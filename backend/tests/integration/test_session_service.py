@@ -197,7 +197,6 @@ async def test_preview_failure_preserves_activity_and_aborts_list(
     assert (await api.get("chats", headers=auth(admin))).status_code == 200
 
 
-@pytest.mark.skipif(not os.getenv("SIMPLECHAT_TEST_SESSION_GO"), reason="Go binary only")
 async def test_session_refuses_extra_column_access(app, identity_engine):
     # The first process successfully used just the permitted columns. A
     # second process must refuse this DB if it can read users' IP addresses.
@@ -206,3 +205,73 @@ async def test_session_refuses_extra_column_access(app, identity_engine):
     with pytest.raises(RuntimeError, match="session exited during startup"):
         async with session_service(app.cluster.go_session_url):
             pytest.fail("Session accepted a forbidden column grant")
+
+
+async def test_active_batch_belongs_to_go_session(app, users, alice_other_device, identity_engine):
+    """Only Session may validate active generations. This check is read-only."""
+    path = "/internal/realtime/active"
+    rt = key("SESSION_REALTIME_RPC_KEY")
+    common = key("INTERNAL_TOKEN")
+    alice, bob = users
+    first, second, third = (u["session_id"] for u in (alice, bob, alice_other_device))
+    ids = [first, second, first, str(uuid4()), third]
+    reference = datetime.now(UTC).replace(microsecond=0)
+
+    async def snapshot():
+        async with identity_engine.connect() as conn:
+            return await conn.scalar(
+                text("SELECT json_agg(row_to_json(s) ORDER BY s.id)::text FROM sessions s")
+            )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app.apps["identity"]), base_url="http://test"
+    ) as identity:
+        assert (await identity.post(path, headers=common, json={"ids": ids})).status_code == 404
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app.apps["session"]), base_url="http://test"
+    ) as rpc:
+
+        async def active(identifiers):
+            response = await rpc.post(path, headers=rt, json={"ids": identifiers})
+            rows = response.raise_for_status().json()
+            assert len({row[1] for row in rows}) == len(rows)
+            return {row[1]: (row[0], row[2]) for row in rows}
+
+        for invalid in ({}, {"ids": None}, {"ids": [None]}, {"ids": [first, "not-a-uuid"]}):
+            assert (await rpc.post(path, headers=rt, json=invalid)).status_code == 422
+        for headers in ({}, common, key()):
+            assert (await rpc.post(path, headers=headers, json={"ids": ids})).status_code == 403
+        assert (
+            await rpc.post("/internal/resolve", headers=rt, json=payload(alice))
+        ).status_code == 403
+        before = await snapshot()
+        assert await active([]) == {}
+        live = await active(ids)
+        assert sorted(live) == sorted({first, second, third})
+        assert live[first][0] == live[third][0] == alice["profile"]["account_id"]
+        assert before == await snapshot()
+        async with identity_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE sessions SET access_expires_at=:at WHERE id=:sid"),
+                {"at": reference, "sid": UUID(first)},
+            )
+            await conn.execute(
+                text("UPDATE sessions SET last_user_activity_at=:at WHERE id=:sid"),
+                {"at": reference - timedelta(days=90), "sid": UUID(second)},
+            )
+            await conn.execute(
+                text("UPDATE sessions SET generation=generation+1 WHERE id=:sid"),
+                {"sid": UUID(third)},
+            )
+        assert await active(ids) == {third: (live[third][0], live[third][1] + 1)}
+        async with identity_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE sessions SET revoked_at=:at WHERE id=:sid"),
+                {"at": reference, "sid": UUID(third)},
+            )
+        assert await active(ids) == {}
+        stats = (await rpc.get("/internal/stats")).raise_for_status().json()
+        assert stats["active"] == 4 and stats["active_ids"] == 12
+        assert stats["active_results"] == 4 and stats["active_failures"] == 0
+        assert stats["active_rpc_us"] >= stats["active_pool_us"] > 0

@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import unittest
@@ -7,11 +6,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from compare_presence import compare, evaluate, metrics, pairs, recalculate
 from fixture import Stack
 from presence_arm64 import overlay
-from presence_pilot import errors, run
-from presence_probe import install
+from presence_pilot import PresenceProbe, errors, run
 from topology import client_url
 
 
@@ -61,10 +60,10 @@ class ConfigTest(unittest.TestCase):
             "rpc": {
                 "requested": 5310,
                 "renewed": 5310,
-                "distinct": 300,
-                "minimum_per_id": 16,
-                "ms": {"renew": {"n": 2900}},
+                "connect": 0,
             },
+            "distinct_ping": 300,
+            "minimum_pongs": 16,
             "wss": 300,
             "pongs": 5310,
             "seconds": 180,
@@ -80,8 +79,8 @@ class ConfigTest(unittest.TestCase):
             ({"wss": 299}, "wss"),
             ({"rpc": dict(row["rpc"], renewed=5309)}, "lost_renewals"),
             ({"rpc": dict(row["rpc"], requested=1, renewed=1)}, "unconfirmed"),
-            ({"rpc": dict(row["rpc"], distinct=299)}, "unconfirmed"),
-            ({"rpc": dict(row["rpc"], minimum_per_id=5)}, "slow_heartbeat"),
+            ({"distinct_ping": 299}, "unconfirmed"),
+            ({"minimum_pongs": 5}, "slow_heartbeat"),
             ({"visits": {"redis": 0}}, "redis"),
             ({"states": {"empty": 300}}, "snapshots"),
             ({"between": {"failed": 1}}, "between_failed"),
@@ -186,43 +185,25 @@ class ProbeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(meta["image"], "id")
             self.assertRegex(meta["source_sha256"], "^[0-9a-f]{64}$")
 
-    async def test_only_confirmed_ids_and_failed_disconnect(self):
-        class Remote:
-            _active = 0
+    async def test_process_counters_are_scoped_to_each_window(self):
+        row = dict.fromkeys(("presence_" + name for name in PresenceProbe.fields), 0)
+        row.update(private="omitted", presence_requested=2, presence_renewed=2)
 
-            async def _request(self, method, body):
-                return await realtime.post("presence", method, body)
+        def result(request):
+            self.assertEqual(request.url.path, "/internal/stats")
+            return httpx.Response(200, json=row)
 
-            async def renew(self, connections):
-                return connections & set(await self._request("renew", {}))
-
-        async def post(service, method, body):
-            if method == "disconnect":
-                raise TimeoutError
-            if method == "connect":
-                raise asyncio.CancelledError
-            return [1, 1, 42]
-
-        app = SimpleNamespace(post=lambda *_, **__: lambda f: setattr(app, "drain", f))
-        realtime = SimpleNamespace(RemotePresence=Remote, post=post)
-        with patch.dict(os.environ, {"LOAD_PROBE_TOKEN": "token"}):
-            install(app, realtime)
-        self.assertEqual(await Remote().renew({1, 2}), {1})
-        with self.assertRaises(TimeoutError):
-            await Remote()._request("disconnect", {})
-        with self.assertRaises(asyncio.CancelledError):
-            await Remote()._request("connect", {})
-        data = await app.drain("token")
-        self.assertEqual(
-            data["counts"],
-            {
-                "renewed": 1,
-                "requested": 2,
-                "max_batch": 2,
-                "failed": 2,
-                "distinct": 1,
-                "minimum_per_id": 1,
-            },
-        )
-        self.assertEqual(set(data["us"]), {"renew", "connect", "disconnect"})
-        self.assertFalse((await app.drain("token"))["counts"])
+        async with httpx.AsyncClient(
+            base_url="http://127.0.0.1", transport=httpx.MockTransport(result)
+        ) as client:
+            probe = PresenceProbe(client)
+            before = await probe.sample()
+            self.assertEqual(before["renewed"], 2)
+            self.assertNotIn("private", before)
+            row.update(presence_requested=5, presence_renewed=4, presence_failed=1)
+            change = await probe.sample()
+            self.assertEqual((change["requested"], change["renewed"], change["failed"]), (3, 2, 1))
+            self.assertFalse(any((await probe.sample()).values()))
+            row.update(presence_requested=0)
+            with self.assertRaises(RuntimeError):
+                await probe.sample()

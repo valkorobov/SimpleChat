@@ -1,0 +1,5 @@
+# Only for the disposable Chromium restart test. The base load fixture provides Caddy.
+services:
+  web:
+    volumes:
+      - ../client/dist:/srv:ro

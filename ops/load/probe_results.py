@@ -182,11 +182,9 @@ async def go_requests(stack, role):
 
 
 async def go_timings(stack):
-    roles = ["chat-write"]
+    roles = ["chat-write", "session"]
     if "chat-read" in stack.pool_limits:
         roles.append("chat-read")
-    if getattr(stack, "session_mode", None) == "go":
-        roles.append("session")
     return dict(await asyncio.gather(*(go_requests(stack, role) for role in roles)))
 
 

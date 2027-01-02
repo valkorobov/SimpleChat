@@ -26,7 +26,7 @@ from simplechat.bootstrap import (
     transcription,
     transport,
 )
-from simplechat.bootstrap.call_health import Availability, CallHealth
+from simplechat.bootstrap.call_health import CallHealth
 from simplechat.bootstrap.limits import RateLimited, RequestLimits
 from simplechat.bootstrap.services import Services
 from simplechat.bootstrap.settings import DATABASES, Settings
@@ -148,9 +148,6 @@ def create_app(config: Settings) -> FastAPI:
             if owner is not None:
                 assert database is not None
                 await _verify_database(database, owner)
-            if service == "realtime":
-                await stack.enter_async_context(socket_lifespan)
-                await stack.enter_async_context(availability.running())
             if service == "calls":
                 await stack.enter_async_context(call_runtime.running())
             if database is None:
@@ -206,8 +203,6 @@ def create_app(config: Settings) -> FastAPI:
         if database is not None:
             async with database() as session:
                 await session.execute(text("SELECT 1"))
-        if service == "realtime" and not app.state.runtime.available:
-            raise AppError("realtime_unavailable", 503)
         return {"service": service}
 
     async def association() -> dict[str, object]:
@@ -319,7 +314,7 @@ def create_app(config: Settings) -> FastAPI:
             [
                 directory.router(graph, stats),
                 profile.identity_router(graph, stats),
-                realtime.identity_router(graph),
+                realtime.identity_router(graph, stats),
                 call_queries.identity_router(database),
                 push_queries.identity_router(database),
             ]
@@ -362,17 +357,6 @@ def create_app(config: Settings) -> FastAPI:
                 transcription.internal(voice_jobs),
                 inbox.chat_router(graph),
             ]
-        )
-    elif service == "realtime":
-        from simplechat.calls.infrastructure.config import CallPilot
-
-        availability = Availability(CallPilot.load())
-        socket_lifespan = realtime.install(
-            app,
-            config.web_origin,
-            config.redis_url,
-            calls=availability.supports,
-            video=availability.supports_video,
         )
     elif service == "calls":
         from simplechat.bootstrap import calls, group_api, group_push

@@ -42,7 +42,8 @@ def http_metrics(row, window):
 def summarize(report):
     """Reuse the message, retry, admission, queue and notification checks of Chat Write."""
     mode = report["session"]
-    go = mode == "go"
+    # Old Identity-only runs have no Session process. All current runs need it for WSS.
+    has_session = mode == "go" or bool(report["session_image"])
     require(
         report["complete"]
         and not report["diagnostics"]
@@ -57,8 +58,8 @@ def summarize(report):
         and report["session_workload"] in ("activity", "standard")
         and mode in MODES
         and report["session_pool_limits"]
-        == {"identity": 7 if go else 15, "session": 8 if go else 0}
-        and all(bool(report[key]) == go for key in SESSION[2:]),
+        == {"identity": 7 if has_session else 15, "session": 8 if has_session else 0}
+        and all(bool(report[key]) == has_session for key in SESSION[2:]),
         "Invalid Session configuration, incomplete or diagnostic run",
     )
     result = summarize_writer(report)
@@ -92,7 +93,7 @@ def summarize(report):
         require(
             row["reference"]["unchanged"]
             and row["mode"] == "v1"
-            and ("session" in window["cpu_until_drained_s"]) == go
+            and ("session" in window["cpu_until_drained_s"]) == has_session
             and peak["identity_total"] <= 15
             and all(peak.get(k, 0) <= limit for k, limit in report["session_pool_limits"].items()),
             "Reference changed or resource limits violated",
@@ -186,13 +187,7 @@ def compare(reports):
     require(all(all(r[k] == v for k, v in config.items()) for r in reports), "Mixed configurations")
     runs = [summarize(r) for r in reports]
     require(
-        len(
-            {
-                (r["session_sha256"], r["session_binary_sha256"])
-                for r in runs
-                if r["session"] == "go"
-            }
-        )
+        len({(r["session_sha256"], r["session_binary_sha256"]) for r in runs if r["session_image"]})
         == 1,
         "Different Session builds",
     )

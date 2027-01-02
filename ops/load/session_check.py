@@ -1,4 +1,4 @@
-"""Exercise Session via Caddy on a new local project, including a C → B → A rollback."""
+"""Exercise Session and HTTP rollback through Caddy on a new local project."""
 
 import argparse
 import asyncio
@@ -10,7 +10,6 @@ import subprocess
 from types import SimpleNamespace
 from uuid import UUID
 
-import asyncpg
 import httpx
 import session_metrics
 from failures import require, stopped
@@ -168,26 +167,6 @@ async def session_outages(stack, api, stable, revoked, baseline):
     print("C passed: PostgreSQL offline 503 then 200/401 after restart", flush=True)
 
 
-async def verify_retirement(stack):
-    # The test database was restarted. Its ephemeral port can change.
-    db = await asyncpg.connect(
-        host="127.0.0.1",
-        port=await stack.port("db", 5432),
-        user="simplechat",
-        password=stack.env["LOAD_DB_PASSWORD"],
-        database="identity_db",
-    )
-    try:
-        require(
-            await db.fetchval("""SELECT NOT rolcanlogin AND NOT has_database_privilege(
-                'sc_session', 'identity_db', 'CONNECT') AND NOT has_any_column_privilege(
-                'sc_session','sessions','SELECT,UPDATE') FROM pg_roles WHERE rolname='sc_session'"""),
-            "Session role still enabled",
-        )
-    finally:
-        await db.close()
-
-
 async def recreate(stack, *services):
     await stack.compose(
         "up", "-d", "--wait", "--wait-timeout", "120", "--no-deps", "--force-recreate", *services
@@ -218,8 +197,7 @@ async def staged_rollout(stack, api, stable, baseline, direct_chat):
     identity = SimpleNamespace(session_mode="combined", compose=stack.compose)
     clients = set(session_metrics.CLIENTS)
     owners = clients
-    # Keep the optional Session profile enabled throughout, as ./simplechat does.
-    # Pin clients that have not yet moved to the legacy resolver.
+    # Only the HTTP clients change their resolver. Realtime always uses Session.
     overrides = {
         client: f"SIMPLECHAT_{client.replace('-', '_').upper()}_SESSION_OWNER" for client in clients
     }
@@ -330,29 +308,17 @@ async def check():
         # Chats 1–50 are empty. The next 199 contain one message for user 200.
         await staged_rollout(stack, api, stable, baseline, data[1][51])
 
-        # First drain clients while Go is still running. Check one real
-        # request and confirm the Session counters stop moving.
+        # Check that a read after HTTP rollback no longer reaches Session.
         stack.env["SIMPLECHAT_SESSION_OWNER"] = "identity"
         await recreate(stack, *session_metrics.CLIENTS)
         before = await session_metrics.counters(stack)
-        require(await read(api, stable) == baseline, "List changed during switch to B")
+        require(await read(api, stable) == baseline, "List changed on HTTP rollback")
         await read(api, auth, 401)
-        require(await session_metrics.counters(stack) == before, "Session still in use")
-        await stack.compose("stop", "session")
-        await stack.compose(
-            "run",
-            "--rm",
-            "--no-deps",
-            "-T",
-            "migrate",
-            "python",
-            "-m",
-            "simplechat.bootstrap.databases",
-            "--retire-session",
+        require(
+            await session_metrics.counters(stack) == before, "HTTP traffic still reaches Session"
         )
-        await verify_retirement(stack)
-        stack.env["SIMPLECHAT_IDENTITY_POOL_SIZE"] = "15"
-        await recreate(stack, "identity")
+        # WebSocket authorization still requires Session after HTTP rollback.
+        await stack.compose("exec", "-T", "realtime", "/usr/local/bin/realtime", "-check-active")
         for mode in ("combined", "split"):
             stack.session_mode = mode
             if mode == "split":
@@ -366,7 +332,7 @@ async def check():
                 expected = int((mode == "combined") == (name == "resolve_inbox"))
                 require(after[name] - before[name] == expected, f"Wrong RPC count: {mode}/{name}")
             await read(api, auth, 401)
-            print(f"Identity {mode} passed with retired Session role", flush=True)
+            print(f"Identity {mode} passed with Session still handling active checks", flush=True)
 
 
 if __name__ == "__main__":

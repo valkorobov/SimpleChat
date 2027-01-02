@@ -14,7 +14,6 @@ def database_url() -> str:
 DATABASES = {
     "identity": "identity",
     "chat": "chat",
-    "realtime": None,
     "calls": None,
     "media": "media",
 }
@@ -74,9 +73,7 @@ class Settings:
             legacy_profiles=os.getenv("SIMPLECHAT_PROFILE_OWNER") == "identity",
             legacy_list=os.getenv("SIMPLECHAT_INBOX_OWNER") == "chat",
             legacy_files=os.getenv("SIMPLECHAT_FILES_OWNER") == "chat",
-            redis_url=os.environ["SIMPLECHAT_REDIS_URL"]
-            if service in {"realtime", "calls"}
-            else "",
+            redis_url=os.environ["SIMPLECHAT_REDIS_URL"] if service == "calls" else "",
             failed_logins=int(os.getenv("SIMPLECHAT_FAILED_LOGINS", "5")),
             unusual_activity=int(os.getenv("SIMPLECHAT_ACTIVITY_LIMIT", "3")),
             social_limit=int(os.getenv("SIMPLECHAT_SOCIAL_LIMIT", "3")),

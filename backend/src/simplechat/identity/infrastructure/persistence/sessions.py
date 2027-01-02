@@ -136,18 +136,6 @@ class SqlSessionStore:
         row = await self.db.scalar(select(SessionRow).where(SessionRow.access_hash == digest))
         return row.domain() if row is not None else None
 
-    async def active_batch(self, ids: set[UUID], now: datetime) -> set[tuple[UUID, UUID, int]]:
-        s = SessionRow
-        rows = await self.db.execute(
-            select(s.account_id, s.id, s.generation).where(
-                s.id.in_(ids),
-                s.revoked_at.is_(None),
-                s.access_expires_at > now,
-                s.last_user_activity_at > now - INACTIVITY,
-            )
-        )
-        return {r._tuple() for r in rows}
-
     async def requires_proof(self, account_id: UUID, now: datetime) -> bool:
         row = SecurityEventRow
         return (

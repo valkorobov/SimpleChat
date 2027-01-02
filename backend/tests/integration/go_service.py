@@ -77,7 +77,7 @@ SESSION_CLIENTS = (
 async def session_service(database_url):
     credentials = {
         f"SIMPLECHAT_SESSION_{client}_RPC_KEY": os.environ[f"SIMPLECHAT_SESSION_{client}_RPC_KEY"]
-        for client in SESSION_CLIENTS
+        for client in (*SESSION_CLIENTS, "REALTIME")
     }
     async with _binary("session", database_url, credentials) as result:
         yield result
@@ -116,7 +116,11 @@ async def _binary(service, database_url, config):
     prefix = service.replace("-", "_").upper()
     async with httpx.AsyncClient(base_url=f"http://{listen}", trust_env=False) as client:
         process = await asyncio.create_subprocess_exec(
-            os.environ[f"SIMPLECHAT_TEST_{prefix}_GO"],
+            os.environ[
+                "SIMPLECHAT_TEST_WSS_SESSION_GO"
+                if service == "session"
+                else f"SIMPLECHAT_TEST_{prefix}_GO"
+            ],
             env={
                 "SIMPLECHAT_SERVICE": service,
                 "SIMPLECHAT_DATABASE_URL": database_url,
@@ -134,6 +138,10 @@ async def _binary(service, database_url, config):
                     try:
                         health = await client.get("/health")
                     except httpx.ConnectError:
+                        await asyncio.sleep(0.025)
+                        continue
+                    if service == "realtime" and health.status_code == 503:
+                        # The listener can be ready just before the Redis subscription.
                         await asyncio.sleep(0.025)
                         continue
                     assert health.raise_for_status().json() == {"service": service}
@@ -344,3 +352,95 @@ async def notification_service(cluster, apps, session_url):
                 )
             async with _binary("notifications", cluster.go_notifications_url, config) as (proxy, _):
                 yield proxy
+
+
+@asynccontextmanager
+async def realtime_service(cluster, apps, prefix, session_url):
+    from tests.socket_client import realtime_proxy
+
+    routes = {
+        "/health": "calls",
+        "/internal/realtime/consume": "identity",
+        "/internal/realtime/readers": "chat",
+        "/internal/realtime/typing-peer": "chat",
+        "/internal/presence/connect": "presence",
+        "/internal/presence/renew": "presence",
+        "/internal/presence/disconnect": "presence",
+    }
+
+    async def resolve(scope, receive, send):
+        if owner := routes.get(scope["path"]):
+            await apps[owner](scope, receive, send)
+        else:
+            await Response(status_code=404)(scope, receive, send)
+
+    with socket.socket() as kafka:
+        kafka.bind(("127.0.0.1", 0))
+        async with _rpc_url(resolve) as url:
+            config = {
+                "SIMPLECHAT_KAFKA_BOOTSTRAP_SERVERS": f"127.0.0.1:{kafka.getsockname()[1]}",
+                "SIMPLECHAT_WEB_ORIGIN": cluster.settings.web_origin,
+                "SIMPLECHAT_IDENTITY_URL": url,
+                "SIMPLECHAT_CHAT_URL": url,
+                "SIMPLECHAT_PRESENCE_URL": url,
+                "SIMPLECHAT_CALLS_URL": url,
+                "SIMPLECHAT_SESSION_URL": session_url,
+                "SIMPLECHAT_REDIS_URL": cluster.settings.redis_url,
+                "SIMPLECHAT_TEST_PRESENCE_PREFIX": prefix,
+                "SIMPLECHAT_REALTIME_STATS": "1",
+                **{
+                    "SIMPLECHAT_" + key: os.environ["SIMPLECHAT_" + key]
+                    for key in (
+                        "DLQ_KEY",
+                        "INTERNAL_TOKEN",
+                        "HEARTBEAT_RPC_KEY",
+                        "TYPING_RPC_KEY",
+                        "SESSION_REALTIME_RPC_KEY",
+                        "TYPING",
+                        "CALLS",
+                        "CALLS_ACCOUNTS",
+                        "VIDEO_CALLS",
+                        "VIDEO_CALLS_ACCOUNTS",
+                        "GROUP_CALLS",
+                    )
+                    if "SIMPLECHAT_" + key in os.environ
+                },
+            }
+            async with _binary("realtime", "", config) as (proxy, origin):
+                yield realtime_proxy(proxy, origin, config["SIMPLECHAT_INTERNAL_TOKEN"])
+
+
+class PresenceRPC:
+    """Seed and verify leases directly on Go Presence, outside a live socket."""
+
+    def __init__(self, app):
+        self.target = app.apps["presence"]
+
+    async def request(self, operation, **payload):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.target),
+            base_url="http://presence",
+            headers={"X-Internal-Token": os.environ["SIMPLECHAT_HEARTBEAT_RPC_KEY"]},
+        ) as client:
+            response = await client.post("/internal/presence/" + operation, json=payload)
+            response.raise_for_status()
+            return response.json() if response.content else None
+
+    async def connect(self, account, connection):
+        from datetime import UTC, datetime
+
+        return await self.request(
+            "connect",
+            account_id=str(account),
+            connection_id=str(connection),
+            confirmed_at=datetime.now(UTC).isoformat(),
+        )
+
+    async def renew(self, connections):
+        from uuid import UUID
+
+        result = await self.request("renew", ids=[str(identifier) for identifier in connections])
+        return {UUID(identifier) for identifier in result}
+
+    async def disconnect(self, connection, *, lost):
+        await self.request("disconnect", connection_id=str(connection), lost=lost)

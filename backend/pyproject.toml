@@ -35,6 +35,7 @@ dev = [
   "pytest>=8.4,<10",
   "pytest-asyncio>=1.2,<2",
   "ruff>=0.14,<1",
+  "websockets>=15,<18",  # Real Realtime sockets in the integration suite.
 ]
 
 [build-system]

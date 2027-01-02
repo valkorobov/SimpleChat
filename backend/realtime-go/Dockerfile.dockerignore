@@ -1,0 +1,7 @@
+*
+!chat-read-go/
+!realtime-go/
+**/.env*
+**/bin
+**/*.test
+**/coverage*

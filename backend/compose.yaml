@@ -66,7 +66,6 @@ services:
     environment:
       SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://simplechat:local-dev-only@db/simplechat
       SIMPLECHAT_IDENTITY_PASSWORD: ${SIMPLECHAT_IDENTITY_PASSWORD:-}
-      SIMPLECHAT_SESSION_OWNER: ${SIMPLECHAT_SESSION_OWNER:-identity}
       SIMPLECHAT_SESSION_PASSWORD: ${SIMPLECHAT_SESSION_PASSWORD:-}
       SIMPLECHAT_CHAT_PASSWORD: ${SIMPLECHAT_CHAT_PASSWORD:-}
       SIMPLECHAT_CHAT_READ_PASSWORD: ${SIMPLECHAT_CHAT_READ_PASSWORD:-}
@@ -82,7 +81,7 @@ services:
     environment:
       <<: *rpc
       SIMPLECHAT_SERVICE: identity
-      SIMPLECHAT_IDENTITY_POOL_SIZE: ${SIMPLECHAT_IDENTITY_POOL_SIZE:-15}
+      SIMPLECHAT_IDENTITY_POOL_SIZE: ${SIMPLECHAT_IDENTITY_POOL_SIZE:-7}
       SIMPLECHAT_SESSION_INBOX_RPC_KEY: ${SIMPLECHAT_SESSION_INBOX_RPC_KEY:-}
       SIMPLECHAT_PROFILE_EDIT: ${SIMPLECHAT_PROFILE_EDIT:-0}
       SIMPLECHAT_USERNAME_CHANGE: ${SIMPLECHAT_USERNAME_CHANGE:-0}
@@ -105,7 +104,6 @@ services:
       SIMPLECHAT_REFRESH_KEY: ${SIMPLECHAT_REFRESH_KEY:-}
 
   session:
-    profiles: [session]
     build: {context: ., dockerfile: session-go/Dockerfile}
     image: ${COMPOSE_PROJECT_NAME:-simplechat}-session-go:local
     pull_policy: never
@@ -132,6 +130,7 @@ services:
       SIMPLECHAT_SESSION_CALLS_RPC_KEY: ${SIMPLECHAT_SESSION_CALLS_RPC_KEY:-}
       SIMPLECHAT_SESSION_PRESENCE_RPC_KEY: ${SIMPLECHAT_SESSION_PRESENCE_RPC_KEY:-}
       SIMPLECHAT_SESSION_NOTIFICATIONS_RPC_KEY: ${SIMPLECHAT_SESSION_NOTIFICATIONS_RPC_KEY:-}
+      SIMPLECHAT_SESSION_REALTIME_RPC_KEY: ${SIMPLECHAT_SESSION_REALTIME_RPC_KEY:-}
 
   chat:
     <<: *service
@@ -337,10 +336,20 @@ services:
       migrate: {condition: service_completed_successfully}
 
   realtime:
-    <<: *service
+    build: {context: ., dockerfile: realtime-go/Dockerfile}
+    image: ${COMPOSE_PROJECT_NAME:-simplechat}-realtime-go:local
+    pull_policy: never
+    networks: [default, events, telemetry]
+    labels:
+      com.simplechat.realtime.impl: go
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/usr/local/bin/realtime", "-healthcheck"]
+      start_interval: 1s
+    stop_grace_period: 20s
     environment:
       <<: *rpc
-      SIMPLECHAT_SERVICE: realtime
+      SIMPLECHAT_SESSION_REALTIME_RPC_KEY: ${SIMPLECHAT_SESSION_REALTIME_RPC_KEY:-}
       SIMPLECHAT_GROUP_CALLS: ${SIMPLECHAT_GROUP_CALLS:-0}
       SIMPLECHAT_TYPING: ${SIMPLECHAT_TYPING:-0}
       SIMPLECHAT_TYPING_RPC_KEY: ${SIMPLECHAT_TYPING_RPC_KEY:-}
@@ -352,6 +361,8 @@ services:
       SIMPLECHAT_HEARTBEAT_RPC_KEY: ${SIMPLECHAT_HEARTBEAT_RPC_KEY:-}
       SIMPLECHAT_REDIS_URL: redis://redis:6379/0
     depends_on:
+      session: {condition: service_healthy}
+      identity: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 
@@ -491,7 +502,7 @@ services:
       identity: {condition: service_healthy}
       chat: {condition: service_healthy}
       chat-read: {condition: service_healthy, required: false}
-      session: {condition: service_healthy, required: false}
+      session: {condition: service_healthy}
       chat-write: {condition: service_healthy}
       notifications: {condition: service_healthy}
       media: {condition: service_healthy}
@@ -551,6 +562,8 @@ services:
         directory: service:profile
         inbox: service:inbox
         presence: service:presence
+        realtime: service:realtime
+        session: service:session
     working_dir: /app
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
@@ -563,6 +576,8 @@ services:
       SIMPLECHAT_TEST_PROFILE_GO: /usr/local/bin/profile
       SIMPLECHAT_TEST_INBOX_GO: /usr/local/bin/inbox
       SIMPLECHAT_TEST_PRESENCE_GO: /usr/local/bin/presence
+      SIMPLECHAT_TEST_REALTIME_GO: /usr/local/bin/realtime
+      SIMPLECHAT_TEST_WSS_SESSION_GO: /usr/local/bin/session
     volumes:
       - .:/app
       - ../contracts:/contracts:ro

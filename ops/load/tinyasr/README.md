@@ -65,7 +65,7 @@ python3 ops/load/tinyasr/analyze.py "$out/data" "$out/pilot/voices" > "$out/stan
 
 ## Влияние на чат
 
-[Сценарий ABBA](contend.py) запускается отдельно после автономных измерений. Как и в [пилоте Presence](../README.md#сравнение-presence-на-raspberry-pi), подготовьте чистую копию и восемь ARM64-бинарников. Для этой части на MacBook и Pi нужен Python 3.13 с зависимостями бэкенда. Сохраните прежние значения `$base` и `$out`. Проверьте путь к интерпретатору на Pi и наличие слоёв для `--offline-arm64`. Для приложений берём ревизию из Git, для сценария — два файла из рабочей копии. Модули Go должны соответствовать этой же ревизии.
+[Сценарий ABBA](contend.py) запускается отдельно после автономных измерений. Как и в [пилоте Presence](../README.md#сравнение-presence-на-raspberry-pi), подготовьте чистую копию и девять ARM64-бинарников. Для этой части на MacBook и Pi нужен Python 3.13 с зависимостями бэкенда. Сохраните прежние значения `$base` и `$out`. Проверьте путь к интерпретатору на Pi и наличие слоёв для `--offline-arm64`. Для приложений берём ревизию из Git, для сценария — два файла из рабочей копии. Модули Go должны соответствовать этой же ревизии.
 
 ```bash
 root="$base/stand"
@@ -77,7 +77,7 @@ git archive HEAD -- backend 'ops/load/*.py' 'ops/load/*.yaml' \
 mkdir -p "$out/stand/ops/load/tinyasr"
 cp ops/load/presence_pilot.py "$out/stand/ops/load/"
 cp ops/load/tinyasr/contend.py "$out/stand/ops/load/tinyasr/"
-for svc in presence session inbox profile notifications chat-write chat-read file-delivery; do
+for svc in realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
     -trimpath -ldflags="-s -w" -o "$out/stand/backend/arm64/$svc" "./cmd/$svc"
 done

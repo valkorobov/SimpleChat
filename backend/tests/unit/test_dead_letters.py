@@ -204,10 +204,9 @@ async def test_batch_budget_exhaustion_falls_back_but_dependency_timeout_propaga
 @pytest.mark.parametrize(
     ("path", "responses", "expected_calls"),
     [
-        ("/internal/realtime/active", [503, 200], 2),
+        ("/internal/security-preview", [503, 200], 2),
         ("/internal/profiles", [502, 503], 2),
-        ("/internal/realtime/active", [403], 1),
-        ("/internal/realtime/consume", [503], 1),
+        ("/internal/security-preview", [403], 1),
         ("/internal/resolve", [503], 1),
     ],
 )

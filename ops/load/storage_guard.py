@@ -205,8 +205,8 @@ async def preflight(stack, guarded):
     for command in RESOURCES.values():
         if await inspect(stack, *command, "--filter", "name=sc-load-"):
             raise RuntimeError("Another disposable project exists on host")
-    stack.reference_state = await host_guard.state(stack) if guarded else None
     stack.storage_meta = meta = {"guarded": guarded, "cleaned": False, "cpu_count": os.cpu_count()}
+    stack.reference_state = await host_guard.state(stack) if guarded else None
     filesystems = {}
     if guarded:
         if platform.system() != "Linux":
@@ -348,6 +348,7 @@ async def verify_containers(stack, db):
         "profile",
         "inbox",
         "presence",
+        "realtime",
     ):
         if role in meta["images"]:
             digest = await stack.compose("exec", "-T", role, "sha256sum", "/usr/local/bin/" + role)

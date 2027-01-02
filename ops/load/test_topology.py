@@ -29,7 +29,7 @@ def routes(stack):
         services[service]["environment"] = {"POSTGRES_PASSWORD": stack.env["LOAD_DB_PASSWORD"]}
     admin = f"postgresql+asyncpg://simplechat:{stack.env['LOAD_DB_PASSWORD']}@db/simplechat"
     services["migrate"]["environment"]["SIMPLECHAT_DATABASE_URL"] = admin
-    for role, (name, login) in topology.clients(stack.session_mode).items():
+    for role, (name, login) in topology.clients().items():
         host = topology.destination(stack.storage_topology, name)
         driver = "postgresql+asyncpg" if role in {"identity", "chat", "media"} else "postgresql"
         key = stack.env[f"SIMPLECHAT_{login.upper()}_PASSWORD"]
@@ -101,6 +101,7 @@ class LayoutTests(unittest.TestCase):
         for mode in topology.BUDGETS:
             for session in ("go", "split"):
                 stack = fixture(mode, session=session)
+                self.assertIn("session", routes(stack))
                 topology.verify_routes(stack, routes(stack))
         stack = fixture()
         for name in (
@@ -148,7 +149,7 @@ class LayoutTests(unittest.TestCase):
         lines = "\n".join(
             f"{role} {env['environment']['SIMPLECHAT_DATABASE_URL'].split('@')[1]}"
             for role, env in routes(stack).items()
-            if role in topology.clients("go")
+            if role in topology.clients()
         )
         topology.verify_live_routes(stack, lines + "\nweb\nrealtime\napi\n")
         for bad in (

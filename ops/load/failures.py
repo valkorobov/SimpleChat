@@ -143,26 +143,7 @@ async def verify_rollback(stack, api, reader, profile, inbox):
     print("Profile and Inbox rollback and return to new owners passed", flush=True)
 
 
-@asynccontextmanager
-async def legacy_writer(stack, image):
-    # There must never be two owners of the visit database or the Redis leases.
-    await stack.compose("stop", "realtime")
-    await stack.compose("stop", "presence")
-    original = stack.command
-    stack.command = [*original, "-f", str(HERE / "legacy-realtime.yaml")]
-    stack.env["LOAD_LEGACY_REALTIME"] = image
-    try:
-        await stack.compose("up", "--wait", "-d", "--no-deps", "--force-recreate", "realtime")
-        yield
-    finally:
-        await stack.compose("stop", "realtime")
-        stack.command = original
-        del stack.env["LOAD_LEGACY_REALTIME"]
-        await stack.compose("start", "--wait", "presence")
-        await stack.compose("up", "--wait", "-d", "--no-deps", "--force-recreate", "realtime")
-
-
-async def outages(stack, db, data, tls, endpoint, legacy, legacy_inbox):
+async def outages(stack, db, data, tls, endpoint, legacy_inbox):
     headers, chats, _, members = data
     path = "/v1/chats/" + chats[1]
     sender = headers[200] | {"X-Membership-Id": str(members[1, 200])}
@@ -350,19 +331,6 @@ async def outages(stack, db, data, tls, endpoint, legacy, legacy_inbox):
             require((await read("/v1/presence", headers[200]))["items"] == online, "No recovery")
         print("Presence outage, live WSS, fresh pong and durable visit passed", flush=True)
 
-        if legacy:
-
-            async def verify_writer():
-                async with socket(presence=True) as ws:
-                    current = await read("/v1/presence", headers[200])
-                    require(current["items"] == online, "Wrong status after writer change")
-                    await wait_hint(ws, await send())
-
-            async with legacy_writer(stack, legacy):
-                await verify_writer()
-            await verify_writer()
-            print("Visit ownership returned to legacy Realtime and back to Presence", flush=True)
-
         files, _ = await seed_files(db, stack, api, data, sizes=(1,))
         attachment = files[1]
         async with socket() as ws:
@@ -540,7 +508,7 @@ asyncio.run(inspect())
     )
 
 
-async def main(legacy, fetch_wait_ms, inbox_mode, legacy_inbox):
+async def main(fetch_wait_ms, inbox_mode, legacy_inbox):
     async with environment(1.0, fetch_wait_ms=fetch_wait_ms, inbox_mode=inbox_mode) as (
         db,
         data,
@@ -548,7 +516,7 @@ async def main(legacy, fetch_wait_ms, inbox_mode, legacy_inbox):
         endpoint,
         stack,
     ):
-        await outages(stack, db, data, tls, endpoint, legacy, legacy_inbox)
+        await outages(stack, db, data, tls, endpoint, legacy_inbox)
         await alert(stack, initial=True)
         await poison(stack, db)
         await alert(stack)
@@ -562,11 +530,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     add_inbox_mode(parser)
     parser.add_argument("--fetch-wait-ms", type=int, choices=(500, 1000, 2000))
-    parser.add_argument("--legacy-realtime-image", help="Local pre-split backend image")
     parser.add_argument("--legacy-inbox-image", help="Local pre-snapshot-v2 image for Chat only")
     args = parser.parse_args()
-    asyncio.run(
-        main(
-            args.legacy_realtime_image, args.fetch_wait_ms, args.inbox_mode, args.legacy_inbox_image
-        )
-    )
+    asyncio.run(main(args.fetch_wait_ms, args.inbox_mode, args.legacy_inbox_image))

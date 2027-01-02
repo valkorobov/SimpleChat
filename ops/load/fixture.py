@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import socket
 import ssl
 import subprocess
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -192,6 +193,7 @@ class Stack:
         session_metrics.configure(self)
         reader = self.backend / "chat-read-go"
         self.presence_metadata = {}
+        self.realtime_probe = False
         if (owner := os.getenv("LOAD_PRESENCE_SESSION_OWNER")) is not None:
             if owner != "identity" and not (owner == "session" and self.session_mode == "go"):
                 raise ValueError("Invalid LOAD_PRESENCE_SESSION_OWNER for the active Session mode")
@@ -209,7 +211,8 @@ class Stack:
             if self.profile_owner not in {"profile", "identity"} or not self.profile_metadata:
                 raise ValueError("LOAD_PROFILE_OWNER must be profile or identity with Go Profile")
             resolver = os.getenv(
-                "LOAD_PROFILE_SESSION_OWNER", self.env.get("SIMPLECHAT_SESSION_OWNER", "identity")
+                "LOAD_PROFILE_SESSION_OWNER",
+                self.env.get("SIMPLECHAT_SESSION_OWNER", "identity"),
             )
             if resolver != "identity" and not (resolver == "session" and self.session_mode == "go"):
                 raise ValueError("Invalid LOAD_PROFILE_SESSION_OWNER for the active Session mode")
@@ -303,6 +306,27 @@ class Stack:
         )
         return {"impl": "go", "image": image, "source_sha256": source}
 
+    async def verify_realtime(self):
+        image = await self.verify_image("realtime")
+        directory = self.backend / "realtime-go"
+        source = source_digest(
+            [directory / "Dockerfile", *go_sources(directory, self.backend / "chat-read-go")],
+            self.backend,
+        )
+        await self.compose("exec", "-T", "realtime", "/usr/local/bin/realtime", "-check-active")
+        return {"impl": "go", "owner": "session", "image": image, "source_sha256": source}
+
+    async def restart_realtime(self):
+        from storage_guard import verify_project
+
+        verify_project(self)
+        if not self.realtime_probe or self.storage:
+            raise RuntimeError("Restart requires an isolated compatibility project")
+        await self.compose(
+            "up", "-d", "--wait", "--no-deps", "--no-build", "--force-recreate", "realtime"
+        )
+        self.realtime_metadata = await self.verify_realtime()
+
     async def verify_notifications_image(self):
         self.notifications_metadata["notifications_image"] = await self.verify_image(
             "notifications"
@@ -331,7 +355,12 @@ class Stack:
             await inspect(self, "inspect", "--format", "{{.Image}} {{.Path}}", container)
         ).split()
         expected = await inspect(
-            self, "image", "inspect", "--format", "{{.Id}}", f"{self.name}-{service}-go:local"
+            self,
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            f"{self.name}-{service}-go:local",
         )
         if image != expected or path != "/usr/local/bin/" + service:
             raise RuntimeError(f"Unexpected {service} implementation")
@@ -471,12 +500,32 @@ async def environment(
     storage_diagnostics=False,
     storage_topology=None,
     presence_probe=False,
+    realtime_probe=False,
+    realtime_browser=False,
     offline_arm64=False,
     transcription=False,
 ):
     stack = Stack(ratio, backend=backend)
     stack.storage = storage
     stack.transcription = transcription
+    stack.realtime_probe = realtime_probe
+    if realtime_probe:
+        if stack.session_mode != "go":
+            raise ValueError("Realtime probes require session counters")
+        stack.command += ["-f", str(HERE / "realtime-stats.yaml")]
+    if realtime_browser:
+        if not realtime_probe or storage or group_calls or backend != BACKEND:
+            raise ValueError("The browser test requires a local Realtime project")
+        # A browser sends the actual Origin. Pick a free port number before
+        # Compose renders the services and verify the binding after startup.
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        stack.env.update(
+            SIMPLECHAT_WEB_PORT=str(port),
+            SIMPLECHAT_WEB_ORIGIN=f"https://localhost:{port}",
+        )
+        stack.command += ["-f", str(HERE / "realtime-browser.yaml")]
     if transcription:
         if not (presence_probe and storage and guard_simplechat):
             raise ValueError("Transcription needs a guarded disposable load project")
@@ -490,7 +539,6 @@ async def environment(
         )
     if presence_probe:
         stack.command += ["-f", str(HERE / "presence-probe.yaml")]
-        stack.env["LOAD_PROBE_TOKEN"] = secrets.token_hex(32)
     stack.storage_diagnostics = storage_diagnostics
     if storage_topology is not None:
         if not storage or stack.read_mode != "both" or stack.session_mode not in ("go", "split"):
@@ -540,8 +588,8 @@ async def environment(
     print("Creating", stack.name, flush=True)
     async with AsyncExitStack() as lifetime:
         if offline_arm64:
-            if not (presence_probe and storage and guard_simplechat):
-                raise ValueError("Offline images require the guarded Presence pilot")
+            if not ((presence_probe or realtime_probe) and storage and guard_simplechat):
+                raise ValueError("Offline images require a guarded WSS pilot")
             from presence_arm64 import offline_builds
 
             lifetime.enter_context(offline_builds(stack))
@@ -554,11 +602,13 @@ async def environment(
         else:
             lifetime.push_async_callback(stack.compose, "down", "--volumes", "--rmi", "local")
         extra = ["collector", "prometheus"] if ratio is not None else []
-        if stack.session_mode == "go":
+        if stack.backend == BACKEND or (stack.backend / "realtime-go").exists():
             extra.append("session")
         if group_calls:
             extra.append("livekit")
         await stack.compose("up", "-d", "--wait", "--build", "web", *extra)
+        if realtime_probe:
+            stack.realtime_metadata = await stack.verify_realtime()
         if stack.backend == BACKEND or stack.read_mode != "off":
             await stack.verify_readers()
             await stack.verify_read_image()
@@ -582,6 +632,8 @@ async def environment(
         )
         tls = ssl.create_default_context(cadata=certificate + "\n")
         endpoint = f"localhost:{await stack.port('web', 8443)}"
+        if realtime_browser and "https://" + endpoint != stack.env["SIMPLECHAT_WEB_ORIGIN"]:
+            raise RuntimeError("Unexpected browser test origin")
         async with AsyncExitStack() as stack_db:
             ports = {service: await stack.port(service, 5432) for service in stack.pg_owners}
             stack.databases = {}
@@ -601,8 +653,10 @@ async def environment(
                 await storage_guard.verify_containers(stack, chat)
             if await identity.fetchval("SELECT EXISTS(SELECT FROM accounts)"):
                 raise RuntimeError("Expected an empty, disposable load database")
-            print("Seeding isolated project", flush=True)
-            data = await seed(identity, chat)
+            data = None
+            if not realtime_browser:
+                print("Seeding isolated project", flush=True)
+                data = await seed(identity, chat)
             yield chat, data, tls, endpoint, stack
 
 

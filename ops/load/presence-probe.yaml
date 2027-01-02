@@ -2,7 +2,5 @@
 services:
   realtime:
     environment:
-      LOAD_PROBE_TOKEN: ${LOAD_PROBE_TOKEN:?use presence_pilot.py}
-    command: ["python", "/tmp/presence_probe.py"]
-    volumes: ["../ops/load/presence_probe.py:/tmp/presence_probe.py:ro"]
+      SIMPLECHAT_REALTIME_STATS: "1"
     ports: ["127.0.0.1::8000"]

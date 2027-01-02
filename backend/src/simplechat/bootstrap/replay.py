@@ -6,16 +6,14 @@ import json
 import os
 
 from aiokafka import AIOKafkaConsumer, TopicPartition
-from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from simplechat.bootstrap import directory, media, realtime, transport
+from simplechat.bootstrap import directory, media, transport
 from simplechat.bootstrap.dead_letters import OWNERS, TOPIC, Letter, key_from_env
 from simplechat.bootstrap.settings import ROLES, database_url
 from simplechat.bootstrap.transport import Event, Handler, apply_once, decode_event
 from simplechat.shared import telemetry
-from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 
 REPLAY_GROUPS = {group for group, (owner, _) in OWNERS.items() if owner in ROLES}
 HANDLERS: dict[str, Handler] = {
@@ -25,18 +23,6 @@ HANDLERS: dict[str, Handler] = {
 
 
 async def apply(group: str, event: Event) -> None:
-    if group == "realtime.v1":
-        redis = Redis.from_url(
-            os.environ["SIMPLECHAT_REDIS_URL"],
-            socket_timeout=3,
-            socket_connect_timeout=2,
-            decode_responses=True,
-        )
-        try:
-            await realtime.forward(RedisRuntime(redis), event)
-        finally:
-            await redis.aclose()
-        return
     engine = create_async_engine(database_url(), hide_parameters=True)
     try:
         async with engine.connect() as conn:

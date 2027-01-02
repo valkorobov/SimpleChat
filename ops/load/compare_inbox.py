@@ -24,10 +24,13 @@ def fingerprint(raw, result, service):
     layers = stand["rootfs_sha256"]
     binaries = stand["binary_sha256"]
     source = result["source"]
-    session = result["session"] == "go"
+    session = result["session"] == "go" or bool(raw.get("session_image"))
     roles = {"chat-write", "chat-read", "file-delivery"}
     if session:
         roles.add("session")
+    # Pre-migration archives used the same backend image for both processes.
+    if "realtime" in images and images["realtime"] != images["identity"]:
+        roles.add("realtime")
     for name in ("inbox", "notifications", "profile", "presence"):
         if name in ("profile", "presence"):
             # The Profile comparison validates its own candidate. Older

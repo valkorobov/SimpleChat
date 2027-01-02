@@ -19,7 +19,8 @@ from simplechat.calls.infrastructure.livekit import GroupPolicy, LiveKit
 from simplechat.calls.infrastructure.redis import CallStore
 from simplechat.shared import telemetry
 from simplechat.shared.errors import AppError
-from simplechat.sync.infrastructure.notifications import CHANNEL
+
+CHANNEL = "simplechat_chat_changes"
 
 
 def _pool(url: str, limit: int) -> Redis:

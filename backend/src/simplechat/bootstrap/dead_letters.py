@@ -25,7 +25,6 @@ OWNERS = {
     "profile.directory.v1": ("profile", {"identity.events.v1"}),
     "chat.profiles.v1": ("chat", {"identity.events.v1"}),
     "chat-media": ("chat", {"media.events.v1"}),
-    "realtime.v1": ("realtime", {"identity.events.v1", "chat.events.v1"}),
     "media": ("media", {"media.commands.v1"}),
 }
 BACKOFF = (0.25, 1.0)
@@ -82,6 +81,7 @@ class Letter(BaseModel):
     def open(self, cipher: AESGCM, group: str, identifier: bytes) -> tuple[bytes, bytes]:
         if (
             self.source.group != group
+            or group not in OWNERS
             or self.source.topic not in OWNERS[group][1]
             or self.source.identifier() != identifier
         ):

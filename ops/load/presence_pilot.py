@@ -17,7 +17,6 @@ import session_metrics
 from compare_presence import metrics
 from fixture import environment
 from read_metrics import cpu_metrics, host_window, observers
-from run import summary
 from storage_probe import diskstats
 
 SERIES = {"scout": 1, "main": 6, "control": 3, "fast": 3}
@@ -86,13 +85,31 @@ async def request(phase, seconds=0, **kwargs):
     )
 
 
-async def probe_rpc(client):
-    response = await client.post("/internal/load/presence")
-    response.raise_for_status()
-    raw = response.json()
-    return raw["counts"] | {
-        "ms": {name: summary(values, scale=0.001) for name, values in raw["us"].items()}
-    }
+class PresenceProbe:
+    """Read allow-listed Go Realtime counters and return successive window deltas."""
+
+    fields = ("connect", "renew", "disconnect", "failed", "requested", "renewed")
+
+    def __init__(self, client):
+        self.client = client
+        self.previous = dict.fromkeys(self.fields, 0)
+
+    async def sample(self):
+        # A renewal increments requested before making the RPC. Try to avoid
+        # splitting one batch across two windows while it is in flight.
+        for attempt in range(6):
+            raw = (await self.client.get("/internal/stats")).raise_for_status().json()
+            if not isinstance(raw, dict):
+                raise RuntimeError("Invalid Realtime Presence counters")
+            row = {name: raw.get("presence_" + name) for name in self.fields}
+            if any(type(n) is not int or n < 0 for n in row.values()):
+                raise RuntimeError("Invalid Realtime Presence counters")
+            delta = session_metrics.delta(self.previous, row)
+            if delta["requested"] <= delta["renewed"] or delta["failed"] or attempt == 5:
+                break
+            await asyncio.sleep(0.02)
+        self.previous = row
+        return delta
 
 
 def rpc_errors(rpc):
@@ -121,15 +138,15 @@ def errors(result, phase, count, enabled):
             if result["states"] != expected:
                 problems["snapshots"] = 1
             if phase == "stable":
-                # Realtime checks the 10s deadline after its 2s session loop.
-                # Measure real confirmed cycles per socket, not an exact 10s timer.
+                # Check heartbeats per socket at the generator. Go reports
+                # confirmed renewals as an aggregate across all sockets.
                 turns = result["seconds"] // 12
                 confirmed = rpc.get("renewed", 0)
-                if rpc.get("distinct") != count or abs(confirmed - result["pongs"]) > count:
+                if result["distinct_ping"] != count or abs(confirmed - result["pongs"]) > count:
                     problems["unconfirmed"] = 1
-                if rpc.get("minimum_per_id", 0) < max(1, turns - 1):
+                if result["minimum_pongs"] < max(1, turns - 1):
                     problems["slow_heartbeat"] = 1
-                if rpc["ms"].get("connect"):
+                if rpc["connect"]:
                     problems["reregistered"] = 1
                 required = count * (result["seconds"] // 60)
                 if (
@@ -159,7 +176,7 @@ def errors(result, phase, count, enabled):
                     and value
                 ):
                     problems[key] = value
-        elif rpc["ms"] or result.get("pongs") or result.get("signals"):
+        elif any(rpc.values()) or result.get("pongs") or result.get("signals"):
             problems["legacy_heartbeat"] = 1
     return problems
 
@@ -188,7 +205,7 @@ async def measure(
         await request("prepare_large")
         await prepare_large(stack)
     start_db = await sample_db(conn)
-    between = await probe_rpc(probe)
+    between = await probe.sample()
     before, _ = await snapshot()
     io = diskstats()[disk]
     begin = monotonic()
@@ -215,7 +232,7 @@ async def measure(
     duration = monotonic() - begin
     io_result = io_delta(io, diskstats()[disk])
     end_db = await sample_db(conn)
-    rpc = await probe_rpc(probe)
+    rpc = await probe.sample()
     cpu = cpu_metrics(before, after, 0)
     result.update(
         duration_s=round(duration, 3),
@@ -297,11 +314,12 @@ async def benchmark(series, report):
         async with (
             httpx.AsyncClient(
                 base_url=f"http://127.0.0.1:{port}",
-                headers={"X-Probe": stack.env["LOAD_PROBE_TOKEN"]},
+                headers={"X-Internal-Token": stack.env["SIMPLECHAT_INTERNAL_TOKEN"]},
                 trust_env=False,
-            ) as probe,
+            ) as counters,
             observers(stack, memory_roles=("presence", "realtime")) as snapshot,
         ):
+            probe = PresenceProbe(counters)
 
             async def window(name, phase, seconds, **kwargs):
                 kwargs.setdefault("count", report["connections"])

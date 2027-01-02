@@ -1,9 +1,0 @@
-# Only for the offline rollback rehearsal in failures.py.
-services:
-  realtime:
-    image: ${LOAD_LEGACY_REALTIME:?use failures.py --legacy-realtime-image}
-    environment:
-      SIMPLECHAT_DATABASE_URL: postgresql+asyncpg://sc_realtime:${SIMPLECHAT_REALTIME_PASSWORD}@db/realtime_db
-    networks:
-      default:
-        aliases: [presence]

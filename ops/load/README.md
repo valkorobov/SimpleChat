@@ -4,7 +4,7 @@
 
 [run.py](run.py) воспроизводит нагрузку из [ADR-009.6](../../docs/adr/ADR-009-delivery.md#0096-измеримые-цели-и-сигналы-эксплуатации), [calls.py](calls.py) добавляет сигнализацию звонков, [reads.py](reads.py) сравнивает время чтения списка, поиска и скачивания, [failures.py](failures.py) проверяет поведение при отказах. Каждый из этих сценариев создаёт отдельный локальный проект Compose. Для [замеров в Chromium](#звонки-в-chromium) нужен заранее запущенный тестовый стенд. [Отчёт](REPORT.md) указывает состав стенда для каждого измерения.
 
-За шлюзом по умолчанию работают одиннадцать приложений. Chat Write и Chat используют общую `chat_db`. Identity, Chat, Media, Notifications, Profile и Inbox подключаются к своим базам. Presence использует прежнюю `realtime_db`. Realtime, Calls и File Delivery работают без SQL. Всего у стенда семь рабочих БД в одном кластере PostgreSQL, Kafka, Redis и MinIO. Распределение запросов описано в [плане сервисов](../../docs/backend-services-plan.md#владельцы-публичных-операций).
+За шлюзом по умолчанию работают двенадцать приложений. Session и Identity используют общую `identity_db`. Chat Write и Chat используют общую `chat_db`. Identity, Chat, Media, Notifications, Profile и Inbox подключаются к своим базам. Presence использует прежнюю `realtime_db`. Realtime, Calls и File Delivery работают без SQL. Всего у стенда семь рабочих БД в одном кластере PostgreSQL, Kafka, Redis и MinIO. Распределение запросов описано в [плане сервисов](../../docs/backend-services-plan.md#владельцы-публичных-операций).
 
 [Интеграционный тест TinyASR](tinyasr/README.md#проверка-интеграции-с-simplechat) проходит через API Chat, очередь и File Delivery. [Результаты шести пар](REPORT.md#расшифровка-в-simplechat-на-raspberry-pi-4b).
 
@@ -528,6 +528,81 @@ backend/.venv/bin/python ops/load/compare_topology.py --background "$results/qui
 
 В `comparisons` каждая пара указывает изменение второй стороны относительно первой. Для памяти это МиБ, для долей процентные пункты, для остальных показателей проценты. Сводка сохраняет медиану и диапазон изменений внутри блоков. Диагностические окна исключены из сравнения скорости. В контрольном окне при HTTP 5xx от Inbox поле `list_failures` содержит только название внутренней операции, последнюю стадию, исход, статус и длительности. Если шлюз не получил ответ Inbox, источник остаётся неизвестным.
 
+## Сравнение Realtime на Raspberry Pi
+
+[План](../../docs/realtime-go-plan.md) · [Результаты](REPORT.md#realtime-на-go) · [Переключение](../../docs/backend-migration.md#realtime-на-go)
+
+Новые запуски используют Go Realtime и проверку `active` через Go Session. Одноразовые билеты погашает Identity. В этом сценарии HTTP-трафик также идёт через Session, включая Inbox v1 в режиме `combined`. Identity и Session делят пул 7/8. В [архиве](realtime-go-results.json) эта конфигурация обозначена C.
+
+**Сетевые проверки на Mac.** Нужны Docker Compose, Go из `backend/realtime-go/go.mod`, Node.js и окружение Python из `backend/.venv`. Запускайте по одному стенду из корня репозитория.
+
+```bash
+py=backend/.venv/bin/python
+"$py" ops/load/realtime_check.py --restart --failures
+"$py" ops/load/realtime_replicas.py
+```
+
+Первая команда проверяет протоколы Web и iOS, выдачу билета и отзыв сессии, события, восстановление после перезапуска, DLQ и отказ зависимостей. Вторая проверяет доставку на две реплики за Caddy и использует прямой локальный порт, чтобы выбрать вторую реплику.
+
+**Два профиля Chromium.** Откройте корень проекта, один раз выполните `(cd client && pnpm install --frozen-lockfile && pnpm run build:web && pnpm exec playwright install chromium)`, затем `backend/.venv/bin/python ops/load/realtime_browser.py`. В отдельном стенде с доступом на чтение к `client/dist` проверяются четыре перезапуска Realtime, новые билеты, маршрут проверок, отправка при выключенном Realtime, восстановление чата и черновика, отсутствие дублей. При обычном запуске e2e тест перезапуска пропускается.
+
+**Восстановление и диагностика на Mac.** Для отдельной проверки одновременного обрыва 300 клиентских транспортов выполните `backend/.venv/bin/python ops/load/realtime_reconnect.py --output /tmp/reconnect-mac.json` с новым именем файла. Для локального профиля планировщика, сборки мусора и CPU без сети используйте `backend/.venv/bin/python -Bu ops/load/realtime_diagnostics.py`. Эти запуски не входят в серии на Pi.
+
+**Подготовка Pi.** В [январском эксперименте](REPORT.md#остановка-серии-и-состояние-pi) во время нагрузки два рабочих контейнера пропустили три проверки здоровья подряд. Для следующих сравнений предпочтителен отдельный хост с тестовой копией `simplechat`. В пилоте Realtime защита теперь прерывает запуск при первой обнаруженной неуспешной проверке рабочего контейнера. Если она сработала, проверьте состояние установки и выясните причину до новой серии.
+
+Нужны Docker Compose, доступ к PSS из `smaps_rollup`, свободное место под изолированный проект, Python с зависимостями backend и работающий проект `simplechat`. Запускайте генератор на Mac. Путь к Python на Pi можно изменить. Доступ к секретам действующей установки не нужен.
+
+```bash
+set -eo pipefail
+root=$(ssh raspberry-global 'mktemp -d "$HOME/.local/share/simplechat/realtime-go.XXXXXXXX"')
+git ls-files --cached --others --exclude-standard -z -- backend/ 'ops/load/*.py' 'ops/load/*.yaml' \
+  ops/file-delivery-probe.compose.yaml contracts/openapi.json client/Caddyfile |
+  rsync -raz --from0 --files-from=- --exclude='.env*' --exclude='*.key' --exclude='*.pem' --exclude='*.p8' \
+  ./ "raspberry-global:$root/"
+out=$(mktemp -d)
+py=backend/.venv/bin/python
+pilot=("$py" -u ops/load/realtime_pilot.py --ssh raspberry-global --root "$root"
+  --python /home/v.korobov/projects/SimpleChat/backend/.venv/bin/python --output-dir "$out/results")
+```
+
+**Вариант с локальными базовыми образами** повторяет [сборку пилота](presence_arm64.py) на Linux arm64. На Pi должны быть доступны `simplechat-backend:b8220bd`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и образы инфраструктуры. В роли базового Python-образа нужна сборка с совпадающими зависимостями. При обычной сборке с доступом к реестру пропустите этот блок. Выбранный способ сохраняйте на всю серию.
+
+```bash
+mkdir -p "$out/arm64"
+for svc in realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
+    -trimpath -ldflags="-s -w" -o "$out/arm64/$svc" "./cmd/$svc"
+done
+cp -R backend/.venv/lib/python3.13/site-packages/sniffio "$out/arm64/"
+rsync -raz --exclude='__pycache__' "$out/arm64/" "raspberry-global:$root/backend/arm64/"
+pilot+=(--offline-arm64)
+```
+
+**Выбор нагрузки.** Каждый запуск создаёт отдельный `sc-load-*` с общей инсталляцией PostgreSQL, 1 000 синтетических пользователей, группой из 200 участников со 100 000 сообщений и 50 личными парами. Генератор обращается к Caddy через SSH с проверкой TLS. В конце проверяются число строк, удаление ресурсов и неизменность рабочей установки.
+
+```bash
+"${pilot[@]}" --series scout --record-errors
+"${pilot[@]}" --series legacy --record-errors
+```
+
+Первая команда выполняет ступени 50 → 100 → 300 WSS со статусами и смешанной нагрузкой 5 сообщений/с. Вторая проверяет соединения без статусов. При потере соединения последующие окна этой попытки пропускаются. С `--record-errors` оставшиеся блоки запускаются после ошибок нагрузки, итоговый код при ошибках ненулевой. При срабатывании защиты хоста или незавершённой очистке серия останавливается независимо от флага. Разберите причину перед повтором. Сохраняйте исходные файлы, для повтора задавайте новую директорию `--output-dir`.
+
+Основная серия и серия с частотой 10 сообщений/с выполняют по шесть запусков. Для одного запуска задайте `--block` от 1 до 6. Для проверки одновременного переподключения с новыми билетами используйте `--series reconnect`. Сокращённый сценарий с 102 WSS оставляет двух подключённых участников в группе.
+
+```bash
+"${pilot[@]}" --series main --block 1
+"${pilot[@]}" --series main --connections 102 --block 1
+"${pilot[@]}" --series fast --block 1
+"${pilot[@]}" --series reconnect
+```
+
+**Обработка.** Время до `hint` измеряется до первого достаточного курсора на втором экране. `hint_all` учитывает всех подключённых адресатов, включая отправителя. `display` означает получение сообщения через HTTP. `read_wait` отделяет ожидание старта чтения от длительности запроса `read_http`. Валидация сверяет сборки, маршруты, фактическое число WSS, объём работы и ошибки окон. Для текущей сборки выводятся абсолютные значения, для исторических пар можно увидеть изменение метрик. Для ошибок списка дополнительно сохраняются разрешённые поля диагностического заголовка Inbox, включая этап, результат и длительность запроса.
+
+```bash
+"$py" ops/load/compare_realtime.py "$out/results" --archive "$out/realtime-go-results.json" > "$out/changes.json"
+"$py" ops/load/compare_realtime.py ops/load/realtime-go-results.json
+```
+
 ## Сравнение Presence на Raspberry Pi
 
 [План](../../docs/presence-go-plan.md) · [Переключение и откат](../../docs/backend-migration.md#presence-на-go) · [Результаты](REPORT.md#presence-на-go)
@@ -584,11 +659,11 @@ backend/.venv/bin/python ops/load/compare_presence.py \
 
 В `comparison` входят пары окон без ошибок с обеих сторон. В `including_failed_windows` остаются и окна с ошибками сокращённой серии. Для каждой метрики `delta` и `range` дают медиану и границы абсолютных разностей B − A, `delta_pct` — медиану относительных изменений внутри пар. В `attempts` сохранены отдельные попытки вне сравнения.
 
-**Сборка при недоступности реестра.** В этом случае можно добавить `--offline-arm64` к аргументам `pilot`. [Конфигурация пилота](presence_arm64.py) требует локальных слоёв `simplechat-backend:1647648`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и инфраструктурных образов нужной версии. Используйте её только для совместимой версии зависимостей. Временный образ читает текущие исходники через `PYTHONPATH`, получает текущие миграции и `sniffio` 1.3.1. Для одноразовой инициализации Kafka ограничена компиляция JVM. До запуска серии соберите и передайте бинарники из той же ревизии
+**Сборка при недоступности реестра.** В этом случае можно добавить `--offline-arm64` к аргументам `pilot`. [Конфигурация пилота](presence_arm64.py) требует локальных слоёв `simplechat-backend:b8220bd`, `simplechat-file-delivery-go:local`, `simplechat-minio:latest`, `simplechat-storage-init:latest` и инфраструктурных образов нужной версии. Используйте её только для совместимой версии зависимостей. Временный образ читает текущие исходники через `PYTHONPATH`, получает текущие миграции и `sniffio` 1.3.1. Для одноразовой инициализации Kafka ограничена компиляция JVM. До запуска серии соберите и передайте бинарники из той же ревизии
 
 ```bash
 mkdir -p "$out/arm64"
-for svc in presence session inbox profile notifications chat-write chat-read file-delivery; do
+for svc in realtime presence session inbox profile notifications chat-write chat-read file-delivery; do
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C "backend/$svc-go" build -mod=readonly \
     -trimpath -ldflags="-s -w" -o "$out/arm64/$svc" "./cmd/$svc" || break
 done
@@ -703,9 +778,9 @@ done
 
 [План](../../docs/session-go-plan.md) · [Режимы и откат](../../docs/backend-migration.md#session) · [Результаты Pi 4B](REPORT.md#session-на-go)
 
-В пилоте `LOAD_SESSION=split` означает два RPC к Identity (A), `combined` — один RPC к Identity (B), `go` — внутренний Go Session (C). Выбор относится только к одноразовому проекту. Режимы B и C совмещают проверку сессии и получение системного превью при чтении списка.
+В пилоте `LOAD_SESSION=split` означает два RPC к Identity (A), `combined` — один RPC к Identity (B), `go` — внутренний Go Session (C). Выбор касается HTTP в одноразовом проекте. Во всех трёх случаях WebSocket проверяет Go Session. Режимы B и C совмещают проверку сессии и получение системного превью при чтении списка.
 
-Перед запуском проверьте `backend/.venv/bin/python ops/load/session_check.py` на MacBook. Для Pi подготовьте в отдельном каталоге ту же ревизию с зависимостями генератора и доступом к Docker. Все четыре Go-сервиса нужно собирать из выбранной ревизии. Ключ `--python` в `remote_load.py` позволяет указать абсолютный путь к подготовленному Python на Pi. Рабочий проект `simplechat` должен быть запущен и исправен. Генератор запускается на MacBook. Не запускайте другие стенды одновременно.
+Перед запуском проверьте `backend/.venv/bin/python ops/load/session_check.py` на MacBook. Для Pi подготовьте в отдельном каталоге ту же ревизию с зависимостями генератора и доступом к Docker. Все Go-сервисы нужно собирать из выбранной ревизии. Ключ `--python` в `remote_load.py` позволяет указать абсолютный путь к подготовленному Python на Pi. Рабочий проект `simplechat` должен быть запущен и исправен. Генератор запускается на MacBook. Не запускайте другие стенды одновременно.
 
 ```sh
 export PI_TEST_ROOT=/path/to/isolated/SimpleChat
@@ -948,15 +1023,6 @@ uv run --project backend --locked python ops/load/compare_delivery.py --smoke \
 ```sh
 backend/.venv/bin/python ops/load/failures.py
 ```
-
-Для проверки передачи `realtime_db` старому Realtime и обратно подготовьте локальный образ последней сборки с совмещёнными ролями. В корне репозитория выполните
-
-```sh
-git archive de5f92f:backend | docker build -t simplechat-test-realtime:de5f92f -
-backend/.venv/bin/python ops/load/failures.py --legacy-realtime-image simplechat-test-realtime:de5f92f
-```
-
-[Тестовое переопределение Compose](legacy-realtime.yaml) даёт прежнему процессу алиас `presence` только после остановки обоих новых приложений. До и после возврата сценарий проверяет статус через шлюз и доставку по WebSocket. Между сменами владельца не меняются ни база, ни ключи Redis, ни смещения Kafka.
 
 Сценарий останавливает Notifications, Kafka и Redis, проверяет сохранение в outbox, повторную доставку, сверку по HTTP и переподключение WSS. Для сравнения доступен `--fetch-wait-ms 500|1000|2000`. Первый замер восстановления идёт от команды запуска брокера до получения подсказки WSS с учётом ожидания готовности в Compose. Второй — от команды запуска Notifications до подтверждения конкретной команды в `service_inbox` с шагом проверки 0,5 с. Внешней отправки push нет. Затем сценарий поочерёдно останавливает Presence, Profile, File Delivery и Inbox и проверяет получение сообщений. При остановленном File Delivery скрипт также проверяет доступность списка и истории. После перезапуска сверяет длину и контрольную сумму вложения размером 1 МиБ. После восстановления Presence ждёт нового подтверждения визита. Блокировки таблиц Profile и Inbox имитируют медленную БД. При недоступности Chat выдача списка должна завершаться с `503`.
 

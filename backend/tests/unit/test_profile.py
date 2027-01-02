@@ -6,11 +6,10 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from simplechat.bootstrap import dead_letters, profile, realtime, replay, transport
+from simplechat.bootstrap import dead_letters, profile, replay, transport
 from simplechat.bootstrap import directory as chat
 from simplechat.identity.application.ports.inbound import PublishedProfile
 from simplechat.shared.errors import AppError
-from simplechat.sync.domain import UserChange
 
 CARD = PublishedProfile(UUID(int=1), "alice", "Alice", 3)
 
@@ -34,17 +33,6 @@ def test_chat_rejects_an_invalid_profile_version():
     )
     with pytest.raises(dead_letters.InvalidRecord):
         profile.record(event)
-
-
-async def test_realtime_only_invalidates_the_owner_on_a_profile_update():
-    runtime = AsyncMock()
-    event = transport.Event(
-        uuid4(), "identity.events.v1", CARD.account_id, "profile.changed", {}, datetime.now(UTC)
-    )
-    await realtime.forward(runtime, replace(event, payload={"profile_version": 1}))
-    runtime.publish.assert_not_awaited()
-    await realtime.forward(runtime, replace(event, payload={"profile_version": 2}))
-    runtime.publish.assert_awaited_once_with(UserChange(CARD.account_id))
 
 
 async def test_manual_replay_opens_pool_and_reuses_versioned_consumer(monkeypatch):

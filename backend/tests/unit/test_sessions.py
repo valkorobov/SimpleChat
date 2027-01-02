@@ -176,11 +176,3 @@ class TestSessionService(IsolatedAsyncioTestCase):
             ACCOUNT, "refresh_reuse", NOW, SESSION_ID, replace(SESSION.device, ip="192.0.2.2")
         )
         self.store.rotate.assert_not_awaited()
-
-    async def test_socket_grant_expires_on_generation_change_and_revocation(self) -> None:
-        self.store.find.return_value = SESSION
-        self.assertTrue(await self.service.active(ACCOUNT, SESSION_ID, 3))
-        self.assertFalse(await self.service.active(ACCOUNT, SESSION_ID, 2))
-        self.assertFalse(await self.service.active(OTHER, SESSION_ID, 3))
-        self.store.find.return_value = replace(SESSION, revoked_at=NOW)
-        self.assertFalse(await self.service.active(ACCOUNT, SESSION_ID, 3))

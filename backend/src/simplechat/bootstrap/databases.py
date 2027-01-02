@@ -248,6 +248,7 @@ async def _schema(conn: asyncpg.Connection, name: str, existing: bool) -> None:
 
 
 async def _login(conn: asyncpg.Connection, name: str, db: str, role: str, password: str) -> None:
+    require(re.fullmatch("[0-9a-f]{64}", password), f"Invalid login configuration for {role}")
     privileged = await conn.fetchval(
         """
         SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
@@ -279,20 +280,13 @@ async def _grant(conn: asyncpg.Connection, name: str) -> None:
         await conn.execute(f"GRANT SELECT, INSERT ON service_inbox TO {role}")
 
 
-async def _revoke_session(conn: asyncpg.Connection) -> None:
+async def _grant_session(conn: asyncpg.Connection, password: str) -> None:
+    await _login(conn, "identity", "identity_db", "sc_session", password)
     await conn.execute("""
         REVOKE ALL ON DATABASE identity_db FROM sc_session;
         REVOKE ALL ON SCHEMA public FROM sc_session;
         REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sc_session;
         REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM sc_session;
-    """)
-
-
-async def _grant_session(conn: asyncpg.Connection, password: str) -> None:
-    require(re.fullmatch("[0-9a-f]{64}", password), "Invalid SIMPLECHAT_SESSION_PASSWORD")
-    await _login(conn, "identity", "identity_db", "sc_session", password)
-    await _revoke_session(conn)
-    await conn.execute("""
         ALTER ROLE sc_session LOGIN;
         GRANT CONNECT ON DATABASE identity_db TO sc_session;
         GRANT USAGE ON SCHEMA public TO sc_session;
@@ -304,21 +298,6 @@ async def _grant_session(conn: asyncpg.Connection, password: str) -> None:
         GRANT SELECT (account_id,last_read_id) ON security_preferences TO sc_session;
     """)
     require(await conn.fetchval(SESSION_GRANTS.read_text()), "Unexpected grants for sc_session")
-
-
-async def retire_session() -> None:
-    """Run after switching all clients back to Identity and draining the Go service."""
-    async with connect("identity_db") as conn, conn.transaction():
-        if not await conn.fetchval("SELECT to_regrole('sc_session') IS NOT NULL"):
-            return
-        require(
-            not await conn.fetchval(
-                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='sc_session')"
-            ),
-            "Stop Session before retiring its login",
-        )
-        await conn.execute("ALTER ROLE sc_session NOLOGIN PASSWORD NULL")
-        await _revoke_session(conn)
 
 
 async def _grant_chat_read(conn: asyncpg.Connection, password: str) -> None:
@@ -451,10 +430,17 @@ async def migrate(
     require(not (service and (split or restore)), "Cutover requires all databases")
     names = [service] if service else list(TABLES)
     writer_password = os.getenv("SIMPLECHAT_CHAT_WRITE_PASSWORD", "")
+    session_password = os.getenv("SIMPLECHAT_SESSION_PASSWORD", "")
     if "chat" in names:
         require(
             re.fullmatch("[0-9a-f]{64}", writer_password),
             "Set SIMPLECHAT_CHAT_WRITE_PASSWORD to 32 random bytes encoded as hex",
+        )
+    # Realtime always uses Session, independently of the HTTP session owner.
+    if "identity" in names:
+        require(
+            re.fullmatch("[0-9a-f]{64}", session_password),
+            "Set SIMPLECHAT_SESSION_PASSWORD to 32 random bytes encoded as hex",
         )
     async with connect() as admin:
         require(
@@ -487,9 +473,6 @@ async def migrate(
         require(not split or (legacy and not registered), "Expected an unsplit source database")
         require(not restore or (not legacy and not registered), "Restore requires a fresh cluster")
         reader_password = os.getenv("SIMPLECHAT_CHAT_READ_PASSWORD") if "chat" in names else None
-        session_owner = os.getenv("SIMPLECHAT_SESSION_OWNER", "identity")
-        require(session_owner in {"identity", "session"}, "Invalid SIMPLECHAT_SESSION_OWNER")
-        use_session = "identity" in names and session_owner == "session"
         if reader_password:
             require(
                 re.fullmatch("[0-9a-f]{64}", reader_password),
@@ -528,8 +511,8 @@ async def migrate(
                     if restore:
                         await conn.execute(f"COMMENT ON DATABASE {name}_db IS 'SimpleChat/{name}'")
                     await _grant(conn, name)
-                    if name == "identity" and use_session:
-                        await _grant_session(conn, os.getenv("SIMPLECHAT_SESSION_PASSWORD", ""))
+                    if name == "identity":
+                        await _grant_session(conn, session_password)
                     if name == "chat" and reader_password:
                         await _grant_chat_read(conn, reader_password)
                     if name == "chat":
@@ -542,7 +525,7 @@ async def migrate(
             # Do not publish the cluster marker before every service transaction commits.
             await admin.execute("REVOKE CONNECT ON DATABASE simplechat FROM PUBLIC")
             logins = {f"sc_{name}": name for name in names}
-            if use_session:
+            if "identity" in names:
                 logins["sc_session"] = "identity"
             if reader_password:
                 logins["sc_chat_read"] = "chat"
@@ -573,15 +556,9 @@ def main() -> None:
         "--restore", action="store_true", help="Adopt verified databases on a fresh restore cluster"
     )
     mode.add_argument("--service", choices=sorted(TABLES), help="Upgrade only this database")
-    mode.add_argument(
-        "--retire-session", action="store_true", help="Disable the drained Session login"
-    )
     options = parser.parse_args()
     try:
-        if options.retire_session:
-            asyncio.run(retire_session())
-        else:
-            asyncio.run(migrate(options.service, split=options.split, restore=options.restore))
+        asyncio.run(migrate(options.service, split=options.split, restore=options.restore))
     except (asyncpg.PostgresError, ExceptionGroup) as error:
         # Database exceptions can carry real rows, SQL and credentials.
         raise SystemExit(

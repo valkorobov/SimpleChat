@@ -6,10 +6,9 @@ import os
 import httpx
 from redis.exceptions import RedisError
 
-from simplechat.bootstrap.call_runtime import _pool
+from simplechat.bootstrap.call_runtime import CHANNEL, _pool
 from simplechat.calls.infrastructure.groups import Rooms
 from simplechat.calls.infrastructure.livekit import GroupPolicy, LiveKit
-from simplechat.sync.infrastructure.notifications import CHANNEL
 
 
 async def main() -> None:

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 
 def overlay(worker=None):
-    python = """FROM simplechat-backend:1647648
+    python = """FROM simplechat-backend:b8220bd
 COPY src /app/src
 COPY arm64/sniffio /app/src/sniffio
 ENV PYTHONPATH=/app/src
@@ -27,6 +27,7 @@ COPY session-go/internal/server/grants.sql /app/session-go/internal/server/grant
         "chat-read",
         "chat-write",
         "session",
+        "realtime",
         "notifications",
         "inbox",
         "profile",

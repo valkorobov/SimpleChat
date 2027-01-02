@@ -83,6 +83,7 @@ def test_each_operation_has_exactly_one_default_owner() -> None:
     assert set(combined["/v1/calls/{call_id}/presented"]) == {"post"}
     assert route_owner("POST", "/internal/web-push/ring") is None
     assert route_owner("POST", "/internal/calls/web-push-claim") is None
+    assert "realtime" not in ROLES
     assert route_owner("GET", "/v1/events") == "realtime"
     assert route_owner("GET", "/v1/calls/signal") == "calls"
     assert route_owner("POST", "/v1/calls") == "calls"
@@ -284,6 +285,7 @@ async def test_chat_read_rejects_duplicate_credentials_and_cannot_handle_writes(
         "profile",
         "inbox",
         "presence",
+        "realtime",
     ],
 )
 def test_invalid_role_never_exposes_a_combined_api(
@@ -321,8 +323,8 @@ def test_only_identity_requires_the_refresh_key(monkeypatch: pytest.MonkeyPatch)
     for role in ROLES:
         config = Settings.from_env(role)
         assert bool(config.refresh_key) == (role == "identity")
-        assert bool(config.redis_url) == (role in {"realtime", "calls"})
-        assert bool(config.database_url) == (role not in {"realtime", "calls"})
+        assert bool(config.redis_url) == (role == "calls")
+        assert bool(config.database_url) == (role != "calls")
 
 
 @pytest.mark.parametrize(

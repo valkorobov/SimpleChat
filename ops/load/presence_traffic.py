@@ -136,6 +136,9 @@ class PresenceTraffic(Load):
                     self.message_arrived.set()
                 self.cursor[i] = int(page["next_after"])
 
+    def received(self, tab, item):
+        """Optional timing hook. Never retain a payload or credential."""
+
     async def listen(self, tab):
         async with asyncio.TaskGroup() as jobs:
             workers = [jobs.create_task(self.sync_messages(tab))]
@@ -144,6 +147,7 @@ class PresenceTraffic(Load):
             try:
                 async for frame in tab.ws:
                     item = json.loads(frame)
+                    self.received(tab, item)
                     if item["type"] == "ping":
                         if not self.presence:
                             self.errors["unexpected_ping"] += 1
@@ -194,12 +198,14 @@ class PresenceTraffic(Load):
         ticket = await self.api(user, "/sessions/ws-tickets", method="POST", label="ticket")
         if not ticket:
             raise RuntimeError("Missing ticket")
+        handshake = clock()
         ws = await websockets.connect(
             "wss://" + self.endpoint + "/v1/events" + ("?presence=1" if self.presence else ""),
             ssl=self.tls,
             additional_headers={"X-SimpleChat-Client": "ios"},
             proxy=None,
         )
+        self.metrics["upgrade"].append(clock() - handshake)
         try:
             await ws.send(json.dumps({"ticket": ticket["ticket"]}))
             async with asyncio.timeout(10):
@@ -377,6 +383,8 @@ class PresenceTraffic(Load):
             "generator_seconds": round(process_time() - cpu, 6),
             "wss": len(self.tabs),
             "pongs": sum(self.pulses.values()),
+            "distinct_ping": len(self.primary.keys() & self.pulses.keys()),
+            "minimum_pongs": min((self.pulses[user] for user in self.primary), default=0),
             "signals": sum(self.signals.values()),
             "read_reasons": dict(self.read_reasons),
             "states": dict(Counter(self.states.values())),

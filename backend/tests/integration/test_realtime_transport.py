@@ -1,22 +1,19 @@
 """Use separate Redis names and channels even when test processes share a server."""
 
 import asyncio
+import json
 import os
-from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from simplechat.bootstrap.realtime import RemotePresence, forward
-from simplechat.bootstrap.transport import Event
-from simplechat.sync.application.ports.outbound import ResyncRequired
-from simplechat.sync.domain import ChatChange, PresenceChange, UserChange
-from simplechat.sync.infrastructure.redis_runtime import RedisRuntime
 from tests.integration import test_api
+from tests.integration.go_service import PresenceRPC
+from tests.integration.test_groups import account
+from tests.integration.test_presence import online
 
 api = test_api.api
 admin = test_api.admin
@@ -28,33 +25,30 @@ pytestmark = [
 ]
 
 
-async def test_kafka_hint_reaches_every_replica_but_personal_signals_are_targeted() -> None:
-    async with Redis.from_url(os.environ["SIMPLECHAT_TEST_REDIS_URL"], decode_responses=True) as db:
-        channel = f"test:{uuid4()}"
-        left, right = RedisRuntime(db, channel), RedisRuntime(db, channel)
-        actor, peer, chat = uuid4(), uuid4(), uuid4()
-        try:
-            async with asyncio.timeout(5):
-                await asyncio.gather(left.start(), right.start())
-                with left.subscribe(actor) as a, right.subscribe(peer) as b:
-                    now = datetime.now(UTC)
-                    await forward(
-                        left,
-                        Event(uuid4(), "identity.events.v1", actor, "session.revoked", {}, now),
-                    )
-                    await db.publish(channel, f"presence:{peer}")
-                    await forward(
-                        left,
-                        Event(uuid4(), "chat.events.v1", chat, "chat.changed", {"seq": 7}, now),
-                    )
-                    assert await a.get() == UserChange(actor)
-                    assert await b.get() == PresenceChange(peer)
-                    assert await a.get() == await b.get() == ChatChange(chat, 7)
-                    await left.stop()
-                    with pytest.raises(ResyncRequired):
-                        await a.get()
-        finally:
-            await asyncio.gather(left.stop(), right.stop())
+users = test_api.users
+
+
+async def test_redis_hints_reach_every_replica_but_personal_signals_are_targeted(app, api, users):
+    alice, bob = users
+    chat = await test_api.open_direct(api, alice, bob)
+    channel = app.prefix + "channel"
+    async with (
+        app.second_realtime() as second,
+        online(app, api, alice) as a,
+        online(second, api, bob) as b,
+    ):
+        await app.redis.publish(channel, "user:" + account(alice))
+        await app.redis.publish(channel, "presence:" + account(bob))
+        await app.redis.publish(channel, f"{chat['chat_id']}:7")
+        assert json.loads((await a.get())["text"]) == {"type": "user.changed", "v": 1}
+        assert json.loads((await b.get())["text"]) == {"type": "presence.changed", "v": 1}
+        for queue in (a, b):
+            assert json.loads((await queue.get())["text"]) == {
+                "type": "chat.changed",
+                "v": 1,
+                "chat_id": chat["chat_id"],
+                "last_event_seq": "7",
+            }
 
 
 async def test_concurrent_leases_and_durable_last_seen(
@@ -62,7 +56,7 @@ async def test_concurrent_leases_and_durable_last_seen(
 ) -> None:
     account = UUID(admin["profile"]["account_id"])
     first, second = uuid4(), uuid4()
-    service = RemotePresence()
+    service = PresenceRPC(app)
     assert all(await asyncio.gather(*(service.connect(account, sid) for sid in (first, second))))
     assert 0 < await app.redis.ttl(f"{app.prefix}socket:{first}") <= 30
     assert await service.renew({first, second, uuid4()}) == {first, second}

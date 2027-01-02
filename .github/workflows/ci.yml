@@ -35,6 +35,8 @@ jobs:
             binary: notifications
           - service: Profile
             binary: profile
+          - service: Realtime
+            binary: realtime
           - service: Presence
             binary: presence
     runs-on: ubuntu-24.04
@@ -133,6 +135,10 @@ jobs:
           CGO_ENABLED=0 go -C profile-go build -mod=readonly -o "$RUNNER_TEMP/profile" ./cmd/profile
           CGO_ENABLED=0 go -C inbox-go build -mod=readonly -o "$RUNNER_TEMP/inbox" ./cmd/inbox
           CGO_ENABLED=0 go -C presence-go build -mod=readonly -o "$RUNNER_TEMP/presence" ./cmd/presence
+          CGO_ENABLED=0 go -C session-go build -mod=readonly -o "$RUNNER_TEMP/session" ./cmd/session
+          CGO_ENABLED=0 go -C realtime-go build -mod=readonly -o "$RUNNER_TEMP/realtime" ./cmd/realtime
+          echo "SIMPLECHAT_TEST_REALTIME_GO=$RUNNER_TEMP/realtime" >> "$GITHUB_ENV"
+          echo "SIMPLECHAT_TEST_WSS_SESSION_GO=$RUNNER_TEMP/session" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_PRESENCE_GO=$RUNNER_TEMP/presence" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_INBOX_GO=$RUNNER_TEMP/inbox" >> "$GITHUB_ENV"
           echo "SIMPLECHAT_TEST_PROFILE_GO=$RUNNER_TEMP/profile" >> "$GITHUB_ENV"
@@ -177,7 +183,6 @@ jobs:
           SIMPLECHAT_TEST_CHAT_READ_GO: ${{ runner.temp }}/chat-read
         run: |
           SIMPLECHAT_TEST_SESSION_POSTGRES=1 go -C session-go test -race -count=1 ./internal/server
-          CGO_ENABLED=0 go -C session-go build -mod=readonly -o "$RUNNER_TEMP/session" ./cmd/session
           SIMPLECHAT_TEST_INBOX_COMBINED=1 pytest -q -rs --tb=no tests/integration/test_session_service.py
           SIMPLECHAT_TEST_SESSION_GO="$RUNNER_TEMP/session" pytest -q -rs --tb=no \
             tests/integration/test_session_service.py tests/integration/test_api.py \
@@ -195,7 +200,6 @@ jobs:
             --junitxml="$RUNNER_TEMP/pytest.xml"
       - name: Upgrade the legacy database, split it and rerun service migrations
         run: |
-          export SIMPLECHAT_SESSION_OWNER=session
           for owner in IDENTITY SESSION CHAT CHAT_WRITE MEDIA NOTIFICATIONS REALTIME PROFILE INBOX; do
             export "SIMPLECHAT_${owner}_PASSWORD=$(openssl rand -hex 32)"
           done
@@ -317,6 +321,7 @@ jobs:
           SIMPLECHAT_E2E_CALL_MEDIA_V2: '1'
         run: |
           ./simplechat backend-up
+          ./simplechat realtime-up
           ./simplechat check-services --calls
           export SIMPLECHAT_E2E_CLI="$PWD/simplechat"
           pnpm --dir client run test:e2e --browser=chromium calls.spec.ts

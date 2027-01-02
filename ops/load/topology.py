@@ -43,13 +43,12 @@ def volume(service):
     return "pgdata" + service.removeprefix("db")
 
 
-def clients(session):
+def clients():
     # Compose service -> (database owner, login suffix)
     result = {("presence" if owner == "realtime" else owner): (owner, owner) for owner in OWNERS}
     result["chat-read"] = ("chat", "chat_read")
     result["chat-write"] = ("chat", "chat_write")
-    if session == "go":
-        result["session"] = ("identity", "session")
+    result["session"] = ("identity", "session")
     return result
 
 
@@ -109,7 +108,7 @@ def overlay(stack, repeat):
                 volumes=[f"{volume(service)}:/var/lib/postgresql"],
                 ports=["127.0.0.1::5432"],
             )
-    for role, (owner, login) in clients(stack.session_mode).items():
+    for role, (owner, login) in clients().items():
         if destination(mode, owner) == "db":
             continue
         placeholder = "${SIMPLECHAT_" + login.upper() + "_PASSWORD:?missing synthetic credentials}"
@@ -168,7 +167,7 @@ def verify_routes(stack, services):
             or migration["depends_on"][service]["condition"] != "service_healthy"
         ):
             raise RuntimeError("Missing PostgreSQL barrier")
-    for app, (owner, login) in clients(stack.session_mode).items():
+    for app, (owner, login) in clients().items():
         url = services[app]["environment"]["SIMPLECHAT_DATABASE_URL"]
         password = stack.env["SIMPLECHAT_" + login.upper() + "_PASSWORD"]
         target = client_url(mode, owner, login, password)
@@ -195,7 +194,7 @@ def verify_live_routes(stack, lines):
             observed[role] = targets[0]
     expected = {
         role: f"{destination(stack.storage_topology, owner)}/{owner}_db"
-        for role, (owner, _) in clients(stack.session_mode).items()
+        for role, (owner, _) in clients().items()
     }
     if observed != expected:
         raise RuntimeError("Live database routes differ from requested topology")
@@ -230,9 +229,7 @@ async def verify_instance(stack, service, owners):
            WHERE rolname ~ '^sc_' AND rolcanlogin AND NOT datistemplate AND datname <> 'postgres'
         """)
         grants = {
-            ("sc_" + login, owner + "_db")
-            for owner, login in clients(stack.session_mode).values()
-            if owner in owners
+            ("sc_" + login, owner + "_db") for owner, login in clients().values() if owner in owners
         }
         if {(r["rolname"], r["datname"]) for r in logins if r["allowed"]} != grants or {
             r["rolname"] for r in logins

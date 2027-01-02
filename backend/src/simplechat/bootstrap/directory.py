@@ -56,6 +56,10 @@ def session_stats() -> dict[str, int] | None:
     if os.getenv("SIMPLECHAT_SESSION_STATS") != "1":
         return None
     return {
+        "consume": 0,
+        "consume_results": 0,
+        "consume_failures": 0,
+        "consume_rpc_us": 0,
         "resolve": 0,
         "resolve_inbox": 0,
         "security_preview": 0,

@@ -14,7 +14,25 @@ async def state(stack):
     if not ids:
         raise RuntimeError("No running SimpleChat reference installation")
     template = '{{.Id}} {{.RestartCount}} {{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
+    # On a Pi, one delayed probe can precede a prolonged I/O stall. The
+    # Realtime pilot stops on the first failure, before Docker exhausts retries.
+    pilot = getattr(stack, "realtime_probe", False)
+    if pilot:
+        template += ' {{with index .State "Health"}}{{.FailingStreak}}{{else}}0{{end}} {{.Name}}'
     rows = (await inspect(stack, "inspect", "--format", template, *ids.split())).splitlines()
+    if pilot:
+        signatures = []
+        for row in rows:
+            signature, streak, name = row.rsplit(" ", 2)
+            if int(streak) or signature.split()[2:] not in (["true", "healthy"], ["true", "none"]):
+                # No Docker IDs, environment or probe output in the archive.
+                stack.storage_meta.setdefault(
+                    "reference_failure",
+                    {"container": name.lstrip("/"), "failed_checks": int(streak)},
+                )
+                raise RuntimeError("Reference application failed a health check")
+            signatures.append(signature)
+        rows = signatures
     if any(row.split()[2:] not in (["true", "healthy"], ["true", "none"]) for row in rows):
         raise RuntimeError("Reference application unhealthy")
     return sorted(rows)

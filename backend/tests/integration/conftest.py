@@ -100,7 +100,6 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
     go_reader_url = go_writer_url = go_session_url = None
     go_urls = {}
     read = os.getenv("SIMPLECHAT_TEST_CHAT_READ_GO")
-    session = os.getenv("SIMPLECHAT_TEST_SESSION_GO")
     try:
         async with AsyncExitStack() as stack:
             # Register cleanup only after creating each role ourselves. A
@@ -109,8 +108,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
             roles = ["sc_chat_write", "sc_chat", *("sc_" + owner for owner in go_owners)]
             if read:
                 roles.append("sc_chat_read")
-            if session:
-                roles.append("sc_session")
+            roles.append("sc_session")
             for role in roles:
                 await admin.execute(f"CREATE ROLE {role} LOGIN")
                 stack.push_async_callback(admin.execute, f"DROP ROLE {role}")
@@ -118,7 +116,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                 db = f"{name}_{owner}"
                 if owner == "chat" or owner in go_owners:
                     db = f"{owner}_db"
-                elif owner == "identity" and session:
+                elif owner == "identity":
                     db = "identity_db"
                 await admin.execute(f'CREATE DATABASE "{db}" TEMPLATE template0')
                 stack.push_async_callback(admin.execute, f'DROP DATABASE "{db}" WITH (FORCE)')
@@ -139,7 +137,7 @@ async def cluster(settings: Settings, monkeypatch: pytest.MonkeyPatch):
                                 username=f"sc_{owner}",
                                 password=password,
                             ).render_as_string(hide_password=False)
-                        if owner == "identity" and session:
+                        if owner == "identity":
                             password = secrets.token_hex(32)
                             await databases._grant_session(conn, password)
                             go_session_url = address.set(
@@ -220,9 +218,23 @@ def go_binaries(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         pytest.skip("Set SIMPLECHAT_TEST_DATABASE_URL and SIMPLECHAT_TEST_REDIS_URL for API tests")
     binaries = {}
     folder = tmp_path_factory.mktemp("binaries")
-    for service in ("chat-write", "notifications", "profile", "inbox", "presence"):
+    for service in (
+        "chat-write",
+        "notifications",
+        "profile",
+        "inbox",
+        "presence",
+        "session",
+        "realtime",
+    ):
         name = "SIMPLECHAT_TEST_" + service.replace("-", "_").upper() + "_GO"
-        if executable := os.getenv(name):
+        # Setting TEST_SESSION_GO also selects Go for ordinary HTTP calls.
+        # WSS always needs Go Session, independently of that HTTP test matrix.
+        executable = os.getenv(name)
+        if service == "session":
+            name = "SIMPLECHAT_TEST_WSS_SESSION_GO"
+            executable = os.getenv(name) or executable
+        if executable:
             binaries[name] = executable
             continue
         output = folder / service

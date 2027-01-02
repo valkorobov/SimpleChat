@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,5 +179,131 @@ func TestPostgresSession(t *testing.T) {
 	if another, err := New(ctx, nil); err == nil {
 		another.Close()
 		t.Fatal("startup allowed excess rights")
+	}
+}
+
+func TestPostgresActive(t *testing.T) {
+	conn := postgres(t)
+	ctx := t.Context()
+	keys := configure(t)
+	t.Setenv("SIMPLECHAT_SESSION_POOL_SIZE", "2")
+	t.Setenv("SIMPLECHAT_INBOX_DIAGNOSTICS", "1")
+	runSQL(t, conn, "INSERT INTO accounts(id,login,created_at) VALUES($1,'session_user',$2)", account, clock.Add(-2*inactivity))
+	const gen = 17
+	valid, boundary, expired, inactive, revoked, unknown := uuid.MustParse(sid), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	insert := func(id uuid.UUID, last, expiry time.Time, when *time.Time, access string) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(access))
+		runSQL(t, conn, `INSERT INTO sessions(id,account_id,client,created_at,last_user_activity_at,generation,
+			access_hash,access_expires_at,device_name,ip,region,revoked_at)
+			VALUES($1,$2,'web',$3,$4,$5,$6,$7,'private device','127.0.0.1','secret',$8)`,
+			id, account, clock.Add(-2*inactivity), last, gen, hash[:], expiry, when)
+	}
+	insert(valid, clock.Add(-time.Hour), clock.Add(time.Hour), nil, token)
+	insert(boundary, clock.Add(-inactivity+time.Microsecond), clock.Add(time.Microsecond), nil, boundary.String())
+	insert(expired, clock, clock, nil, expired.String())
+	insert(inactive, clock.Add(-inactivity), clock.Add(time.Hour), nil, inactive.String())
+	insert(revoked, clock, clock.Add(time.Hour), &clock, revoked.String())
+	s, err := New(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	db := database{pool: s.pool, now: func() time.Time { return clock.In(time.FixedZone("MSK", 3*3600)) }}
+	s.db = db
+	h := s.Handler()
+	all := []uuid.UUID{valid, expired, inactive, unknown, boundary, revoked, valid}
+	verify := func(ids []uuid.UUID, expect map[string]int) {
+		t.Helper()
+		rows, err := db.active(ctx, ids, timings{})
+		if err != nil || len(rows) != len(expect) {
+			t.Fatalf("active count %d want %d: %v", len(rows), len(expect), err)
+		}
+		for _, row := range rows {
+			sessionID := row[1].(string)
+			if row[0] != account || row[2] != expect[sessionID] {
+				t.Fatal("unexpected session or generation")
+			}
+			delete(expect, sessionID)
+		}
+	}
+	verify(nil, nil)
+	verify(all, map[string]int{valid.String(): gen, boundary.String(): gen})
+	var before, after string
+	snapshot := "SELECT json_agg(row_to_json(s) ORDER BY s.id)::text FROM sessions s"
+	if err := conn.QueryRow(ctx, snapshot).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	// A passive reader must not lock or wait for a locked session row.
+	runSQL(t, conn, "BEGIN")
+	runSQL(t, conn, "SELECT id FROM sessions WHERE id=$1 FOR UPDATE", valid)
+	active := `{"ids":["` + sid + `"]}`
+	for range 3 {
+		if w := rpc(h, "POST", activePath, active, activeKey); w.Code != 200 || !strings.Contains(w.Body.String(), sid) {
+			t.Fatalf("locked-row lookup failed: %d", w.Code)
+		}
+	}
+	runSQL(t, conn, "ROLLBACK")
+	if err := conn.QueryRow(ctx, snapshot).Scan(&after); err != nil || before != after {
+		t.Fatal("passive checks modified a session")
+	}
+	// Exercise all three clients sharing two connections.
+	var group sync.WaitGroup
+	for range 6 {
+		for path, args := range map[string][2]string{activePath: {active, activeKey},
+			"/internal/resolve":       {validPayload, string(keys["CHAT"])},
+			"/internal/resolve-inbox": {validPayload, string(keys["INBOX"])}} {
+			group.Go(func() {
+				if w := rpc(h, "POST", path, args[0], args[1]); w.Code != 200 {
+					t.Errorf("concurrent %s failed: %d", path, w.Code)
+				}
+			})
+		}
+	}
+	group.Wait()
+
+	a, err := s.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Release()
+	b, err := s.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	blocked, stop := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer stop()
+	if _, err := db.active(blocked, all, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("blocked batch did not respect timeout", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := db.active(cancelled, all, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled batch did not stop", err)
+	}
+	// A request queued before rotation/revocation must see changes committed
+	// before the statement begins. The next request also takes a new snapshot.
+	done := make(chan error, 1)
+	group.Go(func() {
+		rows, err := db.active(ctx, all, nil)
+		if err == nil && (len(rows) != 1 || rows[0] != (activeGrant{account, sid, gen + 1})) {
+			err = errors.New("stale active response")
+		}
+		done <- err
+	})
+	runSQL(t, conn, "UPDATE sessions SET generation=generation+1 WHERE id=$1", valid)
+	runSQL(t, conn, "UPDATE sessions SET revoked_at=$1 WHERE id=$2", clock, boundary)
+	a.Release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	group.Wait()
+	b.Release()
+	verify(all, map[string]int{sid: gen + 1})
+	runSQL(t, conn, "UPDATE sessions SET revoked_at=$1 WHERE id=$2", clock, valid)
+	verify(all, nil)
+	if w := rpc(h, "GET", "/internal/stats", ""); w.Code != 200 || strings.Contains(w.Body.String(), account) || !strings.Contains(w.Body.String(), `"active":9`) {
+		t.Fatal("unexpected aggregate stats")
 	}
 }

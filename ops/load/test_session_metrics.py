@@ -41,15 +41,15 @@ class SessionControls(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sum(stack.session_metadata["session_pool_limits"].values()), 15)
             self.assertEqual(stack.env["SIMPLECHAT_SESSION_OWNER"] == "session", mode == "go")
             self.assertEqual(stack.env["SIMPLECHAT_INBOX_SESSION_MODE"] == "split", mode == "split")
-            self.assertEqual("session" in stack.command, mode == "go")
-            self.assertEqual("SIMPLECHAT_SESSION_PASSWORD" in stack.env, mode == "go")
+            self.assertNotIn("session", stack.command)
+            self.assertNotEqual(stack.env["SIMPLECHAT_SESSION_PASSWORD"], "live")
             self.assertNotIn("SIMPLECHAT_PROFILE_SESSION_OWNER", stack.env)
             keys = {
                 value
                 for key, value in stack.env.items()
                 if key.startswith("SIMPLECHAT_SESSION_") and key.endswith("_RPC_KEY")
             }
-            self.assertEqual(len(keys), len(metrics.CLIENTS))
+            self.assertEqual(len(keys), len(metrics.CLIENTS) + 1)
             self.assertNotIn("live", keys)
             for value in keys:
                 self.assertNotIn(value, json.dumps(stack.session_metadata))
@@ -223,3 +223,81 @@ class SessionControls(unittest.IsolatedAsyncioTestCase):
         del request["session"]
         summary = profile(row, "list", "inbox", 500)
         self.assertEqual(summary["mean_ms"]["identity_server"], 30)
+
+
+class RealtimeCounters(unittest.IsolatedAsyncioTestCase):
+    async def test_only_aggregate_fields_and_valid_loopback_services(self):
+        import httpx
+
+        stack = configured("go")
+        stack.realtime_probe = True
+        stack.realtime_metadata = {"impl": "go"}
+        stack.port = AsyncMock(side_effect=[10101, 10102, 10103, 10104, 10102, 10103])
+        key = stack.env["SIMPLECHAT_INTERNAL_TOKEN"]
+        fail = False
+
+        def result(request):
+            self.assertEqual(request.url.host, "127.0.0.1")
+            self.assertEqual(request.url.path, "/internal/stats")
+            if request.url.port == 10103:
+                self.assertNotIn("X-Internal-Token", request.headers)
+            else:
+                self.assertEqual(request.headers["X-Internal-Token"], key)
+            row = dict.fromkeys((*metrics.REALTIME_COUNTERS, *metrics.RESOLVER_COUNTERS), 0)
+            if request.url.port == 10102:
+                for name in metrics.ACTIVE_COUNTERS:
+                    del row[name]
+            row["private"] = key
+            if fail:
+                row["active_ids"] = True
+            return httpx.Response(200, json=row)
+
+        client = httpx.AsyncClient
+        with patch(
+            "session_metrics.httpx.AsyncClient",
+            side_effect=lambda **kw: client(**kw, transport=httpx.MockTransport(result)),
+        ):
+            before = await metrics.realtime_counters(stack)
+            self.assertNotIn(key, json.dumps(before))
+            self.assertEqual(before, await metrics.realtime_counters(stack))
+            self.assertEqual(stack.port.await_count, 3)
+            stack.realtime_metadata = {"impl": "go"}
+            self.assertEqual(before, await metrics.realtime_counters(stack))
+            self.assertEqual(stack.port.await_count, 6)
+            fail = True
+            with self.assertRaises(RuntimeError):
+                await metrics.realtime_counters(stack)
+            stack.name = "simplechat"
+            with self.assertRaises(RuntimeError):
+                await metrics.realtime_counters(stack)
+
+    def test_account_for_inflight_calls_separately_and_reject_wrong_active_owner(self):
+        counts = {
+            "identity_consume": 3,
+            "identity_consume_results": 2,
+            "realtime_consume": 3,
+            "realtime_consume_results": 2,
+            "realtime_active": 2,
+            "realtime_active_ids": 16,
+            "realtime_active_results": 12,
+            "session_active": 2,
+            "session_active_ids": 15,
+            "session_active_results": 13,
+        }
+        self.assertEqual(
+            metrics.check_realtime_routing(counts),
+            {
+                "active": 0,
+                "active_ids": 1,
+                "active_results": -1,
+                "consume": 0,
+                "consume_results": 0,
+            },
+        )
+        with self.assertRaises(RuntimeError):
+            metrics.check_realtime_routing(counts | {"identity_active": 1})
+        previous = {"realtime_queue_max": 4, "realtime_active": 2}
+        current = {"realtime_queue_max": 5, "realtime_active": 6}
+        self.assertEqual(
+            metrics.delta(previous, current), {"realtime_queue_max": 5, "realtime_active": 4}
+        )

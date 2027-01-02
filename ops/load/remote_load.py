@@ -214,6 +214,14 @@ async def serve(host, process, payload):
             if kind == "clock":
                 reply = monotonic_ns() // 1000
                 continue
+            if kind == "realtime":
+                if presence is None:
+                    from realtime_traffic import RealtimeTraffic
+
+                    presence = RealtimeTraffic(*params)
+                    cleanup.push_async_callback(presence.close)
+                reply = await presence.command(payload)
+                continue
             if kind == "presence":
                 if presence is None:
                     from presence_traffic import PresenceTraffic
@@ -268,10 +276,13 @@ async def drive():
     )
     parser.add_argument("--python", default="backend/.venv/bin/python")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--presence-pilot", action="store_true")
+    pilots = parser.add_mutually_exclusive_group()
+    pilots.add_argument("--presence-pilot", action="store_true")
+    pilots.add_argument("--realtime-pilot", action="store_true")
     args, options = parser.parse_known_args()
     settings = Stack(None)
-    target = (".presence-" if args.presence_pilot else ".inbox-") + uuid4().hex + ".json"
+    pilot = "realtime" if args.realtime_pilot else "presence" if args.presence_pilot else "inbox"
+    target = "." + pilot + "-" + uuid4().hex + ".json"
     command = [
         "env",
         *(
@@ -298,12 +309,12 @@ async def drive():
                 "LOAD_PRESENCE_SESSION_OWNER="
                 + settings.env.get("SIMPLECHAT_PRESENCE_SESSION_OWNER", "session"),
             ]
-            if args.presence_pilot
+            if args.presence_pilot or args.realtime_pilot
             else []
         ),
         args.python,
         "-u",
-        "ops/load/presence_pilot.py" if args.presence_pilot else "ops/load/inbox.py",
+        "ops/load/inbox.py" if pilot == "inbox" else f"ops/load/{pilot}_pilot.py",
         *options,
         "--remote-generator",
         "--output",

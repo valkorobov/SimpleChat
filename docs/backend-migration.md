@@ -1,6 +1,6 @@
 # Переход SimpleChat на микросервисы
 
-[Текущая конфигурация](#состояние-реализации) включает **одиннадцать приложений за одним шлюзом и семь рабочих баз PostgreSQL**. Владельцы отдельных операций изменились, Web и iOS сохраняют публичный контракт и основное WebSocket-соединение чатов. Для обновления старой установки начните с [проверки состава баз](databases.md#обновление-с-пяти-или-шести-баз).
+[Текущая конфигурация](#состояние-реализации) включает **двенадцать приложений за одним шлюзом и семь рабочих баз PostgreSQL**. Владельцы отдельных операций изменились, Web и iOS сохраняют публичный контракт и основное WebSocket-соединение чатов. Для обновления старой установки начните с [проверки состава баз](databases.md#обновление-с-пяти-или-шести-баз).
 
 При включении [расшифровки голосовых](voice-transcription-plan.md) добавляется фоновый исполнитель `transcription`. Публичный API, очередь PostgreSQL и результаты остаются у Chat. Исполнитель на Go запрашивает задания у Chat и получает проверенные M4A через File Delivery. Оба канала работают во внутренней сети `voice-jobs`. TinyASR слушает только loopback контейнера. Выключите расшифровку перед возвратом выдачи вложений в Chat.
 
@@ -50,7 +50,7 @@
 
 Выполнено. Удалены запуск монолита, передача сигналов через PostgreSQL, таблица подключений из рабочей модели и прежние фоновые обработчики Media и Notifications. У каждого приложения одна обязательная роль. [Генератор контракта](../backend/src/simplechat/openapi.py) собирает маршруты пяти приложений без запуска серверов. Тест проверяет, что у каждого публичного пути один владелец и шлюз направляет запрос к нему. Публичный OpenAPI совпал побайтово.
 
-[Интеграционные тесты](../backend/tests/integration/stack.py) используют временные базы каждого владельца, Redis, ASGI и управляемую доставку записей outbox. В отдельном Compose с настоящими Caddy, Kafka и Redis проверены обновление, повторный запуск, WSS, вложения, отзыв сессии и переход от трейса к логам в Grafana. В Chromium прошёл 21 сценарий, в WebKit — 19. Две проверки виртуальных ключей требуют Chromium.
+[Интеграционные тесты](../backend/tests/integration/stack.py) используют временные базы каждого владельца, Redis, ASGI, процессы Go Realtime и Go Session и управляемую доставку записей outbox. В отдельном Compose с настоящими Caddy, Kafka и Redis проверены обновление, повторный запуск, WSS, вложения, отзыв сессии и переход от трейса к логам в Grafana. В Chromium прошёл 21 сценарий, в WebKit — 19. Две проверки виртуальных ключей требуют Chromium.
 
 На пустом стенде [короткий прогон](../ops/load/REPORT.md#пять-сервисов-с-раздельными-базами) подтвердил доставку 380 сообщений при 300 WSS. На финальном образе повторили [восстановление](../ops/backup/README.md#переключение-локального-стенда) исходной установки и копии с раздельными базами, включая 11 объектов S3 в каждом случае.
 
@@ -70,7 +70,7 @@
 
 ## Состояние реализации
 
-[Compose](../backend/compose.yaml) использует общий образ для четырёх приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile), [Inbox](../backend/inbox-go/Dockerfile), [Presence](../backend/presence-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
+[Compose](../backend/compose.yaml) использует общий образ для трёх приложений на Python, отдельный тег той же сборки для [Calls](calls-service-plan.md) и отдельные образы Go для [Realtime](../backend/realtime-go/Dockerfile), [Session](../backend/session-go/Dockerfile), [File Delivery](../backend/file-delivery-go/Dockerfile), [Chat Write](../backend/chat-write-go/Dockerfile), [Profile](../backend/profile-go/Dockerfile), [Inbox](../backend/inbox-go/Dockerfile), [Presence](../backend/presence-go/Dockerfile) и [Notifications](../backend/notifications-go/Dockerfile). [Фабрика Python](../backend/src/simplechat/main.py) выбирает маршруты, зависимости и фоновые задачи по обязательному `SIMPLECHAT_SERVICE`. Приложения Python с SQL при старте проверяют роль и имя базы по [таблице привязок](../backend/src/simplechat/bootstrap/settings.py). Имя `realtime_db` и логин `sc_realtime` сохранились у Presence. Realtime, Calls и File Delivery работают без подключения к PostgreSQL.
 
 | Процесс и роль БД | Ответственность | Клиентские операции и группы Kafka |
 |---|---|---|
@@ -78,7 +78,8 @@
 | Chat · `sc_chat` | Чаты, участники, сообщения, реакции, права на файлы, курсоры, журнал и копия профилей | Управление чатами, история, загрузки, установка аватаров и стикеры. Группы `chat.profiles.v1` и `chat-media` |
 | Chat Read · `sc_chat_read` | Опциональный читатель Go | Снимки Inbox, история и контекст, журнал, сведения об источнике пересылки |
 | Chat Write · `sc_chat_write` | Обязательный обработчик записи на Go | Отправка, пересылка, изменение, удаление и реакции. Общий издатель остаётся в Chat |
-| Realtime | WebSocket, проверка сессии и участия, доставка подсказок, включая `call.changed` | `/v1/events`, группа `realtime.v1` |
+| Session на Go · `sc_session` | Проверка открытых подключений и HTTP-сессий в `identity_db` | Внутренние методы `active`, `resolve`, `resolve-inbox` |
+| Realtime на Go | WebSocket, проверка сессии и участия, доставка подсказок, включая `call.changed` | `/v1/events`, группа `realtime.v1` |
 | Calls | Комнаты Redis, сигнализация, билеты и временный доступ к TURN | `/v1/calls` и `/v1/calls/*`, включая WSS `/v1/calls/signal`. Без Kafka |
 | Presence на Go · `sc_realtime` | Временные подключения в Redis, последний подтверждённый визит в PostgreSQL, видимость статусов по правилам Chat | `GET /v1/presence` |
 | Profile · `sc_profile` | Каталог публичных полей из Identity | `GET /v1/me`, `GET /v1/profiles/by-username/{username}`. Группа `profile.directory.v1` |
@@ -103,28 +104,19 @@
 
 ### Session
 
-[Пилот проверки сессий на Go](session-go-plan.md) использует только существующую `identity_db`. Выпуск и отзыв токенов, WebSocket-билеты и публичные методы аутентификации остаются в Identity. Для переключения не требуется повторный вход. Обычная установка без новых переменных продолжает использовать вариант A.
+[Go Session](../backend/session-go/) обязателен для проверки подключений Realtime. Мигратор при обновлении Identity выдаёт [роли `sc_session`](databases.md#роль-session) ограниченные права в `identity_db`. Пароль задаётся через `SIMPLECHAT_SESSION_PASSWORD`. По умолчанию лимиты подключений Identity и Session равны 7 и 8. При явной настройке проверьте сумму `SIMPLECHAT_IDENTITY_POOL_SIZE` и `SIMPLECHAT_SESSION_POOL_SIZE` с учётом доступных подключений PostgreSQL.
 
-| Вариант | `SIMPLECHAT_SESSION_OWNER` | `SIMPLECHAT_INBOX_SESSION_MODE` | Обработчик Inbox |
+**Маршрутизация HTTP.** Для обычных запросов сохраняются [настройки клиентов](session-go-plan.md). Они не меняют обработку WebSocket. Выпуск, обновление и отзыв токенов остаются за Identity.
+
+| `SIMPLECHAT_SESSION_OWNER` | `SIMPLECHAT_INBOX_SESSION_MODE` | Обработчик Inbox | Проверка на тестовом стенде |
 |---|---|---|---|
-| A | `identity` | `split` | Два запроса к Identity |
-| B | `identity` | `combined` | Один запрос к Identity |
-| C | `session` | `combined` | Один запрос к Session |
+| `identity` | `split` | Два запроса к Identity по умолчанию | `./simplechat check-services` |
+| `identity` | `combined` | Один запрос к Identity | `./simplechat check-services --session combined` |
+| `session` | `combined` | Один запрос к Session | `./simplechat check-services --session go` |
 
-1. Сохраните конфигурацию и резервную копию. Сначала обновите приложения в режиме A через `./simplechat up` или `./simplechat backend-up`. Скрипт дополнит `backend/.env` паролем и отдельными ключами. При ручном запуске Compose сначала выполните `./simplechat prepare-env`.
-2. Для B установите `SIMPLECHAT_INBOX_SESSION_MODE=combined` в `backend/.env` и повторите обновление. Сначала должен быть доступен новый метод Identity. На изолированном стенде проверьте `./simplechat check-services --session combined`. Эта проверка создаёт пользователей и сообщения.
-3. Для C дополнительно установите `SIMPLECHAT_SESSION_OWNER=session`. Скрипт включит профиль `session` и при отсутствии заданного лимита оставит Identity семь подключений. При прямом запуске Compose укажите `--profile session` и `SIMPLECHAT_IDENTITY_POOL_SIZE=7` явно. Для Go используется `SIMPLECHAT_SESSION_POOL_SIZE=8`. Мигратор создаст роль `sc_session`. Нужны обновлённые образы мигратора и всех клиентов, включая File Delivery. Дождитесь готовности Session перед открытием трафика.
-4. Для частичного перехода оставьте у нужных клиентов `SIMPLECHAT_<КЛИЕНТ>_SESSION_OWNER=identity`. Поддерживаются `CHAT`, `CHAT_READ`, `CHAT_WRITE`, `FILE_DELIVERY`, `PROFILE`, `INBOX`, `PRESENCE`, `CALLS` и `NOTIFICATIONS`. Снимайте исключения по мере проверки. После полного перехода выполните `./simplechat check-services --session go` на тестовой установке. Добавьте `--chat-read both` при передаче всех чтений Chat Read. Проверяйте число вызовов `resolve` и `resolve_inbox` и коды 401/503.
+Для частичного перехода на Session можно оставить у отдельных клиентов `SIMPLECHAT_<КЛИЕНТ>_SESSION_OWNER=identity`. Поддерживаются `CHAT`, `CHAT_READ`, `CHAT_WRITE`, `FILE_DELIVERY`, `PROFILE`, `INBOX`, `PRESENCE`, `CALLS` и `NOTIFICATIONS`. После изменения настроек выполните `./simplechat backend-up`. Для возврата HTTP на Identity уберите клиентские исключения и верните `SIMPLECHAT_SESSION_OWNER=identity`. Сервис Session и его права в базе нужны во всех конфигурациях.
 
-**Откат.** При недоступности Session выбранные клиенты возвращают 503. Чтобы вернуться к B, задайте `SIMPLECHAT_SESSION_OWNER=identity`, сохраните `combined`, уберите клиентские исключения и обновите все клиенты. Оставьте Go запущенным до завершения активных запросов. Убедитесь, что оба счётчика перестали расти, список чатов и отзыв работают. Для стандартного проекта Compose без переопределённого имени выполните следующие команды.
-
-```sh
-docker compose -f backend/compose.yaml --profile session stop session
-docker compose -f backend/compose.yaml run --rm --no-deps -T migrate \
-  python -m simplechat.bootstrap.databases --retire-session
-```
-
-Команда откажется отключать роль при активных соединениях. После остановки она отзывает права, отключает вход и удаляет пароль роли. Верните лимит Identity к 15 и перед следующим включением замените пароль в конфигурации. Для возврата к A задайте `SIMPLECHAT_INBOX_SESSION_MODE=split` и повторно обновите Inbox. Сохраните действующие ключи старых RPC. Для повторного включения C потребуется обычный запуск мигратора.
+Проверки в таблице создают пользователей и сообщения. При передаче всех чтений Chat Read добавьте `--chat-read both`. Во всех режимах проверяется обращение Realtime к Session. Для полного перехода HTTP также проверяются вызовы `resolve` и `resolve_inbox`.
 
 ### Chat Write
 
@@ -140,7 +132,7 @@ docker compose -f backend/compose.yaml run --rm --no-deps -T migrate \
 
 ### Почему здесь разные способы связи
 
-- **HTTP** даёт актуальную проверку сессии в Identity. Для новых [внутренних вызовов](../backend/src/simplechat/bootstrap/transport.py) используются отдельные ключи. Для части прежних методов сохранён общий токен. Запрос проверки сессии с отметкой активности не повторяется автоматически.
+- **HTTP** даёт актуальную проверку сессии в Identity или Session. Для новых [внутренних вызовов](../backend/src/simplechat/bootstrap/transport.py) используются отдельные ключи. Для части прежних методов сохранён общий токен. Запрос проверки сессии с отметкой активности не повторяется автоматически.
 - **Profile** получает публичные поля через Kafka. Для `/v1/me` и поиска по имени Profile всегда запрашивает текущую карточку у Identity. Chat ведёт собственную копию по UUID, догружает недостающие поля и сверяет имена для новых упоминаний с Identity до блокировки чата. [Порядок обновления каталогов](databases.md#обновление-каталогов-профилей) учитывает смену владельца имени.
 - **Inbox** получает сводку безопасности у Identity и полный снимок доступных чатов у Chat. В v1 Chat собирает карточки, в v2 передаёт поля, из которых Inbox собирает те же карточки. При отказе базы Inbox просит полный расчёт. Ошибка проверки прав у Chat прерывает выдачу списка.
 - **File Delivery** получает разрешение и ключ объекта у Chat для каждого запроса, включая чтение диапазона. [Политика S3](../backend/provision-storage.sh) разрешает ему читать подготовленные `content` и `preview`. Chat подписывает загрузки во временную область, Media обрабатывает объекты.
@@ -171,6 +163,17 @@ done
 ./simplechat down
 ```
 
+### Realtime на Go
+
+В [основном Compose](../backend/compose.yaml) остался вариант C [пилота](realtime-go-plan.md). [Realtime](../backend/realtime-go/) обслуживает `/v1/events`, погашает одноразовый билет в Identity и проверяет сессию через [Go Session](#session) перед `ready` и в течение соединения. При недоступности Session подтверждение доступа невозможно. Перенаправления на Identity нет.
+
+1. Сохраните `backend/.env`, включая действующий ключ `SIMPLECHAT_REALTIME_DLQ_KEY`. Уберите из ручных команд дополнительный файл Compose пилота и профиль Session. Старые переключатели реализации и владельца `active` больше не действуют.
+2. При первом переходе выполните `./simplechat backend-up` или `./simplechat up` с Web. Скрипт дополнит `.env` отдельным ключом `SIMPLECHAT_SESSION_REALTIME_RPC_KEY`, запустит мигратор и обновит связанные сервисы. При прямом запуске Compose сначала выполните `./simplechat prepare-env`. Для внешнего хранилища секретов задайте уникальный ключ из 32 или более печатных ASCII-символов без пробелов. Он нужен только Realtime и Session.
+3. Проверьте подключение и получение нового сообщения. На изолированном стенде используйте `./simplechat check-services` с [параметрами HTTP](#session). При замене Realtime открытые WebSocket закрываются, клиенты получают новый билет и догружают изменения. Повторный вход и перенос данных не требуются.
+4. Для последующих обновлений одной реплики выполните `./simplechat realtime-up`. Команда проверит доступ нового образа к Session до замены, а затем проверит запущенный процесс. При смене ключа обновляйте оба сервиса через `./simplechat backend-up`.
+
+Сохраняйте PostgreSQL, Redis, смещения группы `realtime.v1` и ключ DLQ. Для просмотра и повторной обработки события используйте `./simplechat dlq show realtime.v1 PARTITION OFFSET` и `./simplechat dlq replay realtime.v1 PARTITION OFFSET`. Возврат к предыдущей архитектуре требует согласованной версии кода, Compose и образов из предыдущего релиза.
+
 ### Presence на Go
 
 [Presence](../backend/presence-go/) собирается только на Go в [основном Compose](../backend/compose.yaml). Имя сервиса `presence:8000`, ключи Redis `simplechat:{presence}:`, таблица `account_presence` в `realtime_db` и роль `sc_realtime` сохраняются. Новых миграций и ключей доступа для перехода с отдельного Python Presence нет. Подключениями WebSocket по-прежнему управляет Realtime. Видимость определяет Chat.
@@ -191,7 +194,7 @@ done
 
 Сервис использует прежние `profile_db`, роль `sc_profile`, смещения Kafka и ключ `SIMPLECHAT_PROFILE_DLQ_KEY`. Миграция данных и сброс смещений при переходе с Python не требуются. Для группы `profile.directory.v1` команды `./simplechat dlq show` и `./simplechat dlq replay` [запускают Go-бинарник](delivery-recovery.md). Он читает и прежние записи из DLQ. Повторяйте запись только после устранения причины. Для возврата самого процесса на Python потребуется предыдущая версия приложения.
 
-**Прямой маршрут через Identity** меняет владельца двух GET. В этом режиме Identity сам проверяет сессию, а Go Profile продолжает обновлять каталог по Kafka. Переключение выполняйте на изолированной установке с сохранением прежних профилей Compose, дополнений, переменных окружения, телеметрии и лимита пула Identity. Для Go Session это обычно `--profile session` и `SIMPLECHAT_IDENTITY_POOL_SIZE=7`.
+**Прямой маршрут через Identity** меняет владельца двух GET. В этом режиме Identity сам проверяет сессию, а Go Profile продолжает обновлять каталог по Kafka. Переключение выполняйте на изолированной установке с сохранением прежних профилей Compose, дополнений, переменных окружения, телеметрии и лимита пула Identity.
 
 1. В `backend/.env` задайте `SIMPLECHAT_PROFILE_OWNER=identity`. Сначала выполните `docker compose -f backend/compose.yaml up -d --wait --no-deps --no-build identity` с параметрами своего стенда. Из Identity проверьте оба обработчика по адресу `http://identity:8000` командой ниже. До переключения шлюза оба ответа должны иметь код 401.
 2. Только после проверки пересоздайте `api` той же командой вместо `identity`. Сверьте значение `SIMPLECHAT_PROFILE_OWNER` в обоих контейнерах через `docker compose -f backend/compose.yaml exec -T SERVICE printenv SIMPLECHAT_PROFILE_OWNER`. Проверьте оба GET с авторизацией через шлюз. Владелец списка чатов остаётся `inbox`.

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"simplechat/chat-read/probe"
 )
 
@@ -27,6 +29,7 @@ var clock = time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
 func configure(t *testing.T) credentials {
 	t.Helper()
 	t.Setenv("SIMPLECHAT_SERVICE", "session")
+	t.Setenv(activeEnv, activeKey)
 	for _, name := range []string{"CHAT", "CHAT_READ", "CHAT_WRITE", "PROFILE", "PRESENCE", "NOTIFICATIONS", "CALLS", "FILE_DELIVERY", "INBOX"} {
 		t.Setenv("SIMPLECHAT_SESSION_"+name+"_RPC_KEY", name+strings.Repeat("x", 32))
 	}
@@ -153,7 +156,10 @@ func TestKeyScopeAndInvalidBodies(t *testing.T) {
 	if len(db.got) != 0 || len(db.previewFor) != 0 {
 		t.Fatal("database reached for forbidden request")
 	}
-	for _, key := range keys {
+	for owner, key := range keys {
+		if owner == "REALTIME" {
+			continue
+		}
 		w := rpc(h, "POST", "/internal/resolve", validPayload, string(key))
 		if w.Code != 200 || strings.Contains(w.Body.String(), "preview") || len(db.previewFor) != 0 {
 			t.Error("invalid non-Inbox response", w.Code)
@@ -232,4 +238,17 @@ func TestDiagnosticPrivacy(t *testing.T) {
 			t.Error("sensitive diagnostic")
 		}
 	}
+}
+
+func (s *stub) active(_ context.Context, ids []uuid.UUID, _ timings) ([]activeGrant, error) {
+	if s.resolutionError != nil {
+		return nil, s.resolutionError
+	}
+	out := []activeGrant{}
+	for _, id := range ids {
+		if id.String() == sid {
+			out = append(out, activeGrant{account, sid, 5})
+		}
+	}
+	return out, nil
 }

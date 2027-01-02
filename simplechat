@@ -14,10 +14,9 @@ fi
 
 # Compose profiles must be selected before resolving optional dependencies.
 chat_read=0
-session=0
 transcription=0
 local_asr=0
-switches='SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|PROFILE_OWNER|VOICE_TRANSCRIPTION|LOCAL_TRANSCRIPTION|TRANSCRIPTION_WORKER|TRANSCRIPTION_PUBLISH)'
+switches='SIMPLECHAT_(CHAT_READ_OWNER|INBOX_SNAPSHOT_OWNER|.*SESSION_OWNER|INBOX_SESSION_MODE|PROFILE_OWNER|SESSION_REALTIME_RPC_KEY|VOICE_TRANSCRIPTION|LOCAL_TRANSCRIPTION|TRANSCRIPTION_WORKER|TRANSCRIPTION_PUBLISH)'
 if env | grep -Eq "^${switches}=" ||
    { [ -f backend/.env ] && grep -Eq "$switches" backend/.env; }; then
   selected_profiles=$(node -e '
@@ -39,6 +38,11 @@ if env | grep -Eq "^${switches}=" ||
     if (["SIMPLECHAT_CHAT_READ_OWNER", "SIMPLECHAT_INBOX_SNAPSHOT_OWNER"].some(k => owner(k) === "chat-read"))
       console.log("chat-read");
     const target = owner("SIMPLECHAT_SESSION_OWNER") || "identity";
+    const key = owner("SIMPLECHAT_SESSION_REALTIME_RPC_KEY");
+    if (key !== undefined && (!/^[!-~]{32,}$/.test(key) ||
+        Object.keys({...config,...process.env}).some(k => k !== "SIMPLECHAT_SESSION_REALTIME_RPC_KEY" &&
+          /^SIMPLECHAT_(INTERNAL_TOKEN|.*RPC_KEY)$/.test(k) && owner(k) === key)))
+      throw Error("Invalid or reused SIMPLECHAT_SESSION_REALTIME_RPC_KEY");
     const mode = owner("SIMPLECHAT_INBOX_SESSION_MODE") || "split";
     if (!["identity", "session"].includes(target) || !["split", "combined"].includes(mode))
       throw Error("Invalid Session configuration");
@@ -49,24 +53,15 @@ if env | grep -Eq "^${switches}=" ||
       if (service === "INBOX" && client === "session" && mode !== "combined")
         throw Error("Session requires SIMPLECHAT_INBOX_SESSION_MODE=combined");
     }
-    if (target === "session") {
-      console.log("session");
-      if (!owner("SIMPLECHAT_IDENTITY_POOL_SIZE")) console.log("split-pool");
-    }
   ')
   case "$selected_profiles" in *chat-read*) chat_read=1 ;; esac
-  case "$selected_profiles" in *session*) session=1 ;; esac
   case "$selected_profiles" in *transcription*) transcription=1 ;; esac
   case "$selected_profiles" in *local-asr*) local_asr=1 ;; esac
-  case "$selected_profiles" in *split-pool*) export SIMPLECHAT_IDENTITY_POOL_SIZE=7 ;; esac
 fi
 
 compose() {
   if [ "$transcription" = 1 ]; then
     set -- --profile transcription "$@"
-  fi
-  if [ "$session" = 1 ]; then
-    set -- --profile session "$@"
   fi
   if [ "$chat_read" = 1 ]; then
     set -- --profile chat-read "$@"
@@ -92,7 +87,7 @@ const existing = fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
 const configured = require("node:util").parseEnv(existing);
 const missing = [];
 for (const suffix of ["REFRESH_KEY", "INTERNAL_TOKEN", "IDENTITY_PASSWORD", "CHAT_PASSWORD",
-                      "SESSION_PASSWORD", "SESSION_CHAT_RPC_KEY", "SESSION_CHAT_READ_RPC_KEY",
+                      "SESSION_PASSWORD", "SESSION_REALTIME_RPC_KEY", "SESSION_CHAT_RPC_KEY", "SESSION_CHAT_READ_RPC_KEY",
                       "SESSION_CHAT_WRITE_RPC_KEY", "SESSION_INBOX_RPC_KEY", "SESSION_CALLS_RPC_KEY",
                       "SESSION_NOTIFICATIONS_RPC_KEY", "SESSION_PRESENCE_RPC_KEY",
                       "SESSION_FILE_DELIVERY_RPC_KEY", "SESSION_PROFILE_RPC_KEY",
@@ -155,6 +150,21 @@ verify_file_delivery() {
   fi
 }
 
+verify_realtime() {
+  containers=$(compose ps --status running -q realtime)
+  if [ -z "$containers" ]; then
+    echo 'Realtime не запущен.' >&2
+    return 1
+  fi
+  for container in $containers; do
+    if [ "$(docker inspect --format '{{.Path}} {{.State.Health.Status}}' "$container")" != "/usr/local/bin/realtime healthy" ]; then
+      echo 'Не удалось подтвердить запуск и готовность Realtime на Go.' >&2
+      return 1
+    fi
+    docker exec "$container" /usr/local/bin/realtime -check-active
+  done
+}
+
 require_calls_drain() {
   compose exec -T redis sh -ec '
     test "$(redis-cli --raw EXISTS "simplechat_chat_changes:{calls}:drain")" = 1 || {
@@ -180,13 +190,11 @@ start_stack() {
     set -- "$@" livekit
   fi
   # Explicitly wait for selected optional services even if api is running.
-  if [ "$session" = 1 ]; then
-    set -- "$@" session
-  fi
   if [ "$chat_read" = 1 ]; then
     set -- "$@" chat-read
   fi
   compose up -d --wait --build "$@"
+  verify_realtime
   if [ "$transcription" = 0 ] && [ -n "$(compose --profile transcription ps --status running -q transcription)" ]; then
     compose --profile transcription stop transcription
   fi
@@ -206,6 +214,24 @@ case "${1:-up}" in
     prepare_env
     use_telemetry
     start_stack api
+    ;;
+  realtime-up)
+    prepare_env
+    use_telemetry
+    previous=$(compose ps -aq realtime)
+    if [ -z "$previous" ] || [ "$(printf '%s\n' "$previous" | wc -l)" -ne 1 ]; then
+      echo 'Для первого запуска используйте ./simplechat backend-up. Для обновления нужна одна реплика.' >&2
+      exit 1
+    fi
+    compose build realtime
+    # Keep running sockets intact if Session has not been upgraded yet.
+    if ! compose run --rm -T --no-deps realtime -check-active; then
+      echo 'Проверьте ключ Realtime и доступ к Session. Для первого перехода выполните ./simplechat backend-up.' >&2
+      exit 1
+    fi
+    compose up -d --wait --no-deps --no-build realtime
+    verify_realtime
+    compose ps realtime
     ;;
   inbox-up|notifications-up|profile-up|presence-up)
     use_telemetry
@@ -266,7 +292,7 @@ case "${1:-up}" in
     prepare_env
     ;;
   split-databases)
-    if [ -n "$(compose --profile chat-read --profile session ps --status running -q web api identity session chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
+    if [ -n "$(compose --profile chat-read ps --status running -q web api identity session chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox migrate dev)" ]; then
       echo 'Остановите запись и проверьте резервную копию по docs/databases.md' >&2
       exit 1
     fi
@@ -276,6 +302,7 @@ case "${1:-up}" in
     compose run --rm -T --no-deps migrate python -m simplechat.bootstrap.databases --split
     ;;
   check-services)
+    verify_realtime
     shift
     compose exec -T identity python - "$@" < ops/check-services.py
     ;;
@@ -302,7 +329,7 @@ case "${1:-up}" in
       notifications.v1) owner=notifications ;;
       *) echo 'Использование: ./simplechat dlq show|replay GROUP PARTITION OFFSET' >&2; exit 2 ;;
     esac
-    if [ "$owner" = notifications ] || [ "$owner" = profile ]; then
+    if [ "$owner" = notifications ] || [ "$owner" = profile ] || [ "$owner" = realtime ]; then
       compose exec -T "$owner" "/usr/local/bin/$owner" dlq "$@"
     else
       compose exec -T "$owner" python -m simplechat.bootstrap.replay "$@"
@@ -312,11 +339,12 @@ case "${1:-up}" in
     prepare_env
     export SIMPLECHAT_OTLP_ENDPOINT="${SIMPLECHAT_OTLP_ENDPOINT:-http://collector:4318}"
     compose --profile observability up -d --wait --build grafana api
+    verify_realtime
     printf 'Grafana — http://%s/d/simplechat\n' "$(compose --profile observability port grafana 3000)"
     ;;
   observability-stop)
     export SIMPLECHAT_OTLP_ENDPOINT=""
-    running=$(compose ps --status running --services identity chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox)
+    running=$(compose ps --status running --services identity session chat chat-read chat-write realtime calls media notifications presence file-delivery profile inbox)
     if [ -n "$running" ]; then
       # Only the selected Compose service names can occur here.
       compose up -d --wait --no-deps $running
@@ -374,10 +402,10 @@ case "${1:-up}" in
     done
     ;;
   down)
-    compose --profile events --profile observability --profile chat-read --profile session --profile transcription --profile dev down
+    compose --profile events --profile observability --profile chat-read --profile transcription --profile dev down
     ;;
   *)
-    printf '%s\n' 'Использование: ./simplechat [up|backend-up|inbox-up|profile-up|presence-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
+    printf '%s\n' 'Использование: ./simplechat [up|backend-up|realtime-up|inbox-up|profile-up|presence-up|notifications-up|calls-up|file-delivery-up|prepare-env|split-databases|check-services [--chat-read MODE] [--media] [--traces] [--calls]|check-file-delivery|events|events-stop|observability|observability-stop|dlq show|replay GROUP PARTITION OFFSET|ios-trust [UDID]|invites|admin|check|check-media|e2e|down]' >&2
     exit 2
     ;;
 esac

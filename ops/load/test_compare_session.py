@@ -45,6 +45,23 @@ class CompareSession(unittest.TestCase):
     def setUp(self):
         self.runs = [sample(mode, i) for i, mode in enumerate(("split", "combined", "go"))]
 
+    def test_http_modes_with_same_session_process_for_realtime(self):
+        for report in self.runs[:2]:
+            report.update(
+                session_pool_limits={"identity": 7, "session": 8},
+                session_image="session",
+                session_sha256="hash",
+                session_binary_sha256="binary",
+            )
+            row = report["runs"][0]
+            for sample in (row["cpu"], row["until_drained"]["cpu"]):
+                sample["seconds"]["identity"] = 0.9
+                sample["seconds"]["session"] = 0.1
+        self.assertEqual(compare(self.runs)["order"], ["ABC"])
+        self.runs[1]["session_binary_sha256"] = "other"
+        with self.assertRaisesRegex(ValueError, "Different Session builds"):
+            compare(self.runs)
+
     def test_paired_median_includes_identity_and_ignores_execution_order(self):
         data = self.runs + [sample("combined", 3, 2), sample("go", 4, 1), sample("split", 5, 2)]
         result = compare(data)
